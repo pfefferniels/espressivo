@@ -915,31 +915,7 @@ export class ImprecisionMap extends GenericMap {
     shakePolyphonicPart: boolean,
     ctx?: RenderContext,
   ): PerformedNotes {
-    return this.renderImprecisionAs(
-      ImprecisionMap.streamOrdinal(ctx),
-      notes,
-      shakePolyphonicPart,
-      ctx,
-    );
-  }
-
-  /**
-   * The ordinal of this call's random streams, read once per call, before anything can return
-   * early, so it counts calls rather than distributions: `impIndex` distinguishes the
-   * distributions within one map, this distinguishes the maps within one render, and the pair is
-   * unique per RandomNumberProvider. Order-dependent by design — for identical input and options
-   * the call order is fixed, so the derived seeds reproduce.
-   */
-  private static streamOrdinal(ctx: RenderContext | undefined): number {
-    return ctx !== undefined ? ctx.streamOrdinal++ : 0;
-  }
-
-  private renderImprecisionAs(
-    ordinal: number,
-    notes: PerformedNotes,
-    shakePolyphonicPart: boolean,
-    ctx: RenderContext | undefined,
-  ): PerformedNotes {
+    const ordinal = ImprecisionMap.streamOrdinal(ctx);
     if (this.size() === 0) return notes;
 
     let domain: number;
@@ -1106,6 +1082,27 @@ export class ImprecisionMap extends GenericMap {
     return out;
   }
 
+  /**
+   * The ordinal of this call's random streams, read once per call, before anything can return
+   * early, so it counts calls rather than distributions: `impIndex` distinguishes the
+   * distributions within one map, this distinguishes the maps within one render, and the pair is
+   * unique per RandomNumberProvider. Order-dependent by design — for identical input and options
+   * the call order is fixed, so the derived seeds reproduce.
+   */
+  private static streamOrdinal(ctx: RenderContext | undefined): number {
+    return ctx !== undefined ? ctx.streamOrdinal++ : 0;
+  }
+
+  /**
+   * What the pass does for a map the scope does not have: take the call's random stream ordinal
+   * (RULE F7), so every later call draws the streams it would have, and render nothing.
+   *
+   * Postcondition: `ctx.streamOrdinal`, when `ctx` is given, is one higher.
+   */
+  skipImprecision(ctx?: RenderContext): void {
+    ImprecisionMap.streamOrdinal(ctx);
+  }
+
   private static addToOffsetsMap(
     offsetsMap: Offsets,
     millisecondsDate: number,
@@ -1234,10 +1231,11 @@ export class ImprecisionMap extends GenericMap {
     shakePolyphonicPart: boolean,
     ctx?: RenderContext,
   ): void {
-    const ordinal = ImprecisionMap.streamOrdinal(ctx);
-    if (map === null) return;
-    const notes = readPerformedNotes(map);
-    writePerformedNotes(this.renderImprecisionAs(ordinal, notes, shakePolyphonicPart, ctx));
+    if (map === null) {
+      this.skipImprecision(ctx);
+      return;
+    }
+    writePerformedNotes(this.renderImprecision(readPerformedNotes(map), shakePolyphonicPart, ctx));
   }
 
   static renderImprecisionToMap(

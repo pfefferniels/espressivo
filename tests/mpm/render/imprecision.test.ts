@@ -28,12 +28,13 @@ function uniform(domain: string): ImprecisionMap {
 }
 
 describe('ImprecisionMap.renderImprecision', () => {
-  it('takes one stream ordinal a call, on the tree with no map and on a table with no rows', () => {
+  it('takes one stream ordinal a call: skipped, on the tree with no map, on a table with no rows', () => {
     const ctx = renderContext({ seed: 7 });
+    uniform('timing').skipImprecision(ctx);
     uniform('timing').renderImprecisionToMap(null, true, ctx);
     uniform('timing').renderImprecision([], true, ctx);
     ImprecisionMap.createImprecisionMap('timing').renderImprecision([], true, ctx);
-    expect(ctx.streamOrdinal).toBe(3);
+    expect(ctx.streamOrdinal).toBe(4);
   });
 
   it('appends a tuning offset of 0.0 to a row without one, then writes the drawn one in place', () => {

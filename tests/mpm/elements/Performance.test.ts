@@ -683,9 +683,9 @@ describe('Performance', () => {
         // Asynchrony and imprecision are both millisecond-domain shifts, so it would be easy
         // to assume they commute. They do not: an imprecision draw is indexed on the note's
         // millisecond date (`index = msDate / timingBasisMs`), so shifting first changes which
-        // value is drawn. The number of calls does not depend on which maps the MSM has —
-        // a missing map is passed as null and returns early — so the whole sequence can be
-        // pinned rather than one pair of it.
+        // value is drawn. Asynchrony runs on the maps the MSM has; imprecision runs, and takes its
+        // stream ordinal, whether or not the map is there. So the whole sequence can be pinned
+        // rather than one pair of it.
         const msm = makeMsmWithParts(1);
         const globalPedal = msm
           .getGlobal()!
@@ -696,6 +696,12 @@ describe('Performance', () => {
           pedal.addAttribute(new Attribute('date', String(date)));
           globalPedal.appendChild(pedal);
         }
+        msm
+          .getParts()
+          .get(0)
+          .getFirstChildElement('dated')!
+          .getFirstChildElement('pedalMap')!
+          .detach();
 
         const p = okValue(Performance.fromName('P', 720));
         const asynchrony = AsynchronyMap.createAsynchronyMap()!;
@@ -705,34 +711,22 @@ describe('Performance', () => {
         imprecision.addDistributionUniform(0, -30, 30);
         p.getGlobal()!.getDated()!.addMap(imprecision);
 
-        // One entry per run of a pass: a call of its tree adapter, which takes a map, or a call of
-        // its table pass that the adapter did not make, which is the score's.
+        // One entry per run of a pass over a table, or per pass skipped for a missing map.
         const order: string[] = [];
-        let inAdapter = false;
-        const asynchronyToMap = asynchrony.renderAsynchronyToMap.bind(asynchrony);
-        vi.spyOn(asynchrony, 'renderAsynchronyToMap').mockImplementation((map) => {
-          order.push('asynchrony');
-          inAdapter = true;
-          try {
-            asynchronyToMap(map);
-          } finally {
-            inAdapter = false;
-          }
-        });
         const asynchronyOnTable = asynchrony.renderAsynchrony.bind(asynchrony);
         vi.spyOn(asynchrony, 'renderAsynchrony').mockImplementation((notes) => {
-          if (!inAdapter) order.push('asynchrony');
+          order.push('asynchrony');
           return asynchronyOnTable(notes);
-        });
-        const imprecisionToMap = imprecision.renderImprecisionToMap.bind(imprecision);
-        vi.spyOn(imprecision, 'renderImprecisionToMap').mockImplementation((map, ...rest) => {
-          order.push('imprecision');
-          imprecisionToMap(map, ...rest);
         });
         const imprecisionOnTable = imprecision.renderImprecision.bind(imprecision);
         vi.spyOn(imprecision, 'renderImprecision').mockImplementation((notes, ...rest) => {
           order.push('imprecision');
           return imprecisionOnTable(notes, ...rest);
+        });
+        const skip = imprecision.skipImprecision.bind(imprecision);
+        vi.spyOn(imprecision, 'skipImprecision').mockImplementation((ctx) => {
+          order.push('imprecision skipped');
+          skip(ctx);
         });
 
         p.perform(msm, { seed: 7 });
@@ -740,10 +734,8 @@ describe('Performance', () => {
         expect(order).toEqual([
           'asynchrony', // the global pedalMap
           'imprecision', //  "     "     "
-          'asynchrony', // the part's pedalMap
-          'imprecision', //  "     "      "
-          'asynchrony', // the channelVolumeMap, after its own tempo pass
-          'asynchrony', // the positionMap, likewise
+          'imprecision skipped', // the part has no pedalMap, but takes its stream ordinal
+          // no channelVolumeMap or positionMap: the MPM has no dynamics or movement to make them
           'asynchrony', // the score
           'imprecision', // the score, last of all
         ]);

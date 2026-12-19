@@ -1014,8 +1014,8 @@ function createChords(
  * symbolic position (`date`, `midi.pitch`, `duration`, and `date.end` when the principal had
  * one), the performance position (the three `.perf` attributes, only when the principal
  * already carries them — the global ornamentation stage runs before `date.perf` exists, and
- * inventing it there would hide the note from
- * `Performance.addPerformanceTimingAttributes`), and the provenance family (below).
+ * inventing it there would hide the note from `seedPerformance` in
+ * src/mpm/render/performedNotes.ts), and the provenance family (below).
  *
  * A pitch may be fractional: MSM carries microtonal `midi.pitch` and only the MIDI export
  * rounds, which is what makes `interval.chromatic="0.5"` a quarter tone rather than an error.

@@ -114,15 +114,27 @@ interface MpmMaps {
   readonly articulation: ArticulationMap | null;
 }
 
-/** The MSM maps of one scope, collected and primed for the render passes. */
+/**
+ * One collected MSM map and its table of performed entries, read and seeded once
+ * ({@link Performance.collectMaps}) and written back once, when its scope is rendered.
+ */
+interface MapTable {
+  readonly map: GenericMap;
+  readonly notes: PerformedNotes;
+}
+
+/** The MSM maps of one scope, each read into a seeded table for the render passes. */
 interface CollectedMaps {
   /**
-   * Every collected map, in collection order. Rubato and tempo run over this whole list;
-   * the individually named maps below are the ones later stages also address on their own.
+   * Every collected map's table, in collection order. Rubato and tempo run over each; the
+   * stages that address one map on its own find it by the index below, and every stage maps the
+   * list in place, so an index stays good.
    */
-  readonly maps: readonly GenericMap[];
+  readonly tables: readonly MapTable[];
+  /** The index in `tables` of the pedal map's; null for a scope without one. */
+  readonly pedal: number | null;
+  /** The scope's `timeSignatureMap`, which metrical accentuation reads its beats from. */
   readonly timeSignatureMap: GenericMap | null;
-  readonly pedalMap: GenericMap | null;
 }
 
 /** {@link CollectedMaps} for a part, which additionally has a `score`. */
@@ -132,16 +144,14 @@ interface PartMaps extends CollectedMaps {
 
 /** The two maps a part's voices stage creates ({@link Performance.renderPartVoices}). */
 interface PartVoices {
-  readonly channelVolumeMap: GenericMap | null;
-  readonly positionMap: GenericMap | null;
+  readonly channelVolume: MapTable | null;
+  readonly position: MapTable | null;
 }
 
 /**
- * A part between the read of its score into a table and the table's write-back
- * ({@link Performance.renderPart}). The collected maps are held aside, under a name no tree stage
- * takes: a stage that renders the part's other maps on the tree finds them in `collected` and
- * passes the score by, whose values live in `notes` until {@link Performance.writePart}, the last
- * stage, writes them.
+ * A part between the read of its maps into tables and their write-back
+ * ({@link Performance.renderPart}): the score's table is `notes`, every other collected map's is in
+ * `collected.tables`, and none is written until {@link Performance.writePart}, the last stage.
  */
 interface PartTable {
   readonly collected: PartMaps;
@@ -454,68 +464,81 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * Wrap one named MSM map (`score`, `timeSignatureMap`, `pedalMap`, …) found under
-   * `msmDated` in a {@link GenericMap}, register it for timing processing and prime its
-   * elements with the `.perf` and `modified` attributes that the render passes write into.
-   *
-   * Two effects the callers depend on: the map is **appended to `list`**, which is the
-   * collection {@link perform} later runs rubato and tempo over, *and* it is returned so a
-   * caller can also address it individually. Returning null means the MSM has no such map.
+   * The MSM map named `mapName` under `msmDated`, wrapped in a {@link GenericMap}; null where the
+   * MSM has none, or none that wraps.
    */
-  private static addMsmMapToList(
-    mapName: string,
-    msmDated: Element | null,
-    list: GenericMap[],
-  ): GenericMap | null {
-    const m = Performance.collectMsmMap(mapName, msmDated, list);
-    if (m !== null) {
-      Performance.addPerformanceTimingAttributes(m);
-      Performance.addModifiedAttributes(m);
-    }
-    return m;
-  }
-
-  /**
-   * {@link addMsmMapToList} without the priming: for the `score`, whose `.perf` and `modified`
-   * attributes are its table's to write ({@link writePart}).
-   */
-  private static collectMsmMap(
-    mapName: string,
-    msmDated: Element | null,
-    list: GenericMap[],
-  ): GenericMap | null {
+  private static msmMap(mapName: string, msmDated: Element | null): GenericMap | null {
     if (msmDated === null) return null;
     const e = firstChildElement(mapName, msmDated);
     if (e === null) return null;
     const m = GenericMap.createGenericMap(e);
-    if (!isOk(m)) return null;
-    list.push(m.value);
-    return m.value;
+    return isOk(m) ? m.value : null;
   }
 
   /**
-   * Seed the performance timing attributes: `date.perf` (always), plus `duration.perf` and
-   * `date.end.perf` where the symbolic counterparts exist. Every render pass edits these
-   * `.perf` attributes and leaves the symbolic `date`/`duration`/`date.end` untouched, so
-   * the original musical time stays readable next to the performed time.
+   * `map` read into a table and seeded ({@link seedPerformance}): `date.perf` (always), plus
+   * `duration.perf` and `date.end.perf` where the symbolic counterparts exist, and an empty
+   * `modified`. Every render pass edits these and leaves the symbolic `date`/`duration`/`date.end`
+   * untouched, so the original musical time stays readable next to the performed time.
+   * O(entries × attributes per entry).
    */
-  private static addPerformanceTimingAttributes(map: GenericMap): void {
-    if (map.isEmpty()) return;
-    for (const e of map.getAllElements()) {
-      e.value.addAttribute(new Attribute('date.perf', getAttributeValue('date', e.value)));
-      const duration = attribute('duration', e.value);
-      if (duration !== null)
-        e.value.addAttribute(new Attribute('duration.perf', duration.getValue()));
-      const dateEnd = attribute('date.end', e.value);
-      if (dateEnd !== null)
-        e.value.addAttribute(new Attribute('date.end.perf', dateEnd.getValue()));
-    }
+  private static seededTable(map: GenericMap): MapTable {
+    return { map, notes: seedPerformance(readPerformedNotes(map)) };
   }
 
-  /** Mark every element of the map as touched by performance rendering (empty `modified`). */
-  private static addModifiedAttributes(map: GenericMap): void {
-    if (map.isEmpty()) return;
-    for (const e of map.getAllElements()) e.value.addAttribute(new Attribute('modified', ''));
+  /**
+   * The maps named in `mapNames` that `msmDated` has, each read into a seeded table, in that
+   * order — the order rubato and tempo walk them.
+   */
+  private static collectMaps(msmDated: Element | null, mapNames: readonly string[]): CollectedMaps {
+    const tables: MapTable[] = [];
+    let pedal: number | null = null;
+    let timeSignatureMap: GenericMap | null = null;
+    for (const name of mapNames) {
+      const map = Performance.msmMap(name, msmDated);
+      if (map === null) continue;
+      if (name === 'pedalMap') pedal = tables.length;
+      if (name === 'timeSignatureMap') timeSignatureMap = map;
+      tables.push(Performance.seededTable(map));
+    }
+    return { tables, pedal, timeSignatureMap };
+  }
+
+  /** Every table of `collected`, written back onto its map ({@link writePerformedNotes}). */
+  private static writeTables(tables: readonly (MapTable | null)[]): void {
+    for (const table of tables) if (table !== null) writePerformedNotes(table.notes);
+  }
+
+  /**
+   * `collected` with the pedal map's table perturbed by `imprecision`. A scope without a pedal
+   * map still takes the random stream ordinal the pass would have
+   * ({@link ImprecisionMap.skipImprecision}).
+   */
+  private static imprecisePedal<C extends CollectedMaps>(
+    collected: C,
+    imprecision: ImprecisionMap,
+    ctx: RenderContext,
+  ): C {
+    const { pedal } = collected;
+    if (pedal === null) {
+      imprecision.skipImprecision(ctx);
+      return collected;
+    }
+    return Performance.withTable(collected, pedal, (notes) =>
+      imprecision.renderImprecision(notes, true, ctx),
+    );
+  }
+
+  /** `collected` with the table at `index` mapped by `f`; every other table as it is. */
+  private static withTable<C extends CollectedMaps>(
+    collected: C,
+    index: number,
+    f: (notes: PerformedNotes) => PerformedNotes,
+  ): C {
+    const tables = collected.tables.map((table, i) =>
+      i === index ? { ...table, notes: f(table.notes) } : table,
+    );
+    return { ...collected, tables };
   }
 
   /**
@@ -539,10 +562,12 @@ export class Performance extends AbstractXmlSubtree {
    *
    * Stages 3 and 4 are themselves folds of the same shape, over {@link CollectedMaps} and
    * {@link PartMaps}: collect the MSM maps, run the symbolic passes, cross into the millisecond
-   * domain with the tempo pass, then run the millisecond passes. The state is **not** immutable:
-   * the maps are views onto the clone's XML and the passes write through them. The exception is a
-   * part's score through its tempo stage: loudness, articulation, rubato, ornamentation and tempo
-   * map a table of performed notes to a new table, which {@link writePart} writes back once.
+   * domain with the tempo pass, then run the millisecond passes. Each scope reads its maps into
+   * tables of performed entries once, every pass maps tables to new tables, and the scope writes
+   * them back onto the clone once, at its end ({@link renderGlobal}, {@link writePart}). What
+   * writes the clone in between is named where it happens: the voices stage appends the maps it
+   * makes, the global ornaments are distributed onto the parts' scores, and a part's own
+   * ornaments run their first pass on its score ({@link renderPartOrnamentation}).
    *
    * ## Which edges are mechanised, and which are only written down
    *
@@ -559,7 +584,7 @@ export class Performance extends AbstractXmlSubtree {
    * - *the four imprecision maps last, in the order timing, dynamics, toneduration, tuning* —
    *   an RNG draw order, and therefore byte-visible (RULE F7's seeds are derived from the
    *   ordinal these calls advance).
-   * - *`channelVolumeMap` and `positionMap` stay out of `collected.maps`*, so that neither the
+   * - *`channelVolumeMap` and `positionMap` stay out of `collected.tables`*, so that neither the
    *   rubato loop nor the tempo loop reaches them; they get their own tempo+asynchrony
    *   treatment in {@link renderPartMilliseconds}, which is what keeps rubato's wobble out of
    *   the dynamics and position curves.
@@ -576,12 +601,12 @@ export class Performance extends AbstractXmlSubtree {
    * ## The one cross-part cell
    *
    * `ctx.streamOrdinal` is the only sequential state in the renderer that spans parts. It has
-   * exactly one consumer: `ImprecisionMap.renderImprecisionToMap` reads and increments it
-   * before any early return, so it counts *calls* rather than distributions, and feeds
-   * `deriveSeed(seed, ordinal, impIndex)`. Seeded imprecision output therefore depends on the
-   * global order of imprecision calls across all parts, which is why the part loop's order is
-   * an ordering edge like any other. It is passed as an explicit argument to every stage that
-   * can advance it and is otherwise inert.
+   * one consumer, `ImprecisionMap`: `renderImprecision` reads and increments it before any early
+   * return, and `skipImprecision` does for a missing map, so it counts *calls* rather than
+   * distributions, and feeds `deriveSeed(seed, ordinal, impIndex)`. Seeded imprecision output
+   * therefore depends on the global order of imprecision calls across all parts, which is why
+   * the part loop's order is an ordering edge like any other. It is passed as an explicit
+   * argument to every stage that can advance it and is otherwise inert.
    *
    * @param msm the score to perform; left unmodified
    * @param options render knobs. Every default is the historic value, so omitting them
@@ -675,27 +700,27 @@ export class Performance extends AbstractXmlSubtree {
       (collected) => this.renderGlobalTiming(collected, mpm, ctx),
       (collected) => Performance.renderGlobalMilliseconds(collected, mpm, ctx),
     );
+    // The scope's write-back, once, before any part reads the global time signatures.
+    Performance.writeTables(rendered.tables);
 
     return { ...state, global: { timeSignatureMap: rendered.timeSignatureMap } };
   }
 
   /**
-   * The MSM's global maps, in collection order — `addMsmMapToList` appends in call order and
-   * the rubato and tempo loops walk that list, so this order is the order they are processed
-   * in. The two named handles **alias entries of the same list**; they are named because later
-   * stages address them individually as well.
+   * The MSM's global maps, each read into a seeded table, in collection order — the order the
+   * rubato and tempo passes walk them in.
    */
   private static collectGlobalMaps(globalDated: Element | null): At<CollectedMaps, 'symbolic'> {
-    const maps: GenericMap[] = [];
-    Performance.addMsmMapToList('keySignatureMap', globalDated, maps);
-    const timeSignatureMap = Performance.addMsmMapToList('timeSignatureMap', globalDated, maps);
-    Performance.addMsmMapToList('sectionMap', globalDated, maps);
-    Performance.addMsmMapToList('sequencingMap', globalDated, maps);
-    Performance.addMsmMapToList('markerMap', globalDated, maps);
-    const pedalMap = Performance.addMsmMapToList('pedalMap', globalDated, maps);
-    // Entering the first phase: `addPerformanceTimingAttributes` has just copied every `date`
-    // into `date.perf`, so the performed dates are exactly the symbolic ones.
-    return { maps, timeSignatureMap, pedalMap } as CollectedMaps as At<CollectedMaps, 'symbolic'>;
+    // Entering the first phase: every table has just seeded `date.perf` from `date`, so the
+    // performed dates are exactly the symbolic ones.
+    return Performance.collectMaps(globalDated, [
+      'keySignatureMap',
+      'timeSignatureMap',
+      'sectionMap',
+      'sequencingMap',
+      'markerMap',
+      'pedalMap',
+    ]) as At<CollectedMaps, 'symbolic'>;
   }
 
   /**
@@ -740,13 +765,11 @@ export class Performance extends AbstractXmlSubtree {
    * over the collected maps, exactly as the reference has them: rubato shifts a map's symbolic
    * dates and tempo immediately converts that map.
    *
-   * The interleave is a shape preserved, not a dependency. Each pass reads and writes only the
-   * map it is handed and keeps no state between calls (`RubatoMap.renderRubatoToMap` and
-   * `TempoMap.renderTempoToMap` are local-variable-only over `this.elements`), and the maps
-   * collected here are disjoint, so splitting the loop in two is equivalent by construction — a
-   * negative control that split it produced byte-identical output on all 20 traced scenarios.
-   * It stays interleaved because this is a parity-frozen path and the reference's shape is the
-   * shape.
+   * The interleave is a shape preserved, not a dependency. Each pass maps only the table it is
+   * handed and keeps no state between calls, and the maps collected here are disjoint, so
+   * splitting the loop in two would be equivalent but for the order of the tempo map's
+   * diagnostics, which it reports once per map. It stays interleaved because this is a
+   * parity-frozen path and the reference's shape is the shape.
    *
    * The interleaving is why this stage's signature skips a phase: each map passes through
    * `displaced` alone inside the loop body, so the state as a whole goes from `symbolic`
@@ -758,11 +781,12 @@ export class Performance extends AbstractXmlSubtree {
     mpm: MpmMaps,
     ctx: RenderContext,
   ): At<CollectedMaps, 'milliseconds'> {
-    for (const m of collected.maps) {
-      if (mpm.rubato !== null) mpm.rubato.renderRubatoToMap(m);
-      TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo, ctx.report);
-    }
-    return collected as CollectedMaps as At<CollectedMaps, 'milliseconds'>;
+    const { rubato } = mpm;
+    const tables = collected.tables.map(({ map, notes }) => {
+      const displaced = rubato === null ? notes : rubato.renderRubato(notes);
+      return { map, notes: TempoMap.renderTempo(displaced, this.getPPQ(), mpm.tempo, ctx.report) };
+    });
+    return { ...collected, tables } as CollectedMaps as At<CollectedMaps, 'milliseconds'>;
   }
 
   /** The global millisecond-domain passes: both act on the pedal map, in this order. */
@@ -771,10 +795,15 @@ export class Performance extends AbstractXmlSubtree {
     mpm: MpmMaps,
     ctx: RenderContext,
   ): At<CollectedMaps, 'milliseconds'> {
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(collected.pedalMap);
-    if (mpm.imprecisionTiming !== null)
-      mpm.imprecisionTiming.renderImprecisionToMap(collected.pedalMap, true, ctx);
-    return collected;
+    const { asynchrony, imprecisionTiming } = mpm;
+    const { pedal } = collected;
+    const shifted =
+      asynchrony === null || pedal === null
+        ? collected
+        : Performance.withTable(collected, pedal, (notes) => asynchrony.renderAsynchrony(notes));
+    return imprecisionTiming === null
+      ? shifted
+      : Performance.imprecisePedal(shifted, imprecisionTiming, ctx);
   }
 
   /**
@@ -798,20 +827,16 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * One part. {@link collectPartMaps} reads the score into a table of performed notes; the
-   * loudness, articulation, rubato, ornamentation and tempo stages map that table to new tables as
-   * pure functions; {@link writePart} writes it back onto the score, once; and the millisecond
-   * stages after it run on the tree. A part's own ornaments run their first pass on the tree, and
-   * the table is written before it and read back after ({@link renderPartOrnamentation}). Every
-   * other pass reads and writes nothing but the table, so the score's elements are untouched
-   * between a read and the next write-back, which is what lets the write-back reproduce the
-   * attribute order the tree passes would have left ({@link writePerformedNotes}).
+   * One part. {@link collectPartMaps} reads the score and the part's other maps into tables of
+   * performed entries, once; every stage maps those tables to new tables as pure functions, each
+   * map's where the reference renders it; and {@link writePart} writes them back onto the clone,
+   * once. A part's own ornaments run their first pass on the score's elements, and the score's
+   * table is written before it and read back after ({@link renderPartOrnamentation}). Every other
+   * pass reads and writes nothing but the tables, so the elements are untouched between a read and
+   * the next write-back, which is what lets the write-back reproduce the attribute order the tree
+   * passes would have left ({@link writePerformedNotes}).
    *
-   * The part's other maps are rendered on the tree, each where the reference renders it, in the
-   * stage that renders the score.
-   *
-   * The chain returns nothing. Everything it produced is in the clone's XML, which the maps in
-   * the folded state are views onto.
+   * The chain returns nothing. Everything it produced is in the clone's XML.
    */
   private renderPart(dated: Element, mpmPart: Part | null, state: WithGlobalRender): void {
     const mpm = Performance.resolvePartMaps(mpmPart, state.globalMaps);
@@ -878,25 +903,24 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * The part's MSM maps, registered for timing processing, and its score read into a table. Every
-   * map but the score is primed with the `.perf` and `modified` attributes here; the score's are
-   * seeded in its table and written with it ({@link writePart}). `score` comes first because
-   * {@link addMsmMapToList} appends in call order and the render passes walk that list.
+   * The part's score and its other MSM maps, each read into a seeded table ({@link collectMaps}).
+   * The score's table is the part's `notes`; the rest are walked after it, in collection order.
    */
   private static collectPartMaps(dated: Element): At<PartTable, 'symbolic'> {
-    const maps: GenericMap[] = [];
-    const score = Performance.collectMsmMap('score', dated, maps);
-    Performance.addMsmMapToList('keySignatureMap', dated, maps);
-    const timeSignatureMap = Performance.addMsmMapToList('timeSignatureMap', dated, maps);
-    Performance.addMsmMapToList('sectionMap', dated, maps);
-    Performance.addMsmMapToList('sequencingMap', dated, maps);
-    Performance.addMsmMapToList('markerMap', dated, maps);
-    Performance.addMsmMapToList('programChangeMap', dated, maps);
-    const pedalMap = Performance.addMsmMapToList('pedalMap', dated, maps);
-    // Entering the first phase, as in {@link collectGlobalMaps}: the table has just seeded each
+    const score = Performance.msmMap('score', dated);
+    const others = Performance.collectMaps(dated, [
+      'keySignatureMap',
+      'timeSignatureMap',
+      'sectionMap',
+      'sequencingMap',
+      'markerMap',
+      'programChangeMap',
+      'pedalMap',
+    ]);
+    // Entering the first phase, as in {@link collectGlobalMaps}: the tables have just seeded each
     // row's `date.perf` from its `date`, so nothing has displaced a performance date yet.
     return {
-      collected: { maps, score, timeSignatureMap, pedalMap },
+      collected: { ...others, score },
       notes: seedPerformance(readPerformedNotes(score)),
     } as PartTable as At<PartTable, 'symbolic'>;
   }
@@ -904,14 +928,15 @@ export class Performance extends AbstractXmlSubtree {
   /**
    * The part's two *voices*: the sub-note control curves, which are the only passes that make a
    * new map rather than annotating one. Dynamics yields the `channelVolumeMap`, movement the
-   * `positionMap`, and each is appended to the part's `<dated>` and primed like a collected map.
+   * `positionMap`, and each is appended to the part's `<dated>` and read into a seeded table like a
+   * collected map.
    * The notes get their velocities from the dynamics, or with no dynamicsMap anywhere the default
    * velocity, in the table.
    *
    * This is the stage that widens {@link PartTable} into {@link VoicedPartTable}, and that
    * widening carries an ordering edge on its own: see {@link RenderInput}.
    *
-   * Neither new map is added to `collected.maps`, deliberately, so that neither the rubato loop
+   * Neither new map is added to `collected.tables`, deliberately, so that neither the rubato loop
    * of {@link renderPartRubato} nor the tempo loop of {@link renderPartTiming} reaches them;
    * {@link renderPartMilliseconds} gives them their own treatment.
    *
@@ -933,20 +958,16 @@ export class Performance extends AbstractXmlSubtree {
         : state.collected.score === null
           ? { notes: state.notes, channelVolumeMap: null }
           : mpm.dynamics.renderDynamics(state.notes, ctx.report);
-    if (channelVolumeMap !== null) {
-      dated.appendChild(channelVolumeMap.getXml());
-      Performance.addPerformanceTimingAttributes(channelVolumeMap);
-      Performance.addModifiedAttributes(channelVolumeMap);
-    }
-
+    if (channelVolumeMap !== null) dated.appendChild(channelVolumeMap.getXml());
     const positionMap = mpm.movement !== null ? mpm.movement.renderMovementToMap(ctx) : null;
-    if (positionMap !== null) {
-      dated.appendChild(positionMap.getXml());
-      Performance.addPerformanceTimingAttributes(positionMap);
-      Performance.addModifiedAttributes(positionMap);
-    }
+    if (positionMap !== null) dated.appendChild(positionMap.getXml());
 
-    return { ...state, notes, channelVolumeMap, positionMap };
+    return {
+      ...state,
+      notes,
+      channelVolume: channelVolumeMap === null ? null : Performance.seededTable(channelVolumeMap),
+      position: positionMap === null ? null : Performance.seededTable(positionMap),
+    };
   }
 
   /**
@@ -1031,11 +1052,13 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * The table's write-back: the score's rows onto its elements ({@link writePerformedNotes}),
-   * once, after every pass has run: it returns nothing, so no stage can follow it.
+   * The part's write-back: the score's table and every other map's onto their elements
+   * ({@link writePerformedNotes}), once, after every pass has run: it returns nothing, so no stage
+   * can follow it.
    */
   private static writePart(state: At<VoicedPartTable, 'milliseconds'>): void {
     writePerformedNotes(state.notes);
+    Performance.writeTables([...state.collected.tables, state.channelVolume, state.position]);
   }
 
   /**
@@ -1066,9 +1089,8 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * Rubato, over every map collected for timing processing — the stage that displaces the
-   * performed dates, and the reason the `symbolic` phase ends here. The score's rows are warped
-   * in the table, every other collected map on the tree; rubato keeps no state from one map to
-   * the next, so the maps' order does not matter.
+   * performed dates, and the reason the `symbolic` phase ends here. Rubato keeps no state from one
+   * table to the next, so the maps' order does not matter.
    */
   private static renderPartRubato(
     state: At<VoicedPartTable, 'symbolic'>,
@@ -1076,9 +1098,12 @@ export class Performance extends AbstractXmlSubtree {
   ): At<VoicedPartTable, 'displaced'> {
     const { rubato } = mpm;
     if (rubato === null) return state as VoicedPartTable as At<VoicedPartTable, 'displaced'>;
-    const { maps, score } = state.collected;
-    for (const m of maps) if (m !== score) rubato.renderRubatoToMap(m);
-    return { ...state, notes: rubato.renderRubato(state.notes) } as VoicedPartTable as At<
+    const notes = rubato.renderRubato(state.notes);
+    const tables = state.collected.tables.map((t) => ({
+      ...t,
+      notes: rubato.renderRubato(t.notes),
+    }));
+    return { ...state, notes, collected: { ...state.collected, tables } } as VoicedPartTable as At<
       VoicedPartTable,
       'displaced'
     >;
@@ -1125,13 +1150,16 @@ export class Performance extends AbstractXmlSubtree {
     mpm: MpmMaps,
     ctx: RenderContext,
   ): At<VoicedPartTable, 'milliseconds'> {
-    const { maps, score } = state.collected;
-    let { notes } = state;
-    // In `maps` order, the score's place included: each map reports the tempo map's diagnostics.
-    for (const m of maps)
-      if (m === score) notes = TempoMap.renderTempo(notes, this.getPPQ(), mpm.tempo, ctx.report);
-      else TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo, ctx.report);
-    return { ...state, notes } as VoicedPartTable as At<VoicedPartTable, 'milliseconds'>;
+    // The score first, then the other maps in collection order: each reports the tempo map's
+    // diagnostics, in this order.
+    const timed = (table: PerformedNotes): PerformedNotes =>
+      TempoMap.renderTempo(table, this.getPPQ(), mpm.tempo, ctx.report);
+    const notes = timed(state.notes);
+    const tables = state.collected.tables.map((t) => ({ ...t, notes: timed(t.notes) }));
+    return { ...state, notes, collected: { ...state.collected, tables } } as VoicedPartTable as At<
+      VoicedPartTable,
+      'milliseconds'
+    >;
   }
 
   /**
@@ -1153,19 +1181,30 @@ export class Performance extends AbstractXmlSubtree {
     mpm: MpmMaps,
     ctx: RenderContext,
   ): At<VoicedPartTable, 'milliseconds'> {
-    const { pedalMap } = state.collected;
-    const { channelVolumeMap, positionMap } = state;
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(pedalMap);
-    if (mpm.imprecisionTiming !== null)
-      mpm.imprecisionTiming.renderImprecisionToMap(pedalMap, true, ctx);
+    const { asynchrony, imprecisionTiming } = mpm;
+    const shift = (notes: PerformedNotes): PerformedNotes =>
+      asynchrony === null ? notes : asynchrony.renderAsynchrony(notes);
+    const { pedal } = state.collected;
+    const shifted =
+      pedal === null ? state.collected : Performance.withTable(state.collected, pedal, shift);
+    const collected =
+      imprecisionTiming === null
+        ? shifted
+        : Performance.imprecisePedal(shifted, imprecisionTiming, ctx);
 
-    TempoMap.renderTempoToMap(channelVolumeMap, this.getPPQ(), mpm.tempo, ctx.report);
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(channelVolumeMap);
+    // the voices' own tempo and asynchrony, and no rubato
+    const voice = (table: MapTable | null): MapTable | null =>
+      table === null
+        ? null
+        : {
+            ...table,
+            notes: shift(TempoMap.renderTempo(table.notes, this.getPPQ(), mpm.tempo, ctx.report)),
+          };
+    const channelVolume = voice(state.channelVolume);
+    const position = voice(state.position);
 
-    TempoMap.renderTempoToMap(positionMap, this.getPPQ(), mpm.tempo, ctx.report);
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(positionMap);
-
-    if (state.collected.score === null) return state;
+    const voiced = { ...state, collected, channelVolume, position };
+    if (state.collected.score === null) return voiced;
     let { notes } = state;
     if (mpm.asynchrony !== null) notes = mpm.asynchrony.renderAsynchrony(notes);
     if (mpm.articulation !== null) notes = articulateMilliseconds(notes);
@@ -1179,7 +1218,7 @@ export class Performance extends AbstractXmlSubtree {
       notes = mpm.imprecisionToneduration.renderImprecision(notes, true, ctx);
     if (mpm.imprecisionTuning !== null)
       notes = mpm.imprecisionTuning.renderImprecision(notes, true, ctx);
-    return { ...state, notes };
+    return { ...voiced, notes };
   }
 
   /**

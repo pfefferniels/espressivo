@@ -1653,7 +1653,7 @@ describe('MPM v3 ornament instantiation', () => {
   /**
    * A *global* `ornamentationMap` reaches across parts — that is what it is for — and it runs
    * in `Performance`'s global stage, before any part has been through
-   * `collectPartMaps`/`addPerformanceTimingAttributes`. Both facts change what the renderer
+   * `collectPartMaps`/`seedPerformance`. Both facts change what the renderer
    * must do, and neither is exercised by the per-part tests above.
    */
   describe('a global ornamentation map (Performance’s global stage)', () => {
@@ -1730,7 +1730,7 @@ describe('MPM v3 ornament instantiation', () => {
     });
 
     it('writes no performance attributes when the principal has none yet', () => {
-      // The global stage runs before addPerformanceTimingAttributes, so a principal has `date`
+      // The global stage runs before seedPerformance, so a principal has `date`
       // and `duration` but no `.perf` anything. A generated note must not invent them —
       // date.end.perf above all, which nothing downstream would ever correct.
       const bare = new Element('note');

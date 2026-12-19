@@ -223,9 +223,9 @@ describe('AsynchronyMap', () => {
 
     it('appends nothing when the instruction genuinely has no id', () => {
       // `toBeNull` and not `toBe('')`: the `modified=""` on every element of every reference
-      // document is seeded by `Performance.addModifiedAttributes` before the render passes
-      // run. Driving the pass against a hand-built map skips that seeding, so there is no
-      // attribute at all — the pass appends to `@modified`, it does not create it.
+      // document is seeded by `seedPerformance` (src/mpm/render/performedNotes.ts) before the
+      // render passes run. Driving the pass against a hand-built map skips that seeding, so there
+      // is no attribute at all — the pass appends to `@modified`, it does not create it.
       const map = createTestMap([{ date: 0, msDate: 0, duration: 720, msEnd: 500 }]);
       const asyn = AsynchronyMap.createAsynchronyMap();
       asyn.addAsynchrony(0, 50);
