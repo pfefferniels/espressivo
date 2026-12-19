@@ -1,11 +1,9 @@
-import { Attribute, Element } from '../../../xml/XomTypes.js';
-import { attribute } from '../../../xml/tree.js';
-import type { KeyValue } from '../../../supplementary/KeyValue.js';
+import { Element } from '../../../xml/XomTypes.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { resolveRubato, rubatoAt, type Rubato, type RubatoDeclaration } from './data/rubato.js';
-import { elementAt, mapPresent, optional } from '../../../prelude/index.js';
+import { resolveRubato, type Rubato, type RubatoDeclaration } from './data/rubato.js';
+import { mapPresent, optional } from '../../../prelude/index.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
 import {
   BOOLEAN_CODEC,
@@ -13,6 +11,12 @@ import {
   STRING_CODEC,
   type AttributeField,
 } from '../../../xml/attributeTable.js';
+import {
+  readPerformedNotes,
+  writePerformedNotes,
+  type PerformedNotes,
+} from '../../render/performedNotes.js';
+import { rubatoNotes } from '../../render/rubato.js';
 
 /**
  * Everything a `<rubato>` element can say, for {@link RubatoMap.addRubato} (RULE F5's
@@ -175,70 +179,40 @@ export class RubatoMap extends GenericMap {
   }
 
   /**
-   * Warp `date.perf` (and the corresponding end dates) of every entry of `map` that
-   * falls under a rubato instruction. Mutates the map in place; nothing is returned.
+   * The readable rubato instructions, in map order: every entry {@link getRubatoDataOf} answers
+   * for. O(entries), plus each instruction's def lookup.
+   */
+  getRubatos(): readonly Rubato[] {
+    const rubatos: Rubato[] = [];
+    for (let i = 0; i < this.size(); ++i) {
+      const rd = this.getRubatoDataOf(i);
+      if (rd !== null) rubatos.push(rd);
+    }
+    return rubatos;
+  }
+
+  /**
+   * Warp `date.perf` and `date.end.perf` of every row of `notes` under a rubato instruction
+   * ({@link rubatoNotes}); a row with a `duration.perf` but no `date.end.perf` gets one.
    *
-   * `pendingDurations` collects end dates whose notes started inside the span, so that a
-   * note's end is warped by the same rubato as its start even though it is reached
-   * later. It holds the {@link Attribute} objects themselves rather than indices, which
-   * is what lets the deferred pass write straight back without a second lookup. Notes
-   * that have a `duration.perf` but no `date.end.perf` get one synthesised here.
+   * The warp itself is `rubatoAt`, beside `resolveRubato` in `./data/rubato.js`, so a
+   * caller can know where a rubato puts a note without rendering one.
    *
-   * Both loops `break` rather than `continue` when they run past the end of the span or
-   * past the single frame of a non-looping rubato — the entries are date-ordered, so the
-   * first one out of range means all the rest are too.
-   *
-   * The warp itself is {@link rubatoAt}, which used to be a private static here. It moved to
-   * `./data/rubato.js`, beside `resolveRubato` and beside the three sibling evaluators, when a
-   * caller outside the package needed to know where a rubato puts a note without rendering one
-   * — a private copy is how the other three drifted before they were shared.
+   * Postcondition: the rows of `notes`, in order, with only `datePerf` and `dateEndPerf`
+   * changed. O(rows + entries).
+   */
+  renderRubato(notes: PerformedNotes): PerformedNotes {
+    if (this.size() === 0) return notes;
+    return rubatoNotes(notes, this.getRubatos());
+  }
+
+  /**
+   * {@link renderRubato} on the tree: `map` read into a table, warped and written back, for a
+   * map that is not a part render's table.
    */
   renderRubatoToMap(map: GenericMap | null): void {
     if (map === null || this.size() === 0) return;
-    const pendingDurations: KeyValue<number, Attribute>[] = [];
-    let mapIndex = 0;
-    for (let rubIndex = 0; rubIndex < this.size(); ++rubIndex) {
-      const rd = this.getRubatoDataOf(rubIndex);
-      if (rd === null) continue;
-      for (; mapIndex < map.size(); ++mapIndex) {
-        const mapEntry = elementAt(map.getAllElements(), mapIndex, 'target entry');
-        if (mapEntry.key < rd.startDate) continue;
-        if (
-          mapEntry.key >= rd.endDate ||
-          (!rd.loop && mapEntry.key >= rd.startDate + rd.frameLength)
-        )
-          break;
-
-        const dateAtt = attribute('date.perf', mapEntry.value);
-        if (dateAtt !== null)
-          dateAtt.setValue(String(rubatoAt(rd, parseFloat(dateAtt.getValue()))));
-
-        let dateEndAtt = attribute('date.end.perf', mapEntry.value);
-        if (dateEndAtt !== null) {
-          const endDate = parseFloat(dateEndAtt.getValue());
-          pendingDurations.push({ key: endDate, value: dateEndAtt });
-          continue;
-        }
-        const durAtt = attribute('duration.perf', mapEntry.value);
-        if (durAtt !== null) {
-          const endDate = mapEntry.key + parseFloat(durAtt.getValue());
-          dateEndAtt = new Attribute('date.end.perf', String(endDate));
-          mapEntry.value.addAttribute(dateEndAtt);
-          pendingDurations.push({ key: endDate, value: dateEndAtt });
-        }
-      }
-
-      // A prefix drain: the entries are date-ordered, so the run that this rubato warps ends
-      // at the first one it does not, and the whole run is spliced off in one step.
-      let drained = 0;
-      for (const pd of pendingDurations) {
-        const dateEnd = pd.key;
-        if (dateEnd >= rd.endDate || (!rd.loop && dateEnd >= rd.startDate + rd.frameLength)) break;
-        if (dateEnd >= rd.startDate) pd.value.setValue(String(rubatoAt(rd, dateEnd)));
-        ++drained;
-      }
-      if (drained > 0) pendingDurations.splice(0, drained);
-    }
+    writePerformedNotes(this.renderRubato(readPerformedNotes(map)));
   }
 
   static renderRubatoToMap(map: GenericMap | null, rubatoMap: RubatoMap | null): void {

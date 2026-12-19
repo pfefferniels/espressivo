@@ -541,8 +541,8 @@ export class Performance extends AbstractXmlSubtree {
    * {@link PartMaps}: collect the MSM maps, run the symbolic passes, cross into the millisecond
    * domain with the tempo pass, then run the millisecond passes. The state is **not** immutable:
    * the maps are views onto the clone's XML and the passes write through them. The exception is a
-   * part's loudness and articulation stages, which map a table of performed notes to a new table
-   * that {@link renderPartTable} writes back once, before the first tree pass.
+   * part's loudness, articulation and rubato stages, which map a table of performed notes to a new
+   * table that {@link renderPartTable} writes back once, before the first tree pass.
    *
    * ## Which edges are mechanised, and which are only written down
    *
@@ -799,8 +799,8 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * One part, in two segments. {@link renderPartTable} reads the score into a table of performed
-   * notes, runs the loudness and articulation passes over it as pure functions and writes it
-   * back; the stages after it run on the tree: rubato, ornamentation and the millisecond side.
+   * notes, runs the loudness, articulation and rubato passes over it as pure functions and writes
+   * it back; the stages after it run on the tree: ornamentation and the millisecond side.
    *
    * The chain returns nothing. Everything it produced is in the clone's XML, which the maps in
    * the folded state are views onto.
@@ -810,7 +810,6 @@ export class Performance extends AbstractXmlSubtree {
     const { ctx, global } = state;
     pipe(
       this.renderPartTable(dated, mpm, global, ctx),
-      (part) => Performance.renderPartRubato(part, mpm),
       (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
       (part) => this.renderPartTiming(part, mpm, ctx),
       (part) => this.renderPartMilliseconds(part, mpm, ctx),
@@ -820,7 +819,7 @@ export class Performance extends AbstractXmlSubtree {
   /**
    * The part's table segment: collect the MSM maps and read the score into a table, give the
    * notes their loudness (dynamics, metrical accentuation, then a global map's figures), articulate
-   * them, and write the table back onto the score, once.
+   * them, displace them by rubato, and write the table back onto the score, once.
    *
    * These passes read and write nothing but the table, so the score's elements are
    * untouched between the read and the write-back, which is what lets the write-back reproduce
@@ -831,7 +830,7 @@ export class Performance extends AbstractXmlSubtree {
     mpm: MpmMaps,
     global: GlobalRender,
     ctx: RenderContext,
-  ): At<PartRender, 'symbolic'> {
+  ): At<PartRender, 'displaced'> {
     return pipe(
       Performance.collectPartMaps(dated),
       (part) => this.renderPartVoices(part, dated, mpm, ctx),
@@ -839,6 +838,7 @@ export class Performance extends AbstractXmlSubtree {
       // a global map's figures last, once both passes their loudness is read from have run
       (part) => this.renderGlobalFigureLoudness(part, mpm, global, ctx),
       (part) => Performance.renderPartArticulation(part, mpm, ctx),
+      (part) => Performance.renderPartRubato(part, mpm),
       (part) => Performance.writePart(part),
     );
   }
@@ -1066,14 +1066,22 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * Rubato, over every map collected for timing processing — the stage that displaces the
-   * performed dates, and the reason the `symbolic` phase ends here.
+   * performed dates, and the reason the `symbolic` phase ends here. The score's rows are warped
+   * in the table, every other collected map on the tree; rubato keeps no state from one map to
+   * the next, so the maps' order does not matter.
    */
   private static renderPartRubato(
-    state: At<PartRender, 'symbolic'>,
+    state: At<VoicedPartTable, 'symbolic'>,
     mpm: MpmMaps,
-  ): At<PartRender, 'displaced'> {
-    for (const m of state.maps) if (mpm.rubato !== null) mpm.rubato.renderRubatoToMap(m);
-    return state as PartRender as At<PartRender, 'displaced'>;
+  ): At<VoicedPartTable, 'displaced'> {
+    const { rubato } = mpm;
+    if (rubato === null) return state as VoicedPartTable as At<VoicedPartTable, 'displaced'>;
+    const { maps, score } = state.collected;
+    for (const m of maps) if (m !== score) rubato.renderRubatoToMap(m);
+    return { ...state, notes: rubato.renderRubato(state.notes) } as VoicedPartTable as At<
+      VoicedPartTable,
+      'displaced'
+    >;
   }
 
   /**
