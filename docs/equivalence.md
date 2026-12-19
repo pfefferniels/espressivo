@@ -34,8 +34,9 @@ Both are enforced mechanically:
   `meico_<uuid>` identifiers by first-occurrence order — which keeps `goto` → `marker` wiring
   verifiable rather than deleting it; the render suites need no such step, both sides now
   carrying the reference's ids.
-- **6197 tests across 145 files**, run as a gate (`npm run verify` = clean build + typecheck of the
-  test sources + the full suite) before every single commit.
+- **The full suite**, run as a gate (`npm run verify` = clean build, typecheck of the test
+  sources, the strict and lint ratchets, the format check and the full suite) before every single
+  commit.
 - **Byte probes for every refactor.** Beyond the suite, each structural change was proven with a
   pipeline probe: all fixtures pushed through MSM, MPM, augmented MSM, raw MIDI and expressive
   MIDI on both the old and the new tree, hashed, and compared — plus emitted-JavaScript diffs to
@@ -56,7 +57,7 @@ npm run gate
 
 That is `cross-validation` (MEI ⇒ MSM), `full-xml-equivalence` (the augmented MSM),
 `midi-byte-equivalence` (event by event, `tickTolerance = 0`) and `all-maps-equivalence` (the 40
-programmatic per-map fixtures) — 105 tests covering MSM text, augmented MSM, raw MIDI and
+programmatic per-map fixtures), covering MSM text, augmented MSM, raw MIDI and
 expressive MIDI, from both MEI input and programmatic MSM+MPM input. Their comparison strengths
 differ and the difference matters: **`cross-validation` is the only strict string-equality
 suite**, so it is the one that catches numeric formatting; the others compare per-attribute
@@ -73,8 +74,8 @@ runs, so a note under a rubato instruction carries it earlier in the list than o
 not, and seven distinct note attribute orders appear across the rendered corpus.
 
 Use it to iterate. It is not a substitute for `npm run verify` (clean build, typecheck of the
-test sources, all 6141 tests), which stays the gate before every commit — and note that
-`verify` does **not** run the formatter, so `npx prettier --check .` is a separate step.
+test sources, the strict and lint ratchets, `prettier --check` and the full suite), which stays
+the gate before every commit.
 
 There is deliberately no separate pipeline-probe script in the repo: the byte gate _is_ the
 suite, which is why the suites auto-discover their fixtures and treat a missing reference as a

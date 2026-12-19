@@ -6,13 +6,13 @@ import importPlugin from 'eslint-plugin-import';
 /**
  * Flat ESLint config for meico-ts.
  *
- * Baseline: typescript-eslint `strict` + `stylistic` (non-type-checked presets), plus the
- * three type-aware rules ARCHITECTURE.md RULE N6 names, over `src/` only. The presets stay
- * non-type-checked because N6 rejects `recommendedTypeChecked`: hundreds of findings over
+ * Baseline: typescript-eslint `strict` + `stylistic` (non-type-checked presets), plus
+ * type-aware rules enabled one by one, over `src/` only (ARCHITECTURE.md RULE N6). The presets
+ * stay non-type-checked because N6 rejects the type-checked presets: hundreds of findings over
  * parity-frozen code would drown the gate.
  *
- * ARCHITECTURE.md §1.2 is enforced at the bottom of this file: `import/no-cycle` for the cycle
- * ban, and per-layer `no-restricted-imports` zones for RULE M1's dependency directions. Both
+ * ARCHITECTURE.md RULE M1 is enforced at the bottom of this file: `import/no-cycle` for the
+ * cycle ban, and per-layer `no-restricted-imports` zones for the dependency directions. Both
  * sit at zero violations and exist so the tree cannot drift back.
  *
  * Formatting is Prettier's job alone; `prettierConfig` must stay last so it can
@@ -21,7 +21,7 @@ import importPlugin from 'eslint-plugin-import';
 
 /**
  * RULE M1's table, as data. Each entry says: files under `layer` may not import from any
- * of `forbidden`. `typeOk` marks the one direction §1.2 permits as `import type` — the MSM
+ * of `forbidden`. `typeOk` marks the one direction RULE M1 permits as `import type` — the MSM
  * layer names `Performance` in `Msm.exportExpressiveMidi`'s signature, and a type import is
  * erased before it can become a module edge.
  *
@@ -125,21 +125,19 @@ const LAYER_ZONES = [
     // Two carve-outs, both narrow, both measured:
     //   - `mpm/names.js`, exactly as the expression zone carves it out — the format's
     //     spelling, from a leaf that imports nothing.
-    //   - `mpm/elements/maps/data/bezier.js`, the ideal-curve math §5.3 compares against
-    //     rather than transliterating a fourth copy of. Safe for the same reason: it imports
-    //     nothing, so it drags in neither `Mpm.js` nor the map modules whose
-    //     `registerMapFactory` side effects exist. And it is outside `package.json`'s
-    //     `sideEffects` list — that glob is `./dist/mpm/elements/maps/*.js` and the compiled
-    //     module is one directory deeper, so bundlers are told it is side-effect-free.
+    //   - `mpm/elements/maps/data/bezier.js`, the ideal-curve math the dynamics and pedal
+    //     comparisons measure against rather than transliterating another copy of. Safe for
+    //     the same reason: it imports nothing, so it drags in neither `Mpm.js` nor the map
+    //     modules.
     //
     // The staircase of alternating negations is required, not decorative. This rule matches
     // with gitignore semantics (`no-restricted-imports.js:311`), and gitignore cannot
-    // re-include a file whose parent directory is excluded: the single negation DESIGN §9.7
-    // writes, `!**/mpm/elements/maps/data/bezier.js`, is silently inert under `**/mpm/**`.
+    // re-include a file whose parent directory is excluded: a single negation,
+    // `!**/mpm/elements/maps/data/bezier.js`, is silently inert under `**/mpm/**`.
     // Re-including each ancestor and re-excluding its contents is gitignore's own idiom for
     // "everything under here except this one file". Verified by negative control: the bezier
     // import is allowed while `mpm/Mpm.js`, `mpm/elements/GenericMap.js`,
-    // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/TempoData.js` still error.
+    // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/tempo.js` still error.
     forbidden: [
       '**/api/**',
       '**/midi/**',
@@ -249,13 +247,13 @@ export default tseslint.config(
     },
   },
 
-  // --- Type-aware linting (T21; ARCHITECTURE.md RULE N6) ---
+  // --- Type-aware linting (ARCHITECTURE.md RULE N6) ---
   //
-  // Three named rules, no preset, `src/` only. The preset was rejected by name in N6: over
-  // parity-frozen code it adds hundreds of findings to a gate that is deliberately not part
-  // of `npm run verify`. These three each pay for themselves — `prefer-readonly` is the only
-  // way to measure RULE I4 at all, and the other two are the safety net for the null policy
-  // (N2b's `?? []` guards and N3's `!`s become *provably* dead here rather than by argument).
+  // Named rules, no preset, `src/` only. A type-checked preset over parity-frozen code adds
+  // hundreds of findings at once; each rule here was measured before it was turned on. The
+  // first three are the base: `prefer-readonly` is the only way to measure RULE I4 at all, and
+  // the other two are the safety net for the null policy (N2b's `?? []` guards and N3's `!`s
+  // become *provably* dead here rather than by argument).
   //
   // `projectService` is what makes them work and what makes them slow, so it is scoped to
   // `src/**` exactly as N6 requires; `tests/**` keeps the cheap syntactic parse.
@@ -274,9 +272,10 @@ export default tseslint.config(
 
       // --- The functional turn ---
       //
-      // A sum type is only worth having if every arm is handled. `src/` has 68 `switch`
-      // statements against 29 exhaustiveness checks, and that gap is where the next arm gets
-      // dropped silently. Type-aware, so it lives in this block rather than the syntactic one.
+      // A sum type is only worth having if every arm is handled, and a `switch` without an
+      // exhaustiveness check is where the next arm gets dropped silently.
+      // `switch-exhaustiveness-check` is type-aware, so it lives in this block rather than the
+      // syntactic one.
       // Each measured against the tree before being turned on; all but the first were
       // already at zero, so they cost nothing and stop the tree drifting back.
       //
@@ -313,22 +312,15 @@ export default tseslint.config(
 
   // --- A library does not narrate to stdout ---
   //
-  // `console.log` is progress, and progress is the host's business, not a library's. The
-  // six directories below reached zero of them when the factories stopped printing their
-  // failures: nine narration lines in `Mei.ts` ("Resolving copyofs and sameas's:", " done"),
-  // four in `Performance.perform`, two conversion banners, and four sites that were
-  // *diagnostics* filed under `log` and now sit on `error` beside their own neighbours. The
-  // ban is what stops the count going back up.
+  // `console.log` is progress, and progress is the host's business, not a library's. The six
+  // directories below have none, and the ban keeps it that way. `src/msm/**` and `src/midi/**`
+  // still print, so they are not in the glob yet; widen it when they reach zero.
   //
-  // Scoped to these six and not to `src/**` for one reason: `src/msm/**` (11) and
-  // `src/midi/**` (20) still have theirs, and they belong to other people's work. Widen the
-  // glob when they are done.
-  //
-  // `console.error` is deliberately NOT banned. ~55 sites remain in `src/mpm` and they are a
-  // different species from the ones converted to `Result`: "this value is out of range,
-  // here is the clamped one", not "this element cannot be read". Converting a warn-and-repair
-  // site to a `Result` means changing what the function returns on the SUCCESS path too, and
-  // that is a larger and separately-argued change.
+  // `console.error` is deliberately NOT banned. The remaining sites in `src/mpm` are mostly
+  // warn-and-repair ("this value is out of range, here is the clamped one"), not "this element
+  // cannot be read". Converting one to a `Result` changes what the function returns on the
+  // SUCCESS path too; ARCHITECTURE.md's direction (diagnostics as values) is where that
+  // happens.
   {
     files: [
       'src/mpm/**/*.ts',
@@ -343,7 +335,7 @@ export default tseslint.config(
     },
   },
 
-  // --- Architecture enforcement (ARCHITECTURE.md §1.2, RULES M1/M3/M4) ---
+  // --- Architecture enforcement (ARCHITECTURE.md RULE M1, RULE M3, RULE M4) ---
 
   {
     files: ['src/**/*.ts'],
@@ -371,7 +363,7 @@ export default tseslint.config(
        * `no-cycle` ignores `import type` edges by construction (they are erased by tsc and
        * cannot deadlock module evaluation), which is exactly the notion of "cycle" that
        * matters here — `Msm` ⇄ `Performance` and `Global` ⇄ `Dated` are type-only closures
-       * that §1.2 deliberately permits, and this rule correctly stays quiet about them.
+       * that RULE M1 deliberately permits, and this rule correctly stays quiet about them.
        */
       'import/no-cycle': ['error', { maxDepth: Infinity, ignoreExternal: true }],
     },
