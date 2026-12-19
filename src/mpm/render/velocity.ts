@@ -4,10 +4,13 @@ import { dynamicsAt, type Dynamics } from '../elements/maps/data/dynamics.js';
 import type { MetricalAccentuation } from '../elements/maps/data/metricalAccentuation.js';
 import {
   computed,
+  withAppended,
+  withRemoved,
+  withValue,
   type PerformedNote,
   type PerformedNotes,
+  type Spelled,
   type TimeSignature,
-  type Velocity,
 } from './performedNotes.js';
 
 /**
@@ -23,10 +26,11 @@ import {
  */
 
 /** A note's velocity where no dynamics instruction gives one: 100, spelled as Java's `100.0`. */
-export const DEFAULT_VELOCITY: Velocity = { value: 100, text: '100.0', origin: 'performance' };
+export const DEFAULT_VELOCITY: Spelled = { value: 100, text: '100.0' };
 
-function withVelocity(note: PerformedNote, velocity: Velocity): PerformedNote {
-  return { ...note, velocity };
+/** `note` with `velocity` given by a pass, which appends it as the dynamics pass does. */
+function withVelocity(note: PerformedNote, velocity: Spelled): PerformedNote {
+  return withAppended(note, 'velocity', velocity);
 }
 
 /**
@@ -55,9 +59,10 @@ export interface DynamicsSpan {
  * {@link DEFAULT_VELOCITY}, a note inside an ordinary span at the span's curve, a note inside a
  * sub-note span at {@link DEFAULT_VELOCITY} (its loudness is the channel-volume curve), and a note
  * the cursor passes over in front of a sub-note span keeps the velocity it had, or none. Every
- * velocity given has origin `'performance'`.
+ * velocity given is appended.
  *
- * Postcondition: the rows of `notes`, in order, with only `velocity` changed. O(rows + spans).
+ * Postcondition: the rows of `notes`, in order, with only `velocity` and `appended` changed.
+ * O(rows + spans).
  */
 export function dynamicsVelocities(
   notes: PerformedNotes,
@@ -83,10 +88,7 @@ export function dynamicsVelocities(
         continue;
       }
       if (note.date >= d.endDate) break;
-      out[row] = withVelocity(note, {
-        ...computed(dynamicsAt(d, note.date)),
-        origin: 'performance',
-      });
+      out[row] = withVelocity(note, computed(dynamicsAt(d, note.date)));
     }
   }
   return out;
@@ -100,8 +102,8 @@ export function dynamicsVelocities(
  * `timeSignatures` the time signatures in force, in date order (4/4 before the first, and
  * throughout where there are none). The beat is counted from the time signature's date, within
  * the measure or, without `stickToMeasures`, within the pattern, and is 1-based. Any entry with a
- * velocity is accented, a `<rest>` included; one without is skipped. An accented velocity keeps
- * its origin.
+ * velocity is accented, a `<rest>` included; one without is skipped. An accented velocity is
+ * written in place.
  *
  * Throws `MissingNodeError` on reaching a pattern whose def did not resolve, as meico's
  * `NullPointerException` there aborts the render; `MetricalAccentuation` says why that is not a
@@ -170,10 +172,7 @@ export function accentuate(
         beat = 1.0 + ((note.date - tsDate) % tickLengthOfOneMeasure) / ticksPerBeat;
       else beat = 1.0 + ((note.date - tsDate) % patternLengthTicks) / ticksPerBeat;
       const accentuation = def.getAccentuationAt(beat);
-      out[row] = withVelocity(note, {
-        ...computed(velocity.value + accentuation * md.scale),
-        origin: velocity.origin,
-      });
+      out[row] = withValue(note, 'velocity', computed(velocity.value + accentuation * md.scale));
     }
   }
   return out;
@@ -199,19 +198,19 @@ function inMapOrder(rows: readonly PerformedNote[]): PerformedNotes {
  * `loudness`, the part's dynamics and accentuation passes composed, runs once more over a
  * stand-in for each such note: the note's row dated at its `anchorDate`, with no velocity, in the
  * order a `GenericMap` would index them. A note whose stand-in came back with a velocity takes it,
- * keeping its own velocity's origin, or origin `'performance'` where it had none; the rest are
+ * written in place where the note has a velocity and appended where it has none; the rest are
  * unchanged.
  *
- * Precondition: `loudness` returns the rows it is given, in order, with only `velocity` changed.
- * Postcondition: the rows of `notes`, in order, with only `velocity` changed. O(rows + figure²),
- * plus `loudness`.
+ * Precondition: `loudness` returns the rows it is given, in order, with only `velocity` and
+ * `appended` changed. Postcondition: the rows of `notes`, in order, with only `velocity` and
+ * `appended` changed. O(rows + figure²), plus `loudness`.
  */
 export function figureVelocities(
   notes: PerformedNotes,
   loudness: (standIns: PerformedNotes) => PerformedNotes,
 ): PerformedNotes {
   const standIns = filterMap(notes, (note) =>
-    note.anchorDate === null ? null : { ...note, date: note.anchorDate, velocity: null },
+    note.anchorDate === null ? null : { ...withRemoved(note, 'velocity'), date: note.anchorDate },
   );
   if (standIns.length === 0) return notes;
   const loud = new Map(
@@ -222,7 +221,8 @@ export function figureVelocities(
   return notes.map((note) => {
     const velocity = loud.get(note.element);
     if (velocity === undefined) return note;
-    const origin = note.velocity === null ? 'performance' : note.velocity.origin;
-    return withVelocity(note, { value: velocity.value, text: velocity.text, origin });
+    return note.velocity === null
+      ? withVelocity(note, velocity)
+      : withValue(note, 'velocity', velocity);
   });
 }

@@ -10,7 +10,7 @@ import {
   computed,
   type PerformedNote,
   type PerformedNotes,
-  type Velocity,
+  type Slot,
 } from '../../../src/mpm/render/performedNotes.js';
 import {
   DEFAULT_VELOCITY,
@@ -20,34 +20,63 @@ import {
   figureVelocities,
 } from '../../../src/mpm/render/velocity.js';
 
+/** A row's velocity as the write-back sees it: its spelling, and whether a pass appended it. */
+interface RowVelocity {
+  readonly value: number;
+  readonly text: string;
+  readonly appended: boolean;
+}
+
 interface RowOptions {
   readonly isNote?: boolean;
-  readonly velocity?: Velocity | null;
+  readonly velocity?: RowVelocity | null;
   readonly anchorDate?: number | null;
 }
 
-/** A row at `date`, a `<note>` with no velocity unless told otherwise. */
+/** A seeded row at `date`, a `<note>` with no velocity unless told otherwise. */
 function row(
   date: number,
   { isNote = true, velocity = null, anchorDate = null }: RowOptions = {},
 ): PerformedNote {
+  const seeded: Slot[] = ['datePerf', 'durationPerf', 'modified'];
   return {
     element: new Element(isNote ? 'note' : 'rest'),
     isNote,
     date,
+    dateText: String(date),
+    duration: computed(720),
+    dateEnd: null,
+    anchorDate,
     datePerf: computed(date),
     durationPerf: computed(720),
     dateEndPerf: null,
-    velocity,
-    anchorDate,
+    modified: '',
+    velocity: velocity === null ? null : { value: velocity.value, text: velocity.text },
+    appended: velocity?.appended === true ? [...seeded, 'velocity'] : seeded,
   };
 }
 
-const fromMsm = (value: number): Velocity => ({ value, text: `${String(value)}.0`, origin: 'msm' });
-const given = (value: number): Velocity => ({ ...computed(value), origin: 'performance' });
+/** A velocity the score brought: written in place. */
+const fromMsm = (value: number): RowVelocity => ({
+  value,
+  text: `${String(value)}.0`,
+  appended: false,
+});
+/** A velocity a pass gave: appended. */
+const given = (value: number): RowVelocity => ({ ...computed(value), appended: true });
+const DEFAULT: RowVelocity = { ...DEFAULT_VELOCITY, appended: true };
+/** An accented velocity the score brought, spelled by `String`. */
+const accentedMsm = (value: number): RowVelocity => ({ ...computed(value), appended: false });
 
-function velocities(notes: PerformedNotes): (Velocity | null)[] {
-  return notes.map((note) => note.velocity);
+function velocities(notes: PerformedNotes): (RowVelocity | null)[] {
+  return notes.map(({ velocity, appended }) =>
+    velocity === null ? null : { ...velocity, appended: appended.includes('velocity') },
+  );
+}
+
+/** A row with its velocity taken out, so that two rows differing only there compare equal. */
+function withoutVelocity(note: PerformedNote): PerformedNote {
+  return { ...note, velocity: null, appended: note.appended.filter((s) => s !== 'velocity') };
 }
 
 /** Every row of `after` but `changed` is the very row of `before` at that index. */
@@ -57,7 +86,7 @@ function expectOnlyChanged(before: PerformedNotes, after: PerformedNotes, change
     const was = at(before, i, 'row');
     if (changed.includes(i)) {
       expect(note).not.toBe(was);
-      expect({ ...note, velocity: null }).toEqual({ ...was, velocity: null });
+      expect(withoutVelocity(note)).toEqual(withoutVelocity(was));
       expect(note.element).toBe(was.element);
     } else expect(note).toBe(was);
   });
@@ -95,8 +124,8 @@ describe('defaultVelocities', () => {
     const withVelocity = [row(0, { velocity: fromMsm(77) })];
     const out = defaultVelocities(notes);
     expectOnlyChanged(notes, out, [0, 2]);
-    expect(velocities(out)).toEqual([DEFAULT_VELOCITY, fromMsm(50), DEFAULT_VELOCITY]);
-    expect(velocities(defaultVelocities(withVelocity))).toEqual([DEFAULT_VELOCITY]);
+    expect(velocities(out)).toEqual([DEFAULT, fromMsm(50), DEFAULT]);
+    expect(velocities(defaultVelocities(withVelocity))).toEqual([DEFAULT]);
   });
 });
 
@@ -115,13 +144,13 @@ describe('dynamicsVelocities', () => {
     const out = dynamicsVelocities(notes, spans);
     expectOnlyChanged(notes, out, [0, 1, 2, 3, 4]);
     const [first, start, inside, second, late] = velocities(out);
-    expect(first).toBe(DEFAULT_VELOCITY);
+    expect(first).toEqual(DEFAULT);
     expect(start).toEqual(given(60));
     // somewhere on the way to 90, spelled as `String` spells it
     expect(inside?.value).toBeGreaterThan(60);
     expect(inside?.value).toBeLessThan(90);
     expect(inside?.text).toBe(String(inside?.value));
-    expect(inside?.origin).toBe('performance');
+    expect(inside?.appended).toBe(true);
     expect(second).toEqual(given(40));
     expect(late).toEqual(given(40));
   });
@@ -140,7 +169,7 @@ describe('dynamicsVelocities', () => {
     ];
     const out = dynamicsVelocities(notes, spans);
     expectOnlyChanged(notes, out, [2, 3]);
-    expect(velocities(out)).toEqual([null, fromMsm(77), DEFAULT_VELOCITY, given(40)]);
+    expect(velocities(out)).toEqual([null, fromMsm(77), DEFAULT, given(40)]);
   });
 
   it('does not write the table it was given', () => {
@@ -179,7 +208,7 @@ describe('accentuate', () => {
     expectOnlyChanged(notes, accentuate(notes, [], [], ppq), []);
   });
 
-  it('adds accentuation times scale at each beat, keeping the origin, spelled by String', () => {
+  it('adds accentuation times scale at each beat, in place, spelled by String', () => {
     const notes = [0, 720, 1440, 2160, 2880].map((date, i) =>
       row(date, { velocity: i % 2 === 0 ? fromMsm(60) : given(60) }),
     );
@@ -187,27 +216,28 @@ describe('accentuate', () => {
     expectOnlyChanged(notes, out, [0, 1, 2, 3, 4]);
     // 4/4 by default: beats 1, 2, 3, 4, then beat 1 of the next measure
     expect(velocities(out)).toEqual([
-      { value: 68, text: '68', origin: 'msm' },
+      accentedMsm(68),
       given(66),
-      { value: 64, text: '64', origin: 'msm' },
+      accentedMsm(64),
       given(62),
-      { value: 68, text: '68', origin: 'msm' },
+      accentedMsm(68),
     ]);
+    expect(out.map((note) => note.appended)).toEqual(notes.map((note) => note.appended));
   });
 
   it('skips an entry with no velocity and accents a rest that has one', () => {
     const notes = [row(0), row(720, { isNote: false, velocity: fromMsm(50) })];
     const out = accentuate(notes, [pattern()], [], ppq);
     expectOnlyChanged(notes, out, [1]);
-    expect(at(out, 1).velocity).toEqual({ value: 56, text: '56', origin: 'msm' });
+    expect(velocities(out)[1]).toEqual(accentedMsm(56));
   });
 
   it('counts beats in the time signature in force from its date', () => {
     const notes = [row(0, { velocity: given(60) }), row(2160, { velocity: given(60) })];
     const threeFour = [{ date: 0, numerator: 3, denominator: 4 }];
     // 2160 is beat 4 of a 4/4 measure and beat 1 of the second 3/4 one
-    expect(at(accentuate(notes, [pattern()], [], ppq), 1).velocity).toEqual(given(62));
-    expect(at(accentuate(notes, [pattern()], threeFour, ppq), 1).velocity).toEqual(given(68));
+    expect(velocities(accentuate(notes, [pattern()], [], ppq))[1]).toEqual(given(62));
+    expect(velocities(accentuate(notes, [pattern()], threeFour, ppq))[1]).toEqual(given(68));
   });
 
   it('applies a pattern that does not loop once, from its date', () => {
@@ -259,7 +289,7 @@ describe('figureVelocities', () => {
     expect(order).toEqual([0, NaN, 720]);
   });
 
-  it('gives a figure note its stand-in velocity, keeping its own origin, and leaves the rest', () => {
+  it('gives a figure note its stand-in velocity, in place where it has one, and leaves the rest', () => {
     const notes = [
       row(0, { velocity: fromMsm(64) }),
       row(300, { anchorDate: 720, velocity: fromMsm(70) }),
@@ -267,14 +297,9 @@ describe('figureVelocities', () => {
       row(320, { anchorDate: 0, velocity: given(80) }),
     ];
     const out = figureVelocities(notes, (standIns) =>
-      standIns.map((s) => (s.date === 720 ? { ...s, velocity: given(90) } : s)),
+      standIns.map((s) => (s.date === 720 ? { ...s, velocity: computed(90) } : s)),
     );
     expectOnlyChanged(notes, out, [1, 2]);
-    expect(velocities(out)).toEqual([
-      fromMsm(64),
-      { value: 90, text: '90', origin: 'msm' },
-      given(90),
-      given(80),
-    ]);
+    expect(velocities(out)).toEqual([fromMsm(64), accentedMsm(90), given(90), given(80)]);
   });
 });

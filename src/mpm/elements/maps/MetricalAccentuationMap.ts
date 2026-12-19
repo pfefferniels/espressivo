@@ -9,7 +9,7 @@ import { BOOLEAN_CODEC, NUMBER_CODEC, STRING_CODEC } from '../../../xml/attribut
 import {
   readPerformedNotes,
   readTimeSignatures,
-  writeVelocities,
+  writePerformedNotes,
   type PerformedNotes,
   type TimeSignature,
 } from '../../render/performedNotes.js';
@@ -250,7 +250,7 @@ export class MetricalAccentuationMap extends GenericMap {
     ppq: number,
   ): void {
     if (map === null) return;
-    writeVelocities(
+    writePerformedNotes(
       this.renderAccentuation(readPerformedNotes(map), readTimeSignatures(timeSignatureMap), ppq),
     );
   }

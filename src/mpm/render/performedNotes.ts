@@ -3,9 +3,9 @@ import { attribute, getAttributeValue, requireAttribute } from '../../xml/tree.j
 import type { GenericMap } from '../elements/maps/GenericMap.js';
 
 /**
- * The table of performed notes: one plain, immutable row per entry of an MSM `<score>`, which the
- * pure render passes (`./velocity.ts`) map to new rows, and the one place a table is read from
- * the tree and written back to it.
+ * The table of performed notes: one plain, immutable row per entry of an MSM map, which the pure
+ * render passes (`./velocity.ts`) map to new rows, and the one place a table is read from the
+ * tree and written back to it.
  *
  * A row holds what the passes exchange as numbers, each with the text its attribute will carry,
  * so the write-back spells every value as the tree passes would have: a value copied from the
@@ -13,13 +13,16 @@ import type { GenericMap } from '../elements/maps/GenericMap.js';
  * default velocity is `100.0`.
  */
 
-// [knowledge] Attribute order on a performed note is byte-visible and records which passes
-// touched it: `Element.addAttribute` moves a re-added attribute to the end, `setValue` leaves it
-// in place. The write-back reproduces the tree passes' order only because every field a row
-// carries enters the element in a fixed slot after the seeded `date.perf`, `duration.perf`,
-// `date.end.perf`, `modified` group, except a velocity the MSM brought, which is written through
-// in place. A field a later pass can introduce from more than one stage, as `date.end.perf` is
-// by rubato, ornamentation or tempo, needs the stage that introduced it recorded in its row.
+// [knowledge] Attribute order on a performed note is byte-visible and records which pass first
+// introduced an attribute: `Element.addAttribute` moves a re-added attribute to the end,
+// `setValue` writes it in place. The order is a function of two things alone: the attributes the
+// element carried when it was read, which keep their order, and the sequence of appends, each of
+// which moves its attribute behind every other. A row records the second as `appended`, kept the
+// way `addAttribute` keeps the element ({@link withAppended}), and the write-back replays it, so
+// every pass that appends on the tree appends on the row and every pass that writes in place
+// writes in place on the row. A per-field stamp of the stage that introduced it cannot stand in
+// for this list: articulation re-adds its attributes in the order of the articulations a note
+// collects, which no fixed stage order captures.
 
 /**
  * A number a render pass read or computed, together with the exact text its attribute carries.
@@ -48,126 +51,208 @@ export function spelledAs(text: string): Spelled {
 }
 
 /**
- * Where a note's `velocity` attribute stands after the write-back.
- *
- * - `'msm'`: the attribute the score brought, written through in place.
- * - `'performance'`: given by a render pass, and so (re-)appended right after `modified`. A
- *   velocity the score brought moves there too once a pass replaces it.
+ * The attributes of an entry the render passes write, each null where the entry does not carry
+ * it. The keys are the slots of {@link Slot}.
  */
-export type VelocityOrigin = 'msm' | 'performance';
-
-/** A note's loudness, 0..127 in MIDI velocity units, and where its attribute stands. */
-export interface Velocity extends Spelled {
-  readonly origin: VelocityOrigin;
+export interface PerformedValues {
+  /** `date.perf`, in ticks: the performed onset. */
+  readonly datePerf: Spelled | null;
+  /** `duration.perf`, in ticks. */
+  readonly durationPerf: Spelled | null;
+  /** `date.end.perf`, in ticks. */
+  readonly dateEndPerf: Spelled | null;
+  /** `modified`: the space-separated ids of the instructions that changed the entry. */
+  readonly modified: string | null;
+  /** `velocity`, 0..127 in MIDI velocity units. */
+  readonly velocity: Spelled | null;
 }
 
+/** One attribute a render pass writes, named by its field of {@link PerformedValues}. */
+export type Slot = keyof PerformedValues;
+
 /**
- * One entry of a `<score>`, as the render passes see it.
+ * Each slot's attribute name, and the order in which the write-back visits the slots no pass
+ * appended. That order is not byte-visible: such a slot is written in place or removed.
+ */
+const SLOT_ATTRIBUTE: Readonly<Record<Slot, string>> = {
+  datePerf: 'date.perf',
+  durationPerf: 'duration.perf',
+  dateEndPerf: 'date.end.perf',
+  modified: 'modified',
+  velocity: 'velocity',
+};
+
+const SLOTS = Object.keys(SLOT_ATTRIBUTE) as readonly Slot[];
+
+/**
+ * One entry of an MSM map, as the render passes see it: what the score says, which no pass
+ * writes, the {@link PerformedValues} the passes write, and the order the passes appended them in.
  *
  * `element` is the entry this row performs and is held for identity alone: the passes neither
- * read it nor write it, and only {@link writePerformedNotes} and {@link writeVelocities} do.
+ * read it nor write it, and only {@link writePerformedNotes} does.
+ *
+ * Invariant: a slot that is not in `appended` and is not null holds the value of an attribute the
+ * element carried when it was read.
  */
-export interface PerformedNote {
+export interface PerformedNote extends PerformedValues {
   readonly element: Element;
   /** Whether the entry is a `<note>`; the dynamics passes give velocities to notes alone. */
   readonly isNote: boolean;
-  /** `@date`, in ticks: the symbolic date the score is ordered and keyed by. */
+  /** `@date`, in ticks: the symbolic date the map is ordered and keyed by. */
   readonly date: number;
-  /** `date.perf`, in ticks: the performed onset, seeded from `@date`. */
-  readonly datePerf: Spelled;
-  /** `duration.perf`, in ticks, seeded from `@duration`; null where the entry has none. */
-  readonly durationPerf: Spelled | null;
-  /** `date.end.perf`, in ticks, seeded from `@date.end`; null where the entry has none. */
-  readonly dateEndPerf: Spelled | null;
-  /** `velocity`, or null where neither the score nor a pass gave the entry one. */
-  readonly velocity: Velocity | null;
+  /** `@date` as the entry spells it, which `date.perf` is seeded with. */
+  readonly dateText: string;
+  /** `@duration`, in ticks; null where the entry has none. */
+  readonly duration: Spelled | null;
+  /** `@date.end`, in ticks; null where the entry has none. */
+  readonly dateEnd: Spelled | null;
   /**
    * `ornament.anchor.date`, in ticks: where the principal of a figure a global ornament
    * generated stands. Null on every other entry.
    */
   readonly anchorDate: number | null;
+  /**
+   * The slots a pass appended, in the order of their last append; every other non-null slot is
+   * where the element carried it. Holds each slot at most once.
+   */
+  readonly appended: readonly Slot[];
 }
 
 /**
- * The rows of one `<score>`, in the score's date order (the order of `GenericMap.getAllElements`),
- * one per entry and each holding a distinct element. The part render that reads a table owns it
- * until it writes it back; nothing else holds one.
+ * The rows of one map, in its date order (the order of `GenericMap.getAllElements`), one per entry
+ * and each holding a distinct element. The render that reads a table owns it until it writes it
+ * back; nothing else holds one.
  */
 export type PerformedNotes = readonly PerformedNote[];
 
 /**
- * Read `score` into a table, seeding the performance attributes as the render does: `date.perf`
- * from `@date`, `duration.perf` from `@duration` and `date.end.perf` from `@date.end`, each keeping
- * its spelling, and a `velocity` the score already carries as one of origin `'msm'`.
+ * `note` with `slot` written in place, as `Attribute.setValue` writes: the value changes and the
+ * attribute keeps its position.
  *
- * Postcondition: one row per entry of `score`, in its order; the empty table for a null score.
- * Reads the tree and writes nothing. O(entries × attributes per entry).
+ * Precondition: `note[slot]` and `value` are not null, as `setValue` needs an attribute to write.
+ * Postcondition: `note` with `slot` replaced. O(fields).
  */
-export function readPerformedNotes(score: GenericMap | null): PerformedNotes {
-  if (score === null) return [];
-  return score.getAllElements().map(({ key, value: element }): PerformedNote => {
+export function withValue<S extends Slot>(
+  note: PerformedNote,
+  slot: S,
+  value: NonNullable<PerformedValues[S]>,
+): PerformedNote {
+  return { ...note, [slot]: value };
+}
+
+/**
+ * `note` with `slot` appended, as `Element.addAttribute` appends: the value changes and the
+ * attribute moves behind every other, whether or not the element carried it before.
+ *
+ * Postcondition: `note` with `slot` replaced and last in `appended`. O(fields + slots).
+ */
+export function withAppended<S extends Slot>(
+  note: PerformedNote,
+  slot: S,
+  value: NonNullable<PerformedValues[S]>,
+): PerformedNote {
+  return { ...note, [slot]: value, appended: [...note.appended.filter((s) => s !== slot), slot] };
+}
+
+/**
+ * `note` without `slot`, as `Element.removeAttribute` leaves an element.
+ *
+ * Postcondition: `note` with `slot` null and not in `appended`. O(fields + slots).
+ */
+export function withRemoved(note: PerformedNote, slot: Slot): PerformedNote {
+  return { ...note, [slot]: null, appended: note.appended.filter((s) => s !== slot) };
+}
+
+function spelledAttribute(name: string, element: Element): Spelled | null {
+  const a = attribute(name, element);
+  return a === null ? null : spelledAs(a.getValue());
+}
+
+/**
+ * Read every entry of `map` into a row, as it stands: each slot holds the attribute the element
+ * carries, spelled as it carries it, and nothing is appended.
+ *
+ * Postcondition: one row per entry of `map`, in its order; the empty table for a null map. Reads
+ * the tree and writes nothing. O(entries × attributes per entry).
+ */
+export function readPerformedNotes(map: GenericMap | null): PerformedNotes {
+  if (map === null) return [];
+  return map.getAllElements().map(({ key, value: element }): PerformedNote => {
     const isNote = element.getLocalName() === 'note';
-    const velocity = attribute('velocity', element);
-    const duration = attribute('duration', element);
-    const dateEnd = attribute('date.end', element);
     const anchorDate = isNote ? attribute('ornament.anchor.date', element) : null;
+    const modified = attribute(SLOT_ATTRIBUTE.modified, element);
     return {
       element,
       isNote,
+      // `key` is `parseFloat` of `@date`: `GenericMap` indexes no entry without one.
       date: key,
-      // `key` is `parseFloat` of this very attribute: `GenericMap` indexes no entry without one.
-      datePerf: { value: key, text: getAttributeValue('date', element) },
-      durationPerf: duration === null ? null : spelledAs(duration.getValue()),
-      dateEndPerf: dateEnd === null ? null : spelledAs(dateEnd.getValue()),
-      velocity: velocity === null ? null : { ...spelledAs(velocity.getValue()), origin: 'msm' },
+      dateText: getAttributeValue('date', element),
+      duration: spelledAttribute('duration', element),
+      dateEnd: spelledAttribute('date.end', element),
       anchorDate: anchorDate === null ? null : parseFloat(anchorDate.getValue()),
+      datePerf: spelledAttribute(SLOT_ATTRIBUTE.datePerf, element),
+      durationPerf: spelledAttribute(SLOT_ATTRIBUTE.durationPerf, element),
+      dateEndPerf: spelledAttribute(SLOT_ATTRIBUTE.dateEndPerf, element),
+      modified: modified === null ? null : modified.getValue(),
+      velocity: spelledAttribute(SLOT_ATTRIBUTE.velocity, element),
+      appended: [],
     };
   });
 }
 
 /**
- * Write a table back onto its elements, once, as the seeding and the dynamics passes would have
- * written them on the tree: `date.perf`, `duration.perf` where the row has one, `date.end.perf`
- * where it has one and `modified=""`, each (re-)appended in that order, then the row's velocity
- * by its origin ({@link writeVelocities}).
+ * Seed every row's performance attributes as the render does before its first pass: `date.perf`
+ * from `@date`, `duration.perf` from `@duration` and `date.end.perf` from `@date.end`, each keeping
+ * its spelling, then an empty `modified`, each appended in that order.
  *
- * Precondition: `notes` was read from the score whose elements it holds, and nothing has written
- * those elements since. Postcondition: every element carries its row's values, spelled as the
- * row spells them. Writes the elements in place (RULE I1, boundary 3). O(rows × attributes).
+ * Postcondition: the rows of `notes`, in order, with those slots replaced and appended. O(rows).
  */
-export function writePerformedNotes(notes: PerformedNotes): void {
-  for (const note of notes) {
-    const { element } = note;
-    element.addAttribute(new Attribute('date.perf', note.datePerf.text));
-    if (note.durationPerf !== null)
-      element.addAttribute(new Attribute('duration.perf', note.durationPerf.text));
-    if (note.dateEndPerf !== null)
-      element.addAttribute(new Attribute('date.end.perf', note.dateEndPerf.text));
-    element.addAttribute(new Attribute('modified', ''));
-    writeVelocity(element, note.velocity);
-  }
+export function seedPerformance(notes: PerformedNotes): PerformedNotes {
+  return notes.map((note) => {
+    let seeded = withAppended(note, 'datePerf', spelledAs(note.dateText));
+    if (note.duration !== null) seeded = withAppended(seeded, 'durationPerf', note.duration);
+    if (note.dateEnd !== null) seeded = withAppended(seeded, 'dateEndPerf', note.dateEnd);
+    return withAppended(seeded, 'modified', '');
+  });
+}
+
+function slotText(note: PerformedNote, slot: Slot): string | null {
+  const value = note[slot];
+  return value === null || typeof value === 'string' ? value : value.text;
 }
 
 /**
- * Write each row's velocity, and nothing else, onto its element: one of origin `'performance'` is
- * (re-)appended, one of origin `'msm'` is written through the attribute it was read from.
+ * Write a table back onto its elements, once, as the tree passes would have written them: a slot
+ * no pass appended is written in place where it has a value and removed where it has none, then
+ * every appended slot is (re-)appended in the row's order. Attributes the table does not hold are
+ * left alone.
  *
- * The tree adapters of the velocity passes write through this; a part render writes its table
- * with {@link writePerformedNotes}. Precondition as there. O(rows × attributes).
+ * Precondition: `notes` was read from the elements it holds, and nothing has written those
+ * elements since. Postcondition: every element carries its row's slots, spelled as the row spells
+ * them, in the order the tree passes would have left. Writes the elements in place (RULE I1,
+ * boundary 3). O(rows × slots × attributes).
  */
-export function writeVelocities(notes: PerformedNotes): void {
-  for (const note of notes) writeVelocity(note.element, note.velocity);
-}
-
-function writeVelocity(element: Element, velocity: Velocity | null): void {
-  if (velocity === null) return;
-  if (velocity.origin === 'performance') {
-    element.addAttribute(new Attribute('velocity', velocity.text));
-    return;
+export function writePerformedNotes(notes: PerformedNotes): void {
+  for (const note of notes) {
+    const { element, appended } = note;
+    for (const slot of SLOTS) {
+      if (appended.includes(slot)) continue;
+      const text = slotText(note, slot);
+      const name = SLOT_ATTRIBUTE[slot];
+      if (text === null) {
+        const stale = attribute(name, element);
+        if (stale !== null) element.removeAttribute(stale);
+        continue;
+      }
+      // Not appended, so read from this attribute (the invariant of `PerformedNote`).
+      const kept = requireAttribute(name, element);
+      if (kept.getValue() !== text) kept.setValue(text);
+    }
+    for (const slot of appended) {
+      const text = slotText(note, slot);
+      if (text !== null) element.addAttribute(new Attribute(SLOT_ATTRIBUTE[slot], text));
+    }
   }
-  // An `'msm'` velocity was read from this attribute, so it is there unless the precondition of
-  // the write was broken.
-  requireAttribute('velocity', element).setValue(velocity.text);
 }
 
 /** One `<timeSignature>` of an MSM `timeSignatureMap`, as metrical accentuation counts beats. */

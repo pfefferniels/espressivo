@@ -15,7 +15,7 @@ import {
 } from '../../../xml/attributeTable.js';
 import {
   readPerformedNotes,
-  writeVelocities,
+  writePerformedNotes,
   type PerformedNotes,
 } from '../../render/performedNotes.js';
 import { defaultVelocities, dynamicsVelocities, type DynamicsSpan } from '../../render/velocity.js';
@@ -289,7 +289,7 @@ export class DynamicsMap extends GenericMap {
   renderDynamicsToMap(map: GenericMap | null, report: Report = discard): GenericMap | null {
     if (map === null) return null;
     const rendered = this.renderDynamics(readPerformedNotes(map), report);
-    writeVelocities(rendered.notes);
+    writePerformedNotes(rendered.notes);
     return rendered.channelVolumeMap;
   }
 
@@ -355,7 +355,7 @@ export class DynamicsMap extends GenericMap {
     dynamicsMap: DynamicsMap | null,
   ): GenericMap | null {
     if (dynamicsMap !== null) return dynamicsMap.renderDynamicsToMap(map);
-    writeVelocities(defaultVelocities(readPerformedNotes(map)));
+    writePerformedNotes(defaultVelocities(readPerformedNotes(map)));
     return null;
   }
 }

@@ -364,9 +364,10 @@ and no inheritance or incidental data structures. In order:
    which the part render reads once from its score and writes back once, before articulation.
    Articulation, rubato, ornamentation, tempo, the millisecond passes and the global maps' passes
    still write the tree. The highest gate risk: attribute order on a performed note records which
-   passes touched it. A row records a velocity's origin for it; `date.end.perf`, which rubato,
-   ornamentation or tempo can introduce, and the attributes articulation re-adds need the stage
-   that introduced each recorded in the row before those passes move onto the table.
+   pass first introduced each attribute. A row reads every attribute a pass writes as the element
+   carries it and records the passes' appends in order (`appended`, kept by `withAppended` as
+   `Element.addAttribute` keeps an element); the write-back writes the rest in place and replays
+   the appends, so a pass moved onto the table appends where the tree pass appended.
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
    `leastCostMonotonePath` in `src/comparison/monotonePath.ts`. A document is prepared once

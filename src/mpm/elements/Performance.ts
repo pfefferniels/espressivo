@@ -57,6 +57,7 @@ import type { MovementMap } from './maps/MovementMap.js';
 import {
   readPerformedNotes,
   readTimeSignatures,
+  seedPerformance,
   writePerformedNotes,
   type PerformedNotes,
   type TimeSignature,
@@ -893,7 +894,7 @@ export class Performance extends AbstractXmlSubtree {
     // row's `date.perf` from its `date`, so nothing has displaced a performance date yet.
     return {
       collected: { maps, score, timeSignatureMap, pedalMap },
-      notes: readPerformedNotes(score),
+      notes: seedPerformance(readPerformedNotes(score)),
     } as PartTable as At<PartTable, 'symbolic'>;
   }
 
