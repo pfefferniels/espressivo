@@ -53,6 +53,14 @@ import type { MetricalAccentuationMap } from './maps/MetricalAccentuationMap.js'
 import { OrnamentationMap } from './maps/OrnamentationMap.js';
 import type { ArticulationMap } from './maps/ArticulationMap.js';
 import type { MovementMap } from './maps/MovementMap.js';
+import {
+  readPerformedNotes,
+  readTimeSignatures,
+  writePerformedNotes,
+  type PerformedNotes,
+  type TimeSignature,
+} from '../render/performedNotes.js';
+import { defaultVelocities, figureVelocities } from '../render/velocity.js';
 
 /**
  * The coordinate system a scope's dates are currently expressed in. Each phase names what the
@@ -118,11 +126,28 @@ interface PartMaps extends CollectedMaps {
   readonly score: GenericMap | null;
 }
 
-/** {@link PartMaps} plus the two maps the part's render passes create. */
-interface PartRender extends PartMaps {
+/** The two maps a part's voices stage creates ({@link Performance.renderPartVoices}). */
+interface PartVoices {
   readonly channelVolumeMap: GenericMap | null;
   readonly positionMap: GenericMap | null;
 }
+
+/**
+ * A part between the read of its score into a table and the table's write-back
+ * ({@link Performance.renderPartTable}). The collected maps are held aside, under a name no tree
+ * stage takes, so that no stage can reach the score's elements while their values live in
+ * `notes`: {@link Performance.writePart} is the one way from here to a {@link PartRender}.
+ */
+interface PartTable {
+  readonly collected: PartMaps;
+  readonly notes: PerformedNotes;
+}
+
+/** {@link PartTable} once the voices stage has run. */
+interface VoicedPartTable extends PartTable, PartVoices {}
+
+/** {@link PartMaps} plus {@link PartVoices}: a part on the tree, after its table's write-back. */
+interface PartRender extends PartMaps, PartVoices {}
 
 /**
  * The state {@link Performance.perform}'s fold carries, one interface per stage boundary.
@@ -139,8 +164,8 @@ interface PartRender extends PartMaps {
  *   `clone`, and every later stage requires one.
  * - {@link Performance.renderGlobal} runs before the parts: it is the only producer of a
  *   {@link GlobalRender}, which {@link Performance.renderParts} requires.
- * - the dynamics pass runs before metrical accentuation: it is what widens {@link PartMaps} into
- *   {@link PartRender}, which the accentuation stage requires. Accentuation *adds* to a note's
+ * - the dynamics pass runs before metrical accentuation: it is what widens {@link PartTable} into
+ *   {@link VoicedPartTable}, which the accentuation stage requires. Accentuation *adds* to a note's
  *   `velocity` and skips notes that have none, so with no dynamics pass before it there is
  *   nothing to accentuate.
  *
@@ -436,18 +461,30 @@ export class Performance extends AbstractXmlSubtree {
     msmDated: Element | null,
     list: GenericMap[],
   ): GenericMap | null {
+    const m = Performance.collectMsmMap(mapName, msmDated, list);
+    if (m !== null) {
+      Performance.addPerformanceTimingAttributes(m);
+      Performance.addModifiedAttributes(m);
+    }
+    return m;
+  }
+
+  /**
+   * {@link addMsmMapToList} without the priming: for the `score`, whose `.perf` and `modified`
+   * attributes are its table's to write ({@link renderPartTable}).
+   */
+  private static collectMsmMap(
+    mapName: string,
+    msmDated: Element | null,
+    list: GenericMap[],
+  ): GenericMap | null {
     if (msmDated === null) return null;
     const e = firstChildElement(mapName, msmDated);
-    if (e !== null) {
-      const m = GenericMap.createGenericMap(e);
-      if (isOk(m)) {
-        list.push(m.value);
-        Performance.addPerformanceTimingAttributes(m.value);
-        Performance.addModifiedAttributes(m.value);
-        return m.value;
-      }
-    }
-    return null;
+    if (e === null) return null;
+    const m = GenericMap.createGenericMap(e);
+    if (!isOk(m)) return null;
+    list.push(m.value);
+    return m.value;
   }
 
   /**
@@ -497,7 +534,9 @@ export class Performance extends AbstractXmlSubtree {
    * Stages 3 and 4 are themselves folds of the same shape, over {@link CollectedMaps} and
    * {@link PartMaps}: collect the MSM maps, run the symbolic passes, cross into the millisecond
    * domain with the tempo pass, then run the millisecond passes. The state is **not** immutable:
-   * the maps are views onto the clone's XML and the passes write through them.
+   * the maps are views onto the clone's XML and the passes write through them. The exception is a
+   * part's loudness stages, which map a table of performed notes to a new table that
+   * {@link renderPartTable} writes back once, before the first tree pass.
    *
    * ## Which edges are mechanised, and which are only written down
    *
@@ -753,8 +792,9 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * One part, as a fold of seven stages over {@link PartMaps}: three passes that commute with
-   * rubato, then the one that does not, then rubato, then the millisecond side.
+   * One part, in two segments. {@link renderPartTable} reads the score into a table of performed
+   * notes, runs the loudness passes over it as pure functions and writes it back; the stages after
+   * it run on the tree: articulation, rubato, ornamentation and the millisecond side.
    *
    * The chain returns nothing. Everything it produced is in the clone's XML, which the maps in
    * the folded state are views onto.
@@ -763,21 +803,37 @@ export class Performance extends AbstractXmlSubtree {
     const mpm = Performance.resolvePartMaps(mpmPart, state.globalMaps);
     const { ctx, global } = state;
     pipe(
-      Performance.collectPartMaps(dated),
-      (part) => this.renderPartVoices(part, dated, mpm, ctx),
-      // a global map's figures last, once both passes their loudness is read from have run
-      (part) =>
-        this.renderGlobalFigureLoudness(
-          this.renderPartAccentuation(part, mpm, global),
-          mpm,
-          global,
-          ctx,
-        ),
+      this.renderPartTable(dated, mpm, global, ctx),
       (part) => Performance.renderPartArticulation(part, mpm, ctx),
       (part) => Performance.renderPartRubato(part, mpm),
       (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
       (part) => this.renderPartTiming(part, mpm, ctx),
       (part) => this.renderPartMilliseconds(part, mpm, ctx),
+    );
+  }
+
+  /**
+   * The part's table segment: collect the MSM maps and read the score into a table, give the
+   * notes their loudness (dynamics, metrical accentuation, then a global map's figures), and write
+   * the table back onto the score, once.
+   *
+   * The loudness passes read and write nothing but the table, so the score's elements are
+   * untouched between the read and the write-back, which is what lets the write-back reproduce
+   * the attribute order the tree passes would have left ({@link writePerformedNotes}).
+   */
+  private renderPartTable(
+    dated: Element,
+    mpm: MpmMaps,
+    global: GlobalRender,
+    ctx: RenderContext,
+  ): At<PartRender, 'symbolic'> {
+    return pipe(
+      Performance.collectPartMaps(dated),
+      (part) => this.renderPartVoices(part, dated, mpm, ctx),
+      (part) => this.renderPartAccentuation(part, mpm, global),
+      // a global map's figures last, once both passes their loudness is read from have run
+      (part) => this.renderGlobalFigureLoudness(part, mpm, global, ctx),
+      (part) => Performance.writePart(part),
     );
   }
 
@@ -813,13 +869,14 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * The part's MSM maps, registered for timing processing and primed with the `.perf` and
-   * `modified` attributes. `score` comes first because {@link addMsmMapToList} appends in
-   * call order and the render passes walk that list.
+   * The part's MSM maps, registered for timing processing, and its score read into a table. Every
+   * map but the score is primed with the `.perf` and `modified` attributes here; the score's are
+   * seeded in its table and written with it ({@link writePart}). `score` comes first because
+   * {@link addMsmMapToList} appends in call order and the render passes walk that list.
    */
-  private static collectPartMaps(dated: Element): At<PartMaps, 'symbolic'> {
+  private static collectPartMaps(dated: Element): At<PartTable, 'symbolic'> {
     const maps: GenericMap[] = [];
-    const score = Performance.addMsmMapToList('score', dated, maps);
+    const score = Performance.collectMsmMap('score', dated, maps);
     Performance.addMsmMapToList('keySignatureMap', dated, maps);
     const timeSignatureMap = Performance.addMsmMapToList('timeSignatureMap', dated, maps);
     Performance.addMsmMapToList('sectionMap', dated, maps);
@@ -827,51 +884,46 @@ export class Performance extends AbstractXmlSubtree {
     Performance.addMsmMapToList('markerMap', dated, maps);
     Performance.addMsmMapToList('programChangeMap', dated, maps);
     const pedalMap = Performance.addMsmMapToList('pedalMap', dated, maps);
-    // Entering the first phase, as in {@link collectGlobalMaps}: `date.perf` has just been
-    // seeded from `date`, so nothing has displaced a performance date yet.
-    return { maps, score, timeSignatureMap, pedalMap } as PartMaps as At<PartMaps, 'symbolic'>;
+    // Entering the first phase, as in {@link collectGlobalMaps}: the table has just seeded each
+    // row's `date.perf` from its `date`, so nothing has displaced a performance date yet.
+    return {
+      collected: { maps, score, timeSignatureMap, pedalMap },
+      notes: readPerformedNotes(score),
+    } as PartTable as At<PartTable, 'symbolic'>;
   }
 
   /**
    * The part's two *voices*: the sub-note control curves, which are the only passes that make a
    * new map rather than annotating one. Dynamics yields the `channelVolumeMap`, movement the
    * `positionMap`, and each is appended to the part's `<dated>` and primed like a collected map.
-   * With no dynamicsMap anywhere, every note gets the default velocity instead.
+   * The notes get their velocities from the dynamics, or with no dynamicsMap anywhere the default
+   * velocity, in the table.
    *
-   * This is the stage that widens {@link PartMaps} into {@link PartRender}, and that widening
-   * carries an ordering edge on its own: see {@link RenderInput}.
+   * This is the stage that widens {@link PartTable} into {@link VoicedPartTable}, and that
+   * widening carries an ordering edge on its own: see {@link RenderInput}.
    *
-   * Neither new map is added to `state.maps`, deliberately, so that neither the rubato loop of
-   * {@link renderPartRubato} nor the tempo loop of {@link renderPartTiming} reaches them;
+   * Neither new map is added to `collected.maps`, deliberately, so that neither the rubato loop
+   * of {@link renderPartRubato} nor the tempo loop of {@link renderPartTiming} reaches them;
    * {@link renderPartMilliseconds} gives them their own treatment.
    *
-   * Generic in the phase because it is indifferent to it: both passes read the maps' *symbolic
-   * keys* — `GenericMap` keys its entries on `@date`, which no render pass ever writes — and
-   * neither reads a performance date. What places it first is that Java places it first, not
-   * anything rubato could disturb.
+   * Generic in the phase because it is indifferent to it: both passes read the *symbolic* date —
+   * a row's `date`, the score's key, which no render pass ever writes — and neither reads a
+   * performance date. What places it first is that Java places it first, not anything rubato could
+   * disturb.
    */
   private renderPartVoices<P extends Phase>(
-    state: At<PartMaps, P>,
+    state: At<PartTable, P>,
     dated: Element,
     mpm: MpmMaps,
     ctx: RenderContext,
-  ): At<PartRender, P> {
-    const { score } = state;
-
-    let channelVolumeMap: GenericMap | null;
-    if (mpm.dynamics !== null) {
-      channelVolumeMap = mpm.dynamics.renderDynamicsToMap(score, ctx.report);
-    } else {
-      if (score !== null) {
-        // `getAllElements()` returns the live entry index by reference; the body only adds an
-        // attribute and does not touch the index it is walking.
-        for (const entry of score.getAllElements()) {
-          const e = entry.value;
-          if (e.getLocalName() === 'note') e.addAttribute(new Attribute('velocity', '100.0'));
-        }
-      }
-      channelVolumeMap = null;
-    }
+  ): At<VoicedPartTable, P> {
+    // A part without a score renders no dynamics and reports nothing about them.
+    const { notes, channelVolumeMap } =
+      mpm.dynamics === null
+        ? { notes: defaultVelocities(state.notes), channelVolumeMap: null }
+        : state.collected.score === null
+          ? { notes: state.notes, channelVolumeMap: null }
+          : mpm.dynamics.renderDynamics(state.notes, ctx.report);
     if (channelVolumeMap !== null) {
       dated.appendChild(channelVolumeMap.getXml());
       Performance.addPerformanceTimingAttributes(channelVolumeMap);
@@ -885,7 +937,7 @@ export class Performance extends AbstractXmlSubtree {
       Performance.addModifiedAttributes(positionMap);
     }
 
-    return { ...state, channelVolumeMap, positionMap };
+    return { ...state, notes, channelVolumeMap, positionMap };
   }
 
   /**
@@ -893,26 +945,38 @@ export class Performance extends AbstractXmlSubtree {
    * part's own `timeSignatureMap` if it brought one, the global one otherwise — which is the
    * one thing this stage needs from {@link GlobalRender}.
    *
-   * Generic in the phase, because this stage and rubato commute:
-   * `renderMetricalAccentuationToMap` measures the beat from `mapEntry.key`, and a
-   * `GenericMap`'s key is `@date` — the symbolic date, which rubato does not touch (rubato
-   * rewrites `date.perf` and `date.end.perf`). It reads and writes `velocity`; rubato reads and
-   * writes neither. A negative control that ran this stage *after* rubato left the suite green
-   * and every byte of all twenty traced render scenarios unchanged. The real edge is the one
-   * above it — dynamics must have run — and {@link PartRender} enforces that one.
+   * Generic in the phase, because this stage and rubato commute: the beat is measured from a
+   * row's symbolic `date`, which rubato does not touch (rubato rewrites `date.perf` and
+   * `date.end.perf`). It reads and writes `velocity`; rubato reads and writes neither. A negative
+   * control that ran this stage *after* rubato left the suite green and every byte of all twenty
+   * traced render scenarios unchanged. The real edge is the one above it — dynamics must have
+   * run — and {@link VoicedPartTable} enforces that one.
    */
   private renderPartAccentuation<P extends Phase>(
-    state: At<PartRender, P>,
+    state: At<VoicedPartTable, P>,
     mpm: MpmMaps,
     global: GlobalRender,
-  ): At<PartRender, P> {
-    if (mpm.metricalAccentuation !== null)
-      mpm.metricalAccentuation.renderMetricalAccentuationToMap(
-        state.score,
-        state.timeSignatureMap !== null ? state.timeSignatureMap : global.timeSignatureMap,
+  ): At<VoicedPartTable, P> {
+    if (mpm.metricalAccentuation === null) return state;
+    return {
+      ...state,
+      notes: mpm.metricalAccentuation.renderAccentuation(
+        state.notes,
+        Performance.timeSignaturesFor(state, global),
         this.getPPQ(),
-      );
-    return state;
+      ),
+    };
+  }
+
+  /** The time signatures accentuation counts beats against: the part's, else the global ones. */
+  private static timeSignaturesFor(
+    state: PartTable,
+    global: GlobalRender,
+  ): readonly TimeSignature[] {
+    const { timeSignatureMap } = state.collected;
+    return readTimeSignatures(
+      timeSignatureMap !== null ? timeSignatureMap : global.timeSignatureMap,
+    );
   }
 
   /**
@@ -927,53 +991,45 @@ export class Performance extends AbstractXmlSubtree {
    * the middle of a crescendo that arrives at its principal, and a figure was louder or softer
    * than the same figure in a part's map. So the two passes run once more here, over a stand-in
    * for each generated note dated where its principal is (`ornament.anchor.date`), and what they
-   * give the stand-in is the generated note's velocity. A part's figures are not in the score
-   * yet at this point, so only a global map's are touched; a score without one is left alone.
+   * give the stand-in is the generated note's velocity ({@link figureVelocities}). A part's
+   * figures are not in the score yet at this point, so only a global map's are touched; a score
+   * without one is left alone.
    *
    * Generic in the phase for the reason {@link renderPartAccentuation} is: both passes read the
-   * symbolic key and write `velocity`, nothing a phase is about.
+   * symbolic date and write `velocity`, nothing a phase is about.
    */
   private renderGlobalFigureLoudness<P extends Phase>(
-    state: At<PartRender, P>,
+    state: At<VoicedPartTable, P>,
     mpm: MpmMaps,
     global: GlobalRender,
     ctx: RenderContext,
-  ): At<PartRender, P> {
-    const { score } = state;
-    if (score === null) return state;
-    const figure = score.getAllElementsOfType('note').flatMap(({ value }) => {
-      const anchor = attribute('ornament.anchor.date', value);
-      return anchor === null ? [] : [{ note: value, date: anchor.getValue() }];
-    });
-    if (figure.length === 0) return state;
-    const standIns = unwrapOr(GenericMap.createGenericMap('score'), null);
-    if (standIns === null) return state;
-
-    const pairs = figure.map(({ note, date }) => {
-      const standIn = new Element('note');
-      standIn.addAttribute(new Attribute('date', date));
-      standIns.addElement(standIn);
-      return { note, standIn };
-    });
+  ): At<VoicedPartTable, P> {
     // as `renderPartVoices` and `renderPartAccentuation` do it, the stand-ins in the notes' place
-    if (mpm.dynamics !== null) mpm.dynamics.renderDynamicsToMap(standIns, ctx.report);
-    else for (const { standIn } of pairs) standIn.addAttribute(new Attribute('velocity', '100.0'));
-    if (mpm.metricalAccentuation !== null)
-      mpm.metricalAccentuation.renderMetricalAccentuationToMap(
-        standIns,
-        state.timeSignatureMap !== null ? state.timeSignatureMap : global.timeSignatureMap,
-        this.getPPQ(),
-      );
+    const loudness = (standIns: PerformedNotes): PerformedNotes => {
+      const voiced =
+        mpm.dynamics === null
+          ? defaultVelocities(standIns)
+          : mpm.dynamics.renderDynamics(standIns, ctx.report).notes;
+      return mpm.metricalAccentuation === null
+        ? voiced
+        : mpm.metricalAccentuation.renderAccentuation(
+            voiced,
+            Performance.timeSignaturesFor(state, global),
+            this.getPPQ(),
+          );
+    };
+    return { ...state, notes: figureVelocities(state.notes, loudness) };
+  }
 
-    for (const { note, standIn } of pairs) {
-      const velocity = attribute('velocity', standIn);
-      if (velocity === null) continue;
-      // in place, so that the note's attributes keep the order the dynamics pass wrote them in
-      const own = attribute('velocity', note);
-      if (own === null) note.addAttribute(new Attribute('velocity', velocity.getValue()));
-      else own.setValue(velocity.getValue());
-    }
-    return state;
+  /**
+   * The table's write-back: the score's rows onto its elements ({@link writePerformedNotes}),
+   * once, and the collected maps handed on to the tree stages. The only producer of a
+   * {@link PartRender}, so no tree stage runs on a score whose values are still in a table.
+   */
+  private static writePart<P extends Phase>(state: At<VoicedPartTable, P>): At<PartRender, P> {
+    writePerformedNotes(state.notes);
+    const { collected, channelVolumeMap, positionMap } = state;
+    return { ...collected, channelVolumeMap, positionMap } as PartRender as At<PartRender, P>;
   }
 
   /**

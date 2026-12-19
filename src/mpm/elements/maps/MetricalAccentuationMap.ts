@@ -1,13 +1,19 @@
 import type { Element } from '../../../xml/XomTypes.js';
-import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import { MissingNodeError } from '../../../xml/errors.js';
-import { elementAt } from '../../../prelude/index.js';
+import { filterMap } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import type { MetricalAccentuation } from './data/metricalAccentuation.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
 import { BOOLEAN_CODEC, NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
+import {
+  readPerformedNotes,
+  readTimeSignatures,
+  writeVelocities,
+  type PerformedNotes,
+  type TimeSignature,
+} from '../../render/performedNotes.js';
+import { accentuate } from '../../render/velocity.js';
 
 /**
  * Everything an `<accentuationPattern>` element can say, for
@@ -204,85 +210,49 @@ export class MetricalAccentuationMap extends GenericMap {
   }
 
   /**
-   * Add each note's metrical accentuation to its `velocity`, in place.
+   * This map's readable `<accentuationPattern>` instructions, in its order, as
+   * {@link accentuate} walks them; a pattern whose def did not resolve is among them. O(entries).
+   */
+  getMetricalAccentuationPatterns(): readonly MetricalAccentuation[] {
+    return filterMap(this.getAllElements(), (_entry, index) =>
+      this.getMetricalAccentuationDataOf(index),
+    );
+  }
+
+  /**
+   * Accent a score's table with this map's patterns ({@link accentuate}): each velocity plus the
+   * accentuation at its entry's beat, times the pattern's scale. A map with no entries leaves the
+   * notes as they were.
    *
-   * The work is in locating the note's beat. That needs the time signature in force, tracked
-   * incrementally: `timeSignIndex` only ever moves forward, and whenever it does the derived
-   * quantities are recomputed together — `ticksPerBeat`, the measure length, and the pattern
-   * length, which depends on the denominator too. The initial values (4/4, one beat per
-   * quarter) are what applies when there is no time signature map at all.
+   * @param timeSignatures the time signatures in force, in date order; empty for 4/4 throughout
+   * @param ppq the performance's pulses per quarter
+   * @throws MissingNodeError on a pattern whose def did not resolve, as {@link accentuate} does.
    *
-   * `stickToMeasures` picks what the beat count is relative to: the current measure (the
-   * default, so the pattern re-aligns at every barline) or the pattern's own length,
-   * letting it float free of the metre. Beats are 1-based, hence the `1.0 +`.
-   *
-   * RENDERING MATH — `velocity + accentuation * md.scale` and the two beat formulas must
-   * keep their exact form and order.
+   * O(rows + entries + time signatures), plus the def's lookup per accented row.
+   */
+  renderAccentuation(
+    notes: PerformedNotes,
+    timeSignatures: readonly TimeSignature[],
+    ppq: number,
+  ): PerformedNotes {
+    if (this.size() === 0) return notes;
+    return accentuate(notes, this.getMetricalAccentuationPatterns(), timeSignatures, ppq);
+  }
+
+  /**
+   * Add each entry's metrical accentuation to its `velocity`, in place: the tree form of
+   * {@link renderAccentuation}, for a map that is not a part render's table. Writes nothing when
+   * it throws.
    */
   renderMetricalAccentuationToMap(
     map: GenericMap | null,
     timeSignatureMap: GenericMap | null,
     ppq: number,
   ): void {
-    if (map === null || this.size() === 0) return;
-    const ppq4 = 4.0 * ppq;
-    let timeSignIndex = -1,
-      tsDate = 0.0,
-      tsNumerator = 4.0,
-      tsDenominator = 4;
-    let ticksPerBeat = ppq,
-      tickLengthOfOneMeasure = ticksPerBeat * tsNumerator;
-    let mapIndex = 0;
-    for (let accIndex = 0; accIndex < this.size(); ++accIndex) {
-      const md = this.getMetricalAccentuationDataOf(accIndex);
-      if (md === null) continue;
-      // PARITY: Java dereferences the null def and the render dies (NullPointerException).
-      // Skipping would render a document the reference refuses.
-      const def = md.accentuationPatternDef;
-      if (def === null) {
-        throw new MissingNodeError(
-          `<accentuationPattern date="${String(md.startDate)}">: the style in scope has no ` +
-            `<accentuationPatternDef name="${md.accentuationPatternDefName}">`,
-        );
-      }
-      let patternLengthTicks = (def.getLength() * ppq4) / tsDenominator;
-      for (; mapIndex < map.size(); ++mapIndex) {
-        const mapEntry = elementAt(map.getAllElements(), mapIndex, 'target entry');
-        if (mapEntry.key < md.startDate) continue;
-        const velocityAtt = attribute('velocity', mapEntry.value);
-        if (velocityAtt === null) continue;
-        if (timeSignatureMap !== null) {
-          const timeSignatures = timeSignatureMap.getAllElements();
-          let update = false;
-          for (let tsIndex = timeSignIndex + 1; tsIndex < timeSignatures.length; ++tsIndex) {
-            if (elementAt(timeSignatures, tsIndex, 'time signature').key > mapEntry.key) break;
-            timeSignIndex = tsIndex;
-            update = true;
-          }
-          if (update) {
-            const timeSign = elementAt(timeSignatures, timeSignIndex, 'time signature');
-            tsDate = timeSign.key;
-            tsNumerator = parseFloat(getAttributeValue('numerator', timeSign.value));
-            tsDenominator = parseInt(getAttributeValue('denominator', timeSign.value));
-            ticksPerBeat = ppq4 / tsDenominator;
-            tickLengthOfOneMeasure = ticksPerBeat * tsNumerator;
-            patternLengthTicks = (def.getLength() * ppq4) / tsDenominator;
-          }
-        }
-        if (
-          mapEntry.key >= md.endDate ||
-          (!md.loop && mapEntry.key >= md.startDate + patternLengthTicks)
-        )
-          break;
-        let beat: number;
-        if (md.stickToMeasures)
-          beat = 1.0 + ((mapEntry.key - tsDate) % tickLengthOfOneMeasure) / ticksPerBeat;
-        else beat = 1.0 + ((mapEntry.key - tsDate) % patternLengthTicks) / ticksPerBeat;
-        const velocity = parseFloat(velocityAtt.getValue());
-        const accentuation = def.getAccentuationAt(beat);
-        velocityAtt.setValue(String(velocity + accentuation * md.scale));
-      }
-    }
+    if (map === null) return;
+    writeVelocities(
+      this.renderAccentuation(readPerformedNotes(map), readTimeSignatures(timeSignatureMap), ppq),
+    );
   }
 
   static renderMetricalAccentuationToMap(

@@ -3,14 +3,9 @@ import { getAttributeValue } from '../../../xml/tree.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import {
-  resolveDynamics,
-  dynamicsAt,
-  subNoteDynamicsSegment,
-  type Dynamics,
-} from './data/dynamics.js';
+import { resolveDynamics, subNoteDynamicsSegment, type Dynamics } from './data/dynamics.js';
 import { numericDynamicsValue } from '../styles/style.js';
-import { discard, elementAt, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
+import { discard, filterMap, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
 import {
   NUMBER_CODEC,
@@ -18,6 +13,12 @@ import {
   STRING_CODEC,
   TRUE_OR_ABSENT_CODEC,
 } from '../../../xml/attributeTable.js';
+import {
+  readPerformedNotes,
+  writeVelocities,
+  type PerformedNotes,
+} from '../../render/performedNotes.js';
+import { defaultVelocities, dynamicsVelocities, type DynamicsSpan } from '../../render/velocity.js';
 
 /**
  * Everything a `<dynamics>` element can say, for {@link DynamicsMap.addDynamics} (RULE F5's
@@ -117,9 +118,8 @@ const DYNAMICS: InstructionCodec<AddDynamicsOptions> = {
  * simply gets the `velocity` its date calls for. But a `<dynamics>` marked
  * `subNoteDynamics` needs loudness to change *while a note sounds*, which velocity
  * cannot express — so those spans instead pin every note to velocity 100 and emit the
- * shape as a channel-volume curve. That is why
- * {@link DynamicsMap.renderDynamicsToMap} returns a second map: the `channelVolumeMap`
- * the MIDI export turns into CC 7 events.
+ * shape as a channel-volume curve. That is why {@link DynamicsMap.renderDynamics} returns a
+ * second map beside the notes: the `channelVolumeMap` the MIDI export turns into CC 7 events.
  *
  * Port of meico.mpm.elements.maps.DynamicsMap
  */
@@ -248,67 +248,81 @@ export class DynamicsMap extends GenericMap {
   }
 
   /**
-   * Write a `velocity` onto every note of `map` and return the `channelVolumeMap`
-   * needed for the sub-note spans (see the class doc), or null if there is nothing to
-   * do.
+   * This map's readable `<dynamics>` instructions, in its order, as the velocity and
+   * channel-volume passes walk them. A span is sub-note where its instruction says so and is not
+   * the map's last entry. Reports what resolving a style-relative volume reports, once per call.
+   * O(entries).
+   */
+  getDynamicsSpans(report: Report = discard): readonly DynamicsSpan[] {
+    return filterMap(this.getAllElements(), (_entry, index) => {
+      const dynamics = this.getDynamicsDataOf(index, report);
+      if (dynamics === null) return null;
+      return { dynamics, subNote: dynamics.subNoteDynamics && index < this.size() - 1 };
+    });
+  }
+
+  /**
+   * Render this map over a score's table: the notes with their velocities
+   * ({@link dynamicsVelocities}), and the `channelVolumeMap` the sub-note spans need (see the
+   * class doc). A map with no entries renders nothing: the notes come back as they were, with no
+   * `channelVolumeMap`.
    *
-   * As in {@link TempoMap.renderTempoToMap}, `mapIndex` lives outside the instruction
-   * loop and is never rewound, so the two maps are walked once in lockstep.
-   *
-   * The channel volume is pinned back to 100.0 at the start of every non-sub-note span,
-   * but only when it is not already there — otherwise a run of ordinary instructions
-   * would emit a redundant CC 7 event apiece. Those entries carry `mandatory="true"`,
-   * which stops the MIDI export from optimising them away; without it, the reset after
-   * a sub-note curve could be dropped and the curve's final volume would leak into the
-   * following notes.
-   *
-   * Note the asymmetry in the two inner loops: notes *before* the current instruction
-   * get a flat 100.0 (nothing has defined their dynamics yet), while a sub-note span
-   * skips them instead — its notes are handled by the volume curve, not by velocity.
+   * O(rows + entries), plus the sampling of each sub-note curve.
+   */
+  renderDynamics(
+    notes: PerformedNotes,
+    report: Report = discard,
+  ): { readonly notes: PerformedNotes; readonly channelVolumeMap: GenericMap | null } {
+    if (this.size() === 0) return { notes, channelVolumeMap: null };
+    const spans = this.getDynamicsSpans(report);
+    return {
+      notes: dynamicsVelocities(notes, spans),
+      channelVolumeMap: DynamicsMap.renderChannelVolumeMap(spans),
+    };
+  }
+
+  /**
+   * Write a `velocity` onto every note of `map` that {@link renderDynamics} gives one, and return
+   * the `channelVolumeMap`, or null if there is nothing to do: the tree form of the pass, for a
+   * map that is not a part render's table.
    */
   renderDynamicsToMap(map: GenericMap | null, report: Report = discard): GenericMap | null {
-    if (map === null || this.size() === 0) return null;
+    if (map === null) return null;
+    const rendered = this.renderDynamics(readPerformedNotes(map), report);
+    writeVelocities(rendered.notes);
+    return rendered.channelVolumeMap;
+  }
+
+  /**
+   * The CC 7 curve of the sub-note spans, as `<volume>` entries.
+   *
+   * The channel volume is pinned back to 100.0 at the start of every ordinary span, but only when
+   * it is not already there, so that a run of ordinary instructions does not emit a redundant
+   * CC 7 event apiece. Those entries carry `mandatory="true"`, which stops the MIDI export from
+   * optimising them away; without it, the reset after a sub-note curve could be dropped and the
+   * curve's final volume would leak into the following notes.
+   *
+   * Postcondition: a new map, empty where no span needs a curve or a reset. O(spans), plus the
+   * sampling of each sub-note curve.
+   */
+  private static renderChannelVolumeMap(spans: readonly DynamicsSpan[]): GenericMap | null {
     // `'channelVolumeMap'` contains "Map", so this cannot fail.
     const chanVolMap = unwrapOr(GenericMap.createGenericMap('channelVolumeMap'), null);
-    let mapIndex = 0;
-    for (let dynamicsIndex = 0; dynamicsIndex < this.size(); ++dynamicsIndex) {
-      const dd = this.getDynamicsDataOf(dynamicsIndex, report);
-      if (dd === null) continue;
-
-      if (chanVolMap !== null) {
-        if (dd.subNoteDynamics && dynamicsIndex < this.size() - 1) {
-          DynamicsMap.generateSubNoteDynamics(dd, chanVolMap);
-          for (; mapIndex < map.size(); ++mapIndex) {
-            const mapEntry = elementAt(map.getAllElements(), mapIndex, 'target entry');
-            if (mapEntry.key < dd.startDate || mapEntry.value.getLocalName() !== 'note') continue;
-            if (mapEntry.key >= dd.endDate) break;
-            mapEntry.value.addAttribute(new Attribute('velocity', '100.0'));
-          }
-          continue;
-        }
-        if (
-          chanVolMap.isEmpty() ||
-          getAttributeValue('value', chanVolMap.getLastElement()) !== '100.0'
-        ) {
-          const volE = new Element('volume', chanVolMap.getXml().getNamespaceURI());
-          volE.addAttribute(new Attribute('date', String(dd.startDate)));
-          volE.addAttribute(new Attribute('value', '100.0'));
-          volE.addAttribute(new Attribute('mandatory', 'true'));
-          chanVolMap.addElement(volE);
-        }
+    if (chanVolMap === null) return null;
+    for (const { dynamics: dd, subNote } of spans) {
+      if (subNote) {
+        DynamicsMap.generateSubNoteDynamics(dd, chanVolMap);
+        continue;
       }
-
-      for (; mapIndex < map.size(); ++mapIndex) {
-        const mapEntry = elementAt(map.getAllElements(), mapIndex, 'target entry');
-        if (mapEntry.value.getLocalName() !== 'note') continue;
-        if (mapEntry.key < dd.startDate) {
-          mapEntry.value.addAttribute(new Attribute('velocity', '100.0'));
-          continue;
-        }
-        if (mapEntry.key >= dd.endDate) break;
-        mapEntry.value.addAttribute(
-          new Attribute('velocity', String(dynamicsAt(dd, mapEntry.key))),
-        );
+      if (
+        chanVolMap.isEmpty() ||
+        getAttributeValue('value', chanVolMap.getLastElement()) !== '100.0'
+      ) {
+        const volE = new Element('volume', chanVolMap.getXml().getNamespaceURI());
+        volE.addAttribute(new Attribute('date', String(dd.startDate)));
+        volE.addAttribute(new Attribute('value', '100.0'));
+        volE.addAttribute(new Attribute('mandatory', 'true'));
+        chanVolMap.addElement(volE);
       }
     }
     return chanVolMap;
@@ -331,16 +345,17 @@ export class DynamicsMap extends GenericMap {
     first?.addAttribute(new Attribute('mandatory', 'true'));
   }
 
+  /**
+   * The tree form of a part's loudness with or without a `dynamicsMap`: {@link renderDynamicsToMap}
+   * where there is one, and otherwise every `<note>` of `map` at the default velocity, with no
+   * `channelVolumeMap`.
+   */
   static renderDynamicsToMap(
     map: GenericMap | null,
     dynamicsMap: DynamicsMap | null,
   ): GenericMap | null {
     if (dynamicsMap !== null) return dynamicsMap.renderDynamicsToMap(map);
-    if (map === null) return null;
-    for (const entry of map.getAllElements()) {
-      const e = entry.value;
-      if (e.getLocalName() === 'note') e.addAttribute(new Attribute('velocity', '100.0'));
-    }
+    writeVelocities(defaultVelocities(readPerformedNotes(map)));
     return null;
   }
 }
