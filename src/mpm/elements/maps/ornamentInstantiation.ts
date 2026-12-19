@@ -1064,6 +1064,10 @@ function createNote(
     const anchor = attribute('id', principal);
     if (anchor !== null) note.addAttribute(new Attribute('ornament.anchor', anchor.getValue()));
   }
+  // Where the principal stands in the score, which is where the figure is as loud as it would
+  // have been: what a global ornament's notes are given their velocity by
+  // (`Performance.renderGlobalFigureLoudness`), since they are made before the dynamics pass.
+  note.addAttribute(new Attribute('ornament.anchor.date', String(geometry.date)));
   return note;
 }
 

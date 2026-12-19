@@ -38,6 +38,7 @@
  * | `diatonic-key` | D8 — `interval.diatonic` against the MSM key signature |
  * | `legacy-timeunit` | D3 — the lenient read: legacy `time.unit`, suffix-less values, the `frame.start` alias |
  * | `v2-passthrough` | D6 — a v2 document still takes the v2 path through the v3 build |
+ * | `grace-crescendo` | a global map's figure is as loud as its principal, as a part's is |
  *
  * ## Timeouts
  *
@@ -247,6 +248,7 @@ const FIXTURES: readonly { name: string; notes: number }[] = [
   { name: 'diatonic-key', notes: 5 }, // 4 generated + one neighbour
   { name: 'legacy-timeunit', notes: 8 }, // 3 + 2 + 2 generated + one neighbour
   { name: 'v2-passthrough', notes: 6 }, // unchanged: the v2 path generates nothing
+  { name: 'grace-crescendo', notes: 3 }, // 2 generated + the neighbour
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -1392,6 +1394,74 @@ describe('a negative intensity reaches neither the augmented MSM nor the MIDI ex
 
 // ---------------------------------------------------------------------------------------
 // Cross-cutting: MIDI export and determinism
+// ---------------------------------------------------------------------------------------
+// a grace note on a crescendo: a figure as loud as its principal, in a global map as in a part's
+// ---------------------------------------------------------------------------------------
+
+describe('grace-crescendo: a figure as loud as its principal, in a global map too', () => {
+  /**
+   * The same document with the style and the ornamentationMap moved into the part, which
+   * instantiates the figure after the dynamics pass rather than before it.
+   */
+  function renderInPart(): NoteRecord[] {
+    const text = readFileSync(join(FIXTURE_DIR, 'grace-crescendo.mpm'), 'utf-8');
+    const styles = /<ornamentationStyles>[\s\S]*?<\/ornamentationStyles>/.exec(text)![0];
+    const map = /<ornamentationMap>[\s\S]*?<\/ornamentationMap>/.exec(text)![0];
+    const moved = text
+      .replace(styles, '')
+      .replace(map, '')
+      .replace('<header />', `<header>${styles}</header>`)
+      .replace('<dynamicsMap>', `${map}<dynamicsMap>`);
+    const msm = new Msm(readFileSync(join(FIXTURE_DIR, 'grace-crescendo.msm'), 'utf-8'));
+    const performance = new Mpm(moved).getAllPerformances().at(0);
+    if (performance === undefined) throw new Error('the twin has no performance');
+    return scoreNotes(performance.perform(msm)).filter((note) => note.generated === 'true');
+  }
+
+  it(
+    'lays the grace note out on the way up, a quarter before its principal',
+    () => {
+      const { notes, generated, warnings } = render('grace-crescendo');
+      // frame [720 − 360, 720], two slots: g at 360, P at its end, 720
+      expect(generated.map((note) => [note.pitch, note.date])).toEqual([
+        [62, 360],
+        [64, 720],
+      ]);
+      // q, struck where g is laid out, has the crescendo halfway: t = 0.5 on the default curve,
+      // (3 − 2 · 0.5) · 0.5² = 0.5 of the way from 40 to 80
+      expect(notes.find((note) => note.id === 'q')?.velocity).toBe(60);
+      expect(warnings).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'plays both notes of the figure at the loudness of the principal’s date, 80',
+    () => {
+      // the figure takes its principal's place, and so its loudness — not the 60 the crescendo
+      // has where the grace note is laid out
+      const { generated } = render('grace-crescendo');
+      expect(generated.map((note) => note.velocity)).toEqual([80, 80]);
+      expect(generated.map((note) => note.anchor)).toEqual(['P', 'P']);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'is as loud as the same figure in the part’s own map',
+    () => {
+      const inPart = renderInPart();
+      expect(inPart.map((note) => [note.pitch, note.date, note.velocity])).toEqual([
+        [62, 360, 80],
+        [64, 720, 80],
+      ]);
+      const { generated } = render('grace-crescendo');
+      expect(generated.map((note) => note.velocity)).toEqual(inPart.map((note) => note.velocity));
+    },
+    TIMEOUT,
+  );
+});
+
 // ---------------------------------------------------------------------------------------
 
 describe('every fixture exports to MIDI', () => {

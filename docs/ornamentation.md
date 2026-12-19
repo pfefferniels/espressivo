@@ -98,7 +98,10 @@ Written in code, the pool is `OrnamentNote`s handed to `OrnamentationMap.addOrna
 The `<ornamentDef>` says when: a negative `frame.offset` puts the figure before the beat, and the
 last slot — the principal — lands at the frame's end, so `frame.offset="-180ms"` with
 `frameLength="180ms"` plays the grace 180 ms early and the principal on time.
-`noteoff.shift="monophonic"` lets each grace note give way to the next. Generated notes carry the
+`noteoff.shift="monophonic"` lets each grace note give way to the next. However early the
+frame puts them, the grace notes are as loud as the principal would have been: the figure takes
+its loudness from the principal's date, in a global `ornamentationMap` as in a part's, and a
+`<dynamicsGradient>` of its own shades it from there. Generated notes carry the
 provenance below, and `ornamentSource` is the MEI grace note's `xml:id` when the pool note is
 named after it, as above.
 

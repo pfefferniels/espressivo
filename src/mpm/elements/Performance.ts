@@ -768,7 +768,13 @@ export class Performance extends AbstractXmlSubtree {
     pipe(
       Performance.collectPartMaps(dated),
       (part) => this.renderPartVoices(part, dated, mpm, ctx),
-      (part) => this.renderPartAccentuation(part, mpm, global),
+      // a global map's figures last, once both passes their loudness is read from have run
+      (part) =>
+        this.renderGlobalFigureLoudness(
+          this.renderPartAccentuation(part, mpm, global),
+          mpm,
+          global,
+        ),
       (part) => Performance.renderPartArticulation(part, mpm),
       (part) => Performance.renderPartRubato(part, mpm),
       (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
@@ -908,6 +914,66 @@ export class Performance extends AbstractXmlSubtree {
         state.timeSignatureMap !== null ? state.timeSignatureMap : global.timeSignatureMap,
         this.getPPQ(),
       );
+    return state;
+  }
+
+  /**
+   * The notes of a figure a *global* ornament generated, as loud as its principal would have
+   * been.
+   *
+   * A part's own ornaments are instantiated after the dynamics and accentuation passes, so the
+   * notes they generate inherit the principal's `velocity` (`ornamentInstantiation.ts`,
+   * `NOT_INHERITED`). A global map's are instantiated before either pass has run
+   * ({@link distributeGlobalOrnamentation}), and both passes then read each generated note at its
+   * own laid-out date: a grace note struck a beat early took the loudness the dynamics had there,
+   * the middle of a crescendo that arrives at its principal, and a figure was louder or softer
+   * than the same figure in a part's map. So the two passes run once more here, over a stand-in
+   * for each generated note dated where its principal is (`ornament.anchor.date`), and what they
+   * give the stand-in is the generated note's velocity. A part's figures are not in the score
+   * yet at this point, so only a global map's are touched; a score without one is left alone.
+   *
+   * Generic in the phase for the reason {@link renderPartAccentuation} is: both passes read the
+   * symbolic key and write `velocity`, nothing a phase is about.
+   */
+  private renderGlobalFigureLoudness<P extends Phase>(
+    state: At<PartRender, P>,
+    mpm: MpmMaps,
+    global: GlobalRender,
+  ): At<PartRender, P> {
+    const { score } = state;
+    if (score === null) return state;
+    const figure = score.getAllElementsOfType('note').flatMap(({ value }) => {
+      const anchor = attribute('ornament.anchor.date', value);
+      return anchor === null ? [] : [{ note: value, date: anchor.getValue() }];
+    });
+    if (figure.length === 0) return state;
+    const standIns = unwrapOr(GenericMap.createGenericMap('score'), null);
+    if (standIns === null) return state;
+
+    const pairs = figure.map(({ note, date }) => {
+      const standIn = new Element('note');
+      standIn.addAttribute(new Attribute('date', date));
+      standIns.addElement(standIn);
+      return { note, standIn };
+    });
+    // as `renderPartVoices` and `renderPartAccentuation` do it, the stand-ins in the notes' place
+    if (mpm.dynamics !== null) mpm.dynamics.renderDynamicsToMap(standIns);
+    else for (const { standIn } of pairs) standIn.addAttribute(new Attribute('velocity', '100.0'));
+    if (mpm.metricalAccentuation !== null)
+      mpm.metricalAccentuation.renderMetricalAccentuationToMap(
+        standIns,
+        state.timeSignatureMap !== null ? state.timeSignatureMap : global.timeSignatureMap,
+        this.getPPQ(),
+      );
+
+    for (const { note, standIn } of pairs) {
+      const velocity = attribute('velocity', standIn);
+      if (velocity === null) continue;
+      // in place, so that the note's attributes keep the order the dynamics pass wrote them in
+      const own = attribute('velocity', note);
+      if (own === null) note.addAttribute(new Attribute('velocity', velocity.getValue()));
+      else own.setValue(velocity.getValue());
+    }
     return state;
   }
 
