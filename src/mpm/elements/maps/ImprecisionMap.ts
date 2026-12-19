@@ -204,6 +204,32 @@ function handoverValue(
 }
 
 /**
+ * The draws the chord shake makes: which simultaneous offset keeps its value, and the seed of
+ * each re-roll. `seed()` answers null when the render is unseeded, so the re-roll keeps the
+ * provider's own random seed.
+ */
+interface ShakeDraws {
+  readonly unit: () => number;
+  readonly seed: () => number | null;
+}
+
+/**
+ * The shake's draws for imprecision stream `ordinal`: from a stream derived from
+ * `ctx.options.seed` when the render is seeded, from `Math.random` otherwise, as meico does.
+ *
+ * The derived stream uses the part index `-1`, which no distribution index takes, so it is
+ * disjoint from every distribution's own stream.
+ */
+function shakeDraws(ctx: RenderContext | undefined, ordinal: number): ShakeDraws {
+  const base = ctx?.options.seed;
+  if (base === undefined) return { unit: Math.random, seed: () => null };
+  const stream = RandomNumberProvider.createRandomNumberProvider_uniformDistribution(0, 1);
+  stream.setSeed(deriveSeed(base, ordinal, -1));
+  const unit = (): number => stream.nextUnitRandom();
+  return { unit, seed: () => Math.floor(unit() * 0x7fffffff) || 1 };
+}
+
+/**
  * Seed a correlated distribution's starting value: continue from `value` if a
  * predecessor supplied one, otherwise start from a random point in the middle half of
  * the provider's range (the `* 0.5` scale factor plus the `+ scaleFactor * 0.5`
@@ -684,8 +710,9 @@ export class ImprecisionMap extends GenericMap {
     }
 
     if (shakePolyphonicPart) {
-      if (domain === ImprecisionMap.TIMING) ImprecisionMap.shakeTimingOffsets(offsets);
-      else ImprecisionMap.shakeOffsets(offsets);
+      const draws = shakeDraws(ctx, ordinal);
+      if (domain === ImprecisionMap.TIMING) ImprecisionMap.shakeTimingOffsets(offsets, draws);
+      else ImprecisionMap.shakeOffsets(offsets, draws);
     }
 
     ImprecisionMap.addOffsetsToAttributes(offsets, domain);
@@ -706,25 +733,31 @@ export class ImprecisionMap extends GenericMap {
     }
   }
 
-  private static shakeOffsets(offsets: Map<number, KeyValue<number, Attribute>[]>): void {
+  private static shakeOffsets(
+    offsets: Map<number, KeyValue<number, Attribute>[]>,
+    draws: ShakeDraws,
+  ): void {
     for (const [, entries] of offsets) {
       if (entries.length < 2) continue;
 
-      const keepOffset = Math.floor(Math.random() * entries.length);
+      const keepOffset = Math.floor(draws.unit() * entries.length);
 
       for (const [i, entry] of entries.entries()) {
         if (i === keepOffset) continue;
 
-        entry.key = ImprecisionMap.shake(entry.key);
+        entry.key = ImprecisionMap.shake(entry.key, draws.seed());
       }
     }
   }
 
-  private static shakeTimingOffsets(offsets: Map<number, KeyValue<number, Attribute>[]>): void {
+  private static shakeTimingOffsets(
+    offsets: Map<number, KeyValue<number, Attribute>[]>,
+    draws: ShakeDraws,
+  ): void {
     for (const [, entries] of offsets) {
       if (entries.length < 2) continue;
 
-      const keepOffset = Math.floor(Math.random() * entries.length);
+      const keepOffset = Math.floor(draws.unit() * entries.length);
       const pitchOffsetTuplet = new Map<number, number>();
 
       // The kept entry defines the offset for its pitch, so it is filed before the others are
@@ -756,7 +789,7 @@ export class ImprecisionMap extends GenericMap {
           }
         }
 
-        entry.key = ImprecisionMap.shake(entry.key);
+        entry.key = ImprecisionMap.shake(entry.key, draws.seed());
 
         if (pitchAtt !== null) {
           const pitch = parseFloat(pitchAtt.getValue());
@@ -776,23 +809,26 @@ export class ImprecisionMap extends GenericMap {
    * branches exist because a triangular distribution needs its limits in ascending order,
    * and which of `offset` and `offset * 0.5` is the smaller flips with the sign.
    */
-  private static shake(offset: number): number {
+  private static shake(offset: number, seed: number | null): number {
     const of_ = offset * 0.5;
-    if (offset < 0.0)
-      return RandomNumberProvider.createRandomNumberProvider_triangularDistribution(
-        offset,
-        of_,
-        of_,
-        offset,
-        of_,
-      ).getValue(0);
-    return RandomNumberProvider.createRandomNumberProvider_triangularDistribution(
-      of_,
-      offset,
-      offset,
-      of_,
-      offset,
-    ).getValue(0);
+    const triangle =
+      offset < 0.0
+        ? RandomNumberProvider.createRandomNumberProvider_triangularDistribution(
+            offset,
+            of_,
+            of_,
+            offset,
+            of_,
+          )
+        : RandomNumberProvider.createRandomNumberProvider_triangularDistribution(
+            of_,
+            offset,
+            offset,
+            of_,
+            offset,
+          );
+    if (seed !== null) triangle.setSeed(seed);
+    return triangle.getValue(0);
   }
 
   /**

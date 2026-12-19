@@ -19,27 +19,23 @@ import type { Normalized } from '../../src/units.js';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
 /**
- * An MSM with one part and eight notes for imprecision to move around.
- *
- * The half-length durations are load-bearing. A seeded render is only reproducible while no
- * two offsets share a `milliseconds.date`: where two do, `ImprecisionMap.shakeTimingOffsets`
- * picks the one that keeps its value with a bare `Math.random()` and re-rolls the rest
- * through an unseeded `RandomNumberProvider` — inherited from the reference
- * (`ImprecisionMap.java:845,894`) and unaffected by any seed. With `duration = ppq` every
- * note's end lands exactly on the next note's start and the seed stops determining the
- * output; at half that, every date is distinct.
+ * An MSM with one part and eight notes for imprecision to move around. `chords` adds a second
+ * note under each, so that offsets share a `milliseconds.date` and the chord shake runs.
  */
-function makeMsm(ppq = 720): Msm {
+function makeMsm(ppq = 720, chords = false): Msm {
   const msm = Msm.createMsm('Options Test', 'msm-id', ppq);
   const part = Msm.makePart('Piano', 1, 0, 0);
   const score = part.getFirstChildElement('dated')!.getFirstChildElement('score')!;
+  const voices = chords ? [0, 4] : [0];
   for (let i = 0; i < 8; ++i) {
-    const n = new Element('note');
-    n.addAttribute(new Attribute('xml:id', XML_NS, `n${i + 1}`));
-    n.addAttribute(new Attribute('date', String(i * ppq)));
-    n.addAttribute(new Attribute('duration', String(ppq / 2)));
-    n.addAttribute(new Attribute('midi.pitch', String(60 + i)));
-    score.appendChild(n);
+    for (const interval of voices) {
+      const n = new Element('note');
+      n.addAttribute(new Attribute('xml:id', XML_NS, `n${i + 1}_${interval}`));
+      n.addAttribute(new Attribute('date', String(i * ppq)));
+      n.addAttribute(new Attribute('duration', String(chords ? ppq : ppq / 2)));
+      n.addAttribute(new Attribute('midi.pitch', String(60 + i + interval)));
+      score.appendChild(n);
+    }
   }
   msm.addPart(part);
   return msm;
@@ -85,8 +81,8 @@ function makeMovementPerformance(): Performance {
 }
 
 /** Rendered MIDI as bytes, through the full four-hop chain of ARCHITECTURE.md §2.4. */
-function midiBytes(options?: RenderOptions): string {
-  const midi = makeMsm().exportExpressiveMidi(makePerformance(), true, options)!;
+function midiBytes(options?: RenderOptions, chords = false): string {
+  const midi = makeMsm(720, chords).exportExpressiveMidi(makePerformance(), true, options)!;
   return Buffer.from(midi.exportMidi()).toString('hex');
 }
 
@@ -166,6 +162,16 @@ describe('RenderOptions', () => {
   describe('seed', () => {
     it('renders byte-identical MIDI for the same seed', () => {
       expect(midiBytes({ seed: 1234 })).toBe(midiBytes({ seed: 1234 }));
+    });
+
+    it('renders byte-identical MIDI for the same seed when offsets coincide', () => {
+      // Chords, and every note ending where the next begins: the chord shake runs on every date.
+      expect(midiBytes({ seed: 7 }, true)).toBe(midiBytes({ seed: 7 }, true));
+      expect(midiBytes({ seed: 7 }, true)).not.toBe(midiBytes({ seed: 8 }, true));
+    });
+
+    it('leaves the chord shake nondeterministic without a seed', () => {
+      expect(midiBytes(undefined, true)).not.toBe(midiBytes(undefined, true));
     });
 
     it('renders different MIDI for a different seed', () => {
