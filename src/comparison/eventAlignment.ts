@@ -388,7 +388,9 @@ function solve<T extends AlignableEvent>(
 
   // Least cost; at a tie a match, then the drop {@link preferredDrop} names.
   const choose = (costs: readonly (number | undefined)[], i: number, j: number): number => {
-    const [match = Infinity, dropA = Infinity, dropB = Infinity] = costs;
+    const match = costs[MATCH] ?? Number.POSITIVE_INFINITY;
+    const dropA = costs[DROP_A] ?? Number.POSITIVE_INFINITY;
+    const dropB = costs[DROP_B] ?? Number.POSITIVE_INFINITY;
     const best = Math.min(match, dropA, dropB);
     if (!Number.isFinite(best)) return -1;
     if (best === match) return MATCH;

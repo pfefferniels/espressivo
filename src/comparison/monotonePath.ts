@@ -63,10 +63,10 @@ export function leastCostMonotonePath(
   for (let i = 0; i <= n; ++i)
     for (let j = 0; j <= m; ++j) {
       if (i === 0 && j === 0) continue;
-      for (const [index, move] of moves.entries()) {
+      moves.forEach((move, index) => {
         const fits = i >= move.a && j >= move.b;
         costs[index] = fits ? extend(costAt(i - move.a, j - move.b), i, j, index) : undefined;
-      }
+      });
       const choice = choose(costs, i, j);
       cost[i * width + j] = choice < 0 ? Number.POSITIVE_INFINITY : chosenCost(costs, choice);
       taken[i * width + j] = choice;

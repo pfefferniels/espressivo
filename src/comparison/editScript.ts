@@ -403,6 +403,21 @@ export function editScript<I extends EditableInstruction, S>(
     return built;
   };
 
+  // The recurrence extends every move into a cell before it moves on to the next cell, so holding
+  // the last cell's state builds it once per cell rather than once per move, in O(n + m) space
+  // where a per-cell memo like `phi`'s would take O(nm(n + m)). Any other order is still correct,
+  // only slower.
+  let heldSlot = -1;
+  let heldState: readonly I[] = [];
+  const stateOfCell = (i: number, j: number): readonly I[] => {
+    const slot = i * width + j;
+    if (slot !== heldSlot) {
+      heldState = editStateAt(a, b, i, j);
+      heldSlot = slot;
+    }
+    return heldState;
+  };
+
   const moveSet = movesOf(search.moves === true);
   const extend = (source: number, i: number, j: number, move: number): number => {
     const { a: consumed, b: produced } = elementAt(moveSet, move, 'the edit move set');
@@ -412,7 +427,7 @@ export function editScript<I extends EditableInstruction, S>(
         phi(i - consumed, j - produced),
         phi(i, j),
         editStateAt(a, b, i - consumed, j - produced),
-        editStateAt(a, b, i, j),
+        stateOfCell(i, j),
       )
     );
   };
@@ -424,8 +439,8 @@ export function editScript<I extends EditableInstruction, S>(
   const choose = (costs: readonly (number | undefined)[]): number => {
     let best = Number.POSITIVE_INFINITY;
     let chosen = -1;
-    for (const [move, candidate] of costs.entries()) {
-      if (candidate === undefined) continue;
+    costs.forEach((candidate, move) => {
+      if (candidate === undefined) return;
       const wins =
         move === SUBSTITUTE
           ? true
@@ -436,7 +451,7 @@ export function editScript<I extends EditableInstruction, S>(
         best = candidate;
         chosen = move;
       }
-    }
+    });
     return chosen;
   };
 
