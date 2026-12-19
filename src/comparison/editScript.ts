@@ -56,6 +56,7 @@
 import { filterMap, zipWith } from '../prelude/index.js';
 
 import { elementAt, numberAt } from '../prelude/seq.js';
+import { leastCostMonotonePath, type AlignmentMove } from './monotonePath.js';
 
 /** What the DP needs of an instruction: where it sits. Everything else belongs to the caller. */
 export interface EditableInstruction {
@@ -349,15 +350,30 @@ function stateFromFlags<I extends EditableInstruction>(
 // The DP
 // ---------------------------------------------------------------------------
 
-/** Backpointer codes; `NONE` is the origin. */
-const FROM_NONE = 0;
-const FROM_SUBSTITUTE = 1;
-const FROM_DELETE = 2;
-const FROM_INSERT = 3;
-/** One A instruction became several B ones; the span travels in a parallel array. */
-const FROM_FRAGMENT = 4;
-/** Several A instructions became one B; likewise. */
-const FROM_CONSOLIDATE = 5;
+/** The plain moves, as indices into the move set {@link movesOf} builds. */
+const SUBSTITUTE = 0;
+const DELETE = 1;
+const INSERT = 2;
+
+/** The move set: the three plain ops, then `fragment` for each span, then `consolidate`. */
+function movesOf(moves: boolean): readonly AlignmentMove[] {
+  const plain = [
+    { a: 1, b: 1 },
+    { a: 1, b: 0 },
+    { a: 0, b: 1 },
+  ];
+  if (!moves) return plain;
+  const spans = Array.from({ length: MAX_MOVE_SPAN - 1 }, (_, index) => index + 2);
+  return [...plain, ...spans.map((k) => ({ a: 1, b: k })), ...spans.map((k) => ({ a: k, b: 1 }))];
+}
+
+/** What a move of {@link movesOf}'s set is called in the script. */
+function moveKindOf(move: number, consumed: number, produced: number): EditMove {
+  if (move === SUBSTITUTE) return 'substitute';
+  if (move === DELETE) return 'delete';
+  if (move === INSERT) return 'insert';
+  return produced > consumed ? 'fragment' : 'consolidate';
+}
 
 /**
  * The minimal-cost monotone edit script from `a` to `b` under sequential pricing.
@@ -387,186 +403,58 @@ export function editScript<I extends EditableInstruction, S>(
     return built;
   };
 
-  const cost = new Float64Array((n + 1) * width);
-  const from = new Int8Array((n + 1) * width);
-  // How many instructions the move consumed on its MANY side; 1 for every plain op.
-  const span = new Int8Array((n + 1) * width).fill(1);
-  const moves = search.moves === true;
+  const moveSet = movesOf(search.moves === true);
+  const extend = (source: number, i: number, j: number, move: number): number => {
+    const { a: consumed, b: produced } = elementAt(moveSet, move, 'the edit move set');
+    return (
+      source +
+      pricing.norm(
+        phi(i - consumed, j - produced),
+        phi(i, j),
+        editStateAt(a, b, i - consumed, j - produced),
+        editStateAt(a, b, i, j),
+      )
+    );
+  };
 
-  // The three tables are read at computed strides all through the recurrence and the traceback,
-  // so a stride bug should be a `RangeError` naming the table rather than an `undefined` that
-  // arrives in a published cost.
-  const costAt = (row: number, column: number): number =>
-    numberAt(cost, row * width + column, "the edit DP's cost table");
-
-  for (let i = 0; i <= n; ++i)
-    for (let j = 0; j <= m; ++j) {
-      if (i === 0 && j === 0) {
-        from[0] = FROM_NONE;
-        continue;
+  // the precedence: a tie keeps the earlier candidate, so the order of the move set IS the
+  // rule. `fragment` and `consolidate` rank below the plain ops and must clear
+  // {@link MOVE_MARGIN} to win, which makes the op kind a statement about the price rather than
+  // about the last ulp of it.
+  const choose = (costs: readonly (number | undefined)[]): number => {
+    let best = Number.POSITIVE_INFINITY;
+    let chosen = -1;
+    for (const [move, candidate] of costs.entries()) {
+      if (candidate === undefined) continue;
+      const wins =
+        move === SUBSTITUTE
+          ? true
+          : move <= INSERT
+            ? candidate < best
+            : candidate < best - MOVE_MARGIN * Math.abs(best);
+      if (wins) {
+        best = candidate;
+        chosen = move;
       }
-
-      let best = Number.POSITIVE_INFINITY;
-      let bestFrom = FROM_NONE;
-
-      // the precedence, applied at the cell: strict `<` after the substitute branch means
-      // a tie keeps the earlier candidate, so the order of these three blocks IS the rule.
-      if (i > 0 && j > 0) {
-        best =
-          costAt(i - 1, j - 1) +
-          pricing.norm(
-            phi(i - 1, j - 1),
-            phi(i, j),
-            editStateAt(a, b, i - 1, j - 1),
-            editStateAt(a, b, i, j),
-          );
-        bestFrom = FROM_SUBSTITUTE;
-      }
-      if (i > 0) {
-        const candidate =
-          costAt(i - 1, j) +
-          pricing.norm(
-            phi(i - 1, j),
-            phi(i, j),
-            editStateAt(a, b, i - 1, j),
-            editStateAt(a, b, i, j),
-          );
-        if (candidate < best) {
-          best = candidate;
-          bestFrom = FROM_DELETE;
-        }
-      }
-      if (j > 0) {
-        const candidate =
-          costAt(i, j - 1) +
-          pricing.norm(
-            phi(i, j - 1),
-            phi(i, j),
-            editStateAt(a, b, i, j - 1),
-            editStateAt(a, b, i, j),
-          );
-        if (candidate < best) {
-          best = candidate;
-          bestFrom = FROM_INSERT;
-        }
-      }
-
-      // the two, and they rank BELOW the plain ops so a tie keeps the primitive. A move must
-      // clear {@link MOVE_MARGIN} to win, which is what makes the op kind a statement about
-      // the price rather than about the last ulp of it.
-      let bestSpan = 1;
-      if (moves) {
-        // `fragment`: one `a[i-1]` became `b[j-k .. j)`, `k ≥ 2`.
-        for (let k = 2; k <= MAX_MOVE_SPAN && i > 0 && j >= k; ++k) {
-          const candidate =
-            costAt(i - 1, j - k) +
-            pricing.norm(
-              phi(i - 1, j - k),
-              phi(i, j),
-              editStateAt(a, b, i - 1, j - k),
-              editStateAt(a, b, i, j),
-            );
-          if (candidate < best - MOVE_MARGIN * Math.abs(best)) {
-            best = candidate;
-            bestFrom = FROM_FRAGMENT;
-            bestSpan = k;
-          }
-        }
-        // `consolidate`: `a[i-k .. i)` became one `b[j-1]`.
-        for (let k = 2; k <= MAX_MOVE_SPAN && j > 0 && i >= k; ++k) {
-          const candidate =
-            costAt(i - k, j - 1) +
-            pricing.norm(
-              phi(i - k, j - 1),
-              phi(i, j),
-              editStateAt(a, b, i - k, j - 1),
-              editStateAt(a, b, i, j),
-            );
-          if (candidate < best - MOVE_MARGIN * Math.abs(best)) {
-            best = candidate;
-            bestFrom = FROM_CONSOLIDATE;
-            bestSpan = k;
-          }
-        }
-      }
-
-      cost[i * width + j] = best;
-      from[i * width + j] = bestFrom;
-      span[i * width + j] = bestSpan;
     }
+    return chosen;
+  };
 
-  // Traceback, then delivery order, then the replay that prices what is delivered.
-  const traced: DeliverableStep<I>[] = [];
-  for (let i = n, j = m; i > 0 || j > 0;) {
-    const code = numberAt(from, i * width + j, "the edit DP's backpointer table");
-    const k = numberAt(span, i * width + j, "the edit DP's span table");
-    if (code === FROM_SUBSTITUTE) {
-      const consumed = elementAt(a, i - 1, A_SEQUENCE);
-      const produced = elementAt(b, j - 1, B_SEQUENCE);
-      traced.push({
-        move: 'substitute',
-        a: consumed,
-        b: produced,
-        aItems: [consumed],
-        bItems: [produced],
-        indexA: i - 1,
-        indexB: j - 1,
-      });
-      i -= 1;
-      j -= 1;
-    } else if (code === FROM_DELETE) {
-      const consumed = elementAt(a, i - 1, A_SEQUENCE);
-      traced.push({
-        move: 'delete',
-        a: consumed,
-        b: null,
-        aItems: [consumed],
-        bItems: [],
-        indexA: i - 1,
-        indexB: null,
-      });
-      i -= 1;
-    } else if (code === FROM_FRAGMENT) {
-      const consumed = elementAt(a, i - 1, A_SEQUENCE);
-      traced.push({
-        move: 'fragment',
-        a: consumed,
-        b: elementAt(b, j - k, B_SEQUENCE),
-        aItems: [consumed],
-        bItems: b.slice(j - k, j),
-        indexA: i - 1,
-        indexB: j - k,
-      });
-      i -= 1;
-      j -= k;
-    } else if (code === FROM_CONSOLIDATE) {
-      const produced = elementAt(b, j - 1, B_SEQUENCE);
-      traced.push({
-        move: 'consolidate',
-        a: elementAt(a, i - k, A_SEQUENCE),
-        b: produced,
-        aItems: a.slice(i - k, i),
-        bItems: [produced],
-        indexA: i - k,
-        indexB: j - 1,
-      });
-      i -= k;
-      j -= 1;
-    } else {
-      const produced = elementAt(b, j - 1, B_SEQUENCE);
-      traced.push({
-        move: 'insert',
-        a: null,
-        b: produced,
-        aItems: [],
-        bItems: [produced],
-        indexA: null,
-        indexB: j - 1,
-      });
-      j -= 1;
-    }
-  }
-  traced.reverse();
+  const path = leastCostMonotonePath(n, m, moveSet, extend, choose);
+
+  // Delivery order next, then the replay that prices what is delivered.
+  const traced = path.steps.map(({ move, i, j }): DeliverableStep<I> => {
+    const { a: consumed, b: produced } = elementAt(moveSet, move, 'the edit move set');
+    return {
+      move: moveKindOf(move, consumed, produced),
+      a: consumed === 0 ? null : elementAt(a, i - consumed, A_SEQUENCE),
+      b: produced === 0 ? null : elementAt(b, j - produced, B_SEQUENCE),
+      aItems: a.slice(i - consumed, i),
+      bItems: b.slice(j - produced, j),
+      indexA: consumed === 0 ? null : i - consumed,
+      indexB: produced === 0 ? null : j - produced,
+    };
+  });
 
   const ordered = traced.toSorted(compareDelivery);
 
@@ -618,7 +506,7 @@ export function editScript<I extends EditableInstruction, S>(
 
   return {
     steps,
-    scriptCost: costAt(n, m),
+    scriptCost: path.cost,
     replayedDelta: replayed,
     directDistance: pricing.norm(
       phi(0, 0),
