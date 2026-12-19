@@ -561,3 +561,26 @@ describe('Mei2MsmConverter – processChoice picks one editorial reading', () =>
     expect(noteIds(msm)).toEqual(['AFTER']);
   });
 });
+
+describe('Mei2MsmConverter – an expansion plays a repeated section twice', () => {
+  it('converts `#A #B #A` as A, B, A', () => {
+    const msm = convertToMsm(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef meter.count="1" meter.unit="4"><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+    <section>
+      <expansion plist="#A #B #A"/>
+      <section xml:id="A"><measure n="1"><staff n="1"><layer n="1"><note xml:id="a" pname="c" oct="4" dur="4"/></layer></staff></measure></section>
+      <section xml:id="B"><measure n="2"><staff n="1"><layer n="1"><note xml:id="b" pname="d" oct="4" dur="4"/></layer></staff></measure></section>
+    </section>
+  </score></mdiv></body></music>
+</mei>`);
+
+    const notes = descendants(msm, 'note');
+    expect(notes.map((n) => n.getAttributeValue('pitchname'))).toEqual(['c', 'd', 'c']);
+    expect(notes.map((n) => n.getAttributeValue('date'))).toEqual(['0', '720', '1440']);
+    // the repeat's note carries the copy's id, so every MSM note stays addressable
+    expect(notes[2]?.getAttributeValue('xml:id')).toMatch(/^meico_expansion_of_a_/);
+  });
+});

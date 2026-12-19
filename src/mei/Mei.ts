@@ -4,10 +4,10 @@ import type { KeyValue } from '../supplementary/KeyValue.js';
 import { duration2decimal } from '../music/duration.js';
 import { getFilenameWithoutExtension } from '../music/text.js';
 import {
+  allChildElements,
   attribute,
   descendantElements,
   firstChildElement,
-  firstChildElementOf,
   getAttributeValue,
 } from '../xml/tree.js';
 import { foldl } from '../prelude/index.js';
@@ -57,6 +57,38 @@ const MINIMAL_MEI = `<?xml version="1.0" encoding="UTF-8"?>
  */
 function childPath(start: Element | null, ...names: readonly string[]): Element | null {
   return foldl(names, start, (e, name) => (e === null ? null : firstChildElement(name, e)));
+}
+
+/**
+ * A deep copy of `element` in which every `id`/`xml:id` is renamed
+ * `meico_expansion_of_<old id>_<uuid>`, and every whitespace-separated `#<old id>` token in an
+ * attribute value is rewritten to the new id, so references inside the copy point into the
+ * copy. References to elements outside `element` are left as they are.
+ *
+ * `element` is not modified. Draws one UUID per identified element, in pre-order.
+ * O(n) in the size of `element`'s subtree.
+ */
+function copyWithFreshIds(element: Element): Element {
+  const copy = element.copy();
+  const subtree = [copy, ...descendantElements(copy, () => true)];
+
+  const renamed = new Map<string, string>();
+  for (const e of subtree) {
+    const id = attribute('id', e);
+    if (id === null) continue;
+    const newId = `meico_expansion_of_${id.getValue()}_${uuidv4()}`;
+    renamed.set(`#${id.getValue()}`, `#${newId}`);
+    id.setValue(newId);
+  }
+
+  // [knowledge] An XPath because `Element` offers no enumeration of an element's attributes;
+  // it runs once per repeat, not per element.
+  for (const node of copy.query("descendant-or-self::*/@*[contains(., '#')]")) {
+    if (!(node instanceof Attribute)) continue;
+    node.setValue(node.getValue().replace(/\S+/g, (token) => renamed.get(token) ?? token));
+  }
+
+  return copy;
 }
 
 /**
@@ -530,28 +562,17 @@ export class Mei extends XmlBase {
    * `root`, which the caller substitutes for `root`.
    *
    * An `expansion`'s `plist` is a space-separated list of `#`-references naming its
-   * siblings in playing order — repeats are expressed by naming a sibling twice. The pass
-   * is three steps on a deep copy:
+   * siblings in playing order; a sibling named twice is played twice. The pass works on a deep
+   * copy:
    * 1. delete the `expansion` elements themselves (they are instructions, not music), and
-   *    read the `plist`. An `expansion` without a `plist` is invalid and is treated as
-   *    absent — *not* as an empty plist, which would delete all the music;
-   * 2. recurse depth-first over the children (backwards, since children are removed during
-   *    the walk), dropping any child that the `plist` does not name;
-   * 3. detach all children into an id-keyed map, then re-append them in `plist` order.
+   *    read the first one's `plist`. An `expansion` without a `plist` is treated as absent,
+   *    not as an empty plist, which would delete all the music;
+   * 2. resolve every child recursively, dropping any child the `plist` does not name;
+   * 3. lay the children out in `plist` order. The first occurrence of a child is the child
+   *    itself; every later one is {@link copyWithFreshIds}, so ids stay unique and references
+   *    inside a repeat point into that repeat.
    *
-   * Two port divergences, both latent — no fixture in the suite has an `expansion`, and fixing
-   * either would be a behaviour change.
-   *
-   * The `catch` in step 3 is Java's repeat mechanism: appending an element that already has a
-   * parent throws `MultipleParentException` there, and the handler makes a fresh copy with
-   * fresh `meico_expansion_of_…` ids. This port's {@link Element.appendChild} does not throw —
-   * it silently detaches the node from its old parent and re-appends it. So the `try` always
-   * succeeds, the handler is unreachable, and a repeated `plist` entry moves the section to its
-   * later position instead of duplicating it: `A B A` plays as `B A`.
-   *
-   * Inside that handler, Java additionally rewrites `#`-references among the copy's descendants
-   * so they point at the renamed copies (`Mei.java`, the `copyDescendants` loop). This port does
-   * not: the id map `idOldAndNew` is built and never consumed.
+   * O(n) in the size of `root`'s subtree, plus the size of every repeated child per repeat.
    */
   private _resolveExpansions(root: Element): Element {
     const regularizedRoot = root.copy();
@@ -559,22 +580,14 @@ export class Mei extends XmlBase {
     let plist: string[] | null = null;
 
     if (expansion !== null) {
-      // Remove all expansion elements
-      const expansions = regularizedRoot.getChildElements('expansion');
-      for (let i = expansions.size() - 1; i >= 0; --i) {
-        regularizedRoot.removeChild(expansions.get(i));
-      }
+      for (const e of allChildElements(regularizedRoot, 'expansion'))
+        regularizedRoot.removeChild(e);
 
-      // Parse plist
       const plistValue = expansion.getAttributeValue('plist');
-      if (plistValue !== null) {
-        plist = plistValue.trim().replace(/#/g, '').split(/\s+/);
-      } else {
-        // expansion with no plist is not valid
-      }
+      if (plistValue !== null) plist = plistValue.trim().replace(/#/g, '').split(/\s+/);
     }
 
-    // Depth-first resolution
+    // Backwards, since children are removed during the walk.
     const children = regularizedRoot.getChildElements();
     for (let i = children.size() - 1; i >= 0; --i) {
       const child = children.get(i);
@@ -590,43 +603,21 @@ export class Mei extends XmlBase {
       regularizedRoot.replaceChild(child, this._resolveExpansions(child));
     }
 
-    // Rearrange children according to plist
     if (plist !== null) {
-      const childHash = new Map<string, Element>();
-
-      let child = firstChildElementOf(regularizedRoot);
-      while (child !== null) {
+      // `getAttributeValue` answers `''` for an absent id, so an unidentified child is keyed
+      // under `''`, which only an empty `plist` names.
+      const childById = new Map<string, Element>();
+      for (const child of allChildElements(regularizedRoot)) {
         child.detach();
-        // `getAttributeValue` answers `''` rather than null for an absent `@xml:id`, so Java's
-        // `id != null` guard here skipped nothing: an unidentified child is keyed under `''`.
-        childHash.set(getAttributeValue('id', child), child);
-        child = firstChildElementOf(regularizedRoot);
+        childById.set(getAttributeValue('id', child), child);
       }
 
+      const played = new Set<string>();
       for (const plistEntry of plist) {
-        const c = childHash.get(plistEntry);
+        const c = childById.get(plistEntry);
         if (c === undefined) continue;
-
-        try {
-          regularizedRoot.appendChild(c);
-        } catch {
-          // Element already has a parent (was already appended)
-          const copy = c.copy();
-          const idOldAndNew = new Map<string, string>();
-
-          const cs = copy.query('descendant-or-self::*[@xml:id or @id]');
-          for (let i = 0; i < cs.size(); ++i) {
-            const ce = cs.get(i) as unknown as Element;
-            const idAttr = attribute('id', ce);
-            if (idAttr) {
-              const newId = `meico_expansion_of_${idAttr.getValue()}_${uuidv4()}`;
-              idOldAndNew.set(`#${idAttr.getValue()}`, `#${newId}`);
-              idAttr.setValue(newId);
-            }
-          }
-
-          regularizedRoot.appendChild(copy);
-        }
+        regularizedRoot.appendChild(played.has(plistEntry) ? copyWithFreshIds(c) : c);
+        played.add(plistEntry);
       }
     }
 
