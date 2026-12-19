@@ -1,5 +1,5 @@
 /**
- * Compile-time units of measure, with zero runtime cost (ARCHITECTURE.md §7, RULE U1).
+ * Compile-time units of measure, with zero runtime cost (ARCHITECTURE.md RULE U1).
  *
  * The failure these prevent happened: `movementSegment` (`mpm/elements/maps/data/movement.ts`) takes its
  * sampling threshold in a normalized 0..1 domain and returns values scaled ×127, so

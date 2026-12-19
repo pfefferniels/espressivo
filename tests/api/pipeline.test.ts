@@ -1,5 +1,5 @@
 /**
- * The public facade (ARCHITECTURE.md §2): behaviour, field mapping and error policy.
+ * The public facade (ARCHITECTURE.md RULE F1): behaviour, field mapping and error policy.
  *
  * Plain-data guarantees (RULE F1/I3) live in `plain-data.test.ts`, the seed and sampling
  * knobs (RULE F7/I5) in `determinism.test.ts`, and byte equivalence with the classic class
@@ -199,7 +199,7 @@ describe('facade: performMsm', () => {
     expect(result).not.toContain('<?xml');
   });
 
-  it('does not mutate its input — the input is text (RULE I3a)', () => {
+  it('does not mutate its input — the input is text (RULE I3(a))', () => {
     const input = movement();
     const before = input.msm;
     performMsm(input);
@@ -242,7 +242,7 @@ describe('facade: performMsm', () => {
   });
 });
 
-describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)', () => {
+describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)', () => {
   /**
    * Reads the fixture's `<note>` attributes independently of the facade's own reader.
    *
@@ -793,7 +793,7 @@ describe('facade: renderMidi / renderExpressiveMidi', () => {
     expect(String.fromCharCode(...bytes.subarray(0, 4))).toBe('MThd');
   });
 
-  it('refuses to render an unperformed MSM as expressive MIDI (§8.4, RULE E3)', () => {
+  it('refuses to render an unperformed MSM as expressive MIDI (RULE E3)', () => {
     expect(() => renderExpressiveMidi({ msm: allMaps('movement', 'msm') })).toThrow(
       EmptyDocumentError,
     );

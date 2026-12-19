@@ -188,7 +188,7 @@ function datePosition(m: Movement, t: number): CurvePoint {
  *
  * @param maxStepSize in the **normalized 0..1** position domain — the domain the
  *   subdivision compares against, not the 0..127 one the result is scaled into. Feeding it
- *   a 0..127 threshold is the 16129 bug of ARCHITECTURE.md §7.
+ *   a 0..127 threshold is the 16129 hazard of ARCHITECTURE.md RULE U3.
  * @returns `[date, value]` pairs where `date` is symbolic ticks and `value` is already
  *   0..127. The array is this function's own working state, spliced and mutated in place.
  */

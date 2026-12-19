@@ -3,7 +3,7 @@
  * consumer's request) and the movement sampling step
  * (RULE I5).
  *
- * The class-level tests prove the plumbing through the four seed hops (ARCHITECTURE.md §2.4).
+ * The class-level tests prove the plumbing through the render chain (ARCHITECTURE.md RULE F8).
  * What is proved here
  * is that `PerformOptions` reaches it: the facade is the layer the consumer calls, and a knob
  * that is validated and then dropped passes every one of those tests.

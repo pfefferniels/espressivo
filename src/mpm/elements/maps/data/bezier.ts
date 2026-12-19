@@ -117,7 +117,7 @@ export function bezierPoint(
  *
  * `maxStepSize` is in the value domain of whatever `point` returns; for a movement that is
  * the normalized 0..1 position domain, *not* the 0..127 range it later scales into.
- * Confusing the two is the 16129 bug of ARCHITECTURE.md §7.
+ * Confusing the two is the 16129 hazard of ARCHITECTURE.md RULE U3.
  *
  * @returns the working series itself, so the caller can keep mutating it.
  */

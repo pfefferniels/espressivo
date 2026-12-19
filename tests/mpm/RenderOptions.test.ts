@@ -84,7 +84,7 @@ function makeMovementPerformance(): Performance {
   return perf;
 }
 
-/** Rendered MIDI as bytes, through the full four-hop chain of ARCHITECTURE.md §2.4. */
+/** Rendered MIDI as bytes, through the full chain of ARCHITECTURE.md RULE F8. */
 function midiBytes(options?: RenderOptions): string {
   const midi = makeMsm().exportExpressiveMidi(makePerformance(), true, options)!;
   return Buffer.from(midi.exportMidi()).toString('hex');
@@ -103,7 +103,7 @@ function positionEventCount(options?: RenderOptions): number {
 }
 
 describe('RenderOptions', () => {
-  // The normative sub-seed derivation of ARCHITECTURE.md §2.4.
+  // The normative sub-seed derivation of ARCHITECTURE.md RULE F7.
   describe('deriveSeed', () => {
     it('is deterministic', () => {
       expect(deriveSeed(12345, 0, 0)).toBe(deriveSeed(12345, 0, 0));
@@ -162,7 +162,7 @@ describe('RenderOptions', () => {
     });
   });
 
-  // Seed plumbing: RULE F7, all four hops of §2.4.
+  // Seed plumbing: RULE F7, through the whole chain of RULE F8.
   describe('seed', () => {
     it('renders byte-identical MIDI for the same seed', () => {
       expect(midiBytes({ seed: 1234 })).toBe(midiBytes({ seed: 1234 }));

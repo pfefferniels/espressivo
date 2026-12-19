@@ -43,7 +43,7 @@ import { addToMap } from './msm/dateMap.js';
 import { updateMpmNoteidsAfterResolvingRepetitions } from './mei/mpmNoteIds.js';
 import { VERSION } from './version.js';
 
-// The public facade (ARCHITECTURE.md §2): plain data in, plain data out.
+// The public facade (ARCHITECTURE.md RULE F1): plain data in, plain data out.
 //
 // Listed member by member rather than star-exported because `./api/index.js` re-exports
 // `MeicoError`/`MissingNodeError`, which this file already exports from `./xml/errors.js`,
@@ -182,7 +182,7 @@ export type { ValidationResult } from './xml/XmlBase.js';
 export { AbstractXmlSubtree } from './xml/AbstractXmlSubtree.js';
 export { MeicoError, MissingNodeError } from './xml/errors.js';
 
-// The modules `mei/Helper` was split into (ARCHITECTURE.md §8.2). These are the API;
+// The modules behind the `Helper` shim (ARCHITECTURE.md RULE M2). These are the API;
 // the `Helper` object at the bottom of this file is the compatibility shim.
 export * from './xml/tree.js';
 export * from './xml/ids.js';
@@ -545,7 +545,7 @@ export {
 
 export { RandomNumberProvider } from './supplementary/RandomNumberProvider.js';
 
-// Version. RULE the design makes `VERSION` the API; the `Meico` object keeps `Meico.version`
+// Version. RULE M6 makes `VERSION` the API; the `Meico` object keeps `Meico.version`
 // resolving for existing callers.
 export { VERSION } from './version.js';
 export const Meico = { version: VERSION } as const;
@@ -587,13 +587,13 @@ function helperGetAllChildElements(
 }
 
 /**
- * Compatibility shim for the dissolved `mei/Helper` class (ARCHITECTURE.md RULE M2, §8.2).
+ * Compatibility shim for the dissolved `mei/Helper` class (ARCHITECTURE.md RULE M2).
  *
  * Deprecated. 34 of `Helper`'s 41 public statics are here under their original name,
  * delegating to the module function they moved to, so code written against the published API
  * keeps working; new code imports from `xml/tree.js`, `xml/ids.js`, `music/*.js` and friends
  * directly. The missing 7 are the XSLT / schema-validation / file-write members, which could
- * not do their job in any environment this package ships to (ARCHITECTURE.md §8.10).
+ * not do their job in any environment this package ships to (ARCHITECTURE.md RULE M7).
  *
  * Four members changed shape in the move and the shim absorbs the difference:
  * `getFirstChildElement`, `getAttribute` and `getParentElement` were renamed

@@ -15,7 +15,7 @@ import { elementAt } from '../../../../prelude/index.js';
  * note elements have no semantic meaning". Turning ids plus pitch specs into real MSM notes
  * is the renderer's job; this class only reads and writes the element.
  *
- * A class rather than a plain interface because it wraps a live XML subtree (RULE C1), in the
+ * A class rather than a plain interface because it wraps a live XML subtree, in the
  * generate-on-demand shape of its sibling transformers (RULE C1a): {@link getXml} lazily
  * builds and caches an element for a note that was constructed in code.
  *

@@ -513,7 +513,7 @@ export class OrnamentationMap extends GenericMap {
    * `expandOrnaments` is read here, once per call, and is the only thing the option does: with
    * it off, an ornament that generates notes is dropped on the spot instead of being
    * prepared. The read sits inside this method because the default belongs to `src/mpm/`
-   * (ARCHITECTURE.md §2.4).
+   * (ARCHITECTURE.md RULE F8).
    */
   private apply(maps: readonly GenericMap[], ctx?: RenderContext): void {
     if (maps.length === 0) return;
@@ -774,7 +774,7 @@ export class OrnamentationMap extends GenericMap {
    * which exists because that file type-imports the map classes and so cannot call their
    * statics. The two bodies are character-identical today and nothing enforces that; the suite
    * cannot catch a drift between them, because it never runs this one. Kept deliberately by
-   * ARCHITECTURE.md §8.10: it is the Java-parity code path, and deleting it would make a
+   * ARCHITECTURE.md RULE M7: it is the Java-parity code path, and deleting it would make a
    * future comparison against OrnamentationMap.java harder than keeping a second copy is.
    * Collapsing the two has been declined — do not reopen it without the evidence named in
    * `Performance.ts`'s class comment.

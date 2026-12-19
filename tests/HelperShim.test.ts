@@ -10,7 +10,7 @@ import * as dateMap from '../src/msm/dateMap.js';
 import * as mpmNoteIds from '../src/mei/mpmNoteIds.js';
 import { Element, Attribute } from '../src/xml/XomTypes.js';
 
-// `mei/Helper` is dissolved into nine modules (ARCHITECTURE.md §8.2); the `Helper` object in
+// `mei/Helper`'s members live in nine modules (ARCHITECTURE.md RULE M2); the `Helper` object in
 // `index.ts` is the compatibility shim for its published API. These tests pin what that shim
 // promises: every original public static is still reachable under its original name, and still
 // does what it did.
@@ -20,7 +20,7 @@ import { Element, Attribute } from '../src/xml/XomTypes.js';
  *
  * Java's `Helper` carried 41. The seven the shim does not promise — the two
  * `validateAgainstSchema*`, `writeStringToFile`, the two `xslTransform*` and the two
- * `makeXslt*Transformer` — were stubs that could not do their job, and ARCHITECTURE.md §8.10
+ * `makeXslt*Transformer` — were stubs that could not do their job, and ARCHITECTURE.md RULE M7
  * removes them rather than keep them unimplemented.
  */
 const PUBLIC_STATICS = [

@@ -1,5 +1,5 @@
 /**
- * The facade's data types (ARCHITECTURE.md §2.2).
+ * The facade's data types (ARCHITECTURE.md RULE F1, RULE N4).
  *
  * **Everything here is plain data (RULE F1).** The permitted types are `string`, `number`,
  * `boolean`, `null`, `Uint8Array`, plain object literals and arrays of those — so every value
