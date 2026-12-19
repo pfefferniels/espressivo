@@ -126,24 +126,42 @@ describe('ArticulationMap', () => {
       expect(elem.getAttributeValue('relativeDuration')).toBe('1');
     });
 
-    /** Attribute order is byte-visible; xml:id goes last, as in every other map writer. */
+    /**
+     * The whole element, byte for byte: no fixture writes an `<articulation>`, so this pins the
+     * attribute order and number spelling `addArticulation` writes (RULE T4).
+     */
     it('serializes in attribute order', () => {
       const map = ArticulationMap.createArticulationMap();
       const xml = map
         .getElement(
           map.addArticulation({
-            date: 0,
-            nameRef: 'staccato',
-            noteid: '#note1',
-            relativeDuration: 0.5,
             id: 'art-1',
+            detuneHz: 12,
+            detuneCents: 11,
+            relativeVelocity: 10,
+            absoluteVelocityChange: 9,
+            absoluteVelocity: 8,
+            absoluteDelayMs: 7,
+            absoluteDelay: 6,
+            absoluteDurationChangeMs: 5,
+            absoluteDurationMs: 4,
+            relativeDuration: 0.5,
+            absoluteDurationChange: -100,
+            absoluteDuration: 720,
+            noteid: '#note1',
+            nameRef: 'staccato',
+            date: 1440,
           }),
         )!
         .toXML();
 
-      expect(xml.indexOf('name.ref=')).toBeLessThan(xml.indexOf('noteid='));
-      expect(xml.indexOf('noteid=')).toBeLessThan(xml.indexOf('relativeDuration='));
-      expect(xml.indexOf('relativeDuration=')).toBeLessThan(xml.indexOf('xml:id='));
+      expect(xml).toBe(
+        '<articulation xmlns="http://www.cemfi.de/mpm/ns/1.0" date="1440" name.ref="staccato" ' +
+          'noteid="#note1" absoluteDuration="720" absoluteDurationChange="-100" ' +
+          'relativeDuration="0.5" absoluteDurationMs="4" absoluteDurationChangeMs="5" ' +
+          'absoluteDelay="6" absoluteDelayMs="7" absoluteVelocity="8" absoluteVelocityChange="9" ' +
+          'relativeVelocity="10" detuneCents="11" detuneHz="12" xml:id="art-1" />',
+      );
     });
   });
 

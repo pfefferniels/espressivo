@@ -1,13 +1,12 @@
 import { withNext } from '../../../prelude/index.js';
-import { Attribute, Element } from '../../../xml/XomTypes.js';
+import type { Element } from '../../../xml/XomTypes.js';
 import { addToListAttribute } from '../../../xml/ids.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
-import { GenericMap } from './GenericMap.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { patchAttribute, readId, readNumber } from '../../../xml/attributes.js';
+import { NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 
 /**
  * Everything an `<asynchrony>` element can say, for {@link AsynchronyMap.addAsynchrony}
@@ -27,6 +26,19 @@ export interface AddAsynchronyOptions {
   /** `xml:id` of the asynchrony element. It is what the render appends to a note's `@modified`. */
   readonly id?: string;
 }
+
+/**
+ * The `<asynchrony>` element: each attribute named once, in the order
+ * {@link AsynchronyMap.addAsynchrony} writes them. That order is byte-visible.
+ */
+const ASYNCHRONY: InstructionCodec<AddAsynchronyOptions> = {
+  localName: 'asynchrony',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    millisecondsOffset: { name: 'milliseconds.offset', codec: NUMBER_CODEC, required: true },
+    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
+  },
+};
 
 /**
  * An MPM `asynchronyMap`: how far ahead of or behind the beat a part plays, in
@@ -57,13 +69,15 @@ export class AsynchronyMap extends GenericMap {
   }
 
   /**
-   * Add an `<asynchrony>`.
+   * Add an `<asynchrony>`, after every entry already at its date.
    *
-   * Attribute order is `date`, `milliseconds.offset`, `xml:id`, the last omitted where the
-   * caller supplied nothing.
+   * Attributes are written in the order of the `ASYNCHRONY` table: `date`, `milliseconds.offset`,
+   * `xml:id`, the last omitted where the caller supplied nothing.
    *
    * The positional form is the older one and writes exactly what the options form writes; only
    * the options form can carry an `xml:id`.
+   *
+   * @returns the new entry's index. O(entries).
    */
   addAsynchrony(options: AddAsynchronyOptions): number;
   addAsynchrony(date: number, millisecondsOffset: number): number;
@@ -72,18 +86,12 @@ export class AsynchronyMap extends GenericMap {
   ): number {
     const options: AddAsynchronyOptions =
       args.length === 1 ? args[0] : { date: args[0], millisecondsOffset: args[1] };
-
-    const e = new Element('asynchrony', MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(options.date)));
-    e.addAttribute(new Attribute('milliseconds.offset', String(options.millisecondsOffset)));
-    if (options.id !== undefined)
-      e.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', options.id));
-    return this.insertElement({ key: options.date, value: e }, false);
+    return this.addInstruction(ASYNCHRONY, options);
   }
 
   /**
    * The asynchrony instruction at `index` as the options that would write it — the document as
-   * it stands. Null if the entry is not an `<asynchrony>`, or carries no
+   * it stands. Null if the entry is not an `<asynchrony>`, or lacks `@date` or
    * `@milliseconds.offset`.
    *
    * Keyed by entry index, where {@link getAsynchronyAt} is keyed by date and answers the
@@ -91,42 +99,18 @@ export class AsynchronyMap extends GenericMap {
    * says nothing where there is no element.
    */
   getAsynchronyOptionsOf(index: number): AddAsynchronyOptions | null {
-    const i = this.resolveEntryIndex(index, 'asynchrony');
-    if (i < 0) return null;
-
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const millisecondsOffset = readNumber(e, 'milliseconds.offset');
-    if (millisecondsOffset === undefined) return null;
-
-    return {
-      date: readNumber(e, 'date') ?? entry.key,
-      millisecondsOffset,
-      id: readId(e),
-    };
+    return this.instructionOptionsOf(index, ASYNCHRONY);
   }
 
   /**
    * Patch the `<asynchrony>` at `index` in place: a field the patch omits is left alone, one it
-   * carries as `undefined` has its attribute removed, anything else is written.
-   *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * carries as `undefined` has its attribute removed, anything else is written. Patching `date`
+   * re-sorts the map ({@link GenericMap.updateInstructionAt}).
    *
    * @returns false if the entry is not an `<asynchrony>`, in which case nothing was written.
    */
   updateAsynchronyAt(index: number, patch: Partial<AddAsynchronyOptions>): boolean {
-    const i = this.resolveEntryIndex(index, 'asynchrony');
-    if (i < 0) return false;
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, patch, 'date');
-    patchAttribute(e, patch, 'millisecondsOffset', 'milliseconds.offset');
-    patchAttribute(e, patch, 'id', 'xml:id');
-
-    if ('date' in patch) this.sort();
-    return true;
+    return this.updateInstructionAt(index, ASYNCHRONY, patch);
   }
 
   getAsynchronyAt(date: number): number {
@@ -134,8 +118,8 @@ export class AsynchronyMap extends GenericMap {
     // the `<style>` switches in between. No asynchrony in scope means an offset of 0.
     for (let i = this.getElementIndexBeforeAt(date); i >= 0; --i) {
       const e = this.entryAt(i).value;
-      if (e.getLocalName().includes('asynchrony'))
-        return parseFloat(getAttributeValue('milliseconds.offset', e));
+      if (e.getLocalName().includes(ASYNCHRONY.localName))
+        return parseFloat(getAttributeValue(ASYNCHRONY.attributes.millisecondsOffset.name, e));
     }
     return 0.0;
   }
@@ -176,7 +160,9 @@ export class AsynchronyMap extends GenericMap {
       // with no id at all — so a unit test pins it instead.
       const xmlId = getAttributeValue('id', asynElement);
       const asynEndDate = next?.key ?? Number.MAX_VALUE;
-      const offset = parseFloat(getAttributeValue('milliseconds.offset', asynElement));
+      const offset = parseFloat(
+        getAttributeValue(ASYNCHRONY.attributes.millisecondsOffset.name, asynElement),
+      );
       for (const mapEntry of mapEntries) {
         if (mapEntry.key >= asynEndDate) break;
         let startDateMs = 0.0;

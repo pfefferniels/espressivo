@@ -43,6 +43,12 @@ export const NUMBER_CODEC: AttributeCodec<number> = { encode: String, decode: pa
 /** Text, verbatim both ways. */
 export const STRING_CODEC: AttributeCodec<string> = { encode: identity, decode: identity };
 
+/** A flag, written `true` or `false`; any text other than `true` decodes to false. */
+export const BOOLEAN_CODEC: AttributeCodec<boolean> = {
+  encode: String,
+  decode: (text) => text === 'true',
+};
+
 /**
  * A number or a name, such as `@bpm="120"` or `@bpm="Allegro"`.
  *
