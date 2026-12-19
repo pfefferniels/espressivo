@@ -4,9 +4,8 @@
  * `p_dynamics(t) = |ln volume_A(t) − ln volume_B(t)| / jnd_dynamics`, integrated over the
  * window in quarters, so the unit is JND·quarters as everywhere else.
  *
- * Structurally the same as `tempoDistance`: sorted-union grid in integer lcm-ticks,
- * compensated summation in date order, only the row's `jnd` consumed. The cell rule differs.
- * Tempo needs the graded mesh because `u^e` has a boundary layer whose width depends on
+ * Walked by `integrateDifference` over the refinement grid, as tempo is, with only the row's
+ * `jnd` consumed; the split points differ. Tempo needs the graded mesh because `u^e` has a boundary layer whose width depends on
  * `e`; the Bézier — a fixed-degree polynomial reparametrized by a monotone cubic — has no such
  * layer, so plain GL-10 per cell with the absolute value resolved at crossings is its rule.
  *
@@ -14,9 +13,8 @@
  * to machine precision rather than to `tForDate`'s one-tick tolerance. That is what makes GL-10
  * meaningful — against the renderer's staircase it would integrate thousands of jumps.
  */
-import { pairwise } from '../prelude/index.js';
 import { comparisonRowFor } from './registry.js';
-import { CompensatedSum, integrateAbsolute } from './quadrature.js';
+import { integrateDifference, integratedCell, type CurveDistance } from './piecewise.js';
 import { dynamicsSegmentAt, volumeOverCell, type DynamicsCurve } from './dynamicsCurve.js';
 import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
@@ -52,28 +50,8 @@ import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './d
  */
 export const BEZIER_PAIR_SUBDIVISIONS = 16;
 
-export interface DynamicsCell {
-  readonly startTicks: number;
-  readonly endTicks: number;
-  readonly startQuarters: number;
-  readonly endQuarters: number;
-  readonly mass: number;
-  /**
-   * `p_dynamics(t)` in JND per quarter, at a position in QUARTERS.
-   *
-   * The integrand this cell's mass was computed from, exposed rather than recomputed: the caller
-   * refines segment boundaries to the ROOTS of `p_D − τ_D`, and a cell-quantized edge can sit
-   * many bars from the crossing. `mass` remains the authority — the aggregation rescales the
-   * sampler's shape onto it — so a sampler that disagreed with its own integral could move a
-   * boundary but never a reported number.
-   */
-  readonly densityAt: (quarters: number) => number;
-}
-
-export interface DynamicsDistance {
-  readonly distance: number;
-  readonly mean: number | null;
-  readonly cells: readonly DynamicsCell[];
+/** `d_dynamics` in JND·quarters, cell by cell; never capped. */
+export interface DynamicsDistance extends CurveDistance {
   readonly jnd: number;
 }
 
@@ -99,10 +77,7 @@ export function dynamicsDistance(
   const jnd = jndOverride ?? comparisonRowFor('dynamics/dynamics@volume').jnd;
   const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
-  const cells: DynamicsCell[] = [];
-  const total = new CompensatedSum();
-
-  for (const [cellStart, cellEnd] of pairwise(grid)) {
+  const distance = integrateDifference(grid, window, ticksPerQuarter, (cellStart, cellEnd) => {
     // The grid holds every breakpoint of both curves, so each segment governs its whole cell.
     const segmentA = dynamicsSegmentAt(a, cellStart);
     const segmentB = dynamicsSegmentAt(b, cellStart);
@@ -119,24 +94,7 @@ export function dynamicsDistance(
       for (let k = 1; k < BEZIER_PAIR_SUBDIVISIONS; ++k)
         splitPoints.push(cellStart + ((cellEnd - cellStart) * k) / BEZIER_PAIR_SUBDIVISIONS);
 
-    const mass =
-      integrateAbsolute(difference, cellStart, cellEnd, splitPoints) / ticksPerQuarter / jnd;
-    total.add(mass);
-    cells.push({
-      startTicks: cellStart,
-      endTicks: cellEnd,
-      startQuarters: cellStart / ticksPerQuarter,
-      endQuarters: cellEnd / ticksPerQuarter,
-      mass,
-      densityAt: (quarters) => Math.abs(difference(quarters * ticksPerQuarter)) / jnd,
-    });
-  }
-
-  const length = window.endQuarters - window.startQuarters;
-  return {
-    distance: total.total,
-    mean: length > 0 ? total.total / length : null,
-    cells,
-    jnd,
-  };
+    return integratedCell(difference, jnd, cellStart, cellEnd, ticksPerQuarter, splitPoints);
+  });
+  return { ...distance, jnd };
 }

@@ -18,41 +18,16 @@
  * trailing instruction's span runs to `MAX_VALUE` and the curve reader has already collapsed it
  * to a constant, so no synthetic breakpoint is inserted at the window end.
  */
-import { filterMap, pairwise } from '../prelude/index.js';
+import { filterMap } from '../prelude/index.js';
 import { comparisonRowFor } from './registry.js';
-import {
-  CompensatedSum,
-  gradedPanelBounds,
-  integrateAbsolute,
-  powerCriticalPoint,
-} from './quadrature.js';
+import { gradedPanelBounds, powerCriticalPoint } from './quadrature.js';
+import { integrateDifference, integratedCell, type CurveDistance } from './piecewise.js';
 import { quarterBpmOverCell, segmentAt, type TempoCurve, type TempoSegment } from './tempoCurve.js';
 import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
-/** One cell of the refinement grid, with the mass it carries. */
-export interface TempoCell {
-  readonly startTicks: number;
-  readonly endTicks: number;
-  readonly startQuarters: number;
-  readonly endQuarters: number;
-  /** JND·quarters contributed by this cell. */
-  readonly mass: number;
-  /**
-   * `p_tempo(t)` in JND per quarter, at a position in QUARTERS. Exposed rather than
-   * recomputed because the design refines segment boundaries to the ROOTS of `p_D − τ_D` and a
-   * cell-quantized edge can sit many bars from the crossing. `mass` stays the authority: the
-   * aggregation rescales the sampler's shape onto it.
-   */
-  readonly densityAt: (quarters: number) => number;
-}
-
-export interface TempoDistance {
-  /** `d_tempo` in JND·quarters. */
-  readonly distance: number;
-  /** `d_tempo / L`, the length-normalized headline, or null for an empty window. */
-  readonly mean: number | null;
-  readonly cells: readonly TempoCell[];
+/** `d_tempo` in JND·quarters, cell by cell; never capped. */
+export interface TempoDistance extends CurveDistance {
   readonly jnd: number;
 }
 
@@ -166,10 +141,7 @@ export function tempoDistance(
   const jnd = jndOverride ?? comparisonRowFor('tempo/tempo@bpm').jnd;
   const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
-  const cells: TempoCell[] = [];
-  const total = new CompensatedSum();
-
-  for (const [cellStart, cellEnd] of pairwise(grid)) {
+  const distance = integrateDifference(grid, window, ticksPerQuarter, (cellStart, cellEnd) => {
     const segmentA = segmentAt(a, cellStart);
     const segmentB = segmentAt(b, cellStart);
 
@@ -188,25 +160,7 @@ export function tempoDistance(
         : criticalPointTicks(segmentA, segmentB, cellStart, cellEnd)),
     ];
 
-    const tickIntegral = integrateAbsolute(difference, cellStart, cellEnd, splitPoints);
-    const mass = tickIntegral / ticksPerQuarter / jnd;
-
-    total.add(mass);
-    cells.push({
-      startTicks: cellStart,
-      endTicks: cellEnd,
-      startQuarters: cellStart / ticksPerQuarter,
-      endQuarters: cellEnd / ticksPerQuarter,
-      mass,
-      densityAt: (quarters) => Math.abs(difference(quarters * ticksPerQuarter)) / jnd,
-    });
-  }
-
-  const length = window.endQuarters - window.startQuarters;
-  return {
-    distance: total.total,
-    mean: length > 0 ? total.total / length : null,
-    cells,
-    jnd,
-  };
+    return integratedCell(difference, jnd, cellStart, cellEnd, ticksPerQuarter, splitPoints);
+  });
+  return { ...distance, jnd };
 }
