@@ -336,7 +336,8 @@ function requireSelectedPerformances(
  *
  * **The selection is all-or-nothing.** Any id that resolves to nothing, or to an element type
  * governing no dimension, aborts the run with a {@link SelectionNotFoundError} naming every
- * offender. `ids: []` is the way to say "no selection": it returns {@link canonicalMpm} with
+ * offender. With `performance` given, ids are resolved only inside the selected performance:
+ * an id naming an element the run never reads cannot decide which dimensions it spares. `ids: []` is the way to say "no selection": it returns {@link canonicalMpm} with
  * `report.totalWrites === 0` and an all-ones `report.appliedFactors`, because an empty spare
  * set means the identity and never total suppression.
  *
@@ -349,15 +350,23 @@ function requireSelectedPerformances(
  * @throws {InvalidOptionError} `ids` is not an array of strings, `attenuation` is missing,
  *   non-finite, `<= 0` or `> 1`, or `performance` is not a name or a non-negative integer
  * @throws {ParseError} the MPM is not XML text, is not well-formed, or has the wrong root
- * @throws {SelectionNotFoundError} an id resolves to nothing, or to an unmappable element type
- * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
+ * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing; checked
+ *   before the selection, which is resolved inside the selected performance
+ * @throws {SelectionNotFoundError} an id resolves to nothing in the searched performances, or to
+ *   an unmappable element type
  * @throws {EngineInvariantError} the engine broke one of its own invariants
  */
 export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): SpotlightResult {
   const attenuation = orInvalidOption(checkSpotlightOptions(options));
 
   const root = parseRoot('MPM', mpm, parseMpmRoot);
-  const selection = resolveSelection(root, options.ids);
+  const selector = options.performance ?? null;
+  const performances = requireSelectedPerformances(root, selector);
+  const selection = resolveSelection(
+    root,
+    options.ids,
+    selector === null ? null : performances.map((performance) => performance.element),
+  );
   requireResolvedSelection(selection);
 
   // Cannot refuse — `spotlightFactors` builds a full record out of 1 and an attenuation the
@@ -370,7 +379,6 @@ export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): Spotlight
       scope: 'gesture',
     }),
   );
-  const performances = requireSelectedPerformances(root, run.options.performance);
   const report = commit(planExaggeration(performances, run, null));
 
   return {

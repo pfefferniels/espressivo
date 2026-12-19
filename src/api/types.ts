@@ -260,6 +260,8 @@ export interface SpotlightOptions {
    * `asynchrony`, `movement`, and a `distribution.*` under a timing, dynamics or toneduration
    * imprecision map). Anything else — a `<style>` switch, a def, a score id, a distribution in
    * the inert tuning domain — is a {@link SelectionNotFoundError} naming every offender.
+   * With {@link SpotlightOptions.performance} given, an id is looked up only inside the
+   * selected performance, so an id from another performance is an offender too.
    */
   readonly ids: readonly string[];
   /**
