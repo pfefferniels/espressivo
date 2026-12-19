@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { Attribute, Element } from '../../src/xml/XomTypes.js';
 import {
+  BOOLEAN_CODEC,
   NUMBER_CODEC,
   NUMBER_OR_STRING_CODEC,
   STRING_CODEC,
@@ -95,6 +96,31 @@ describe('patchAttributes', () => {
     const other = written({ at: 480, level: 'p' });
     patchAttributes(e, PROBE, readAttributes(other, PROBE)!);
     expect(e.toXML()).toBe(other.toXML());
+  });
+});
+
+describe('a row with a writeDefault', () => {
+  interface Flagged {
+    readonly at: number;
+    readonly loop?: boolean;
+  }
+  const FLAGGED: AttributeTable<Flagged> = {
+    at: { name: 'date', codec: NUMBER_CODEC, required: true },
+    loop: { name: 'loop', codec: BOOLEAN_CODEC, required: false, writeDefault: false },
+  };
+
+  it('is written where the options leave the field undefined', () => {
+    const e = new Element('flagged');
+    writeAttributes(e, FLAGGED, { at: 0 });
+    expect(e.toXML()).toBe('<flagged date="0" loop="false" />');
+  });
+
+  it('is not read back where the attribute is absent, and a patch to undefined removes it', () => {
+    const e = new Element('flagged');
+    writeAttributes(e, FLAGGED, { at: 0, loop: true });
+    patchAttributes(e, FLAGGED, { loop: undefined });
+    expect(e.toXML()).toBe('<flagged date="0" />');
+    expect(readAttributes(e, FLAGGED)).toStrictEqual({ at: 0, loop: undefined });
   });
 });
 

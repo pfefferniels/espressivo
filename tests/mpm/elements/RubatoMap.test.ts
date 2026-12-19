@@ -295,6 +295,33 @@ describe('RubatoMap', () => {
       expect(elem.getAttribute('lateStart')).toBeNull();
     });
 
+    /**
+     * The whole element, byte for byte: no fixture writes a `<rubato>`, so this pins the
+     * attribute order and number spelling `addRubato` writes (RULE T4).
+     */
+    it('writes every attribute in serialization order', () => {
+      const map = RubatoMap.createRubatoMap();
+      const xml = map
+        .getElement(
+          map.addRubato({
+            id: 'rubato-full',
+            loop: true,
+            earlyEnd: 0.9,
+            lateStart: 0.1,
+            intensity: 2.0,
+            frameLength: 720,
+            nameRef: 'myRubatoDef',
+            date: 1440,
+          }),
+        )!
+        .toXML();
+      expect(xml).toBe(
+        '<rubato xmlns="http://www.cemfi.de/mpm/ns/1.0" date="1440" name.ref="myRubatoDef" ' +
+          'frameLength="720" intensity="2" lateStart="0.1" earlyEnd="0.9" loop="true" ' +
+          'xml:id="rubato-full" />',
+      );
+    });
+
     it('writes every attribute it is given', () => {
       const map = RubatoMap.createRubatoMap();
       const elem = map.getElement(

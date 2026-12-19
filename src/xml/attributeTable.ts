@@ -77,6 +77,12 @@ export interface AttributeField<V, R extends boolean = boolean> {
   readonly codec: AttributeCodec<V>;
   /** Whether {@link readAttributes} refuses an element that does not carry the attribute. */
   readonly required: R;
+  /**
+   * The value {@link writeAttributes} writes where the options leave the field undefined, for an
+   * attribute every element it writes carries. Reading and patching do not apply it: an element
+   * without the attribute reads as `undefined`, and a patch carrying `undefined` removes it.
+   */
+  readonly writeDefault?: V;
 }
 
 /** True where `K` is a required field of `O`. */
@@ -98,18 +104,18 @@ function fieldsOf<O>(table: AttributeTable<O>): readonly (keyof O & string)[] {
 }
 
 /**
- * Append the attributes `options` spells to `element`, in `table` order, skipping every field
- * `options` leaves undefined.
+ * Append the attributes `options` spells to `element`, in `table` order. A field `options`
+ * leaves undefined is written as its row's `writeDefault`, or not at all where the row has none.
  *
  * Precondition: `element` carries none of the table's attributes; a fresh element does not.
- * Postcondition: `element` gains one attribute per defined field of `options`, after any it
- * already had. O(fields).
+ * Postcondition: `element` gains one attribute per field written, after any it already had.
+ * O(fields).
  */
 export function writeAttributes<O>(element: Element, table: AttributeTable<O>, options: O): void {
   for (const key of fieldsOf(table)) {
-    const value = options[key];
-    if (value == null) continue;
     const field = table[key];
+    const value = options[key] ?? field.writeDefault;
+    if (value == null) continue;
     element.addAttribute(newAttribute(field.name, field.codec.encode(value)));
   }
 }

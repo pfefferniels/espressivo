@@ -1,19 +1,18 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute } from '../../../xml/tree.js';
-import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
-import { GenericMap } from './GenericMap.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { resolveRubato, rubatoAt, type Rubato, type RubatoDeclaration } from './data/rubato.js';
 import { elementAt, mapPresent, optional } from '../../../prelude/index.js';
+import { attributeTextOf } from '../../../xml/attributes.js';
 import {
-  patchAttribute,
-  readBoolean,
-  readId,
-  readNumber,
-  readString,
-} from '../../../xml/attributes.js';
+  BOOLEAN_CODEC,
+  NUMBER_CODEC,
+  STRING_CODEC,
+  type AttributeField,
+} from '../../../xml/attributeTable.js';
 
 /**
  * Everything a `<rubato>` element can say, for {@link RubatoMap.addRubato} (RULE F5's
@@ -32,6 +31,24 @@ export interface AddRubatoOptions extends RubatoDeclaration {
   /** `xml:id` of the rubato element. */
   readonly id?: string;
 }
+
+/**
+ * The `<rubato>` element: each attribute named once, in the order {@link RubatoMap.addRubato}
+ * writes them. That order is byte-visible.
+ */
+const RUBATO: InstructionCodec<AddRubatoOptions> = {
+  localName: 'rubato',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: false },
+    frameLength: { name: 'frameLength', codec: NUMBER_CODEC, required: false },
+    intensity: { name: 'intensity', codec: NUMBER_CODEC, required: false },
+    lateStart: { name: 'lateStart', codec: NUMBER_CODEC, required: false },
+    earlyEnd: { name: 'earlyEnd', codec: NUMBER_CODEC, required: false },
+    loop: { name: 'loop', codec: BOOLEAN_CODEC, required: false, writeDefault: false },
+    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
+  },
+};
 
 /**
  * An MPM `rubatoMap`: expressive push and pull of the timing, applied as a repeating
@@ -63,29 +80,17 @@ export class RubatoMap extends GenericMap {
   }
 
   /**
-   * Add a `<rubato>`.
+   * Add a `<rubato>`, after every entry already at its date.
    *
-   * Attribute order is `date`, `name.ref`, `frameLength`, `intensity`, `lateStart`,
-   * `earlyEnd`, `loop`, `xml:id`, each omitted where the caller supplied nothing. `date` and
-   * `loop` are unconditional; `loop` defaults to false, which is also what
-   * {@link resolveRubato} falls back to for an absent one.
+   * Attributes are written in the order of the `RUBATO` table: `date`, `name.ref`,
+   * `frameLength`, `intensity`, `lateStart`, `earlyEnd`, `loop`, `xml:id`, each omitted where the
+   * caller supplied nothing — except `loop`, which defaults to false, as {@link resolveRubato}
+   * reads an absent one.
+   *
+   * @returns the new entry's index. O(entries).
    */
   addRubato(rubato: AddRubatoOptions): number {
-    const e = new Element('rubato', MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(rubato.date)));
-    if (rubato.nameRef !== undefined) e.addAttribute(new Attribute('name.ref', rubato.nameRef));
-    if (rubato.frameLength !== undefined)
-      e.addAttribute(new Attribute('frameLength', String(rubato.frameLength)));
-    if (rubato.intensity !== undefined)
-      e.addAttribute(new Attribute('intensity', String(rubato.intensity)));
-    if (rubato.lateStart !== undefined)
-      e.addAttribute(new Attribute('lateStart', String(rubato.lateStart)));
-    if (rubato.earlyEnd !== undefined)
-      e.addAttribute(new Attribute('earlyEnd', String(rubato.earlyEnd)));
-    e.addAttribute(new Attribute('loop', String(rubato.loop ?? false)));
-    if (rubato.id !== undefined)
-      e.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', rubato.id));
-    return this.insertElement({ key: rubato.date, value: e }, false);
+    return this.addInstruction(RUBATO, rubato);
   }
 
   /**
@@ -104,42 +109,42 @@ export class RubatoMap extends GenericMap {
    * switched on resolves to nothing, and the instruction then stands on its own attributes.
    */
   getRubatoDataOf(index: number): Rubato | null {
-    const i = this.resolveEntryIndex(index, 'rubato');
+    const i = this.resolveEntryIndex(index, RUBATO.localName);
     if (i < 0) return null;
     const entry = this.entryAt(i);
     const e = entry.value;
+    const a = RUBATO.attributes;
 
     const style = this.getStyle('rubato', this.findStyleNameAt(i));
-    const nameRef = attribute('name.ref', e);
-    const def =
-      style === null || nameRef === null ? null : (style.getDef(nameRef.getValue()) ?? null);
+    const nameRef = attributeTextOf(e, a.nameRef.name);
+    const def = style === null || nameRef === null ? null : (style.getDef(nameRef) ?? null);
 
-    const declaredFloat = (name: string): number | undefined =>
-      optional(mapPresent(attribute(name, e), (a) => parseFloat(a.getValue())));
+    const declared = <V>(field: AttributeField<V>): V | undefined =>
+      optional(mapPresent(attributeTextOf(e, field.name), field.codec.decode));
 
-    const declared: RubatoDeclaration = {
-      frameLength: declaredFloat('frameLength'),
-      intensity: declaredFloat('intensity'),
-      lateStart: declaredFloat('lateStart'),
-      earlyEnd: declaredFloat('earlyEnd'),
-      loop: optional(mapPresent(attribute('loop', e), (a) => a.getValue() === 'true')),
+    const declaration: RubatoDeclaration = {
+      frameLength: declared(a.frameLength),
+      intensity: declared(a.intensity),
+      lateStart: declared(a.lateStart),
+      earlyEnd: declared(a.earlyEnd),
+      loop: declared(a.loop),
     };
 
     return resolveRubato(
       {
         startDate: entry.key,
-        endDate: this.nextDateOfType(i, 'rubato'),
+        endDate: this.nextDateOfType(i, RUBATO.localName),
       },
-      declared,
+      declaration,
       def,
     );
   }
 
   /**
    * The rubato instruction at `index` as the options that would write it — the document as it
-   * stands, with nothing inherited and nothing defaulted. Null only if the entry is not a
-   * `<rubato>`; unlike {@link getRubatoDataOf} a missing `frameLength` is no reason to refuse,
-   * because a `<rubato name.ref="…">` that leaves every number to its def is a document
+   * stands, with nothing inherited and nothing defaulted. Null if the entry is not a `<rubato>`
+   * or lacks `@date`; unlike {@link getRubatoDataOf} a missing `frameLength` is no reason to
+   * refuse, because a `<rubato name.ref="…">` that leaves every number to its def is a document
    * {@link addRubato} can write and this method has to be able to hand back.
    *
    * The complement of {@link getRubatoDataOf}, not a variant of it: that one answers what the
@@ -152,31 +157,13 @@ export class RubatoMap extends GenericMap {
    * writes the attribute unconditionally.
    */
   getRubatoOptionsOf(index: number): AddRubatoOptions | null {
-    const i = this.resolveEntryIndex(index, 'rubato');
-    if (i < 0) return null;
-
-    const entry = this.entryAt(i);
-    const e = entry.value;
-
-    return {
-      date: readNumber(e, 'date') ?? entry.key,
-      nameRef: readString(e, 'name.ref'),
-      frameLength: readNumber(e, 'frameLength'),
-      intensity: readNumber(e, 'intensity'),
-      lateStart: readNumber(e, 'lateStart'),
-      earlyEnd: readNumber(e, 'earlyEnd'),
-      loop: readBoolean(e, 'loop'),
-      id: readId(e),
-    };
+    return this.instructionOptionsOf(index, RUBATO);
   }
 
   /**
    * Patch the `<rubato>` at `index` in place: a field the patch omits is left alone, one it
-   * carries as `undefined` has its attribute removed, anything else is written.
-   *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * carries as `undefined` has its attribute removed, anything else is written. Patching `date`
+   * re-sorts the map ({@link GenericMap.updateInstructionAt}).
    *
    * `loop: undefined` removes an attribute {@link addRubato} always writes. The meaning is
    * unchanged — {@link resolveRubato} reads an absent `loop` as false — but the bytes are not.
@@ -184,21 +171,7 @@ export class RubatoMap extends GenericMap {
    * @returns false if the entry is not a `<rubato>`, in which case nothing was written.
    */
   updateRubatoAt(index: number, patch: Partial<AddRubatoOptions>): boolean {
-    const i = this.resolveEntryIndex(index, 'rubato');
-    if (i < 0) return false;
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, patch, 'date');
-    patchAttribute(e, patch, 'nameRef', 'name.ref');
-    patchAttribute(e, patch, 'frameLength');
-    patchAttribute(e, patch, 'intensity');
-    patchAttribute(e, patch, 'lateStart');
-    patchAttribute(e, patch, 'earlyEnd');
-    patchAttribute(e, patch, 'loop');
-    patchAttribute(e, patch, 'id', 'xml:id');
-
-    if ('date' in patch) this.sort();
-    return true;
+    return this.updateInstructionAt(index, RUBATO, patch);
   }
 
   /**
