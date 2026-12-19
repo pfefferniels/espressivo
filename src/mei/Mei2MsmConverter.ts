@@ -1,4 +1,4 @@
-import { Element, Attribute, Elements, Document } from '../xml/XomTypes.js';
+import { Element, Attribute, Elements } from '../xml/XomTypes.js';
 import { addToMap } from '../msm/dateMap.js';
 import { accidString2decimal, pname2midi } from '../music/pitch.js';
 import { extractAllIntegersFromString, getFilenameWithoutExtension } from '../music/text.js';
@@ -21,12 +21,20 @@ import {
 } from '../xml/tree.js';
 import { MissingNodeError } from '../xml/errors.js';
 import { Mei } from './Mei.js';
-import type { KeyValue } from '../supplementary/KeyValue.js';
 import { Goto } from '../msm/Goto.js';
 import { Msm } from '../msm/Msm.js';
 import { v4 as uuidv4 } from 'uuid';
-import { firstPresent, foldl, head, isNonEmpty, mapPresent, orDefault } from '../prelude/index.js';
-import { elementAt, findLast, removeAt } from '../prelude/seq.js';
+import {
+  firstPresent,
+  foldl,
+  head,
+  isNonEmpty,
+  last,
+  mapPresent,
+  normalize,
+  orDefault,
+} from '../prelude/index.js';
+import { elementAt, filterMap, find, findLast, lowerBoundBy } from '../prelude/seq.js';
 import {
   adoptAccidentals,
   graceSlots,
@@ -77,20 +85,131 @@ const CIRCLE_OF_FIFTHS_FLATWARD = [
 type Traversal = 'done' | 'descend';
 
 /**
- * The movement being converted: the MSM being filled, and the `meiHead` `work` this `mdiv`
- * claims, if any. Ambient context for everything below the `mdiv` — every method there reads
- * the same two values and none may change one.
+ * Where a control event's span ends, as far as the walk can tell when it meets the event:
+ * - `date`: at this tick;
+ * - `laterMeasure`: at `beat` of the measure `measures` measures on, from a `tstamp2` of the
+ *   form `<measures>m+<beat>` with `measures` other than `0`;
+ * - `element`: after the element `endid` names, written `#<id>`;
+ * - `open`: the event states no end.
+ */
+type SpanEnd =
+  | { readonly kind: 'date'; readonly date: number }
+  | { readonly kind: 'laterMeasure'; readonly measures: number; readonly beat: string }
+  | { readonly kind: 'element'; readonly endid: string }
+  | { readonly kind: 'open' };
+
+/** When a control event starts, in ticks, and where its span ends. */
+interface ControlEventTiming {
+  readonly date: number;
+  readonly end: SpanEnd;
+}
+
+/** An MSM span entry whose end lies `measures` measures on, at `beat`. */
+interface PendingMeasureEnd {
+  readonly entry: Element;
+  readonly measures: number;
+  readonly beat: string;
+}
+
+/**
+ * A running clock of the walk: the tick it has reached, and the text an MSM date read from it
+ * is written as.
+ *
+ * Invariant: `text` is `String(ticks)`, except in {@link OPENING_CLOCK}.
+ */
+interface Clock {
+  readonly ticks: number;
+  readonly text: string;
+}
+
+/** the clock standing at `ticks` */
+function clockAt(ticks: number): Clock {
+  return { ticks, text: String(ticks) };
+}
+
+/** the greatest tick among `clocks`, or `floor` if none is greater. O(n). */
+function latestTick(floor: number, clocks: Iterable<Clock>): number {
+  return foldl(clocks, floor, (latest, clock) => (latest < clock.ticks ? clock.ticks : latest));
+}
+
+/**
+ * The clock of a part opened outside any measure, and of the walk before any movement.
+ *
+ * [knowledge] Its text is the reference's `"0.0"`, not `String(0)`: a part's opening
+ * `timeSignature` and `keySignature` are dated from it, and those dates are compared as text.
+ */
+const OPENING_CLOCK: Clock = { ticks: 0, text: '0.0' };
+
+/**
+ * The movement being converted: the MSM being filled, the `meiHead` `work` this `mdiv` claims,
+ * the clocks of the walk through it, and the work it defers. Ambient context for everything below
+ * the `mdiv`, and nothing in it outlives the `mdiv`.
+ *
+ * The deferred work exists because MEI lets an element refer forward: an `accid` applies to notes
+ * that come later in the measure, a `tstamp2` or `endid` closes a span whose end has not been
+ * walked yet, a `syl` belongs to the MSM note made after it, and a grace group's principal is
+ * known only once the movement is walked. Each list is drained at a defined point, named on it.
  *
  * `work` is set only when the `mdiv` claims one by `@decls` or matches one by `@n`, and it
- * supplies the movement's fallback tempo and `<meter>`. It has to be per-movement for that
- * reason: a value carried over from the previous `mdiv` would serve that movement's defaults
- * to this one.
+ * supplies the movement's fallback `<meter>`. It has to be per-movement for that reason: a value
+ * carried over from the previous `mdiv` would serve that movement's defaults to this one.
+ *
+ * Invariant: `clocks` has an entry for every `part` of `msm`; {@link Mei2MsmConverter.makePart}
+ * creates both together.
  */
 interface MovementContext {
   /** the root of the MSM being filled */
   readonly msm: Element;
   /** the `meiHead` `work` this movement claims, or null if it claims none */
   readonly work: Element | null;
+  /**
+   * every `note` and `chord` of the `mdiv` that has an `xml:id`, by that id: what `startid`,
+   * `endid` and `plist` resolve against; see {@link notesAndChordsById}
+   */
+  readonly notesAndChords: ReadonlyMap<string, Element>;
+  /** each MSM part's running clock */
+  readonly clocks: Map<Element, Clock>;
+  /** the clock each walked MEI `layer` ended at; see {@link Mei2MsmConverter.processLayer} */
+  readonly layerEnds: Map<Element, Clock>;
+  /**
+   * MSM span entries waiting for the element their `endid` names, by that `endid`, in the order
+   * they were met; see {@link Mei2MsmConverter.checkEndid}
+   */
+  readonly pendingElementEnds: Map<string, Element[]>;
+  /** MSM span entries waiting for the measure their `tstamp2` names; counted down per measure */
+  readonly pendingMeasureEnds: PendingMeasureEnd[];
+  /**
+   * the `accid` elements and `@accid` notes met since the last staff, layer or measure boundary,
+   * which apply to later notes of the same pitch; emptied at each of those boundaries
+   */
+  readonly accidentals: Element[];
+  /** the `lyrics` made from the `syl`s met since the last MSM note, which the next one takes */
+  readonly lyrics: Element[];
+  /** the grace groups met so far, resolved once the walk of the `mdiv` is over */
+  readonly pendingGraces: PendingGraceGroup[];
+  /** how many `ending`s have been met so far; it numbers the markers of the next one */
+  endingsMet: number;
+}
+
+/**
+ * Every `note` and `chord` below `mdiv` that has an `xml:id`, by that id.
+ *
+ * [knowledge] The index is built before the walk because MEI references point forward as readily
+ * as backward: {@link Mei2MsmConverter.computeControlEventTiming} has to find notes the walk has
+ * not reached yet. It is last-one-wins in document order, so two elements sharing an id resolve to
+ * the later one, as in meico.
+ *
+ * O(n) in the size of `mdiv`'s subtree.
+ */
+function notesAndChordsById(mdiv: Element): Map<string, Element> {
+  const nodes = descendantElements(mdiv, (element) => {
+    const name = element.getLocalName();
+    return (
+      (name === 'note' || name === 'chord') &&
+      element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null
+    );
+  });
+  return new Map(nodes.map((node) => [getAttributeValue('id', node), node]));
 }
 
 /**
@@ -117,15 +236,15 @@ interface WalkContext {
   readonly part: Element | null;
   /** the MEI `layer` being walked, or null outside any voice */
   readonly layer: Element | null;
-  /** the MEI `measure` being walked, or null between measures */
-  readonly measure: Element | null;
+  /** the tick the MEI `measure` being walked starts at, or null between measures */
+  readonly measureStart: number | null;
   /** the MEI `chord` being walked, or null for a note that stands alone */
   readonly chord: Element | null;
 }
 
 /**
  * The context of an element that no movement, part, layer, measure or chord encloses.
- * {@link Mei2MsmConverter.convertMei} starts from it, walking a `body` whose children are
+ * {@link Mei2MsmConverter.convertMovements} starts from it, walking a `body` whose children are
  * `mdiv`s; {@link Mei2MsmConverter.makeMovement} starts each movement from
  * `{ ...NOTHING_OPEN, movement }`.
  */
@@ -133,7 +252,7 @@ const NOTHING_OPEN: WalkContext = {
   movement: null,
   part: null,
   layer: null,
-  measure: null,
+  measureStart: null,
   chord: null,
 };
 
@@ -234,21 +353,137 @@ function labelOrN(ofThis: Element): string | null {
 }
 
 /**
- * An MSM part's running clock: its `currentDate` attribute, as an attribute rather than a
- * value, so a caller can read and advance it through the same handle.
- *
- * Every part carries one from the moment {@link Mei2MsmConverter.makePart} creates it, and
- * {@link Mei2MsmConverter.processStaff} refreshes it on re-entry, so its absence is a broken
- * MSM and not a case to branch on. The value is in MIDI ticks.
+ * The `marker`s of an MSM `sequencingMap` whose `@message` satisfies `accepts`, in document
+ * order. A marker without a message is not one of them. O(n) in the map's size.
  */
-function partClock(part: Element): Attribute {
-  return requireAttribute('currentDate', part);
+function markers(sequencingMap: Element, accepts: (message: string) => boolean): Element[] {
+  return descendantElements(sequencingMap, (e) => {
+    if (e.getLocalName() !== 'marker') return false;
+    const message = e.getAttributeValue('message');
+    return message !== null && accepts(message);
+  });
 }
 
-/** move an MSM part's clock forward by `ticks`; see {@link partClock} */
-function advancePartClock(part: Element, ticks: number): void {
-  const clock = partClock(part);
-  clock.setValue(String(parseFloat(clock.getValue()) + ticks));
+/** the clock of `part`, a part of the movement `ctx` is in; see {@link MovementContext} */
+function partClock(ctx: WalkContext, part: Element): Clock {
+  const clock = requireMovement(ctx).clocks.get(part);
+  if (clock === undefined) throw new MissingNodeError('an MSM part without a clock');
+  return clock;
+}
+
+/** set the clock of `part`, a part of the movement `ctx` is in */
+function setPartClock(ctx: WalkContext, part: Element, clock: Clock): void {
+  requireMovement(ctx).clocks.set(part, clock);
+}
+
+/** move the clock of `part` forward by `ticks` */
+function advancePartClock(ctx: WalkContext, part: Element, ticks: number): void {
+  setPartClock(ctx, part, clockAt(partClock(ctx, part).ticks + ticks));
+}
+
+/**
+ * Whether a map entry applies to the layer `layerId`: it names no layer, or exactly this one.
+ * Stricter than {@link Mei2MsmConverter.isSameLayer}, which reads `@layer` as a list.
+ */
+function namesNoOtherLayer(entry: Element, layerId: string): boolean {
+  const layer = entry.getAttributeValue('layer');
+  return layer === null || layer === layerId;
+}
+
+/**
+ * The `dur.default` or `oct.default` in force for the layer `layerId`: the last such entry of
+ * the part's `miscMap` that names no other layer, where the part's map holds any entry of that
+ * kind; otherwise the same search over the global `miscMap`. Null when the walk is in no part,
+ * or no entry applies. O(entries of that kind).
+ *
+ * [knowledge] A part with defaults for other layers only hides the global ones from this layer;
+ * that is the reference's lookup.
+ */
+function defaultInForce(
+  ctx: WalkContext,
+  kind: 'dur.default' | 'oct.default',
+  layerId: string,
+): Element | null {
+  if (ctx.part === null) return null;
+  let entries = allChildElements(requirePartDatedMap(ctx, 'miscMap'), kind);
+  if (entries.length === 0) entries = allChildElements(requireGlobalDatedMap(ctx, 'miscMap'), kind);
+  return findLast(entries, (entry) => namesNoOtherLayer(entry, layerId));
+}
+
+/** the last `keySignature` of `map` that names no other layer than `layerId`, or null */
+function keySignatureInForce(map: Element | null, layerId: string): Element | null {
+  if (map === null) return null;
+  return findLast(allChildElements(map, 'keySignature'), (k) => namesNoOtherLayer(k, layerId));
+}
+
+/** whether a dated MSM entry starts after `now`; one without a `date` never does */
+function startsAfter(entry: Element, now: number): boolean {
+  const date = entry.getAttributeValue('date');
+  return date !== null && parseFloat(date) > now;
+}
+
+/** whether a dated MSM entry has ended by `now`; one without a `date.end` never does */
+function hasEnded(entry: Element, now: number): boolean {
+  const end = entry.getAttributeValue('date.end');
+  return end !== null && parseFloat(end) <= now;
+}
+
+/**
+ * `total` plus the `transposition` of `miscMap` in force at `now` for `layerId`: the last one
+ * that has started and applies to the layer. `transposition`s replace one another and carry no
+ * end; {@link Mei2MsmConverter.processScoreDef} and
+ * {@link Mei2MsmConverter.processStaffDef} write them. O(entries).
+ */
+function addTranspositionInForce(
+  total: number,
+  miscMap: Element,
+  now: number,
+  layerId: string,
+): number {
+  const inForce = findLast(
+    allChildElements(miscMap, 'transposition'),
+    (t) => !startsAfter(t, now) && Mei2MsmConverter.isSameLayer(t, layerId),
+  );
+  return inForce === null ? total : total + parseFloat(requireAttributeValue('semi', inForce));
+}
+
+/**
+ * `total` plus every `addTransposition` of `miscMap` in force at `now` for `layerId`: started,
+ * not ended, and applying to the layer. They stack, which is what lets an octave line sound on
+ * top of an instrument's transposition. O(entries).
+ *
+ * [knowledge] Added last entry first: floating-point addition is not associative, and the
+ * reference sums in that order.
+ */
+function addStackedTranspositions(
+  total: number,
+  miscMap: Element,
+  now: number,
+  layerId: string,
+): number {
+  return foldl(allChildElements(miscMap, 'addTransposition').reverse(), total, (sum, t) =>
+    !startsAfter(t, now) && !hasEnded(t, now) && Mei2MsmConverter.isSameLayer(t, layerId)
+      ? sum + parseFloat(requireAttributeValue('semi', t))
+      : sum,
+  );
+}
+
+/**
+ * Remove the entries of an MSM map dated at or after `date`.
+ *
+ * Precondition: the map's entries are in non-decreasing `date` order, as {@link addToMap}
+ * keeps them. O(n).
+ */
+function eraseFrom(map: Element, date: number): void {
+  const entries = allChildElements(map);
+  const from = lowerBoundBy(entries, (e) => parseFloat(requireAttributeValue('date', e)), date);
+  for (const entry of entries.slice(from)) map.removeChild(entry);
+}
+
+/** the last `timeSignature` of an MSM `timeSignatureMap`, or null if it holds none */
+function lastTimeSignature(map: Element): Element | null {
+  const timeSignatures = allChildElements(map, 'timeSignature');
+  return isNonEmpty(timeSignatures) ? last(timeSignatures) : null;
 }
 
 /** element without effect on the sounding result: skipped whole, not descended into */
@@ -256,6 +491,63 @@ const IGNORE: ElementHandler = () => 'done';
 
 /** structural wrapper with no meaning of its own: nothing to do but walk its children */
 const DESCEND: ElementHandler = () => 'descend';
+
+/** The settings of one MEI → MSM conversion; see {@link convertMei}. */
+export interface MeiConversionSettings {
+  /**
+   * Pulses per quarter note: a floor, raised to {@link Mei.computeMinimalPPQ} when this grid
+   * could not give the shortest note of the source a whole number of ticks.
+   */
+  readonly ppq: number;
+  /** keep MIDI channel 10, the percussion channel, free when assigning channels to parts */
+  readonly dontUseChannel10: boolean;
+  /** convert the encoding as written, without performing the repeats its `expansion`s prescribe */
+  readonly ignoreExpansions: boolean;
+  /** strip the conversion's working attributes and helper elements from the MSM */
+  readonly cleanup: boolean;
+}
+
+/** The settings meico converts with by default. */
+export const DEFAULT_MEI_CONVERSION: MeiConversionSettings = {
+  ppq: 720,
+  dontUseChannel10: true,
+  ignoreExpansions: false,
+  cleanup: true,
+};
+
+/** One movement — one `mdiv` — of a converted MEI. */
+export interface ConvertedMovement {
+  /** what the movement plays, in symbolic time */
+  readonly msm: Msm;
+  /**
+   * The grace notes `msm` leaves out, one per `graceGrp` or grace `chord`, in document order.
+   *
+   * MSM has no place for a note that takes no time, so the conversion skips them as meico does;
+   * this is the record of what it skipped, for a caller that performs them as an MPM ornament,
+   * whose note pool and `@noteid` this answers. See `src/mei/graceNotes.ts`.
+   */
+  readonly graces: readonly GraceGroup[];
+}
+
+/**
+ * The movements of `mei`, one per `mdiv`, in the order the `mdiv`s are entered; [] if `mei` has
+ * no `music/body`. `mei` is not modified. Settings left out are {@link DEFAULT_MEI_CONVERSION}'s.
+ *
+ * Visits every element of the preprocessed MEI once; what each visit costs is bounded by the
+ * MSM maps it consults.
+ */
+export function convertMei(
+  mei: Mei,
+  settings: Partial<MeiConversionSettings> = {},
+): ConvertedMovement[] {
+  const { ppq, dontUseChannel10, ignoreExpansions, cleanup } = {
+    ...DEFAULT_MEI_CONVERSION,
+    ...settings,
+  };
+  return new Mei2MsmConverter(ppq, dontUseChannel10, ignoreExpansions, cleanup).convertMovements(
+    mei,
+  );
+}
 
 /**
  * Converts MEI into MSM — the score, as written. Essentially all the musical knowledge in the
@@ -266,21 +558,23 @@ const DESCEND: ElementHandler = () => 'descend';
  * comes from outside, and a transcription of the score's own markings is not one
  * (PARITY.md §9).
  *
- * One converter, one conversion: {@link convert} is not re-entrant, because the object *is*
- * the conversion's working state. Instantiate, call `convert(mei)`, discard.
+ * One converter, one conversion: the object *is* the conversion's working state, so
+ * {@link convertMovements} runs once per instance. {@link convertMei} is the entry point; it
+ * makes the instance.
  *
  * ### The shape of the conversion
  *
- * `convert(mei)` ({@link convertMei}) runs a fixed sequence:
+ * {@link convertMovements} runs a fixed sequence:
  * 1. bail out unless there is a `music/body` to convert;
- * 2. raise {@link ppq} if {@link Mei.computeMinimalPPQ} says this score needs a finer grid
+ * 2. copy the MEI document; everything after this works on the copy, so the caller's `Mei`
+ *    is never modified;
+ * 3. raise {@link ppq} if {@link Mei.computeMinimalPPQ} says this score needs a finer grid
  *    — and remember the original, because the field is restored at the end;
- * 3. snapshot the MEI document if `cleanup` is set, since the next step rewrites it;
- * 4. preprocess: resolve `copyof`/`sameas`, drop `rend`, resolve `expansion`s (unless
+ * 4. preprocess the copy: resolve `copyof`/`sameas`, drop `rend`, resolve `expansion`s (unless
  *    `ignoreExpansions`) — see {@link Mei} for what each does;
- * 5. walk each `body` with {@link convertElement}, which is where the MSMs get built and
+ * 5. walk each `body` with {@link convertElement}, which is where the movements get built and
  *    pushed onto {@link movements};
- * 6. restore `ppq` and the MEI document, clean the MSMs, and name them after the source file.
+ * 6. restore `ppq`, clean the MSMs if `cleanup` is set, and name them after the source file.
  *
  * Step 5 is the recursive heart: {@link convertElement} looks every MEI element name up in
  * {@link ELEMENT_HANDLERS} and either handles it, descends into it, or skips it. Everything
@@ -294,21 +588,14 @@ const DESCEND: ElementHandler = () => 'descend';
  *   parameter threaded down {@link convertElement}, so a method that depends on the enclosing
  *   part says so in its signature.
  * - Which movement is being filled is {@link MovementContext}, reached through
- *   {@link WalkContext.movement}: built once per `mdiv`, read by everything below it, never
- *   changed.
- * - Genuinely sequential state stays a field, because it is an accumulator and not a
- *   position: the deferred lists (`accid`, `endids`, `tstamp2s`, `lyrics`) and
- *   {@link endingCounter}. They exist because MEI lets an element refer forward: an `accid`
- *   applies to notes that come later in the measure, and an `endid`/`tstamp2` closes a span
- *   whose end has not been walked yet. Each is drained at a defined point — `accid` per
- *   measure, `endids`/`tstamp2s` as the referenced elements are met ({@link checkEndid}).
- *   {@link reset} clears exactly these.
- * - The running clock is not a field at all: it is `part/@currentDate`, an attribute on the
- *   MSM output document, advanced by `processNote`/`processChord`/`processRest` and erased by
- *   `msmCleanupSingle` before delivery. See {@link partClock}.
- *
- * The handlers in {@link ELEMENT_HANDLERS} take the converter itself, because the accumulators
- * above are the converter's.
+ *   {@link WalkContext.movement}: built once per `mdiv` and read by everything below it. It holds
+ *   all the state of the walk through that `mdiv` — the parts' clocks and the work deferred
+ *   because MEI refers forward — so nothing of one movement can reach the next.
+ * - Each part's running clock is a {@link Clock} in {@link MovementContext.clocks}, advanced
+ *   by `processNote`/`processChord`/`processRest` and reconciled per measure and per layer.
+ *   {@link currentClock} is the one reader.
+ * - What stays a field belongs to the whole conversion: the settings, the preprocessed copy of
+ *   the MEI, the tick grid, and the movements made so far.
  *
  * ### Parity constraints
  *
@@ -324,47 +611,31 @@ const DESCEND: ElementHandler = () => 'descend';
  */
 export class Mei2MsmConverter {
   private mei: Mei | null = null;
-  private readonly ignoreExpansions: boolean = false;
-  private readonly cleanup: boolean = true;
+  private readonly ignoreExpansions: boolean;
+  private readonly cleanup: boolean;
 
-  /** the tick grid; raised during {@link convertMei} if the source needs finer resolution */
-  protected ppq = 720;
-  /** serial number for the synthetic markers {@link processEnding} generates */
-  protected endingCounter = 0;
-  protected dontUseChannel10 = true;
+  /** the tick grid; raised during {@link convertMovements} if the source needs finer resolution */
+  protected ppq: number;
+  protected readonly dontUseChannel10: boolean;
 
-  // --- deferred work, drained at the points named in the class comment ---
-  /** accidentals seen in this measure, applying to later notes of the same pitch */
-  protected accid: Element[] = [];
-  /** MSM entries still waiting for the MEI element their `endid` names */
-  protected endids: Element[] = [];
-  /** MSM entries still waiting for the measure their `tstamp2` names */
-  protected tstamp2s: Element[] = [];
-  protected lyrics: Element[] = [];
-  /** every note and chord of the current mdiv, by id — the target of `startid`/`plist` */
-  protected allNotesAndChords = new Map<string, Element>();
+  /** the movements entered so far, in the order their `mdiv`s were entered */
+  protected movements: ConvertedMovement[] = [];
+  /** the grace groups of the last {@link convert}, for {@link getGraceGroups} */
+  private lastGraces: readonly (readonly GraceGroup[])[] = [];
 
-  protected movements: Msm[] = [];
-  /**
-   * The grace notes each movement leaves out, parallel to {@link movements}: see
-   * {@link getGraceGroups}. Filled after each movement's walk, from {@link pendingGraces}.
-   */
-  protected graceGroups: GraceGroup[][] = [];
-  /** the grace groups of the movement being walked, before their principals can be known */
-  protected pendingGraces: PendingGraceGroup[] = [];
-
-  /** the MEI being converted, set by {@link convertMei} before anything below it runs */
+  /** the MEI being converted, set by {@link convertMovements} before anything below it runs */
   private requireMei(): Mei {
     if (this.mei === null) throw new MissingNodeError('no MEI is currently being converted');
     return this.mei;
   }
 
-  /**
-   * Java overloads this constructor — `(ppq)` for the default settings, `(ppq, …)` for the full
-   * set. Here every setting other than `ppq` is a parameter default, and those defaults are the
-   * field initialisers above spelled a second time; the two have to be kept in step.
-   */
-  constructor(ppq: number, dontUseChannel10 = true, ignoreExpansions = false, cleanup = true) {
+  /** a converter with the given {@link MeiConversionSettings}; the defaults are meico's */
+  constructor(
+    ppq: number,
+    dontUseChannel10 = DEFAULT_MEI_CONVERSION.dontUseChannel10,
+    ignoreExpansions = DEFAULT_MEI_CONVERSION.ignoreExpansions,
+    cleanup = DEFAULT_MEI_CONVERSION.cleanup,
+  ) {
     this.ppq = ppq;
     this.dontUseChannel10 = dontUseChannel10;
     this.ignoreExpansions = ignoreExpansions;
@@ -372,40 +643,47 @@ export class Mei2MsmConverter {
   }
 
   /**
-   * Converts the provided MEI data into MSM and MPM format and returns a tuplet of lists.
-   *
-   * Java overloads this name: `convert(Mei)` is the conversion, `convert(Element)` is the
-   * recursive walker. The walker is {@link convertElement} here and is private, so this method
-   * has one signature and no `instanceof` dispatch.
+   * The MSM of each movement of `mei`; see {@link convertMovements}.
+   * @deprecated Use {@link convertMei}, which returns each movement's grace notes with its MSM.
    */
   convert(mei: Mei): Msm[] {
-    return this.convertMei(mei);
+    const movements = this.convertMovements(mei);
+    this.lastGraces = movements.map((movement) => movement.graces);
+    return movements.map((movement) => movement.msm);
   }
 
   /**
    * The grace notes the last {@link convert} left out of each MSM it returned, in the same
-   * order: one list per movement, one entry per `graceGrp` or grace `chord`.
-   *
-   * MSM has no place for a note that takes no time, so the conversion skips these as the Java
-   * reference does; this is the record of what it skipped, for a caller that wants to perform
-   * them — as an MPM v3 ornament, whose note pool and `@noteid` this answers. Reading them
-   * changes no byte of the MSM. See `src/mei/graceNotes.ts`.
+   * order: one list per movement.
+   * @deprecated Use {@link convertMei}: its {@link ConvertedMovement.graces}.
    */
   getGraceGroups(): readonly (readonly GraceGroup[])[] {
-    return this.graceGroups;
+    return this.lastGraces;
   }
 
-  /** the whole conversion, step by step; see the class comment for the outline */
-  private convertMei(mei: Mei): Msm[] {
-    // Java opens with `if (mei == null)` and closes with two progress banners; neither is
-    // reproduced. Nothing can reach the null branch — {@link convert}'s parameter is a
-    // non-nullable `Mei` — and the case it was really guarding, a `Mei` with nothing in it, is
-    // caught two lines below, where `getMusic()` answers null for exactly that.
-    this.mei = mei;
-
-    const music = this.mei.getMusic();
-    if (music === null || music.getFirstChildElement('body', music.getNamespaceURI()) === null)
+  /**
+   * The conversion of `source`, one {@link ConvertedMovement} per `mdiv`, in the order the
+   * `mdiv`s were entered; [] if `source` has no `music/body`. `source` is not modified.
+   *
+   * Precondition: this converter has not converted before (see the class comment). Prefer
+   * {@link convertMei}, which makes a converter per call.
+   */
+  convertMovements(source: Mei): ConvertedMovement[] {
+    const music = source.getMusic();
+    const sourceDocument = source.getDocument();
+    if (
+      sourceDocument === null ||
+      music === null ||
+      music.getFirstChildElement('body', music.getNamespaceURI()) === null
+    )
       return [];
+
+    // [knowledge] Everything below works on a private copy: preprocessing rewrites the tree and
+    // the walk writes its working attributes (`date`, `pnum`, `tie`, …) onto MEI elements, and
+    // `source` belongs to the caller.
+    this.mei = new Mei(sourceDocument.copy());
+    const file = source.getFile();
+    if (file !== null) this.mei.setFile(file);
 
     const minPPQ = this.mei.computeMinimalPPQ();
     const originalPPQ = this.ppq;
@@ -416,21 +694,12 @@ export class Mei2MsmConverter {
       );
     }
 
-    // The snapshot `cleanup` promises to restore, taken before the three preprocessing passes
-    // rewrite the document in place. `getDocument()` is null only for an empty instance and the
-    // check above has ruled that out, so the `null` arm of `mapPresent` is unreachable.
-    const orig: Document | null = this.cleanup
-      ? mapPresent(this.mei.getDocument(), (document) => document.copy())
-      : null;
-
     this.mei.resolveCopyofsAndSameas();
     this.mei.removeRendElements();
     if (!this.ignoreExpansions) this.mei.resolveExpansions();
 
-    // Re-read rather than reusing `music`: `resolveExpansions` replaces the whole `music`
-    // element with a regularized copy, so the element tested at the top of this method may no
-    // longer be in the tree. Java dereferences the fresh lookup unguarded and would NPE if
-    // preprocessing had destroyed it; the throw below is the same control flow, named.
+    // Re-read rather than reusing `music`: that is the caller's element, and `resolveExpansions`
+    // replaces the copy's `music` with a regularized one.
     const preprocessedMusic = this.mei.getMusic();
     if (preprocessedMusic === null)
       throw new MissingNodeError('preprocessing left the MEI without a music element');
@@ -439,14 +708,12 @@ export class Mei2MsmConverter {
     // outside every cursor — see {@link NOTHING_OPEN}.
     for (let b = 0; b < bodies.size(); ++b) this.convertElement(bodies.get(b), NOTHING_OPEN);
 
-    const msms: Msm[] = [...this.movements];
+    const movements = [...this.movements];
+    const msms = movements.map((movement) => movement.msm);
 
     this.ppq = originalPPQ;
 
-    if (this.cleanup) {
-      if (orig !== null) this.mei.setDocument(orig);
-      Mei2MsmConverter.msmCleanup(msms);
-    }
+    if (this.cleanup) Mei2MsmConverter.msmCleanup(msms);
 
     const meiFile = this.mei.getFile();
     if (meiFile !== null) {
@@ -459,7 +726,7 @@ export class Mei2MsmConverter {
       msms.forEach((msm, i) => msm.setFile(exportName(i, msms.length, 'msm')));
     }
 
-    return msms;
+    return movements;
   }
 
   /**
@@ -731,8 +998,8 @@ export class Mei2MsmConverter {
       staffGrp: DESCEND,
       subst: DESCEND,
       supplied: DESCEND,
-      syl: (c, e) => {
-        c.processSyl(e);
+      syl: (c, e, ctx) => {
+        c.processSyl(e, ctx);
         return 'done';
       },
       syllable: IGNORE,
@@ -788,8 +1055,7 @@ export class Mei2MsmConverter {
    * convert the mdiv's content.
    *
    * The title is the work title plus the mdiv's `n` and `label`, appended in that order. The
-   * movement id is the mdiv's own id, or a fresh `meico_<uuid>` which is written back onto the
-   * mdiv so the MSM and the MEI agree.
+   * movement id is the mdiv's own id, or a fresh `meico_<uuid>`.
    *
    * Then it locates this mdiv's `work` element in `meiHead`: by `decls` reference if the mdiv
    * has one, else by matching `n`, and trivially if there is exactly one `work`. The movement
@@ -802,23 +1068,14 @@ export class Mei2MsmConverter {
     const mdivLabel = mdiv.getAttribute('label');
     if (mdivLabel !== null) titleString += ` - ${mdivLabel.getValue()}`;
 
-    let movementId: string;
-    const id = attribute('id', mdiv);
-    if (id !== null) {
-      movementId = id.getValue();
-    } else {
-      movementId = `meico_${uuidv4()}`;
-      mdiv.addAttribute(new Attribute('id', movementId));
-    }
+    const movementId = attribute('id', mdiv)?.getValue() ?? `meico_${uuidv4()}`;
 
     const msm = Msm.createMsm(titleString, movementId, this.ppq);
-    this.movements.push(msm);
-    // pushed with the movement, so the two lists stay parallel whichever way this method returns
+    const msmRoot = msm.getRootElement();
+    // Listed now, filled in after the walk: an `mdiv` nested in this one is a movement of its own
+    // and comes after this one.
     const graces: GraceGroup[] = [];
-    this.graceGroups.push(graces);
-
-    this.reset();
-    this.indexNotesAndChords(mdiv);
+    this.movements.push({ msm, graces });
 
     // find the corresponding work element in meiHead; all three branches below have a
     // "no match" path, so `work` stays null unless one of them matches
@@ -826,7 +1083,7 @@ export class Mei2MsmConverter {
     const n = mdiv.getAttributeValue('n');
     const declsValue = mdiv.getAttributeValue('decls');
     const decls = declsValue === null ? null : declsValue.split(/\s+/);
-    // `getMeiHead()` is null only for an empty MEI, which `convertMei` has already ruled out;
+    // `getMeiHead()` is null only for an empty MEI, which `convertMovements` has already ruled out;
     // the null arms below exist because `firstChildElement`'s typed overload does not take one.
     const meiHead = this.requireMei().getMeiHead();
     let workList = mapPresent(meiHead, (head) => firstChildElement('workList', head));
@@ -866,7 +1123,19 @@ export class Mei2MsmConverter {
       }
     }
 
-    const movement: MovementContext = { msm: msm.getRootElement(), work };
+    const movement: MovementContext = {
+      msm: msmRoot,
+      work,
+      notesAndChords: notesAndChordsById(mdiv),
+      clocks: new Map(),
+      layerEnds: new Map(),
+      pendingElementEnds: new Map(),
+      pendingMeasureEnds: [],
+      accidentals: [],
+      lyrics: [],
+      pendingGraces: [],
+      endingsMet: 0,
+    };
 
     // a movement begins with nothing else open
     const inMovement: WalkContext = { ...NOTHING_OPEN, movement };
@@ -875,7 +1144,7 @@ export class Mei2MsmConverter {
     // Only now: which note a group leads to is decided from the `date` and `pnum` the walk writes
     // onto the MEI notes, and from the `@tie` it writes when it meets a `<tie>` — after the staves
     // of its measure, so after the group.
-    graces.push(...resolveGraceGroups(this.pendingGraces, mdiv, noteIdsOf(movement.msm)));
+    graces.push(...resolveGraceGroups(movement.pendingGraces, mdiv, noteIdsOf(msmRoot)));
   }
 
   /**
@@ -993,7 +1262,7 @@ export class Mei2MsmConverter {
     addToMap(cloneElement(staffDef), partDatedMap(inPart, 'miscMap'));
 
     this.convertElement(staffDef, inPart);
-    this.accid = [];
+    requireMovement(ctx).accidentals.length = 0;
   }
 
   /**
@@ -1001,7 +1270,7 @@ export class Mei2MsmConverter {
    *
    * A `staff` with no matching `staffDef` gets a part invented for it, which is the `else`
    * below; either way the part is this subtree's, exactly as in {@link processStaffDef}.
-   * {@link accid} is cleared on the way out — see {@link processLayer} for its lifetime.
+   * {@link MovementContext.accidentals} is emptied on the way out — see {@link processLayer}.
    */
   private processStaff(staff: Element, ctx: WalkContext): void {
     let ref = staff.getAttribute('def');
@@ -1010,7 +1279,7 @@ export class Mei2MsmConverter {
 
     let part: Element;
     if (s !== null) {
-      s.addAttribute(new Attribute('currentDate', this.getMidiTimeAsString(ctx)));
+      setPartClock(ctx, s, this.currentClock(ctx));
       part = s;
     } else {
       console.error(
@@ -1020,7 +1289,7 @@ export class Mei2MsmConverter {
     }
 
     this.convertElement(staff, { ...ctx, part });
-    this.accid = [];
+    requireMovement(ctx).accidentals.length = 0;
   }
 
   private processLayerDef(layerDef: Element, ctx: WalkContext): void {
@@ -1057,39 +1326,34 @@ export class Mei2MsmConverter {
    * layers are *parallel*: each must start where the previous one started, not where it
    * ended.
    *
-   * So the part's `currentDate` is saved, the layer is walked, and then either restored —
-   * if another `layer` sibling follows — or set to the latest `currentDate` reached by any
-   * sibling layer, which is where the next music begins. Each layer records its own end in a
-   * `currentDate` attribute on the MEI element for exactly that comparison.
+   * So the part's clock is saved, the layer is walked, and then either restored — if another
+   * `layer` sibling follows — or set to the latest clock reached by any sibling layer walked so
+   * far, which is where the next music begins. Each layer's end is recorded in
+   * {@link MovementContext.layerEnds} for exactly that comparison.
    *
-   * {@link accid} is cleared per layer as well as per measure: an accidental in one voice does
-   * not carry into another.
+   * {@link MovementContext.accidentals} is emptied per layer as well as per measure: an
+   * accidental in one voice does not carry into another.
    *
    * The layer reaches only its own subtree: the clock bookkeeping after the descent runs under
    * the enclosing context, so the `layer` attribute it writes is not stamped on it.
+   * O(sibling layers) after the descent.
    */
   private processLayer(layer: Element, ctx: WalkContext): void {
-    const oldDate = partClock(requirePart(ctx)).getValue();
+    const part = requirePart(ctx);
+    const opening = partClock(ctx, part);
 
     this.convertElement(layer, { ...ctx, layer });
 
-    layer.addAttribute(new Attribute('currentDate', partClock(requirePart(ctx)).getValue()));
-    this.accid = [];
-    if (getNextSiblingElement('layer', layer) !== null)
-      partClock(requirePart(ctx)).setValue(oldDate);
+    const end = partClock(ctx, part);
+    const { layerEnds, accidentals } = requireMovement(ctx);
+    layerEnds.set(layer, end);
+    accidentals.length = 0;
+    if (getNextSiblingElement('layer', layer) !== null) setPartClock(ctx, part, opening);
     else {
-      const layers = allChildElements(requireParentElement(layer), 'layer');
-      // A layer the walk has not reached yet carries no `currentDate`, and `parseFloat` of
-      // that is NaN, which loses every `<` comparison and is therefore skipped.
-      const latestDate = foldl(
-        layers,
-        parseFloat(partClock(requirePart(ctx)).getValue()),
-        (latest, sibling) => {
-          const date = parseFloat(sibling.getAttributeValue('currentDate') ?? '');
-          return latest < date ? date : latest;
-        },
+      const siblingEnds = filterMap(allChildElements(requireParentElement(layer), 'layer'), (l) =>
+        normalize(layerEnds.get(l)),
       );
-      partClock(requirePart(ctx)).setValue(String(latestDate));
+      setPartClock(ctx, part, clockAt(latestTick(end.ticks, siblingEnds)));
     }
   }
 
@@ -1125,11 +1389,8 @@ export class Mei2MsmConverter {
   }
 
   private processRestore(restore: Element): void {
-    const dels = restore.query("descendant::*[local-name()='del']");
-    for (let i = 0; i < dels.size(); ++i) {
-      const d = dels.get(i) as unknown as Element;
-      d.addAttribute(new Attribute('restored-meico', 'true'));
-    }
+    for (const del of descendantElements(restore, (e) => e.getLocalName() === 'del'))
+      del.addAttribute(new Attribute('restored-meico', 'true'));
   }
 
   private processDel(del: Element, ctx: WalkContext): void {
@@ -1154,7 +1415,7 @@ export class Mei2MsmConverter {
    */
   private processEnding(ending: Element, ctx: WalkContext): void {
     const startDate = this.getMidiTime(ctx);
-    const endingCount = this.endingCounter++;
+    const endingCount = requireMovement(ctx).endingsMet++;
     const sequencingMap = requireGlobalDatedMap(ctx, 'sequencingMap');
 
     const activity = '1';
@@ -1185,31 +1446,23 @@ export class Mei2MsmConverter {
     marker.addAttribute(idAttr);
     addToMap(marker, sequencingMap);
 
-    // find the last repetition start marker before or at the date of this
-    const ns = sequencingMap.query(
-      "descendant::*[local-name()='marker' and attribute::message='repetition start']",
+    // the last repetition start marker before or at the date of this
+    const repetitionStartMarker = findLast(
+      markers(sequencingMap, (message) => message === 'repetition start'),
+      (e) => {
+        const date = e.getAttributeValue('date');
+        return date !== null && parseFloat(date) <= startDate;
+      },
     );
-    let repetitionStartMarker: Element | null = null;
-    for (let i = ns.size() - 1; i >= 0; --i) {
-      const e = ns.get(i) as unknown as Element;
-      const date = e.getAttributeValue('date');
-      if (date !== null && parseFloat(date) <= startDate) {
-        repetitionStartMarker = e;
-        break;
-      }
-    }
 
     let noPreviousEndings = false;
     const find1stEndingMarkerAfterThisDate =
       repetitionStartMarker === null
         ? 0.0
         : parseFloat(requireAttributeValue('date', repetitionStartMarker));
-    const ends = sequencingMap.query(
-      "descendant::*[local-name()='marker' and contains(attribute::message, 'ending')]",
-    );
+    const ends = markers(sequencingMap, (message) => message.includes('ending'));
     let dateOfGoto = Number.MAX_VALUE;
-    for (let i = 0; i < ends.size(); ++i) {
-      const end = ends.get(i) as unknown as Element;
+    for (const end of ends) {
       if (
         (repetitionStartMarker !== null &&
           requireParentElement(end).indexOf(end) <
@@ -1244,34 +1497,26 @@ export class Mei2MsmConverter {
 
     if (n === Number.MIN_SAFE_INTEGER) addToMap(gt, sequencingMap);
     else {
-      const gotosAtSameDate = sequencingMap.query(
-        `descendant::*[local-name()='goto' and attribute::date='${gotoObj.date}']`,
+      const gotoDate = String(gotoObj.date);
+      const gotosAtSameDate = descendantElements(
+        sequencingMap,
+        (e) => e.getLocalName() === 'goto' && e.getAttributeValue('date') === gotoDate,
       );
-      if (gotosAtSameDate.size() === 0) {
+      if (!isNonEmpty(gotosAtSameDate)) {
         gt.addAttribute(new Attribute('first', 'true'));
         requireAttribute('target.id', gt).setValue('');
         addToMap(gt, sequencingMap);
       } else {
-        let index: number;
-        for (index = 0; index < gotosAtSameDate.size(); ++index) {
-          const gtast = gotosAtSameDate.get(index) as unknown as Element;
-          const gtastN = gtast.getAttributeValue('n');
-          if (gtastN === null) continue;
-          if (parseInt(gtastN) > n) break;
-        }
-        if (index === 0) requireAttribute('activity', gt).setValue(activity);
-        const firstGoto = gotosAtSameDate.get(0) as unknown as Element;
-        if (index >= gotosAtSameDate.size()) addToMap(gt, sequencingMap);
-        else
-          sequencingMap.insertChild(
-            gt,
-            sequencingMap.indexOf(
-              gotosAtSameDate.size() === 0 ? marker : gotosAtSameDate.get(index),
-            ),
-          );
-        if (firstGoto.getAttribute('first') !== null) {
-          sequencingMap.removeChild(firstGoto);
-        }
+        // the first goto at this date numbered above `n`; `gt` goes before it
+        const before = find(gotosAtSameDate, (other) => {
+          const otherN = other.getAttributeValue('n');
+          return otherN !== null && parseInt(otherN) > n;
+        });
+        if (before === head(gotosAtSameDate)) requireAttribute('activity', gt).setValue(activity);
+        if (before === null) addToMap(gt, sequencingMap);
+        else sequencingMap.insertChild(gt, sequencingMap.indexOf(before));
+        const firstGoto = head(gotosAtSameDate);
+        if (firstGoto.getAttribute('first') !== null) sequencingMap.removeChild(firstGoto);
       }
     }
 
@@ -1282,12 +1527,9 @@ export class Mei2MsmConverter {
   }
 
   private processPhrase(phrase: Element, ctx: WalkContext): void {
-    const timingData = this.computeControlEventTiming(phrase, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(phrase, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = phrase.getAttribute('part');
     if (att === null) att = phrase.getAttribute('staff');
@@ -1298,15 +1540,7 @@ export class Mei2MsmConverter {
       if (phraseLabel !== null) phraseMapEntry.addAttribute(new Attribute('label', phraseLabel));
       copyId(phrase, phraseMapEntry);
 
-      if (endDate !== null) {
-        phraseMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        phraseMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(phraseMapEntry);
-      } else if (endid !== null) {
-        phraseMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-        this.endids.push(phraseMapEntry);
-      }
+      this.closeSpan(phraseMapEntry, timing.end, ctx);
 
       const phraseMap = requireGlobalDatedMap(ctx, 'phraseMap');
       addToMap(phraseMapEntry, phraseMap);
@@ -1326,15 +1560,7 @@ export class Mei2MsmConverter {
           const phId = phraseMapEntry.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (phId !== null) phId.setValue(`meico_copyId_${staff}_${phId.getValue()}`);
 
-          if (endDate !== null) {
-            phraseMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            phraseMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(phraseMapEntry);
-          } else if (endid !== null) {
-            phraseMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-            this.endids.push(phraseMapEntry);
-          }
+          this.closeSpan(phraseMapEntry, timing.end, ctx);
 
           const phraseMap = requireDatedMap(parts.get(p), 'phraseMap');
           addToMap(phraseMapEntry, phraseMap);
@@ -1360,11 +1586,11 @@ export class Mei2MsmConverter {
    * Convert one measure, and then reconcile the parts' clocks.
    *
    * Three things happen around the recursive descent:
-   * - before: parked {@link tstamp2s} are counted down one measure. `tstamp2` is written
-   *   `<measures>m+<beat>`, so each measure boundary decrements the count and only the entry
-   *   that reaches zero resolves to a `date.end` here;
+   * - before: {@link MovementContext.pendingMeasureEnds} are counted down one measure, and one that
+   *   reaches zero resolves to a `date.end` at its beat of this measure;
    * - before: {@link reorderMeasureContent} hoists control events ahead of the staves;
-   * - after: {@link accid} is cleared, because MEI accidentals last exactly one measure.
+   * - after: {@link MovementContext.accidentals} is emptied, because MEI accidentals last
+   *   exactly one measure.
    *
    * The tail then decides how long the measure actually was. `metcon="false"` marks a
    * measure that deliberately does not fill its time signature (a pickup, a cadenza), and
@@ -1374,125 +1600,60 @@ export class Mei2MsmConverter {
    */
   private processMeasure(measure: Element, ctx: WalkContext): void {
     const startDate = this.getMidiTime(ctx);
-    measure.addAttribute(new Attribute('date', String(startDate)));
     // The measure is open from here to the end of the descent — including the `tstamp2`
-    // countdown below, which resolves a parked span against this measure's `date`. The tail
+    // countdown below, which resolves a parked span against this measure's start. The tail
     // after the descent runs under `ctx` again.
-    const inMeasure: WalkContext = { ...ctx, measure };
+    const inMeasure: WalkContext = { ...ctx, measureStart: startDate };
 
-    // Both halves of the `m+` split are in range by construction: an entry is only parked when
-    // `computeControlEventTiming` saw at least two parts (a one-part `tstamp2` resolves there
-    // and is never parked), and the rewrite below puts the separator back.
-    this.tstamp2s = this.tstamp2s.filter((e) => {
-      const att = requireAttribute('tstamp2', e);
-      const tstamp2Parts = att.getValue().split('m+');
-      const beat = elementAt(tstamp2Parts, 1, "a parked tstamp2 split on 'm+'");
-      const measures = parseInt(elementAt(tstamp2Parts, 0, "a parked tstamp2 split on 'm+'")) - 1;
-      if (measures > 0) {
-        att.setValue(`${measures}m+${beat}`);
-        return true;
-      }
-      const endDate = this.tstampToTicks(beat, null, inMeasure);
-      e.addAttribute(new Attribute('date.end', String(endDate)));
-      e.removeAttribute(att);
-      return false;
+    const movement = requireMovement(ctx);
+    const stillPending = filterMap(movement.pendingMeasureEnds, (pending) => {
+      const measures = pending.measures - 1;
+      if (measures > 0) return { ...pending, measures };
+      const endDate = this.tstampToTicks(pending.beat, null, inMeasure);
+      pending.entry.addAttribute(new Attribute('date.end', String(endDate)));
+      return null;
     });
+    movement.pendingMeasureEnds.splice(0, Infinity, ...stillPending);
 
     Mei2MsmConverter.reorderMeasureContent(measure);
 
     this.convertElement(measure, inMeasure);
-    this.accid = [];
+    movement.accidentals.length = 0;
 
     const metconAtt = measure.getAttribute('metcon');
     const metcon = metconAtt === null || metconAtt.getValue() !== 'false';
 
-    let defaultGlobalMeasureDuration = 0.0;
-    let globalTimeSignature: Element | null = null;
     const globalTsMap = requireGlobalDatedMap(ctx, 'timeSignatureMap');
-    if (globalTsMap.getChildCount() > 0) {
-      const tss = globalTsMap.getChildElements('timeSignature');
-      globalTimeSignature = tss.get(tss.size() - 1);
-      defaultGlobalMeasureDuration = this.computeMeasureLength(
-        parseFloat(requireAttributeValue('numerator', globalTimeSignature)),
-        parseFloat(requireAttributeValue('denominator', globalTimeSignature)),
-      );
-    }
+    const globalTimeSignature = lastTimeSignature(globalTsMap);
+    const defaultGlobalMeasureDuration =
+      globalTimeSignature === null ? 0.0 : this.measureLengthOf(globalTimeSignature);
 
-    let longestDuration = 0.0;
-    const partsDefaultDurations = new Map<Element, number>();
-    const partsTsMapAndTs = new Map<Element, KeyValue<Element, Element>>();
-    const parts = requireMovement(ctx).msm.getChildElements('part');
-    for (let pi = 0; pi < parts.size(); ++pi) {
-      const part = parts.get(pi);
+    // Each part's clock moves to the end of the measure as the part filled it, or as its time
+    // signature fills it where the part fell short of that in a `metcon` measure.
+    const parts = allChildElements(requireMovement(ctx).msm, 'part');
+    const filled = parts.map((part) => {
       const tsMap = requireDatedMap(part, 'timeSignatureMap');
-      let ts: Element | null = null;
-      if (tsMap.getChildCount() > 0) {
-        const tss = tsMap.getChildElements('timeSignature');
-        ts = tss.get(tss.size() - 1);
-        partsTsMapAndTs.set(part, { key: tsMap, value: ts });
-      }
-
-      const defaultLocalMeasureDuration =
-        ts === null
-          ? defaultGlobalMeasureDuration
-          : this.computeMeasureLength(
-              parseFloat(requireAttributeValue('numerator', ts)),
-              parseFloat(requireAttributeValue('denominator', ts)),
-            );
-      partsDefaultDurations.set(part, defaultLocalMeasureDuration);
-      const actualPartMeasureDuration = parseFloat(partClock(part).getValue()) - startDate;
-
-      const d =
-        actualPartMeasureDuration === defaultLocalMeasureDuration ||
-        (actualPartMeasureDuration < defaultLocalMeasureDuration && metcon)
-          ? defaultLocalMeasureDuration
-          : actualPartMeasureDuration;
-      partClock(part).setValue(String(d + startDate));
-      if (d > longestDuration) longestDuration = d;
-    }
-    measure.addAttribute(new Attribute('midi.dur', String(longestDuration)));
+      const ts = lastTimeSignature(tsMap);
+      const defaultDuration = ts === null ? defaultGlobalMeasureDuration : this.measureLengthOf(ts);
+      const actual = partClock(ctx, part).ticks - startDate;
+      const duration =
+        actual === defaultDuration || (actual < defaultDuration && metcon)
+          ? defaultDuration
+          : actual;
+      setPartClock(ctx, part, clockAt(duration + startDate));
+      return { tsMap, ts, defaultDuration, duration };
+    });
+    const longestDuration = foldl(filled, 0.0, (longest, { duration }) =>
+      duration > longest ? duration : longest,
+    );
     const endDate = startDate + longestDuration;
 
-    if (globalTimeSignature !== null && longestDuration !== defaultGlobalMeasureDuration) {
-      while (globalTsMap.getChildElements().size() > 0) {
-        const last = globalTsMap.getChildElements().get(globalTsMap.getChildCount() - 1);
-        if (parseFloat(requireAttributeValue('date', last)) >= startDate) {
-          globalTsMap.removeChild(last);
-        } else break;
-      }
-      const numerator = parseFloat(requireAttributeValue('numerator', globalTimeSignature));
-      const denominator = parseFloat(requireAttributeValue('denominator', globalTimeSignature));
-      const num = (longestDuration * denominator) / (this.ppq * 4.0);
-      const newTs = Msm.makeTimeSignature(startDate, num, denominator, null);
-      globalTsMap.appendChild(newTs);
-      const switchBackTs = Msm.makeTimeSignature(endDate, numerator, denominator, null);
-      globalTsMap.appendChild(switchBackTs);
-    }
-
-    for (let pi = 0; pi < parts.size(); ++pi) {
-      const part = parts.get(pi);
-      const tsData = partsTsMapAndTs.get(part);
-      if (tsData === undefined || partsDefaultDurations.get(part) === longestDuration) continue;
-      const tsMap = tsData.key;
-      // The entry exists only where a `timeSignature` was actually found (see the loop that
-      // fills `partsTsMapAndTs` above), so the pair's value is an element whenever the
-      // `undefined` test above lets us through.
-      const ts = tsData.value;
-
-      while (tsMap.getChildElements().size() > 0) {
-        const last = tsMap.getChildElements().get(tsMap.getChildCount() - 1);
-        if (parseFloat(requireAttributeValue('date', last)) >= startDate) {
-          tsMap.removeChild(last);
-        } else break;
-      }
-      const numerator2 = parseFloat(requireAttributeValue('numerator', ts));
-      const denominator2 = parseFloat(requireAttributeValue('denominator', ts));
-      const num2 = (longestDuration * denominator2) / (this.ppq * 4.0);
-      const newTs2 = Msm.makeTimeSignature(startDate, num2, denominator2, null);
-      tsMap.appendChild(newTs2);
-      const switchBackTs2 = Msm.makeTimeSignature(endDate, numerator2, denominator2, null);
-      tsMap.appendChild(switchBackTs2);
-    }
+    // A measure longer or shorter than its time signature gets a time signature of its own.
+    if (globalTimeSignature !== null && longestDuration !== defaultGlobalMeasureDuration)
+      this.restateMeasure(globalTsMap, globalTimeSignature, startDate, longestDuration);
+    for (const { tsMap, ts, defaultDuration } of filled)
+      if (ts !== null && defaultDuration !== longestDuration)
+        this.restateMeasure(tsMap, ts, startDate, longestDuration);
 
     // Barlines, left before right: `barline2SequencingCommand` draws UUIDs, so the order the
     // two guards run in is part of the compared output.
@@ -1510,6 +1671,30 @@ export class Mei2MsmConverter {
         endDate,
         requireGlobalDatedMap(ctx, 'sequencingMap'),
       );
+  }
+
+  /** one measure in ticks under the MSM `timeSignature` `ts` */
+  private measureLengthOf(ts: Element): number {
+    return this.computeMeasureLength(
+      parseFloat(requireAttributeValue('numerator', ts)),
+      parseFloat(requireAttributeValue('denominator', ts)),
+    );
+  }
+
+  /**
+   * Make a time signature map state that the measure starting at `start` lasts `duration`
+   * ticks: its entries from `start` on are dropped, `ts`'s meter is stated at `start` with the
+   * numerator that fills `duration`, and `ts` itself again where the measure ends.
+   *
+   * Precondition: `map` is date-ordered. O(n) in its size.
+   */
+  private restateMeasure(map: Element, ts: Element, start: number, duration: number): void {
+    const numerator = parseFloat(requireAttributeValue('numerator', ts));
+    const denominator = parseFloat(requireAttributeValue('denominator', ts));
+    eraseFrom(map, start);
+    const stretched = (duration * denominator) / (this.ppq * 4.0);
+    map.appendChild(Msm.makeTimeSignature(start, stretched, denominator, null));
+    map.appendChild(Msm.makeTimeSignature(start + duration, numerator, denominator, null));
   }
 
   private processMeterSig(meterSig: Element, ctx: WalkContext): void {
@@ -1541,7 +1726,7 @@ export class Mei2MsmConverter {
    * (without overwriting one already there), so {@link computePitch} finds it in the usual
    * place.
    *
-   * Either way the element is also pushed onto {@link accid}, the per-measure list that
+   * Either way the element is also pushed onto {@link MovementContext.accidentals}, the list that
    * {@link computePitch} consults for later notes of the same pitch and octave.
    */
   private processAccid(accid: Element, ctx: WalkContext): void {
@@ -1601,26 +1786,15 @@ export class Mei2MsmConverter {
       if (noteOct !== null) {
         oct = noteOct;
       } else {
-        if (ctx.part === null) return;
-        let octs = requirePartDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-        if (octs.size() === 0) {
-          octs = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-        }
-        for (let i2 = octs.size() - 1; i2 >= 0; --i2) {
-          const octDefault = octs.get(i2);
-          const defaultLayer = octDefault.getAttributeValue('layer');
-          if (defaultLayer === null || defaultLayer === Mei.getLayerId(Mei.getLayer(accid))) {
-            oct = octDefault.getAttributeValue('oct.default');
-            break;
-          }
-        }
+        const octDefault = defaultInForce(ctx, 'oct.default', Mei.getLayerId(Mei.getLayer(accid)));
+        oct = octDefault === null ? null : octDefault.getAttributeValue('oct');
         if (oct === null) return;
       }
     }
     accid.addAttribute(new Attribute('oct', oct));
 
     this.addLayerAttribute(accid, ctx);
-    this.accid.push(accid);
+    requireMovement(ctx).accidentals.push(accid);
   }
 
   private processDot(dot: Element): void {
@@ -1643,7 +1817,7 @@ export class Mei2MsmConverter {
     } else parentNote.addAttribute(new Attribute('childDots', '1'));
   }
 
-  private processSyl(syl: Element): void {
+  private processSyl(syl: Element, ctx: WalkContext): void {
     const lyricsElem = new Element('lyrics');
 
     for (
@@ -1690,7 +1864,7 @@ export class Mei2MsmConverter {
           }
         }
         lyricsElem.appendChild(text);
-        this.lyrics.push(lyricsElem);
+        requireMovement(ctx).lyrics.push(lyricsElem);
         return;
       }
       if (
@@ -1781,13 +1955,7 @@ export class Mei2MsmConverter {
       part.addAttribute(partId);
     }
 
-    part.addAttribute(
-      new Attribute(
-        'currentDate',
-        ctx.measure !== null ? requireAttributeValue('date', ctx.measure) : '0.0',
-      ),
-    );
-
+    setPartClock(ctx, part, ctx.measureStart !== null ? clockAt(ctx.measureStart) : OPENING_CLOCK);
     requireMovement(ctx).msm.appendChild(part);
 
     return part;
@@ -1983,17 +2151,18 @@ export class Mei2MsmConverter {
       }
     }
 
-    let dur = 0.0;
-    if (chord.getAttribute('dur') !== null) {
-      dur = this.computeDuration(chord, ctx);
-    } else {
-      const durs = chord.query('descendant::*[attribute::dur]');
-      let idur = 0.0;
-      for (let i = 0; i < durs.size(); ++i) {
-        idur = this.computeDuration(durs.get(i) as unknown as Element, ctx);
-        if (idur > dur) dur = idur;
-      }
-    }
+    // its own duration, else the longest of its members'
+    const dur =
+      chord.getAttribute('dur') !== null
+        ? this.computeDuration(chord, ctx)
+        : foldl(
+            descendantElements(chord, (e) => e.getAttribute('dur') !== null),
+            0.0,
+            (longest, member) => {
+              const d = this.computeDuration(member, ctx);
+              return d > longest ? d : longest;
+            },
+          );
 
     // Everything from here down is *inside* the chord — the duration above deliberately is
     // not, since it reads the enclosing chord's `dur` when this one has none.
@@ -2001,14 +2170,14 @@ export class Mei2MsmConverter {
 
     // marks the chord so `processNote` mints ids for its members: an anonymous note in an
     // articulated chord reaches the MSM with an `xml:id` and the reference expects it there.
-    if (chord.query("descendant::*[local-name()='artic']").size() > 0)
+    if (descendantElements(chord, (e) => e.getLocalName() === 'artic').length > 0)
       chord.addAttribute(new Attribute('hasArticulations', 'true'));
 
     this.convertElement(chord, inChord);
     // The clock advances once, for the outermost chord only: an inner chord's notes sound
     // within their parent's span, so they must not move it a second time.
     if (ctx.chord === null) {
-      advancePartClock(ctx.part, dur);
+      advancePartClock(ctx, ctx.part, dur);
     }
   }
 
@@ -2049,7 +2218,7 @@ export class Mei2MsmConverter {
     }
     if (notes.length === 0) return;
 
-    this.pendingGraces.push({
+    requireMovement(ctx).pendingGraces.push({
       element: container,
       part: parseInt(requireAttributeValue('number', ctx.part), 10),
       clock: this.getMidiTime(ctx),
@@ -2071,11 +2240,11 @@ export class Mei2MsmConverter {
       // The clock is read *before* the descent and written after, so this is deliberately
       // not `advancePartClock`: the tuplet's own duration replaces whatever its contents
       // advanced the clock to, rather than adding to it.
-      const clock = partClock(requirePart(ctx));
-      const cd = parseFloat(clock.getValue());
+      const part = requirePart(ctx);
+      const opening = partClock(ctx, part).ticks;
       this.convertElement(tuplet, ctx);
       const dur = this.computeDuration(tuplet, ctx);
-      partClock(requirePart(ctx)).setValue(String(cd + dur));
+      setPartClock(ctx, part, clockAt(opening + dur));
       return true;
     }
     return false;
@@ -2089,26 +2258,16 @@ export class Mei2MsmConverter {
       return;
     }
 
-    const timingData = this.computeControlEventTiming(tupletSpan, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(tupletSpan, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = tupletSpan.getAttribute('part');
     if (att === null) att = tupletSpan.getAttribute('staff');
     if (att === null || att.getValue() === '' || att.getValue() === '%all') {
       const clone = cloneElement(tupletSpan);
       clone.addAttribute(new Attribute('date', String(date)));
-      if (endDate !== null) {
-        clone.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        clone.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(clone);
-      } else if (endid !== null) {
-        this.endids.push(clone);
-      }
+      this.closeSpan(clone, timing.end, ctx);
 
       const tsMap = requireFirstChildElement(
         requireGlobalDatedMap(ctx, 'miscMap'),
@@ -2126,14 +2285,7 @@ export class Mei2MsmConverter {
           clone.addAttribute(new Attribute('date', String(date)));
           const cloneId = clone.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (cloneId !== null) cloneId.setValue(`meico_copyId_${staff}_${cloneId.getValue()}`);
-          if (endDate !== null) {
-            clone.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            clone.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(clone);
-          } else if (endid !== null) {
-            this.endids.push(clone);
-          }
+          this.closeSpan(clone, timing.end, ctx);
 
           const tsMap = requireFirstChildElement(
             requireDatedMap(parts.get(p), 'miscMap'),
@@ -2148,9 +2300,10 @@ export class Mei2MsmConverter {
 
   private processTie(tie: Element, ctx: WalkContext): void {
     const startid = tie.getAttributeValue('startid');
-    if (ctx.measure === null || startid === null || tie.getAttribute('endid') === null) return;
+    if (ctx.measureStart === null || startid === null || tie.getAttribute('endid') === null) return;
 
-    let note = this.allNotesAndChords.get(startid.trim().replace(/#/g, ''));
+    const notesAndChords = requireMovement(ctx).notesAndChords;
+    let note = notesAndChords.get(startid.trim().replace(/#/g, ''));
     if (note !== undefined) {
       const a = note.getAttribute('tie');
       if (a !== null) {
@@ -2161,7 +2314,7 @@ export class Mei2MsmConverter {
       }
     }
 
-    note = this.allNotesAndChords.get(requireAttributeValue('endid', tie).trim().replace(/#/g, ''));
+    note = notesAndChords.get(requireAttributeValue('endid', tie).trim().replace(/#/g, ''));
     if (note !== undefined) {
       const a = note.getAttribute('tie');
       if (a !== null) {
@@ -2249,7 +2402,7 @@ export class Mei2MsmConverter {
       return;
     }
 
-    const currentDate = parseFloat(partClock(ctx.part).getValue());
+    const currentDate = partClock(ctx, ctx.part).ticks;
     const startDate = currentDate - timeframe;
     const layer = Mei.getLayerId(ctx.layer);
     const els: Element[] = [];
@@ -2275,7 +2428,7 @@ export class Mei2MsmConverter {
       addToMap(el, partDatedMap(ctx, 'score'));
     }
 
-    partClock(ctx.part).setValue(String(currentDate + timeframe));
+    setPartClock(ctx, ctx.part, clockAt(currentDate + timeframe));
   }
 
   private processMeasureRest(mRest: Element, ctx: WalkContext): void {
@@ -2283,7 +2436,7 @@ export class Mei2MsmConverter {
     const rest = this.makeMeasureRest(mRest, ctx);
     if (rest === null) return;
     addToMap(rest, partDatedMap(ctx, 'score'));
-    advancePartClock(ctx.part, parseFloat(requireAttributeValue('duration', rest)));
+    advancePartClock(ctx, ctx.part, parseFloat(requireAttributeValue('duration', rest)));
   }
 
   private makeMeasureRest(meiMRest: Element, ctx: WalkContext): Element | null {
@@ -2327,7 +2480,7 @@ export class Mei2MsmConverter {
     // and it is both multiplied in place here and added to the part's clock below.
     const duration = requireAttribute('duration', rest);
     if (num > 1) duration.setValue(String(parseFloat(duration.getValue()) * num));
-    advancePartClock(ctx.part, parseFloat(duration.getValue()));
+    advancePartClock(ctx, ctx.part, parseFloat(duration.getValue()));
   }
 
   private processRest(rest: Element, ctx: WalkContext): void {
@@ -2338,10 +2491,8 @@ export class Mei2MsmConverter {
     if (dur === 0.0) return;
     s.addAttribute(new Attribute('duration', String(dur)));
     this.addLayerAttribute(s, ctx);
-    advancePartClock(requirePart(ctx), dur);
+    advancePartClock(ctx, requirePart(ctx), dur);
     addToMap(s, partDatedMap(ctx, 'score'));
-    rest.addAttribute(new Attribute('date', requireAttributeValue('date', s)));
-    rest.addAttribute(new Attribute('midi.dur', requireAttributeValue('duration', s)));
   }
 
   private processSpace(space: Element, ctx: WalkContext): void {
@@ -2408,12 +2559,9 @@ export class Mei2MsmConverter {
       return;
     }
 
-    const timingData = this.computeControlEventTiming(octave, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(octave, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = octave.getAttribute('part');
     if (att === null) att = octave.getAttribute('staff');
@@ -2422,15 +2570,7 @@ export class Mei2MsmConverter {
       trans.addAttribute(new Attribute('date', String(date)));
       trans.addAttribute(new Attribute('semi', String(result)));
       copyId(octave, trans);
-      if (endDate !== null) {
-        trans.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        trans.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(trans);
-      } else if (endid !== null) {
-        trans.addAttribute(new Attribute('endid', endid.getValue()));
-        this.endids.push(trans);
-      }
+      this.closeSpan(trans, timing.end, ctx);
       const miscMap = requireGlobalDatedMap(ctx, 'miscMap');
       addToMap(trans, miscMap);
     } else {
@@ -2448,15 +2588,7 @@ export class Mei2MsmConverter {
           const transId = trans.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (transId !== null)
             transId.setValue(transId.getValue() + (multiIDs ? `_meico_${uuidv4()}` : ''));
-          if (endDate !== null) {
-            trans.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            trans.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(trans);
-          } else if (endid !== null) {
-            trans.addAttribute(new Attribute('endid', endid.getValue()));
-            this.endids.push(trans);
-          }
+          this.closeSpan(trans, timing.end, ctx);
           const miscMap = requireDatedMap(parts.get(p), 'miscMap');
           addToMap(trans, miscMap);
           this.addLayerAttribute(trans, ctx);
@@ -2471,12 +2603,9 @@ export class Mei2MsmConverter {
       console.error(`Cannot process MEI element ${pedal.toXML()}. Missing attribute 'dir'.`);
       return;
     }
-    const timingData = this.computeControlEventTiming(pedal, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(pedal, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = pedal.getAttribute('part');
     if (att === null) att = pedal.getAttribute('staff');
@@ -2485,15 +2614,7 @@ export class Mei2MsmConverter {
       pedalMapEntry.addAttribute(new Attribute('date', String(date)));
       pedalMapEntry.addAttribute(new Attribute('state', requireAttributeValue('dir', pedal)));
       copyId(pedal, pedalMapEntry);
-      if (endDate !== null) {
-        pedalMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        pedalMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(pedalMapEntry);
-      } else if (endid !== null) {
-        pedalMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-        this.endids.push(pedalMapEntry);
-      }
+      this.closeSpan(pedalMapEntry, timing.end, ctx);
       const pedalMap = requireGlobalDatedMap(ctx, 'pedalMap');
       addToMap(pedalMapEntry, pedalMap);
     } else {
@@ -2510,15 +2631,7 @@ export class Mei2MsmConverter {
           copyId(pedal, pedalMapEntry);
           const pId = pedalMapEntry.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (pId !== null) pId.setValue(pId.getValue() + (multiIDs ? `_meico_${uuidv4()}` : ''));
-          if (endDate !== null) {
-            pedalMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            pedalMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(pedalMapEntry);
-          } else if (endid !== null) {
-            pedalMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-            this.endids.push(pedalMapEntry);
-          }
+          this.closeSpan(pedalMapEntry, timing.end, ctx);
           const pedalMap = requireDatedMap(parts.get(p), 'pedalMap');
           addToMap(pedalMapEntry, pedalMap);
           this.addLayerAttribute(pedalMapEntry, ctx);
@@ -2582,17 +2695,17 @@ export class Mei2MsmConverter {
     s.addAttribute(new Attribute('octave', elementAt(pitchdata, 2, what)));
 
     if (note.getAttribute('accid') !== null) {
-      this.accid.push(note);
+      requireMovement(ctx).accidentals.push(note);
     }
 
     const dur = this.computeDuration(note, ctx);
     s.addAttribute(new Attribute('duration', String(dur)));
 
-    if (ctx.chord === null) partClock(ctx.part).setValue(String(date + dur));
+    if (ctx.chord === null) setPartClock(ctx, ctx.part, clockAt(date + dur));
 
+    // read back by `resolveGraceGroups`
     note.addAttribute(new Attribute('pnum', String(pitch)));
     note.addAttribute(new Attribute('date', String(date)));
-    note.addAttribute(new Attribute('midi.dur', String(dur)));
 
     // handle ties
     let tie = 'n';
@@ -2639,102 +2752,44 @@ export class Mei2MsmConverter {
     }
 
     // handle lyrics
-    for (const lyricsElem of this.lyrics) {
+    const lyrics = requireMovement(ctx).lyrics;
+    for (const lyricsElem of lyrics) {
       s.appendChild(lyricsElem);
     }
-    this.lyrics = [];
+    lyrics.length = 0;
 
     this.addLayerAttribute(s, ctx);
     addToMap(s, partDatedMap(ctx, 'score'));
   }
 
   /**
-   * Clear the per-movement deferred state, so a second `mdiv` starts from nothing.
-   *
-   * Two lines are belt-and-braces: `allNotesAndChords.clear()` is redundant, because
-   * {@link indexNotesAndChords} clears the map before filling it, and `accid = []` cannot
-   * matter across movements, because {@link processMeasure}, {@link processLayer},
-   * {@link processStaff} and {@link processStaffDef} each clear it on the way out. `lyrics` is
-   * the one line with no test: the queue is filled and drained inside a single
-   * {@link processNote}, so a leak needs the tie-merge path that returns before the drain.
-   */
-  protected reset(): void {
-    this.endingCounter = 0;
-    this.pendingGraces = [];
-    this.accid = [];
-    this.endids = [];
-    this.tstamp2s = [];
-    this.lyrics = [];
-    this.allNotesAndChords.clear();
-  }
-
-  /**
-   * Build the id → element index that `startid`, `endid` and `plist` references resolve
-   * against. Only `note` and `chord` elements with an `xml:id` are indexed: an element without
-   * one cannot be referenced, so it cannot be a target.
-   *
-   * Run once per movement, before the walk, because MEI references point forward as readily as
-   * backward — {@link computeControlEventTiming} depends on being able to find a note the
-   * traversal has not reached yet.
-   *
-   * The descent is pre-order and must stay that way: the index is last-one-wins, so two
-   * elements sharing an `xml:id` resolve to whichever comes later in the document.
-   */
-  public indexNotesAndChords(mdiv: Element): void {
-    this.allNotesAndChords.clear();
-    const nodes = descendantElements(mdiv, (element) => {
-      const name = element.getLocalName();
-      return (
-        (name === 'note' || name === 'chord') &&
-        element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null
-      );
-    });
-    for (const node of nodes) {
-      this.allNotesAndChords.set(getAttributeValue('id', node), node);
-    }
-  }
-
-  /**
    * "What tick are we at?" — the clock the whole conversion writes dates from.
    *
    * There is no single counter. The answer is taken from the innermost context that has
-   * one, in this order: the MSM part being filled (its `currentDate`, which
-   * {@link processNote} and friends advance), else the current measure's start date, else
-   * the latest `currentDate` across all parts of the movement, else 0. The fallback chain
-   * is what lets global events (a `scoreDef`, a `tempo` outside any staff) get a sensible
-   * date without a part context.
+   * one, in this order: the MSM part being filled, else the current measure's start, else the
+   * latest clock across all parts of the movement, else {@link OPENING_CLOCK}. The fallback
+   * chain is what lets global events (a `scoreDef`, a `section`) get a date without a part.
    *
-   * {@link getMidiTimeAsString} is the same decision returning the attribute's string. It is
-   * not `String(getMidiTime())`: for the first two cases it hands back the stored text
-   * verbatim, so `"0.0"` stays `"0.0"` instead of becoming `"0"`. MSM attribute text is
-   * byte-compared against the Java reference, so the two must stay separate.
+   * O(parts) outside any part and measure, O(1) otherwise.
    */
-  protected getMidiTime(ctx: WalkContext): number {
-    if (ctx.part !== null) return parseFloat(partClock(ctx.part).getValue());
-    if (ctx.measure !== null) return parseFloat(requireAttributeValue('date', ctx.measure));
-    if (ctx.movement === null) return 0.0;
-
-    const parts = ctx.movement.msm.getChildElements('part');
-    let latestDate = 0.0;
-    for (let i = parts.size() - 1; i >= 0; --i) {
-      const date = parseFloat(partClock(parts.get(i)).getValue());
-      if (latestDate < date) latestDate = date;
-    }
-    return latestDate;
+  protected currentClock(ctx: WalkContext): Clock {
+    if (ctx.part !== null) return partClock(ctx, ctx.part);
+    if (ctx.measureStart !== null) return clockAt(ctx.measureStart);
+    if (ctx.movement === null) return OPENING_CLOCK;
+    return clockAt(latestTick(0.0, ctx.movement.clocks.values()));
   }
 
-  protected getMidiTimeAsString(ctx: WalkContext): string {
-    if (ctx.part !== null) return partClock(ctx.part).getValue();
-    if (ctx.measure !== null) return requireAttributeValue('date', ctx.measure);
-    if (ctx.movement === null) return '0.0';
+  /** the tick of {@link currentClock} */
+  protected getMidiTime(ctx: WalkContext): number {
+    return this.currentClock(ctx).ticks;
+  }
 
-    const parts = ctx.movement.msm.getChildElements('part');
-    let latestDate = 0.0;
-    for (let i = parts.size() - 1; i >= 0; --i) {
-      const date = parseFloat(partClock(parts.get(i)).getValue());
-      if (latestDate < date) latestDate = date;
-    }
-    return String(latestDate);
+  /**
+   * The text of {@link currentClock}, for an MSM date. Not `String(getMidiTime(ctx))`, which
+   * would spell the opening clock `"0"`.
+   */
+  protected getMidiTimeAsString(ctx: WalkContext): string {
+    return this.currentClock(ctx).text;
   }
 
   /** one measure in ticks under the time signature in force; `4 * ppq` is a whole note */
@@ -2813,50 +2868,49 @@ export class Mei2MsmConverter {
   }
 
   /**
-   * The position of the first parked span whose `endid` is `id`, or `-1` — Java's contract.
-   *
-   * An index walk rather than a `findIndex`: {@link checkEndid} calls this for every element of
-   * the score, so a predicate closure would be one allocation per element on the converter's
-   * hottest path.
+   * Give an MSM span entry its end: `date.end` when `end` is a date; otherwise park it until
+   * the walk reaches the measure or element the end lies in. An open span gets no end.
    */
-  private getEndid(id: string): number {
-    for (let i = 0; i < this.endids.length; ++i) {
-      const parked = elementAt(this.endids, i, 'the parked endid worklist');
-      if (parked.getAttributeValue('endid') === id) return i;
+  private closeSpan(entry: Element, end: SpanEnd, ctx: WalkContext): void {
+    switch (end.kind) {
+      case 'date':
+        entry.addAttribute(new Attribute('date.end', String(end.date)));
+        return;
+      case 'laterMeasure':
+        requireMovement(ctx).pendingMeasureEnds.push({
+          entry,
+          measures: end.measures,
+          beat: end.beat,
+        });
+        return;
+      case 'element': {
+        const pending = requireMovement(ctx).pendingElementEnds;
+        const waiting = pending.get(end.endid);
+        if (waiting === undefined) pending.set(end.endid, [entry]);
+        else waiting.push(entry);
+        return;
+      }
+      case 'open':
+        return;
     }
-    return -1;
   }
 
   /**
-   * Close any parked span whose `endid` names `e`, called for every element the walk meets.
+   * Close every parked span whose `endid` names `e`, in the order they were parked: each ends
+   * when `e` has sounded. Called for every element the walk meets.
    *
-   * The loop re-queries {@link getEndid} rather than iterating, because several parked
-   * entries may name the same element and each is removed from {@link endids} as it is
-   * resolved. Note the asymmetry in the end date: a `slur` ends *at* the onset of the
-   * element it points to, everything else ends after that element has sounded — hence the
-   * `+ computeDuration(e)` for all but slurs. That is what makes a slur's `date.end` line
-   * up with the last note's start, which is what {@link checkSlurs} then compares against.
+   * O(1) when nothing waits for `e`, O(spans waiting for `e`) otherwise.
    */
   protected checkEndid(e: Element, ctx: WalkContext): void {
+    if (ctx.movement === null) return;
     const id = `#${getAttributeValue('id', e)}`;
-    // The `-1` from `getEndid` is safe to pass straight to `removeAt`: a bare
-    // `splice(-1, 1)` would remove the *last* entry, so the bounds test lives inside the
-    // helper, which answers null instead.
-    for (
-      let parked = removeAt(this.endids, this.getEndid(id));
-      parked !== null;
-      parked = removeAt(this.endids, this.getEndid(id))
-    ) {
+    const waiting = ctx.movement.pendingElementEnds.get(id);
+    if (waiting === undefined) return;
+    ctx.movement.pendingElementEnds.delete(id);
+    for (const parked of waiting)
       parked.addAttribute(
-        new Attribute(
-          'date.end',
-          String(
-            this.getMidiTime(ctx) +
-              (parked.getLocalName() === 'slur' ? 0.0 : this.computeDuration(e, ctx)),
-          ),
-        ),
+        new Attribute('date.end', String(this.getMidiTime(ctx) + this.computeDuration(e, ctx))),
       );
-    }
   }
 
   /**
@@ -2872,7 +2926,7 @@ export class Mei2MsmConverter {
     msmPartContext: Element | null,
     ctx: WalkContext,
   ): number {
-    if (tstamp === null || tstamp === '' || ctx.measure === null) return this.getMidiTime(ctx);
+    if (tstamp === null || tstamp === '' || ctx.measureStart === null) return this.getMidiTime(ctx);
 
     let date = parseFloat(tstamp);
     date = date < 1.0 ? 0.0 : date - 1.0;
@@ -2880,39 +2934,33 @@ export class Mei2MsmConverter {
     const denom = this.getCurrentTimeSignature(msmPartContext, ctx)[1];
     const tstampToTicksConversionFactor = (4.0 * this.ppq) / denom;
 
-    return (
-      date * tstampToTicksConversionFactor + parseFloat(requireAttributeValue('date', ctx.measure))
-    );
+    return date * tstampToTicksConversionFactor + ctx.measureStart;
   }
 
   /**
-   * Works out when a control event (dynamics, tempo, slur, arpeggio, pedal, …) starts and
-   * ends, in MSM ticks. The one routine every control-event handler funnels through, which is
-   * why they all begin with the same four-line destructuring.
+   * Works out when a control event (phrase, tuplet span, octave line, pedal) starts and
+   * ends, in MSM ticks. The one routine every control-event handler funnels through.
    *
    * The start date comes from `tstamp.ges` if present, else `tstamp`. If neither exists the
    * event has no timing of its own and must borrow it from the note it points at: the event is
    * moved in the MEI tree to sit immediately before that note (`startid`, or the first entry of
    * `plist`), marked `dontRepositionMeAgain`, and null is returned so the caller gives up for
    * now — the walk will reach the event again in its new position, where `getMidiTime()` yields
-   * the right date. That marker attribute stops the move from repeating forever, and
-   * {@link msmCleanupSingle} strips it afterwards.
+   * the right date. That marker attribute stops the move from repeating forever; both the move
+   * and the marker are on the conversion's private copy of the MEI.
    *
-   * The end date is whichever of these exists, in this order: `dur`, `tstamp2.ges`,
-   * `tstamp2`, `endid`. A `tstamp2` of the form `<measures>m+<beat>` only resolves here
-   * when `<measures>` is 0 or absent, i.e. the span ends in the same measure; otherwise the
-   * attribute is handed back unresolved and the caller parks the entry on
-   * {@link tstamp2s} until that later measure is walked. Likewise an unresolved `endid` is
-   * parked on {@link endids} for {@link checkEndid}.
+   * The end is whichever of these exists, in this order: `dur`, `tstamp2.ges`, `tstamp2`,
+   * `endid`; see {@link SpanEnd}. A `tstamp2` of the form `<measures>m+<beat>` resolves to a
+   * date here only when `<measures>` is `0` or absent, i.e. the span ends in the same measure.
    *
-   * @return `[date, endDate, tstamp2, endid]`, or null if the event was repositioned and
-   *   should be processed on the next encounter
+   * @return the timing, or null if the event was repositioned and is to be processed on the next
+   *   encounter
    */
   protected computeControlEventTiming(
     event: Element,
     msmPartContext: Element | null,
     ctx: WalkContext,
-  ): [number, number | null, Attribute | null, Attribute | null] | null {
+  ): ControlEventTiming | null {
     let att = event.getAttribute('tstamp.ges');
     if (att === null) {
       att = event.getAttribute('tstamp');
@@ -2926,7 +2974,7 @@ export class Mei2MsmConverter {
           // A `split` always yields at least one part, so index 0 is in range for any string.
           const references = startidAtt.getValue().trim().replace(/#/g, '').split(/\s+/);
           const startid = elementAt(references, 0, 'a startid/plist reference list').trim();
-          const node = this.allNotesAndChords.get(startid);
+          const node = requireMovement(ctx).notesAndChords.get(startid);
           if (node !== undefined) {
             const parent = requireParentElement(node);
             event.detach();
@@ -2940,33 +2988,30 @@ export class Mei2MsmConverter {
     const tstamp = att === null ? null : att.getValue();
     const date: number = this.tstampToTicks(tstamp, msmPartContext, ctx);
 
-    let tstamp2: Attribute | null = null;
-    let endid: Attribute | null = null;
-    let endDate: number | null = null;
-    if (event.getAttribute('dur') !== null) {
-      endDate = date + this.computeDuration(event, ctx);
-    } else {
-      tstamp2 = event.getAttribute('tstamp2.ges');
-      if (tstamp2 === null) tstamp2 = event.getAttribute('tstamp2');
-      if (tstamp2 !== null) {
-        // `<measures>m+<beat>`. The length tests below are the bounds proof for the two reads:
-        // the one-part form has a part 0, and reaching the `'0'` test means there are at least
-        // two.
-        const ts2 = tstamp2.getValue().split('m+');
-        const what = "a tstamp2 split on 'm+'";
-        if (ts2.length === 0) tstamp2 = null;
-        else if (ts2.length === 1) {
-          endDate = this.tstampToTicks(elementAt(ts2, 0, what), msmPartContext, ctx);
-          tstamp2 = null;
-        } else if (elementAt(ts2, 0, what) === '0') {
-          endDate = this.tstampToTicks(elementAt(ts2, 1, what), msmPartContext, ctx);
-          tstamp2 = null;
-        }
-      }
-      endid = event.getAttribute('endid');
+    if (event.getAttribute('dur') !== null)
+      return { date, end: { kind: 'date', date: date + this.computeDuration(event, ctx) } };
+
+    const tstamp2 = firstPresent(
+      event.getAttributeValue('tstamp2.ges'),
+      event.getAttributeValue('tstamp2'),
+    );
+    if (tstamp2 !== null) {
+      // `<measures>m+<beat>`, or a bare `<beat>`
+      const parts = tstamp2.split('m+');
+      const first = elementAt(parts, 0, "a tstamp2 split on 'm+'");
+      const beat = parts[1];
+      if (beat === undefined)
+        return {
+          date,
+          end: { kind: 'date', date: this.tstampToTicks(first, msmPartContext, ctx) },
+        };
+      if (first === '0')
+        return { date, end: { kind: 'date', date: this.tstampToTicks(beat, msmPartContext, ctx) } };
+      return { date, end: { kind: 'laterMeasure', measures: parseInt(first), beat } };
     }
 
-    return [date, endDate, tstamp2, endid];
+    const endid = event.getAttributeValue('endid');
+    return { date, end: endid === null ? { kind: 'open' } : { kind: 'element', endid } };
   }
 
   /**
@@ -3024,20 +3069,13 @@ export class Mei2MsmConverter {
           focus = chord;
           sdur = chordDur;
         } else {
-          if (ctx.part === null) return 0.0;
-          const layerId = Mei.getLayerId(Mei.getLayer(ofThis));
-          let durdefaults = requirePartDatedMap(ctx, 'miscMap').getChildElements('dur.default');
-          if (durdefaults.size() === 0) {
-            durdefaults = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('dur.default');
-          }
-          for (let i = durdefaults.size() - 1; i >= 0; --i) {
-            const durdefault = durdefaults.get(i);
-            const defaultLayer = durdefault.getAttributeValue('layer');
-            if (defaultLayer === null || defaultLayer === layerId) {
-              sdur = requireAttributeValue('dur', durdefault);
-              break;
-            }
-          }
+          const durDefault = defaultInForce(
+            ctx,
+            'dur.default',
+            Mei.getLayerId(Mei.getLayer(ofThis)),
+          );
+          if (durDefault === null) return 0.0;
+          sdur = requireAttributeValue('dur', durDefault);
           if (sdur === '') return 0.0;
         }
       }
@@ -3127,30 +3165,6 @@ export class Mei2MsmConverter {
     return dur;
   }
 
-  public isSameLayerInstance(startid: string, endid: string): string {
-    const start = this.allNotesAndChords.get(startid.trim().replace(/#/g, ''));
-    if (start === undefined) return '';
-    const end = this.allNotesAndChords.get(endid.trim().replace(/#/g, ''));
-    if (end === undefined) return '';
-    const startLayerId = Mei.getLayerId(Mei.getLayer(start));
-    if (startLayerId === '') return '';
-    const endLayerId = Mei.getLayerId(Mei.getLayer(end));
-    if (startLayerId !== endLayerId) return '';
-    return startLayerId;
-  }
-
-  public isSameStaff(startid: string, endid: string): string {
-    const start = this.allNotesAndChords.get(startid.trim().replace(/#/g, ''));
-    if (start === undefined) return '';
-    const end = this.allNotesAndChords.get(endid.trim().replace(/#/g, ''));
-    if (end === undefined) return '';
-    const startStaffId = Mei.getStaffId(Mei.getStaff(start));
-    if (startStaffId === '') return '';
-    const endStaffId = Mei.getStaffId(Mei.getStaff(end));
-    if (startStaffId !== endStaffId) return '';
-    return startStaffId;
-  }
-
   /**
    * The MIDI pitch of a note, and — through the out-parameter — the spelling that produced
    * it. The other half of the parity-critical arithmetic, alongside
@@ -3172,7 +3186,7 @@ export class Mei2MsmConverter {
    *   part's `miscMap` (global as fallback). When it has to fall back this far it writes the
    *   resolved `oct` back onto the MEI element, so later passes see it;
    * - accidental, in four escalating steps: `accid.ges`; else `accid`; else the most recent
-   *   {@link accid} entry in this measure for the same pname *and* octave — MEI accidentals
+   *   {@link MovementContext.accidentals} entry for the same pname *and* octave — MEI accidentals
    *   are octave-specific here; else the key signature.
    *
    * ### Key signature resolution
@@ -3185,12 +3199,9 @@ export class Mei2MsmConverter {
    * ### Transposition
    *
    * Four sources add up: global and part-local `transposition` and `addTransposition`
-   * entries in the `miscMap`s. `transposition` is exclusive — the backwards scan takes the
-   * first applicable entry and `break`s, so later entries override earlier ones — while
-   * `addTransposition` accumulates every applicable entry, which is what lets an `octave`
-   * (8va) line stack on top of an instrument's transposition. Note the asymmetry in the
-   * expiry test: an expired `transposition` `break`s the scan, an expired
-   * `addTransposition` merely `continue`s. Both shapes are Java's.
+   * entries in the `miscMap`s. A `transposition` replaces the one before it
+   * ({@link addTranspositionInForce}), while every `addTransposition` in force stacks
+   * ({@link addStackedTranspositions}).
    *
    * @param pitchdata out-parameter, appended to: `[pitchname, accidental, octave]`
    * @param readOnly compute the pitch and nothing else: the `oct` fallback is not written back
@@ -3234,20 +3245,8 @@ export class Mei2MsmConverter {
       if (octWritten !== null) {
         oct = parseFloat(octWritten);
       } else {
-        if (ctx.part !== null) {
-          let octs = requirePartDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-          if (octs.size() === 0) {
-            octs = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-          }
-          for (let i = octs.size() - 1; i >= 0; --i) {
-            const octDefault = octs.get(i);
-            const defaultLayer = octDefault.getAttributeValue('layer');
-            if (defaultLayer === null || defaultLayer === layerId) {
-              oct = parseFloat(requireAttributeValue('oct.default', octDefault));
-              break;
-            }
-          }
-        }
+        const octDefault = defaultInForce(ctx, 'oct.default', layerId);
+        if (octDefault !== null) oct = parseFloat(requireAttributeValue('oct', octDefault));
         if (!readOnly) ofThis.addAttribute(new Attribute('oct', String(oct)));
       }
     }
@@ -3265,7 +3264,7 @@ export class Mei2MsmConverter {
         // The most recent accidental in this measure on the same pitch and octave. Java's
         // extra `getAttribute('pname') !== null` test is subsumed: `pname` is a `string`, and a
         // candidate without the attribute answers `null`, which equals no string.
-        const anAccid = findLast(this.accid, (candidate) => {
+        const anAccid = findLast(requireMovement(ctx).accidentals, (candidate) => {
           const candidateOct = candidate.getAttributeValue('oct');
           return (
             candidate.getAttributeValue('pname') === pname &&
@@ -3284,33 +3283,8 @@ export class Mei2MsmConverter {
           const keySigMapLocal = ctx.part === null ? null : partDatedMap(ctx, 'keySignatureMap');
           const keySigMapGlobal = globalDatedMap(ctx, 'keySignatureMap');
 
-          let keySigLocal: Element | null = null;
-          if (keySigMapLocal !== null) {
-            const keySigsLocal = keySigMapLocal.getChildElements('keySignature');
-            for (let i = keySigsLocal.size() - 1; i >= 0; --i) {
-              if (
-                keySigsLocal.get(i).getAttribute('layer') === null ||
-                keySigsLocal.get(i).getAttributeValue('layer') === layerId
-              ) {
-                keySigLocal = keySigsLocal.get(i);
-                break;
-              }
-            }
-          }
-
-          let keySigGlobal: Element | null = null;
-          if (keySigMapGlobal !== null) {
-            const keySigsGlobal = keySigMapGlobal.getChildElements('keySignature');
-            for (let i = keySigsGlobal.size() - 1; i >= 0; --i) {
-              if (
-                keySigsGlobal.get(i).getAttribute('layer') === null ||
-                keySigsGlobal.get(i).getAttributeValue('layer') === layerId
-              ) {
-                keySigGlobal = keySigsGlobal.get(i);
-                break;
-              }
-            }
-          }
+          const keySigLocal = keySignatureInForce(keySigMapLocal, layerId);
+          const keySigGlobal = keySignatureInForce(keySigMapGlobal, layerId);
 
           let keySig = keySigLocal;
           if (
@@ -3353,88 +3327,17 @@ export class Mei2MsmConverter {
       }
     }
 
-    // transpositions
+    // A gestural pitch is already transposed. Global before part-local, `transposition` before
+    // `addTransposition`: the order the reference accumulates them in.
     if (ofThis.getAttribute('pname.ges') === null || ofThis.getAttribute('oct.ges') === null) {
-      {
-        const globalTrans = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('transposition');
-        for (let i = globalTrans.size() - 1; i >= 0; --i) {
-          if (
-            globalTrans.get(i).getAttributeValue('date') !== null &&
-            parseFloat(requireAttributeValue('date', globalTrans.get(i))) > this.getMidiTime(ctx)
-          )
-            continue;
-          if (
-            globalTrans.get(i).getAttribute('date.end') !== null &&
-            parseFloat(requireAttributeValue('date.end', globalTrans.get(i))) <=
-              this.getMidiTime(ctx)
-          )
-            break;
-          if (!Mei2MsmConverter.isSameLayer(globalTrans.get(i), layerId)) continue;
-          trans += parseFloat(requireAttributeValue('semi', globalTrans.get(i)));
-          break;
-        }
-      }
-      {
-        const globalAddTrans = requireGlobalDatedMap(ctx, 'miscMap').getChildElements(
-          'addTransposition',
-        );
-        for (let i = globalAddTrans.size() - 1; i >= 0; --i) {
-          if (
-            globalAddTrans.get(i).getAttributeValue('date') !== null &&
-            parseFloat(requireAttributeValue('date', globalAddTrans.get(i))) > this.getMidiTime(ctx)
-          )
-            continue;
-          if (
-            globalAddTrans.get(i).getAttribute('date.end') !== null &&
-            parseFloat(requireAttributeValue('date.end', globalAddTrans.get(i))) <=
-              this.getMidiTime(ctx)
-          )
-            continue;
-          if (!Mei2MsmConverter.isSameLayer(globalAddTrans.get(i), layerId)) continue;
-          trans += parseFloat(requireAttributeValue('semi', globalAddTrans.get(i)));
-        }
-      }
+      const now = this.getMidiTime(ctx);
+      const globalMisc = requireGlobalDatedMap(ctx, 'miscMap');
+      trans = addTranspositionInForce(trans, globalMisc, now, layerId);
+      trans = addStackedTranspositions(trans, globalMisc, now, layerId);
       if (ctx.part !== null) {
-        {
-          const localTrans = requirePartDatedMap(ctx, 'miscMap').getChildElements('transposition');
-          for (let i = localTrans.size() - 1; i >= 0; --i) {
-            if (
-              localTrans.get(i).getAttributeValue('date') !== null &&
-              parseFloat(requireAttributeValue('date', localTrans.get(i))) > this.getMidiTime(ctx)
-            )
-              continue;
-            if (
-              localTrans.get(i).getAttribute('date.end') !== null &&
-              parseFloat(requireAttributeValue('date.end', localTrans.get(i))) <=
-                this.getMidiTime(ctx)
-            )
-              break;
-            if (!Mei2MsmConverter.isSameLayer(localTrans.get(i), layerId)) continue;
-            trans += parseFloat(requireAttributeValue('semi', localTrans.get(i)));
-            break;
-          }
-        }
-        {
-          const localAddTrans = requirePartDatedMap(ctx, 'miscMap').getChildElements(
-            'addTransposition',
-          );
-          for (let i = localAddTrans.size() - 1; i >= 0; --i) {
-            if (
-              localAddTrans.get(i).getAttributeValue('date') !== null &&
-              parseFloat(requireAttributeValue('date', localAddTrans.get(i))) >
-                this.getMidiTime(ctx)
-            )
-              continue;
-            if (
-              localAddTrans.get(i).getAttribute('date.end') !== null &&
-              parseFloat(requireAttributeValue('date.end', localAddTrans.get(i))) <=
-                this.getMidiTime(ctx)
-            )
-              continue;
-            if (!Mei2MsmConverter.isSameLayer(localAddTrans.get(i), layerId)) continue;
-            trans += parseFloat(requireAttributeValue('semi', localAddTrans.get(i)));
-          }
-        }
+        const partMisc = requirePartDatedMap(ctx, 'miscMap');
+        trans = addTranspositionInForce(trans, partMisc, now, layerId);
+        trans = addStackedTranspositions(trans, partMisc, now, layerId);
       }
     }
 
@@ -3542,11 +3445,13 @@ export class Mei2MsmConverter {
   /**
    * Remove everything the conversion needed but the MSM format does not define: the whole
    * `miscMap` (the converter's scratch space for defaults, tuplet spans and the like) and
-   * the working attributes `currentDate`, `tie`, `layer`, `endid`, `tstamp2` and a `goto`'s
-   * `n`. Then drop the maps left empty by all of that.
+   * the working attributes `tie` and `layer`, and a `goto`'s `n`. Then drop the maps left empty
+   * by all of that.
    *
-   * This is what the `cleanup` constructor flag switches on, and it is destructive — an
-   * MSM that has been through here can no longer be resumed by the converter.
+   * This is what {@link MeiConversionSettings.cleanup} switches on.
+   *
+   * The root element is required rather than guarded: a guard would turn an empty MSM from a
+   * thrown error into a silent no-op (ARCHITECTURE.md RULE N2a).
    */
   public static msmCleanupSingle(msm: Msm): void {
     const root = msm.getRootElement();
@@ -3564,13 +3469,7 @@ export class Mei2MsmConverter {
   }
 
   /** the working attributes {@link msmScaffolding} strips, wherever they occur */
-  private static readonly MSM_SCAFFOLDING_ATTRIBUTES = [
-    'currentDate',
-    'tie',
-    'layer',
-    'endid',
-    'tstamp2',
-  ] as const;
+  private static readonly MSM_SCAFFOLDING_ATTRIBUTES = ['tie', 'layer'] as const;
 
   /**
    * Every node {@link msmCleanupSingle} has to remove, in document order: each `miscMap`
@@ -3630,21 +3529,6 @@ export class Mei2MsmConverter {
   }
 
   /**
-   * Stamp a note with the id of the slur that covers it, so MPM's articulation rendering
-   * can tell two overlapping slurs apart.
-   *
-   * The `_meico_<uuid>` suffix makes the value unique per note while keeping the slur's own
-   * id readable as a prefix. It draws a UUID per stamped note, so this sits on the
-   * order-sensitive path described on {@link addUUID}.
-   */
-  protected static addSlurId(fromThis: Element, toThis: Element): void {
-    const slurid = attribute('id', fromThis);
-    if (slurid !== null) {
-      toThis.addAttribute(new Attribute('slurid', `${slurid.getValue()}_meico_${uuidv4()}`));
-    }
-  }
-
-  /**
    * Translate a barline into MSM sequencing commands — the `marker`/`goto` pairs that
    * {@link Msm.applySequencingMapToMap} later expands into actual repeats.
    *
@@ -3690,16 +3574,13 @@ export class Mei2MsmConverter {
       gt.addAttribute(new Attribute('target.date', '0'));
       gt.addAttribute(new Attribute('target.id', ''));
       addToMap(gt, sequencingMap);
-      const ns = sequencingMap.query(
-        "descendant::*[local-name()='marker' and (@message='repetition start' or @message='fine')]",
+      const target = findLast(
+        markers(sequencingMap, (message) => message === 'repetition start' || message === 'fine'),
+        (marker) => parseFloat(requireAttributeValue('date', marker)) < date,
       );
-      for (let i = ns.size() - 1; i >= 0; --i) {
-        const n = ns.get(i) as unknown as Element;
-        if (parseFloat(requireAttributeValue('date', n)) < date) {
-          requireAttribute('target.date', gt).setValue(requireAttributeValue('date', n));
-          requireAttribute('target.id', gt).setValue(`#${requireAttributeValue('id', n)}`);
-          break;
-        }
+      if (target !== null) {
+        requireAttribute('target.date', gt).setValue(requireAttributeValue('date', target));
+        requireAttribute('target.id', gt).setValue(`#${requireAttributeValue('id', target)}`);
       }
     }
 

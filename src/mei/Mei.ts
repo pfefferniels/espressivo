@@ -1,18 +1,17 @@
 import { XmlBase } from '../xml/XmlBase.js';
-import { Document, Element, Attribute, Nodes } from '../xml/XomTypes.js';
+import { Document, Element, Attribute } from '../xml/XomTypes.js';
 import type { KeyValue } from '../supplementary/KeyValue.js';
 import { duration2decimal } from '../music/duration.js';
 import { getFilenameWithoutExtension } from '../music/text.js';
 import {
+  allChildElements,
   attribute,
   descendantElements,
   firstChildElement,
-  firstChildElementOf,
   getAttributeValue,
 } from '../xml/tree.js';
 import { foldl } from '../prelude/index.js';
 import { v4 as uuidv4 } from 'uuid';
-import type { Msm } from '../msm/Msm.js';
 
 /**
  * The document an empty {@link Mei} starts from. Java loads the equivalent from the resource
@@ -48,6 +47,27 @@ const MINIMAL_MEI = `<?xml version="1.0" encoding="UTF-8"?>
     </music>
 </mei>`;
 
+const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
+
+/** the elements {@link Mei.addIds} identifies */
+const ID_WORTHY: ReadonlySet<string> = new Set([
+  'measure',
+  'note',
+  'rest',
+  'mRest',
+  'multiRest',
+  'chord',
+  'tuplet',
+  'mdiv',
+  'reh',
+  'section',
+]);
+
+/** the predicate "has local name `name`", for {@link descendantElements} */
+function named(name: string): (e: Element) => boolean {
+  return (e) => e.getLocalName() === name;
+}
+
 /**
  * Walk a chain of child-element names down from `start`, stopping at the first missing link.
  *
@@ -57,6 +77,38 @@ const MINIMAL_MEI = `<?xml version="1.0" encoding="UTF-8"?>
  */
 function childPath(start: Element | null, ...names: readonly string[]): Element | null {
   return foldl(names, start, (e, name) => (e === null ? null : firstChildElement(name, e)));
+}
+
+/**
+ * A deep copy of `element` in which every `id`/`xml:id` is renamed
+ * `meico_expansion_of_<old id>_<uuid>`, and every whitespace-separated `#<old id>` token in an
+ * attribute value is rewritten to the new id, so references inside the copy point into the
+ * copy. References to elements outside `element` are left as they are.
+ *
+ * `element` is not modified. Draws one UUID per identified element, in pre-order.
+ * O(n) in the size of `element`'s subtree.
+ */
+function copyWithFreshIds(element: Element): Element {
+  const copy = element.copy();
+  const subtree = [copy, ...descendantElements(copy, () => true)];
+
+  const renamed = new Map<string, string>();
+  for (const e of subtree) {
+    const id = attribute('id', e);
+    if (id === null) continue;
+    const newId = `meico_expansion_of_${id.getValue()}_${uuidv4()}`;
+    renamed.set(`#${id.getValue()}`, `#${newId}`);
+    id.setValue(newId);
+  }
+
+  // [knowledge] An XPath because `Element` offers no enumeration of an element's attributes;
+  // it runs once per repeat, not per element.
+  for (const node of copy.query("descendant-or-self::*/@*[contains(., '#')]")) {
+    if (!(node instanceof Attribute)) continue;
+    node.setValue(node.getValue().replace(/\S+/g, (token) => renamed.get(token) ?? token));
+  }
+
+  return copy;
 }
 
 /**
@@ -83,10 +135,8 @@ export interface StaffProvenance {
  * All musical interpretation lives in {@link Mei2MsmConverter}, which calls those three in
  * that order (see its `convertMei`) and then walks the `body` subtrees.
  *
- * The preprocessing passes mutate this instance. The converter works around that by copying the
- * whole document up front and restoring it afterwards when its `cleanup` flag is set — so a
- * caller who converts twice with `cleanup` gets the same result twice, and a caller who
- * converts with `cleanup: false` does not. That is Java's contract too.
+ * The preprocessing passes mutate this instance. The converter runs them on a private copy, so
+ * converting a `Mei` leaves it unchanged.
  *
  * Port of `meico.mei.Mei`.
  * @author Axel Berndt
@@ -147,38 +197,17 @@ export class Mei extends XmlBase {
   }
 
   /**
-   * The work title, used to name the MSM movements the converter produces.
+   * The work title, used to name the MSM movements the converter produces: the text of
+   * `meiHead/fileDesc/titleStmt/title`, or, if any link of that chain is missing, the source
+   * filename without extension, or the empty string for MEI that never came from a file.
    *
-   * The two fallback paths below are unreachable, in this port and in Java alike. They are
-   * written as `catch (NullPointerException)` handlers around `firstChildElement(name, ofThis)`,
-   * but that method returns null for a null `ofThis` in both languages
-   * (`Helper.java:…getFirstChildElement(String, Element)` opens with
-   * `if (ofThis == null) return null;`), so no exception is ever thrown and control never leaves
-   * the first block. The effective behaviour is: read `meiHead/fileDesc/titleStmt/title`, and if
-   * any link of that chain is missing fall through to the filename. The MEI 3.0
-   * (`workDesc/work/titleStmt/title`) and MEI 4.0+ (`workList/work/title`) locations are never
-   * consulted.
-   *
-   * Kept bug-for-bug: the reference MSM fixtures carry titles produced by exactly this
-   * behaviour, so repairing the fallbacks would rename movements.
-   * @return the title, the source filename without extension, or an empty string
+   * [knowledge] The MEI 3.0 (`workDesc/work/titleStmt/title`) and MEI 4.0+ (`workList/work/title`)
+   * locations are not consulted. meico wrote them as fallbacks, but in `catch` handlers no lookup
+   * ever reaches, and the reference MSM fixtures carry the titles that behaviour produces;
+   * consulting them would rename movements.
    */
   getTitle(): string {
-    let title: Element | null;
-
-    try {
-      title = childPath(this.getMeiHead(), 'fileDesc', 'titleStmt', 'title');
-    } catch {
-      try {
-        title = childPath(this.getMeiHead(), 'workDesc', 'work', 'titleStmt', 'title');
-      } catch {
-        try {
-          title = childPath(this.getMeiHead(), 'workList', 'work', 'title');
-        } catch {
-          return Mei.titleFromFilename(this.getFile());
-        }
-      }
-    }
+    const title = childPath(this.getMeiHead(), 'fileDesc', 'titleStmt', 'title');
     return title !== null ? title.getValue() : Mei.titleFromFilename(this.getFile());
   }
 
@@ -248,48 +277,15 @@ export class Mei extends XmlBase {
     return result;
   }
 
-  /** all variant encodings — `choice` and `app` elements — anywhere in this document */
-  getAllVariantEncodings(): Nodes {
-    return Mei.getAllVariantEncodingsStatic(this.requireRootElement());
-  }
-
   /**
-   * All `choice` and `app` elements in the subtree of `inThis`. Java overloads the name
-   * `getAllVariantEncodings` for the instance and the static form; TypeScript cannot, so
-   * the static one carries the `Static` suffix.
+   * All variant encodings — `choice` and `app` elements — anywhere in this document, in
+   * document order. O(n) in the document's size.
    */
-  static getAllVariantEncodingsStatic(inThis: Element): Nodes {
-    return inThis.query("descendant::*[(local-name()='choice' or local-name()='app')]");
-  }
-
-  /**
-   * Convert this MEI into one MSM per movement (`mdiv`).
-   *
-   * @param ppq pulses per quarter note. A floor, not a fixed value: the converter compares
-   *   it against {@link Mei.computeMinimalPPQ} and silently raises it if this resolution
-   *   could not express the shortest note in the source as an integer tick count.
-   * @param dontUseChannel10 keep MIDI channel 10 (the percussion channel) free when
-   *   assigning channels to parts. Decided here rather than at MIDI export so that the MSM
-   *   and the eventual MIDI file agree on channel numbers.
-   * @param ignoreExpansions convert the encoding as written, skipping
-   *   {@link Mei.resolveExpansions} — i.e. do not perform the repeats and reorderings that
-   *   `expansion` elements prescribe.
-   * @param cleanup strip the conversion's working attributes and helper elements from the
-   *   MSM before returning, and restore this MEI to its pre-conversion state. Pass false
-   *   to inspect the intermediate state.
-   *
-   * Not usable: this method throws. `Mei2MsmConverter` imports this module for
-   * `Mei.getLayer`/`getStaff`, so a top-level import here would close a value cycle between
-   * the two modules. Construct the converter yourself, as `tests/integration` does:
-   * `new Mei2MsmConverter(ppq, …).convert(mei)`.
-   */
-  exportMsm(ppq = 720, dontUseChannel10 = true, ignoreExpansions = false, cleanup = true): Msm[] {
-    throw new Error(
-      'Mei.exportMsm is not available: importing Mei2MsmConverter from Mei would close a ' +
-        'module cycle between the two. Run the conversion directly instead — ' +
-        `new Mei2MsmConverter(${ppq}, ${dontUseChannel10}, ${ignoreExpansions}, ${cleanup})` +
-        '.convert(mei)',
-    );
+  getAllVariantEncodings(): Element[] {
+    return descendantElements(this.requireRootElement(), (e) => {
+      const name = e.getLocalName();
+      return name === 'choice' || name === 'app';
+    });
   }
 
   /**
@@ -389,7 +385,7 @@ export class Mei extends XmlBase {
         (element) =>
           element.getAttribute('copyof') !== null ||
           element.getAttribute('sameas') !== null ||
-          element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null,
+          element.getAttribute('id', XML_NAMESPACE) !== null,
       );
       for (const element of all) {
         let a = element.getAttribute('copyof');
@@ -400,7 +396,7 @@ export class Mei extends XmlBase {
           placeholders.set(element, copyof);
         }
 
-        a = element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+        a = element.getAttribute('id', XML_NAMESPACE);
         if (a !== null) {
           elements.set(a.getValue(), element);
         }
@@ -449,21 +445,20 @@ export class Mei extends XmlBase {
         // order is the sequence the UUIDs below are drawn in, and the axis includes self, so
         // the copy's own root id is renamed too — before the loop after this one overwrites it
         // with the placeholder's.
-        const hasXmlId = (element: Element) =>
-          element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null;
+        const hasXmlId = (element: Element) => element.getAttribute('id', XML_NAMESPACE) !== null;
         const ids = descendantElements(copy, hasXmlId);
         if (hasXmlId(copy)) ids.unshift(copy);
         for (const idElement of ids) {
-          const idAttr = idElement.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+          const idAttr = idElement.getAttribute('id', XML_NAMESPACE);
           if (idAttr) {
             const uuid = `${idAttr.getValue()}_meico_${uuidv4()}`;
             idAttr.setValue(uuid);
           }
         }
 
-        const id = placeholder.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+        const id = placeholder.getAttribute('id', XML_NAMESPACE);
         if (id !== null) {
-          const copyId = copy.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+          const copyId = copy.getAttribute('id', XML_NAMESPACE);
           if (copyId) copyId.setValue(id.getValue());
         }
       }
@@ -530,28 +525,17 @@ export class Mei extends XmlBase {
    * `root`, which the caller substitutes for `root`.
    *
    * An `expansion`'s `plist` is a space-separated list of `#`-references naming its
-   * siblings in playing order — repeats are expressed by naming a sibling twice. The pass
-   * is three steps on a deep copy:
+   * siblings in playing order; a sibling named twice is played twice. The pass works on a deep
+   * copy:
    * 1. delete the `expansion` elements themselves (they are instructions, not music), and
-   *    read the `plist`. An `expansion` without a `plist` is invalid and is treated as
-   *    absent — *not* as an empty plist, which would delete all the music;
-   * 2. recurse depth-first over the children (backwards, since children are removed during
-   *    the walk), dropping any child that the `plist` does not name;
-   * 3. detach all children into an id-keyed map, then re-append them in `plist` order.
+   *    read the first one's `plist`. An `expansion` without a `plist` is treated as absent,
+   *    not as an empty plist, which would delete all the music;
+   * 2. resolve every child recursively, dropping any child the `plist` does not name;
+   * 3. lay the children out in `plist` order. The first occurrence of a child is the child
+   *    itself; every later one is {@link copyWithFreshIds}, so ids stay unique and references
+   *    inside a repeat point into that repeat.
    *
-   * Two port divergences, both latent — no fixture in the suite has an `expansion`, and fixing
-   * either would be a behaviour change.
-   *
-   * The `catch` in step 3 is Java's repeat mechanism: appending an element that already has a
-   * parent throws `MultipleParentException` there, and the handler makes a fresh copy with
-   * fresh `meico_expansion_of_…` ids. This port's {@link Element.appendChild} does not throw —
-   * it silently detaches the node from its old parent and re-appends it. So the `try` always
-   * succeeds, the handler is unreachable, and a repeated `plist` entry moves the section to its
-   * later position instead of duplicating it: `A B A` plays as `B A`.
-   *
-   * Inside that handler, Java additionally rewrites `#`-references among the copy's descendants
-   * so they point at the renamed copies (`Mei.java`, the `copyDescendants` loop). This port does
-   * not: the id map `idOldAndNew` is built and never consumed.
+   * O(n) in the size of `root`'s subtree, plus the size of every repeated child per repeat.
    */
   private _resolveExpansions(root: Element): Element {
     const regularizedRoot = root.copy();
@@ -559,22 +543,14 @@ export class Mei extends XmlBase {
     let plist: string[] | null = null;
 
     if (expansion !== null) {
-      // Remove all expansion elements
-      const expansions = regularizedRoot.getChildElements('expansion');
-      for (let i = expansions.size() - 1; i >= 0; --i) {
-        regularizedRoot.removeChild(expansions.get(i));
-      }
+      for (const e of allChildElements(regularizedRoot, 'expansion'))
+        regularizedRoot.removeChild(e);
 
-      // Parse plist
       const plistValue = expansion.getAttributeValue('plist');
-      if (plistValue !== null) {
-        plist = plistValue.trim().replace(/#/g, '').split(/\s+/);
-      } else {
-        // expansion with no plist is not valid
-      }
+      if (plistValue !== null) plist = plistValue.trim().replace(/#/g, '').split(/\s+/);
     }
 
-    // Depth-first resolution
+    // Backwards, since children are removed during the walk.
     const children = regularizedRoot.getChildElements();
     for (let i = children.size() - 1; i >= 0; --i) {
       const child = children.get(i);
@@ -590,43 +566,21 @@ export class Mei extends XmlBase {
       regularizedRoot.replaceChild(child, this._resolveExpansions(child));
     }
 
-    // Rearrange children according to plist
     if (plist !== null) {
-      const childHash = new Map<string, Element>();
-
-      let child = firstChildElementOf(regularizedRoot);
-      while (child !== null) {
+      // `getAttributeValue` answers `''` for an absent id, so an unidentified child is keyed
+      // under `''`, which only an empty `plist` names.
+      const childById = new Map<string, Element>();
+      for (const child of allChildElements(regularizedRoot)) {
         child.detach();
-        // `getAttributeValue` answers `''` rather than null for an absent `@xml:id`, so Java's
-        // `id != null` guard here skipped nothing: an unidentified child is keyed under `''`.
-        childHash.set(getAttributeValue('id', child), child);
-        child = firstChildElementOf(regularizedRoot);
+        childById.set(getAttributeValue('id', child), child);
       }
 
+      const played = new Set<string>();
       for (const plistEntry of plist) {
-        const c = childHash.get(plistEntry);
+        const c = childById.get(plistEntry);
         if (c === undefined) continue;
-
-        try {
-          regularizedRoot.appendChild(c);
-        } catch {
-          // Element already has a parent (was already appended)
-          const copy = c.copy();
-          const idOldAndNew = new Map<string, string>();
-
-          const cs = copy.query('descendant-or-self::*[@xml:id or @id]');
-          for (let i = 0; i < cs.size(); ++i) {
-            const ce = cs.get(i) as unknown as Element;
-            const idAttr = attribute('id', ce);
-            if (idAttr) {
-              const newId = `meico_expansion_of_${idAttr.getValue()}_${uuidv4()}`;
-              idOldAndNew.set(`#${idAttr.getValue()}`, `#${newId}`);
-              idAttr.setValue(newId);
-            }
-          }
-
-          regularizedRoot.appendChild(copy);
-        }
+        regularizedRoot.appendChild(played.has(plistEntry) ? copyWithFreshIds(c) : c);
+        played.add(plistEntry);
       }
     }
 
@@ -650,16 +604,14 @@ export class Mei extends XmlBase {
       return 0;
     }
 
-    const e = root.query(
-      "descendant::*[(local-name()='measure' or local-name()='note' or local-name()='rest' or local-name()='mRest' or local-name()='multiRest' or local-name()='chord' or local-name()='tuplet' or local-name()='mdiv' or local-name()='reh' or local-name()='section') and not(@xml:id)]",
+    const unidentified = descendantElements(
+      root,
+      (e) => ID_WORTHY.has(e.getLocalName()) && e.getAttribute('id', XML_NAMESPACE) === null,
     );
-    for (let i = 0; i < e.size(); ++i) {
-      const uuid = `meico_${uuidv4()}`;
-      const a = new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', uuid);
-      (e.get(i) as unknown as Element).addAttribute(a);
-    }
+    for (const e of unidentified)
+      e.addAttribute(new Attribute('xml:id', XML_NAMESPACE, `meico_${uuidv4()}`));
 
-    return e.size();
+    return unidentified.length;
   }
 
   /**
@@ -671,12 +623,10 @@ export class Mei extends XmlBase {
    * merge into a single part sharing one MIDI channel and one instrument. This pass rewrites
    * the encoding so each voice arrives as its own staff, and therefore its own part, channel
    * and instrument — what per-voice performance rendering needs. It is not part of the
-   * conversion pipeline; the converter never calls it, so call it yourself before
-   * `exportMsm`.
+   * conversion pipeline; the converter never calls it, so call it yourself before converting.
    *
    * It mutates the instance, like the other preprocessing passes — clone first if the original
-   * is still needed. Unlike them it is not undone by the converter's `cleanup` flag, because
-   * the converter never invokes it.
+   * is still needed.
    *
    * The new staffs are numbered by string concatenation of the original `@n` values,
    * `staff@n + layer@n` — staff 2, layer 1 becomes staff `21`. Elements missing an `@n` get a
@@ -733,9 +683,7 @@ export class Mei extends XmlBase {
         // add staffDef elements here; if it is not empty at the end, add it to score
         scoreDef = new Element('scoreDef', namespaceURI);
       } else {
-        const staffDefs = scoreDef.query("descendant::*[local-name()='staffDef']");
-        for (let i = 0; i < staffDefs.size(); ++i) {
-          const staffDef = staffDefs.get(i) as unknown as Element;
+        for (const staffDef of descendantElements(scoreDef, named('staffDef'))) {
           const n = staffDef.getAttribute('n');
           if (n !== null) origStaffDefs.set(n.getValue(), staffDef);
         }
@@ -746,11 +694,11 @@ export class Mei extends XmlBase {
       const newStaffOrigStaff = new Map<string, StaffProvenance>();
       provenance.push(newStaffOrigStaff);
 
-      const staffsOriginal = score.query(
-        "descendant::*[local-name()='staff' or local-name()='oStaff']",
-      );
-      for (let s = 0; s < staffsOriginal.size(); ++s) {
-        const staff = staffsOriginal.get(s) as unknown as Element;
+      const staffsOriginal = descendantElements(score, (e) => {
+        const name = e.getLocalName();
+        return name === 'staff' || name === 'oStaff';
+      });
+      for (const staff of staffsOriginal) {
         const staffContainer = staff.getParent();
         if (staffContainer === null) continue;
         let index = staffContainer.indexOf(staff);
@@ -758,9 +706,8 @@ export class Mei extends XmlBase {
         const nStaff = staff.getAttribute('n');
         const staffN = nStaff !== null ? nStaff.getValue() : '1000000';
 
-        const layers = staff.query("descendant::*[local-name()='layer']");
-        for (let l = 0; l < layers.size(); ++l) {
-          const layer = layers.get(l) as unknown as Element;
+        const layers = descendantElements(staff, named('layer'));
+        for (const [l, layer] of layers.entries()) {
           const nLayer = layer.getAttribute('n');
           const layerN = nLayer !== null ? nLayer.getValue() : String(l * 1000000);
 

@@ -362,18 +362,18 @@ describe('Mei – getAllVariantEncodings', () => {
 </mei>`;
     const mei = new Mei(xml);
     const variants = mei.getAllVariantEncodings();
-    expect(variants.size()).toBeGreaterThanOrEqual(1);
+    expect(variants.length).toBeGreaterThanOrEqual(1);
   });
 
   it('should find app elements as well', () => {
     const inner = `<app><lem><note dur="4"/></lem><rdg><note dur="8"/></rdg></app>`;
     const mei = new Mei(wrap(inner));
-    expect(mei.getAllVariantEncodings().size()).toBe(1);
+    expect(mei.getAllVariantEncodings().length).toBe(1);
   });
 
   it('should return an empty result when there is no variant encoding', () => {
     const mei = new Mei(wrap('<note dur="4"/>'));
-    expect(mei.getAllVariantEncodings().size()).toBe(0);
+    expect(mei.getAllVariantEncodings().length).toBe(0);
   });
 });
 
@@ -627,16 +627,56 @@ describe('Mei – resolveExpansions', () => {
     expect(sectionOrder(mei)).toEqual(['b', 'a']);
   });
 
-  it('should currently move rather than copy a section the plist repeats', () => {
-    // Java relies on XOM throwing MultipleParentException when a node that still
-    // has a parent is appended, and only then makes the copy with fresh ids
-    // (Mei.java, resolveExpansions). XomTypes.appendChild re-parents silently
-    // instead, so the repeat moves the section rather than duplicating it.
+  it('should play a section the plist repeats once per mention', () => {
     const mei = new Mei(withExpansion);
 
     mei.resolveExpansions();
 
-    expect(sectionOrder(mei)).toEqual(['b', 'a']);
+    const order = sectionOrder(mei);
+    expect(order).toHaveLength(3);
+    expect(order[0]).toBe('a');
+    expect(order[1]).toBe('b');
+    // the repeat is a copy under a fresh id, so the document keeps unique ids
+    expect(order[2]).toMatch(/^meico_expansion_of_a_[0-9a-f-]{36}$/);
+  });
+
+  it('should point references inside a repeat at the repeat, and leave others alone', () => {
+    const xml = withExpansion.replace(
+      '<section xml:id="a"><measure n="1"/></section>',
+      `<section xml:id="a"><measure xml:id="m1" n="1"><staff n="1"><layer n="1">
+        <note xml:id="n1" pname="c" oct="4" dur="4"/><note xml:id="n2" pname="c" oct="4" dur="4"/>
+      </layer></staff><tie xml:id="t1" startid="#n1" endid="#n2"/><dir startid="#elsewhere"/></measure></section>`,
+    );
+    const mei = new Mei(xml);
+
+    mei.resolveExpansions();
+
+    const ties = mei.getMusic()!.query("descendant::*[local-name()='tie']").toArray() as Element[];
+    expect(ties).toHaveLength(2);
+    const [first, repeat] = ties as [Element, Element];
+    expect(first.getAttributeValue('startid')).toBe('#n1');
+    const notes = mei
+      .getMusic()!
+      .query("descendant::*[local-name()='note']")
+      .toArray() as Element[];
+    const repeatIds = notes.slice(2).map((n) => getAttributeValue('id', n));
+    expect(repeat.getAttributeValue('startid')).toBe(`#${repeatIds[0] ?? ''}`);
+    expect(repeat.getAttributeValue('endid')).toBe(`#${repeatIds[1] ?? ''}`);
+    const dirs = mei.getMusic()!.query("descendant::*[local-name()='dir']").toArray() as Element[];
+    expect(dirs.map((d) => d.getAttributeValue('startid'))).toEqual(['#elsewhere', '#elsewhere']);
+  });
+
+  it('should not modify the element a repeat is copied from', () => {
+    const mei = new Mei(withExpansion);
+
+    mei.resolveExpansions();
+
+    const ids = mei
+      .getMusic()!
+      .query("descendant::*[local-name()='measure']")
+      .toArray()
+      .map((m) => (m as Element).getAttributeValue('n'));
+    expect(ids).toEqual(['1', '2', '1']);
   });
 
   it('should leave a score without expansions untouched', () => {
@@ -695,16 +735,6 @@ describe('Mei – staff and layer identification', () => {
     const doc = new Builder().build(xml);
     const note = doc.getRootElement().getFirstChildElement('note')!;
     expect(Mei.getLayer(note)).toBeNull();
-  });
-});
-
-describe('Mei – the export entry point', () => {
-  // Java converts right here (Mei.java exportMsm). The port defers the import of the converter
-  // to dodge the Mei <-> Mei2MsmConverter cycle, but does so with require(), which does not
-  // exist in this ESM package, so every caller has to build the converter itself, as
-  // tests/integration does. This test pins that limitation, not a contract.
-  it('exportMsm cannot load the converter in this ESM build', () => {
-    expect(() => new Mei(SAMPLE_MEI).exportMsm()).toThrow(/Mei2MsmConverter/);
   });
 });
 
