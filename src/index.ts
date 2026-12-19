@@ -140,7 +140,6 @@ export type { StaffProvenance } from './mei/Mei.js';
 export { Mei2MsmConverter } from './mei/Mei2MsmConverter.js';
 
 // MSM
-export { AbstractMsm } from './msm/AbstractMsm.js';
 export { Msm } from './msm/Msm.js';
 export { Goto } from './msm/Goto.js';
 // Option types of the `Msm.add*` writing surface.

@@ -26,7 +26,6 @@ import type { Performance } from '../mpm/elements/Performance.js';
 import type { RenderOptions } from '../mpm/RenderOptions.js';
 import type { Midi7Bit, Milliseconds, Ticks } from '../units.js';
 import type { Element } from '../xml/XomTypes.js';
-import type { XmlBase } from '../xml/XmlBase.js';
 import { allChildElements, attribute, firstChildElement, requireAttribute } from '../xml/tree.js';
 import {
   EmptyDocumentError,
@@ -66,18 +65,21 @@ export { VERSION } from '../version.js';
 // Input parsing. Everything below this line is module-private.
 // ---------------------------------------------------------------------------
 
-/**
- * Parse-and-check, shared by the three entry types. A document that did not parse is
- * indistinguishable from an empty one at the class API — `XmlBase` reports both as
- * `isEmpty()` — so both land on the same error here.
- */
-function checkParsed(doc: XmlBase, kind: DocumentKind, rootName: string): void {
-  if (doc.isEmpty()) throw new ParseError(`${kind}: the input is not well-formed XML`);
+/** Anything with a root element to check or serialize: `Mei`, `Msm`, `Mpm`. */
+interface Rooted {
+  getRootElement(): Element | null;
+}
 
+/**
+ * Checks that `doc` has a root element named `rootName`.
+ * @throws {ParseError} when it has no root or another one
+ */
+function checkParsed(doc: Rooted, kind: DocumentKind, rootName: string): void {
   const root = doc.getRootElement();
-  if (root === null || root.getLocalName() !== rootName)
+  if (root === null) throw new ParseError(`${kind}: the input is not well-formed XML`);
+  if (root.getLocalName() !== rootName)
     throw new ParseError(
-      `${kind}: expected a <${rootName}> root element, found <${root === null ? 'nothing' : root.getLocalName()}>`,
+      `${kind}: expected a <${rootName}> root element, found <${root.getLocalName()}>`,
     );
 }
 
@@ -88,10 +90,20 @@ function parseMei(mei: XmlText): Mei {
   return doc;
 }
 
+/**
+ * Parses MSM text and checks every score note.
+ * @throws {ParseError} when the text is not a well-formed `<msm>` document, or a `<note>` of a
+ *   part's score lacks `date`, `duration` or `midi.pitch` or carries a non-number there
+ */
 function parseMsm(msm: XmlText): Msm {
   requireXmlText('MSM', msm);
   const doc = parseOrThrow('MSM', () => new Msm(msm));
   checkParsed(doc, 'MSM', 'msm');
+  for (const note of partElements(doc).flatMap(noteElements))
+    for (const name of ['date', 'duration', 'midi.pitch'])
+      if (attribute(name, note) === null)
+        throw new ParseError(`MSM: a <note> lacks the attribute '${name}': ${note.toXML()}`);
+      else requiredNumber(name, note);
   return doc;
 }
 
@@ -124,7 +136,7 @@ function toGraceGroup(group: ConvertedGraceGroup): GraceGroup {
   };
 }
 
-function serialize(doc: XmlBase, kind: DocumentKind): XmlText {
+function serialize(doc: Rooted, kind: DocumentKind): XmlText {
   const root = doc.getRootElement();
   if (root === null) throw new EmptyDocumentError(`${kind}: nothing to serialize`);
   return root.toXML();
@@ -234,12 +246,12 @@ function requiredNumber(name: string, e: Element): number {
   return value;
 }
 
-/** A numeric attribute that may be absent. `null` for absent or unparseable — never `NaN`. */
+/**
+ * A numeric attribute that may be absent: `null` when absent, its finite value when present.
+ * @throws {ParseError} when present but not a finite number
+ */
 function optionalNumber(name: string, e: Element): number | null {
-  const a = attribute(name, e);
-  if (a === null) return null;
-  const value = parseFloat(a.getValue());
-  return Number.isFinite(value) ? value : null;
+  return attribute(name, e) === null ? null : requiredNumber(name, e);
 }
 
 /** A string attribute that may be absent, as RULE N4 wants it: absence spelled `null`. */
@@ -293,8 +305,7 @@ const ORNAMENT_MARKER_ATTRIBUTES: readonly string[] = [
 
 /** The parts of an MSM, in document order — the order that decides MIDI track order. */
 function partElements(msm: Msm): Element[] {
-  const root = msm.getRootElement();
-  return root === null ? [] : allChildElements(root, 'part');
+  return allChildElements(msm.getRootElement(), 'part');
 }
 
 /** `<part><dated><score><note>`, guarded exactly as `Msm.processScore` guards it. */
@@ -310,10 +321,8 @@ function readNote(note: Element): PerformedNote {
   const date = requiredNumber('date', note);
   const duration = requiredNumber('duration', note);
 
-  // The three fallbacks are the interior's own, not repairs of it (RULE E3): an unperformed
-  // note reads its milliseconds date from `date` (`Msm.readMillisecondsDateFromElement`), its
-  // end from date + duration and its velocity as 100 (`Msm.processScore`). Unlike the MIDI
-  // renderer nothing is rounded here — the MSM's own values are what a consumer asked for.
+  // An absent attribute falls back as the MIDI renderer does (RULE E3): the milliseconds date
+  // to `date`, the end to date + duration, the velocity to 100. Nothing is rounded.
   const msDate = optionalNumber('milliseconds.date', note) ?? date;
   const msEnd = optionalNumber('milliseconds.date.end', note) ?? msDate + duration;
 
@@ -329,9 +338,6 @@ function readNote(note: Element): PerformedNote {
     ornamented: ORNAMENT_MARKER_ATTRIBUTES.some((name) => attribute(name, note) !== null),
     ornamentRef: optionalString('ornament.ref', note),
     ornamentSource: optionalString('ornament.source', note),
-    // `optionalNumber` rather than a parse of the raw text: the renderer writes plain
-    // integers, and a hand-edited MSM that writes something else reports null rather than the
-    // `NaN` that would not survive RULE F1's JSON round trip.
     ornamentSlot: optionalNumber('ornament.slot', note),
     ornamentPass: optionalNumber('ornament.pass', note),
     ornamentAnchor: optionalString('ornament.anchor', note),
@@ -423,11 +429,10 @@ function readPart(part: Element, index: number): PerformedPart {
 }
 
 /** RULE E3's test: an MSM nobody performed has `milliseconds.date` on no note at all. */
-function isPerformed(msm: Msm): boolean {
-  for (const part of partElements(msm))
-    for (const note of noteElements(part))
-      if (attribute('milliseconds.date', note) !== null) return true;
-  return false;
+/** Whether `msm` has notes and none of them carries `milliseconds.date`. */
+function isUnperformed(msm: Msm): boolean {
+  const notes = partElements(msm).flatMap(noteElements);
+  return notes.length > 0 && notes.every((note) => attribute('milliseconds.date', note) === null);
 }
 
 /**
@@ -436,7 +441,7 @@ function isPerformed(msm: Msm): boolean {
  * not, and they must produce the same value.
  */
 function readPerformanceData(msm: Msm): PerformanceData {
-  if (!isPerformed(msm))
+  if (isUnperformed(msm))
     throw new EmptyDocumentError(
       'MSM: this MSM carries no performance attributes; call performMsm first',
     );
@@ -534,11 +539,10 @@ export function performMsm(
 /**
  * Read the performance data out of an already-augmented MSM.
  *
- * @throws {ParseError} the text is not a well-formed `<msm>` document, or a required numeric
- *   attribute does not parse
- * @throws {EmptyDocumentError} no note in the document carries `milliseconds.date`, i.e. this
- *   MSM was never performed (RULE E3)
- * @throws {MissingNodeError} a `<note>` lacks `date`, `duration` or `midi.pitch`
+ * @throws {ParseError} the text is not a well-formed `<msm>` document, or a note attribute is
+ *   missing or not a number
+ * @throws {EmptyDocumentError} the MSM has notes and none carries `milliseconds.date`, i.e. it
+ *   was never performed (RULE E3)
  */
 export function extractPerformanceData(augmentedMsm: XmlText): PerformanceData {
   return readPerformanceData(parseMsm(augmentedMsm));
@@ -570,7 +574,6 @@ export function performMsmToData(
  * The score as written: symbolic timing, one tempo event, a fixed velocity of 100.
  *
  * @throws {ParseError} the text is not a well-formed `<msm>` document
- * @throws {EmptyDocumentError} the MSM is empty, so there is no MIDI to write
  * @throws {InvalidOptionError} `bpm` is not a positive finite number
  */
 export function renderMidi(
@@ -584,12 +587,7 @@ export function renderMidi(
   );
 
   const msm = parseMsm(input.msm);
-  const midi = msm.exportMidi(options?.bpm ?? 120, options?.generateProgramChanges ?? true);
-  if (midi === null) throw new EmptyDocumentError('MSM: nothing to render');
-
-  // No guard on the bytes: `Midi.exportMidi` is total. The `midi === null` check above is a
-  // different matter — `Msm.exportMidi` really can decline.
-  return midi.exportMidi();
+  return msm.exportMidi(options?.bpm ?? 120, options?.generateProgramChanges ?? true).exportMidi();
 }
 
 /**
@@ -603,8 +601,8 @@ export function renderMidi(
  * that behaviour is reproduced rather than corrected.
  *
  * @throws {ParseError} either input is not well-formed, or has the wrong root element
- * @throws {EmptyDocumentError} the MSM is empty, or — with `mpm` omitted — carries no
- *   performance attributes (RULE E3)
+ * @throws {EmptyDocumentError} with `mpm` omitted, the MSM has notes and none carries
+ *   `milliseconds.date` (RULE E3)
  * @throws {PerformanceNotFoundError} `options.performance` names/indexes nothing
  * @throws {InvalidOptionError} an out-of-domain option, or a `PerformOptions` field with
  *   `mpm` omitted
@@ -631,7 +629,7 @@ export function renderExpressiveMidi(
       ),
     );
 
-    if (!isPerformed(msm))
+    if (isUnperformed(msm))
       throw new EmptyDocumentError(
         'MSM: this MSM carries no performance attributes; pass an MPM or call performMsm first',
       );
@@ -645,9 +643,5 @@ export function renderExpressiveMidi(
     midi = msm.exportExpressiveMidi(performance, generateProgramChanges, renderOptions);
   }
 
-  if (midi === null) throw new EmptyDocumentError('MSM: nothing to render');
-
-  // No guard on the bytes: `Midi.exportMidi` is total. The `midi === null` check above is a
-  // different matter — `Msm.exportMidi` really can decline.
   return midi.exportMidi();
 }

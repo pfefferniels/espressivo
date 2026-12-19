@@ -87,6 +87,11 @@ function msmWith(notes: string, maps = ''): string {
   );
 }
 
+/** An MPM with one performance and no instruction. */
+const MPM_EMPTY =
+  '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+  '<global><header /><dated /></global></performance></mpm>';
+
 /** One performed note, enough to get past RULE E3's "was this MSM performed at all" test. */
 const ONE_NOTE =
   '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" ' +
@@ -401,13 +406,40 @@ describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)',
       '<note xml:id="n1" midi.pitch="60.0" duration="720.0" ' +
         'milliseconds.date="0.0" milliseconds.date.end="720.0" velocity="64.0" />',
     );
-    expect(() => extractPerformanceData(noDate)).toThrow(MissingNodeError);
+    expect(() => extractPerformanceData(noDate)).toThrow(ParseError);
+    expect(() => extractPerformanceData(noDate)).toThrow(/lacks the attribute 'date'/);
 
     const badDate = msmWith(
       '<note xml:id="n1" date="abc" midi.pitch="60.0" duration="720.0" ' +
         'milliseconds.date="0.0" milliseconds.date.end="720.0" velocity="64.0" />',
     );
     expect(() => extractPerformanceData(badDate)).toThrow(ParseError);
+  });
+
+  it('reports a present but malformed optional attribute rather than defaulting it', () => {
+    const loud = msmWith(
+      '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" ' +
+        'milliseconds.date="0.0" milliseconds.date.end="720.0" velocity="loud" />',
+    );
+    expect(() => extractPerformanceData(loud)).toThrow(/attribute 'velocity'.*'loud'/);
+
+    const oops = msmWith(
+      '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" ' +
+        'milliseconds.date="oops" milliseconds.date.end="720.0" velocity="64.0" />',
+    );
+    expect(() => extractPerformanceData(oops)).toThrow(ParseError);
+  });
+
+  it('rejects a score note without a pitch at every MSM entry point', () => {
+    const noPitch = msmWith('<note xml:id="n1" date="0.0" duration="720.0" />');
+    expect(() => renderMidi({ msm: noPitch })).toThrow(/lacks the attribute 'midi.pitch'/);
+    expect(() => performMsm({ msm: noPitch, mpm: MPM_EMPTY })).toThrow(ParseError);
+  });
+
+  it('reads an MSM without notes as an empty performance, not an unperformed one', () => {
+    const data = performMsmToData({ msm: msmWith(''), mpm: MPM_EMPTY });
+    expect(partAt(data).notes).toEqual([]);
+    expect(partAt(extractPerformanceData(msmWith(''))).notes).toEqual([]);
   });
 
   it('falls back exactly as the interior does for a partially performed note', () => {

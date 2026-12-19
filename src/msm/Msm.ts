@@ -1,5 +1,4 @@
-import { Element, Attribute, Nodes, Elements, Document } from '../xml/XomTypes.js';
-import { AbstractMsm } from './AbstractMsm.js';
+import { Element, Attribute, Nodes, Elements, Document, Builder } from '../xml/XomTypes.js';
 import { Goto } from './Goto.js';
 import type { KeyValue } from '../supplementary/KeyValue.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -18,7 +17,6 @@ import {
   requireParentElement,
 } from '../xml/tree.js';
 import { MeicoError, MissingNodeError } from '../xml/errors.js';
-import { addUUID } from '../xml/ids.js';
 import { addToMap } from './dateMap.js';
 import {
   datedMap,
@@ -81,6 +79,18 @@ function getFilenameWithoutExtension(filename: string): string {
  * `applySequencingMapToMap` can break it by supplying a fresh table for a second pass, which
  * throws rather than writing an entry under an `undefined` key.
  */
+/**
+ * The first child of `map`, in document order, whose `date` is at or after `date`; null if
+ * there is none. Children without a `date` are skipped. O(children of `map`).
+ */
+function firstEntryAtOrAfter(date: number, map: Element): Element | null {
+  for (const e of map.getChildElements()) {
+    const dateAttribute = e.getAttribute('date');
+    if (dateAttribute !== null && parseFloat(dateAttribute.getValue()) >= date) return e;
+  }
+  return null;
+}
+
 function recordRepetitionId(repetitionIDs: Map<string, string>, copy: Element, reps: number): void {
   const id = copy.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
   if (id === null) return;
@@ -129,7 +139,44 @@ function recordRepetitionId(repetitionIDs: Map<string, string>, copy: Element, r
  * Port of meico.msm.Msm
  * @author Axel Berndt.
  */
-export class Msm extends AbstractMsm {
+export class Msm {
+  /** The document this MSM is. Never replaced; mutated in place by the `add*` methods. */
+  private readonly document: Document;
+
+  /** The source file name, if the caller supplied one; {@link getTitle} falls back to it. */
+  private file: string | null = null;
+
+  /**
+   * An MSM over `source`: a document taken as is (not copied), or MSM text parsed.
+   * @throws {ParsingException} when `source` is text that is not well-formed XML
+   */
+  constructor(source: Document | string) {
+    this.document = typeof source === 'string' ? new Builder().build(source) : source;
+  }
+
+  /** The document itself, not a copy. */
+  getDocument(): Document {
+    return this.document;
+  }
+
+  /** The `<msm>` root element, not a copy. */
+  getRootElement(): Element {
+    return this.document.getRootElement();
+  }
+
+  /** The document as XML text, with its declaration. */
+  toXML(): string {
+    return this.document.toXML();
+  }
+
+  getFile(): string | null {
+    return this.file;
+  }
+
+  setFile(file: string): void {
+    this.file = file;
+  }
+
   /**
    * In expressive export, sub-note dynamics turn the channelVolumeMap into a series of
    * control change events. This is the minimum distance in milliseconds between two of
@@ -186,19 +233,10 @@ export class Msm extends AbstractMsm {
     return new Msm(new Document(root));
   }
 
-  /**
-   * A deep copy of this Msm, carrying over the validity flag and the file path.
-   * @throws {MissingNodeError} when this Msm is empty and there is nothing to copy;
-   *   `Performance.cloneForRender` is the caller that can reach it
-   */
+  /** A deep copy of this Msm, file name included. O(size of the document). */
   clone(): Msm {
-    const document = this.getDocument();
-    if (document === null) throw new MissingNodeError('an empty Msm has no document to clone');
-
-    const clone = new Msm(document.copy());
-    clone.isValidFlag = this.isValid();
-    const file = this.getFile();
-    if (file !== null) clone.setFile(file);
+    const clone = new Msm(this.document.copy());
+    clone.file = this.file;
     return clone;
   }
 
@@ -238,7 +276,7 @@ export class Msm extends AbstractMsm {
    * without `pulsesPerQuarter` throws.
    */
   setPulsesPerQuarter(ppq: number): void {
-    requireAttribute('pulsesPerQuarter', this.requireRootElement()).setValue(String(ppq));
+    requireAttribute('pulsesPerQuarter', this.getRootElement()).setValue(String(ppq));
   }
 
   /**
@@ -270,13 +308,9 @@ export class Msm extends AbstractMsm {
     const ppqOld = this.getPPQ();
     if (ppqOld === ppq) return;
 
-    console.log(
-      `Converting timing basis of "${this.getTitle()}" from ${this.getPulsesPerQuarter()} to ${ppq} pulses per quarter note.`,
-    );
-
     this.setPPQ(ppq);
 
-    for (const e of descendantElements(this.requireRootElement(), () => true)) {
+    for (const e of descendantElements(this.getRootElement(), () => true)) {
       for (const name of ['date', 'date.end', 'duration']) {
         const a = e.getAttribute(name, '');
         if (a !== null) a.setValue(String((parseFloat(a.getValue()) * ppq) / ppqOld));
@@ -350,24 +384,27 @@ export class Msm extends AbstractMsm {
   }
 
   /**
-   * {@link AbstractMsm.makePartFromString} plus the MSM-specific maps. The element is not added
-   * to the document; that is the caller's job.
+   * A detached `<part>` with its attributes, an empty `<header>`, and a `<dated>` holding the
+   * empty MSM part maps and a `<score>`. The caller adds it to a document.
    *
-   * The child order below is the order they appear in the serialised part, and it is not the
-   * global `<dated>` order in {@link createMsm} — the global has a `sectionMap` and no
-   * `<score>`, the part has a `<score>` and a `miscMap` containing a `tupletSpanMap`. Both
-   * orders are Java's.
+   * The child order is the serialized order and is Java's. It differs from the global `<dated>`
+   * of {@link createMsm}: a part has a `<score>` and a `miscMap` holding a `tupletSpanMap`, and
+   * no `sectionMap`.
    */
-  static override makePartFromString(
+  static makePartFromString(
     name: string,
     number: string,
     midiChannel: number,
     midiPort: number,
   ): Element {
-    const part = AbstractMsm.makePartFromString(name, number, midiChannel, midiPort);
-
-    // the `<dated>` the super call appended a line ago
-    const dated = requireFirstChildElement(part, 'dated');
+    const part = new Element('part');
+    part.addAttribute(new Attribute('name', name));
+    part.addAttribute(new Attribute('number', number));
+    part.addAttribute(new Attribute('midi.channel', String(midiChannel)));
+    part.addAttribute(new Attribute('midi.port', String(midiPort)));
+    part.appendChild(new Element('header'));
+    const dated = new Element('dated');
+    part.appendChild(dated);
     dated.appendChild(new Element('timeSignatureMap'));
     dated.appendChild(new Element('keySignatureMap'));
     dated.appendChild(new Element('markerMap'));
@@ -388,14 +425,9 @@ export class Msm extends AbstractMsm {
    * The options form writes exactly what the positional one writes; it exists so that four
    * values the type system cannot tell apart cannot be swapped (RULE F5).
    */
-  static override makePart(part: AddPartOptions): Element;
-  static override makePart(
-    name: string,
-    number: number,
-    midiChannel: number,
-    midiPort: number,
-  ): Element;
-  static override makePart(
+  static makePart(part: AddPartOptions): Element;
+  static makePart(name: string, number: number, midiChannel: number, midiPort: number): Element;
+  static makePart(
     ...args:
       [part: AddPartOptions] | [name: string, number: number, midiChannel: number, midiPort: number]
   ): Element {
@@ -409,7 +441,7 @@ export class Msm extends AbstractMsm {
 
   /** Append a part to the root element. */
   addPart(part: Element): void {
-    this.requireRootElement().appendChild(part);
+    this.getRootElement().appendChild(part);
   }
 
   /**
@@ -446,7 +478,7 @@ export class Msm extends AbstractMsm {
 
   /** all `<part>` elements, in document order */
   getParts(): Elements {
-    return this.requireRootElement().getChildElements('part');
+    return this.getRootElement().getChildElements('part');
   }
 
   /** {@link getParts} as an array, for iteration */
@@ -456,7 +488,7 @@ export class Msm extends AbstractMsm {
 
   /** the `<global>` environment, or null if this document has none */
   getGlobal(): Element | null {
-    return this.requireRootElement().getFirstChildElement('global');
+    return this.getRootElement().getFirstChildElement('global');
   }
 
   /**
@@ -581,7 +613,7 @@ export class Msm extends AbstractMsm {
    * @throws {MissingNodeError} when the document has no `<global>`
    */
   addSection(section: AddSectionOptions): number {
-    const global = requireFirstChildElement(this.requireRootElement(), 'global');
+    const global = requireFirstChildElement(this.getRootElement(), 'global');
     return addToMap(makeSection(section), datedMap(global, 'sectionMap'));
   }
 
@@ -597,8 +629,6 @@ export class Msm extends AbstractMsm {
    */
   removeRests(): void {
     const root = this.getRootElement();
-    if (root === null) return;
-
     const r: Nodes = root.query("descendant::*[local-name()='rest']");
     for (const rest of r) {
       // a node on the `descendant::` axis has a parent, so this never continues
@@ -646,7 +676,6 @@ export class Msm extends AbstractMsm {
   resolveSequencingMaps(): Map<string, string> {
     const repetitionIDs = new Map<string, string>();
     const root = this.getRootElement();
-    if (root === null) return repetitionIDs;
 
     // a missing `<global>` or `<dated>` throws here
     const globalDated = requireFirstChildElement(requireFirstChildElement(root, 'global'), 'dated');
@@ -772,7 +801,7 @@ export class Msm extends AbstractMsm {
 
         // copy everything between currentDate and gt.date from the original map into newMap
         for (
-          let e = Msm.getElementAtAfter(currentDate, map);
+          let e = firstEntryAtOrAfter(currentDate, map);
           e !== null;
           e = immediateNextSiblingElement(e)
         ) {
@@ -812,7 +841,7 @@ export class Msm extends AbstractMsm {
 
     // last goto has been processed, now do the rest until the end marker
     for (
-      let e = Msm.getElementAtAfter(currentDate, map);
+      let e = firstEntryAtOrAfter(currentDate, map);
       e !== null;
       e = immediateNextSiblingElement(e)
     ) {
@@ -859,8 +888,22 @@ export class Msm extends AbstractMsm {
    * Java writes a file here and returns a success flag; this port has no file system and
    * returns the serialisation instead, hence the changed return type.
    */
-  writeMsm(): string | null {
-    return this.exportXml();
+  writeMsm(): string {
+    return this.toXML();
+  }
+
+  /**
+   * Removes every childless element whose local name contains `Map`, in one pass over a
+   * snapshot: a map emptied by this pass is not revisited. O(size of the document).
+   */
+  deleteEmptyMaps(): void {
+    const maps = descendantElements(this.getRootElement(), (element) =>
+      element.getLocalName().includes('Map'),
+    );
+    for (const map of maps) {
+      // strict descendants of the root, so each has a parent
+      if (map.getChildCount() === 0) requireParentElement(map).removeChild(map);
+    }
   }
 
   /**
@@ -871,12 +914,11 @@ export class Msm extends AbstractMsm {
    * @param generateProgramChanges if true (the default), a program change is generated
    *   per part from its `name` attribute — useful for MIR and as a cheap piano reduction,
    *   but it will not un-set a channel your synth already has on another instrument
-   * @returns the Midi object, or null if this MSM is empty
    *
    * Java's boolean-first overload — `exportMidi(true)`, meaning default tempo with program
    * changes — has no counterpart here; `exportMidi(undefined, true)` is the same call.
    */
-  exportMidi(bpm = 120.0, generateProgramChanges = true): Midi | null {
+  exportMidi(bpm = 120.0, generateProgramChanges = true): Midi {
     return this.renderMidi(bpm, generateProgramChanges, false);
   }
 
@@ -903,7 +945,7 @@ export class Msm extends AbstractMsm {
     performance?: Performance,
     generateProgramChanges?: boolean,
     options?: RenderOptions,
-  ): Midi | null {
+  ): Midi {
     const genPC = generateProgramChanges !== undefined ? generateProgramChanges : true;
     if (performance !== undefined) {
       return performance.perform(this, options).renderMidi(83.33, genPC, true);
@@ -917,7 +959,6 @@ export class Msm extends AbstractMsm {
    * @param bpm tempo for the single initial tempo event; ignored when `exportExpressive`
    * @param generateProgramChanges whether to synthesise program changes from part names
    * @param exportExpressive read the performance attributes instead of the symbolic ones
-   * @returns the Midi object, or null if this MSM is empty
    *
    * Track 0 is the global track and carries the tempo, then the global marker, time
    * signature and key signature maps. Each part with a `midi.channel` then gets its own
@@ -945,12 +986,9 @@ export class Msm extends AbstractMsm {
     bpm: number,
     generateProgramChanges: boolean,
     exportExpressive: boolean,
-  ): Midi | null {
+  ): Midi {
     const file = this.getFile();
-    console.log(`\nConverting ${file !== null ? file : 'MSM data'} to MIDI.`);
-
     const root = this.getRootElement();
-    if (root === null) return null;
 
     const ppq = this.getPPQ();
     const seq = new Sequence(Sequence.PPQ, ppq);
@@ -1009,12 +1047,8 @@ export class Msm extends AbstractMsm {
 
     if (file !== null) {
       // same rewrite Java does with Helper.getFilenameWithoutExtension (Msm.java:777)
-      const midi = new Midi(seq, `${getFilenameWithoutExtension(file)}.mid`);
-      console.log('MSM to MIDI conversion finished.');
-      return midi;
+      return new Midi(seq, `${getFilenameWithoutExtension(file)}.mid`);
     }
-
-    console.log('MSM to MIDI conversion finished.');
     return new Midi(seq);
   }
 
@@ -1030,8 +1064,7 @@ export class Msm extends AbstractMsm {
    * yields `1.0 / NaN`, i.e. `NaN`, not the 0.25 fallback.
    */
   private makeInitialTempo(bpm: number, track: Track): void {
-    const root = this.getRootElement();
-    const global = root === null ? null : root.getFirstChildElement('global');
+    const global = this.getRootElement().getFirstChildElement('global');
     const dated = global === null ? null : global.getFirstChildElement('dated');
     const map = dated === null ? null : dated.getFirstChildElement('timeSignatureMap');
     const timeSignature = map === null ? null : map.getFirstChildElement('timeSignature');
@@ -1454,9 +1487,6 @@ export class Msm extends AbstractMsm {
     if (!(scaleLowerHalf || scaleUpperHalf)) return;
 
     // otherwise we need to apply compression
-    console.log(
-      `Warning: velocity values [${lowest}, ${highest}] break the specified limits [${lowerLimit}, ${upperLimit}] and will be compressed.`,
-    );
     Msm.computePartwiseCompression(velocities, lowest, highest, lowerLimit, upperLimit);
   }
 
@@ -1554,7 +1584,7 @@ export class Msm extends AbstractMsm {
    */
   getEndDate(): number {
     let latestOffset = 0.0;
-    const parts = this.requireRootElement().getChildElements('part');
+    const parts = this.getRootElement().getChildElements('part');
 
     for (const part of parts) {
       const dated = part.getFirstChildElement('dated');
@@ -1600,39 +1630,5 @@ export class Msm extends AbstractMsm {
         `element ${e.toXML()} has neither a "milliseconds.date" nor a "date" attribute`,
       );
     return Math.round(parseFloat(symbolicDate.getValue()));
-  }
-
-  /**
-   * Give every `note` and `rest` without an `xml:id` a fresh one; elements that already have one
-   * keep it.
-   *
-   * @returns how many ids were generated
-   *
-   * The XPath returns document order and {@link addUUID} is applied in that order, so the n-th
-   * generated id belongs to the n-th id-less note or rest. Which elements are selected is
-   * observable in the output — dropping `rest` from the predicate flips the equivalence probe
-   * immediately — so treat the traversal as fixed.
-   *
-   * Nothing in `src/` calls this, so unlike its MEI namesake it does not contribute ids to the
-   * reference fixtures.
-   */
-  addIds(): number {
-    console.log('Adding IDs to MSM:');
-    const root = this.getRootElement();
-    if (root === null) {
-      console.error(' Error: no root element found');
-      return 0;
-    }
-
-    const e: Nodes = root.query(
-      "descendant::*[(local-name()='note' or local-name()='rest') and not(@xml:id)]",
-    );
-    // `descendant::*` yields elements, so the `instanceof` never skips one — which is what
-    // lets the return below stay `e.size()`, the count of what was selected, as Java returns.
-    for (const node of e) if (node instanceof Element) addUUID(node);
-
-    console.log(' done');
-
-    return e.size();
   }
 }

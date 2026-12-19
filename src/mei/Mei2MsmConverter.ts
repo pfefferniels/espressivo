@@ -866,17 +866,7 @@ export class Mei2MsmConverter {
       }
     }
 
-    if (msm.isEmpty()) {
-      console.error('Skipping mdiv. Failed to initialize required data objects.');
-      return;
-    }
-    // `isEmpty` is `data === null`, so a non-empty MSM has a document; `getRootElement` is
-    // typed for the general case, hence the check.
-    const msmRoot = msm.getRootElement();
-    if (msmRoot === null)
-      throw new MissingNodeError('no MSM movement is currently being converted');
-
-    const movement: MovementContext = { msm: msmRoot, work };
+    const movement: MovementContext = { msm: msm.getRootElement(), work };
 
     // a movement begins with nothing else open
     const inMovement: WalkContext = { ...NOTHING_OPEN, movement };
@@ -885,7 +875,7 @@ export class Mei2MsmConverter {
     // Only now: which note a group leads to is decided from the `date` and `pnum` the walk writes
     // onto the MEI notes, and from the `@tie` it writes when it meets a `<tie>` — after the staves
     // of its measure, so after the group.
-    graces.push(...resolveGraceGroups(this.pendingGraces, mdiv, noteIdsOf(msmRoot)));
+    graces.push(...resolveGraceGroups(this.pendingGraces, mdiv, noteIdsOf(movement.msm)));
   }
 
   /**

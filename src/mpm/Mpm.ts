@@ -1,7 +1,6 @@
-import { Element, Document } from '../xml/XomTypes.js';
+import { Element, Document, Builder } from '../xml/XomTypes.js';
 import { allChildElements, firstChildElement } from '../xml/tree.js';
 import { elementAt, filterMap, find, unwrapOr } from '../prelude/index.js';
-import { AbstractMsm } from '../msm/AbstractMsm.js';
 import * as names from './names.js';
 import { Performance } from './elements/Performance.js';
 import { Metadata } from './elements/metadata/Metadata.js';
@@ -23,7 +22,7 @@ import type { RelatedResource } from './elements/metadata/RelatedResource.js';
  * {@link AbstractXmlSubtree}); {@link metadata} and {@link performances} are lookup
  * indices kept in step by the add/remove methods, never written to directly.
  */
-export class Mpm extends AbstractMsm {
+export class Mpm {
   // The MPM vocabulary lives in `./names.ts`, which imports nothing — see RULE M3 and that
   // file's comment. These statics re-export it under the names Java's `Mpm` published, so
   // `Mpm.TEMPO_MAP` and friends keep working; inside `src/mpm/` import `names.js` directly.
@@ -52,28 +51,40 @@ export class Mpm extends AbstractMsm {
   static readonly IMPRECISION_MAP_TONEDURATION: string = names.IMPRECISION_MAP_TONEDURATION;
   static readonly IMPRECISION_MAP_TUNING: string = names.IMPRECISION_MAP_TUNING;
 
+  /** The document this MPM is. Never replaced; mutated in place by the add/remove methods. */
+  private readonly document: Document;
   private metadata: Metadata | null = null;
   private readonly performances: Performance[] = [];
 
   /**
-   * Nothing, an already-parsed {@link Document}, or MPM source text. Be aware that an empty
-   * Mpm is not a valid MPM document until a first Performance has been added.
-   *
-   * The `instanceof`/`typeof` pair rather than `source === undefined`: an untyped (plain-JS)
-   * caller passing anything else lands in the else arm and gets an empty document, where the
-   * `undefined` test would send it down the parse path and leave it with no document at all.
-   *
-   * @param source the data as a XOM {@link Document}, or xml code as a UTF8 string, or
-   *   nothing for an empty instance
+   * An MPM over `source`: a document taken as is (not copied), MPM text parsed, or, with no
+   * argument, an `<mpm>` root with no performance yet. `<metadata>` and `<performance>`
+   * children that do not parse are left out of {@link getAllPerformances} and
+   * {@link getMetadata}, and stay in the document.
+   * @throws {ParsingException} when `source` is text that is not well-formed XML
    */
   constructor(source?: Document | string) {
-    if (source instanceof Document || typeof source === 'string') {
-      super(source);
-      this.parseData();
-    } else {
-      super();
-      this.init(); // create a plain empty xml structure
+    if (source === undefined) {
+      this.document = new Document(new Element('mpm', Mpm.MPM_NAMESPACE));
+      return;
     }
+    this.document = typeof source === 'string' ? new Builder().build(source) : source;
+    this.parseData();
+  }
+
+  /** The document itself, not a copy. */
+  getDocument(): Document {
+    return this.document;
+  }
+
+  /** The `<mpm>` root element, not a copy. */
+  getRootElement(): Element {
+    return this.document.getRootElement();
+  }
+
+  /** The document as XML text, with its declaration. */
+  toXML(): string {
+    return this.document.toXML();
   }
 
   /** An Mpm factory. Not a valid MPM document until a first Performance has been added. */
@@ -81,22 +92,9 @@ export class Mpm extends AbstractMsm {
     return new Mpm();
   }
 
-  /**
-   * Parse the xml data into the {@link Performance} objects that go into the performances array.
-   *
-   * The root read is checked rather than asserted, and the claim it checks holds three modules
-   * away: a `Document` always has a root, and unparsable source never gets this far because
-   * `@xmldom/xmldom` THROWS its own `ParseError` out of `Builder.build` — measured over seven
-   * malformed inputs (empty, whitespace, prose, a bare declaration, JSON, an unclosed tag, a
-   * comment with no element), every one of which raises `ParseError: missing root element` from
-   * inside `new Mpm(text)`. Java behaves the same way; `Mpm(String)` declares
-   * `throws ParsingException`.
-   *
-   * An unreadable `<metadata>`, and any `<performance>` that fails to parse, are skipped. The
-   * reasons are dropped here because this class has nowhere to put them yet.
-   */
+  /** Reads `<metadata>` and the `<performance>` children into their wrappers. */
   private parseData(): void {
-    const root = this.requireRootElement();
+    const root = this.getRootElement();
 
     const metadataElement = firstChildElement('metadata', root);
     if (metadataElement !== null) this.metadata = unwrapOr(Metadata.fromXml(metadataElement), null);
@@ -104,13 +102,6 @@ export class Mpm extends AbstractMsm {
     const perfs: Element[] = allChildElements(root, 'performance');
 
     this.performances.push(...filterMap(perfs, (p) => unwrapOr(Performance.fromXml(p), null)));
-  }
-
-  /** Build the initial mpm document with a root element, for the no-argument constructor. */
-  private init(): Element {
-    const root = new Element('mpm', Mpm.MPM_NAMESPACE);
-    this.data = new Document(root);
-    return root;
   }
 
   /**
@@ -219,14 +210,14 @@ export class Mpm extends AbstractMsm {
     this.metadata = unwrapOr(Metadata.fromParts(author, comment, relatedResources), null);
     if (this.metadata === null) return false;
 
-    this.requireRootElement().appendChild(this.metadata.getXml());
+    this.getRootElement().appendChild(this.metadata.getXml());
     return true;
   }
 
   /** Remove the complete metadata part from this MPM. */
   removeMetadata(): void {
     if (this.metadata !== null) {
-      this.requireRootElement().removeChild(this.metadata.getXml());
+      this.getRootElement().removeChild(this.metadata.getXml());
     }
     this.metadata = null;
   }
@@ -268,7 +259,7 @@ export class Mpm extends AbstractMsm {
    * called `setXml`.
    */
   addPerformance(performance: Performance): void {
-    this.requireRootElement().appendChild(performance.getXml());
+    this.getRootElement().appendChild(performance.getXml());
     this.performances.push(performance);
   }
 
@@ -279,7 +270,7 @@ export class Mpm extends AbstractMsm {
       if (p.getName() === name) {
         this.performances.splice(i, 1);
         // No `getXml() != null` guard, for the reason given on {@link addPerformance}.
-        this.requireRootElement().removeChild(p.getXml());
+        this.getRootElement().removeChild(p.getXml());
       }
     }
   }
@@ -288,12 +279,12 @@ export class Mpm extends AbstractMsm {
     const idx = this.performances.indexOf(performance);
     if (idx !== -1) {
       this.performances.splice(idx, 1);
-      this.requireRootElement().removeChild(performance.getXml());
+      this.getRootElement().removeChild(performance.getXml());
     }
   }
 
-  /** The mpm document as an XML string, or null. */
-  writeMpm(): string | null {
-    return this.exportXml();
+  /** The mpm document as XML text. */
+  writeMpm(): string {
+    return this.toXML();
   }
 }

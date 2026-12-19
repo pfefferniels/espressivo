@@ -12,7 +12,6 @@ import {
 } from '../../src/midi/MidiTypes.js';
 import { EventMaker } from '../../src/midi/EventMaker.js';
 
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
 /** Append a note to the given score element. */
 function addNote(
@@ -79,11 +78,6 @@ describe('Msm', () => {
     it('should create an MSM document with the given PPQ', () => {
       const msm = Msm.createMsm('Test', null, 480);
       expect(msm.getPPQ()).toBe(480);
-    });
-
-    it('should not be empty', () => {
-      const msm = Msm.createMsm('Test', null, 720);
-      expect(msm.isEmpty()).toBe(false);
     });
 
     it('should have a root element named "msm"', () => {
@@ -212,7 +206,7 @@ describe('Msm', () => {
     });
 
     it('should return 0 for an MSM without pulsesPerQuarter attribute', () => {
-      const msm = new Msm();
+      const msm = new Msm('<msm/>');
       expect(msm.getPPQ()).toBe(0);
     });
 
@@ -229,12 +223,6 @@ describe('Msm', () => {
   });
 
   describe('deleteEmptyMaps', () => {
-    it('should do nothing on an empty MSM', () => {
-      const msm = new Msm();
-      expect(msm.isEmpty()).toBe(true);
-      msm.deleteEmptyMaps();
-    });
-
     it('should identify empty maps via XPath query', () => {
       // Only that the call survives a parsed document; the removal itself is asserted in
       // tests/msm/AbstractMsm.test.ts.
@@ -247,7 +235,6 @@ describe('Msm', () => {
                 </global>
             </msm>`;
       const msm = new Msm(xml);
-      expect(msm.isEmpty()).toBe(false);
 
       const dated = msm
         .getRootElement()!
@@ -593,10 +580,6 @@ describe('Msm', () => {
       expect(score.getChildElements('note').size()).toBe(2);
     });
 
-    it('should do nothing on an empty MSM', () => {
-      expect(() => new Msm().removeRests()).not.toThrow();
-    });
-
     it('should be a no-op when there are no rests', () => {
       const msm = msmWithNotes(720, [[0, 720, 60]]);
       msm.removeRests();
@@ -647,67 +630,8 @@ describe('Msm', () => {
     });
   });
 
-  // addIds (Msm.java:1327-...)
-  describe('addIds', () => {
-    it('should add xml:ids to notes and rests that have none', () => {
-      const msm = Msm.createMsm('Test', null, 720);
-      const part = Msm.makePart('Piano', 1, 0, 0);
-      const score = part.getFirstChildElement('dated')!.getFirstChildElement('score')!;
-      addNote(score, 0, 720, 60);
-      const rest = new Element('rest');
-      rest.addAttribute(new Attribute('date', '720'));
-      score.appendChild(rest);
-      msm.addPart(part);
-
-      expect(msm.addIds()).toBe(2);
-      expect(score.getChildElements('note').get(0).getAttribute('id', XML_NS)).not.toBeNull();
-      expect(score.getChildElements('rest').get(0).getAttribute('id', XML_NS)).not.toBeNull();
-    });
-
-    it('should leave existing ids untouched', () => {
-      const msm = Msm.createMsm('Test', null, 720);
-      const part = Msm.makePart('Piano', 1, 0, 0);
-      const score = part.getFirstChildElement('dated')!.getFirstChildElement('score')!;
-      const withId = addNote(score, 0, 720, 60);
-      withId.addAttribute(new Attribute('xml:id', XML_NS, 'keepMe'));
-      addNote(score, 720, 720, 62);
-      msm.addPart(part);
-
-      expect(msm.addIds()).toBe(1);
-      expect(withId.getAttribute('id', XML_NS)!.getValue()).toBe('keepMe');
-    });
-
-    it('should generate unique ids', () => {
-      const msm = msmWithNotes(720, [
-        [0, 720, 60],
-        [720, 720, 62],
-        [1440, 720, 64],
-      ]);
-      msm.addIds();
-
-      const notes = msm
-        .getParts()
-        .get(0)
-        .getFirstChildElement('dated')!
-        .getFirstChildElement('score')!
-        .getChildElements('note');
-      const generated = new Set<string>();
-      for (let i = 0; i < notes.size(); ++i)
-        generated.add(notes.get(i).getAttribute('id', XML_NS)!.getValue());
-      expect(generated.size).toBe(3);
-    });
-
-    it('should return 0 for a document without a root element', () => {
-      expect(new Msm().addIds()).toBe(0);
-    });
-  });
-
   // MIDI export (Msm.java:634-791)
   describe('exportMidi', () => {
-    it('should return null for an empty MSM', () => {
-      expect(new Msm().exportMidi()).toBeNull();
-    });
-
     it('should use the MSM resolution for the MIDI sequence', () => {
       const midi = msmWithNotes(480, [[0, 480, 60]]).exportMidi()!;
       expect(midi.getSequence().getResolution()).toBe(480);

@@ -51,11 +51,6 @@ describe('Mpm', () => {
       expect(mpm).not.toBeNull();
     });
 
-    it('should not be empty (has root element)', () => {
-      const mpm = Mpm.createMpm();
-      expect(mpm.isEmpty()).toBe(false);
-    });
-
     it('should have a root element named "mpm"', () => {
       const mpm = Mpm.createMpm();
       expect(mpm.getRootElement()).not.toBeNull();
@@ -81,7 +76,6 @@ describe('Mpm', () => {
   describe('constructors', () => {
     it('should create from default constructor', () => {
       const mpm = new Mpm();
-      expect(mpm.isEmpty()).toBe(false);
       expect(mpm.getRootElement()!.getLocalName()).toBe('mpm');
     });
   });
@@ -259,19 +253,6 @@ describe('Mpm', () => {
       const err = silenceConsoleError();
       expect(() => new Mpm(source)).toThrow();
       err.mockRestore();
-    });
-
-    /**
-     * The constructor arm only an untyped (plain-JS) caller can reach; the cast simulates
-     * such a caller rather than defeating the compiler for typed code. The body tests
-     * `instanceof Document || typeof === 'string'`, not `=== undefined` — testing for
-     * undefined would send this caller down the parse path and leave it with no document.
-     */
-    it('gives an untyped caller passing something else the empty document, not a null one', () => {
-      const mpm = new Mpm(42 as unknown as string);
-      expect(mpm.isEmpty()).toBe(false);
-      expect(mpm.getRootElement()!.getLocalName()).toBe('mpm');
-      expect(mpm.size()).toBe(0);
     });
   });
 

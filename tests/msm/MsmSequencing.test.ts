@@ -408,10 +408,6 @@ describe('Msm.resolveSequencingMaps', () => {
     return msm.getParts().get(0).getFirstChildElement('dated')!.getFirstChildElement('score')!;
   }
 
-  it('should return an empty mapping for an empty MSM', () => {
-    expect(new Msm().resolveSequencingMaps().size).toBe(0);
-  });
-
   it('should expand a part score via the global sequencingMap when the part has none', () => {
     const msm = buildMsm({
       globalGotos: [gotoElement({ date: '1440', 'target.date': '0', activity: '10' })],
