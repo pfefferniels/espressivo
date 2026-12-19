@@ -601,18 +601,18 @@ describe('Mei2MsmConverter – the MEI it converts is left as it was', () => {
   /**
    * Everything the conversion writes onto MEI elements, in one score: `copyof` and `rend`
    * (preprocessing), a repeated `expansion` entry, an mdiv without an id, a staffDef without
-   * `n`, a chord with articulations, an `accid`, a `dot`, a `tie`, a pedal placed by
-   * `startid`, and a `restore`d `del`.
+   * `n`, a note without `oct`, a chord with articulations, an `accid`, a `dot`, a `tie`, a
+   * pedal placed by `startid`, and a `restore`d `del`.
    */
   const everyWrite = `<?xml version="1.0" encoding="UTF-8"?>
 <mei xmlns="http://www.music-encoding.org/ns/mei">
   <meiHead><fileDesc><titleStmt><title>Oracle <rend>bold</rend></title></titleStmt><pubStmt/></fileDesc></meiHead>
   <music><body><mdiv><score>
-    <scoreDef meter.count="4" meter.unit="4"><staffGrp><staffDef lines="5"/></staffGrp></scoreDef>
+    <scoreDef meter.count="4" meter.unit="4" octave.default="4"><staffGrp><staffDef lines="5"/></staffGrp></scoreDef>
     <section>
       <expansion plist="#A #A"/>
       <section xml:id="A"><measure n="1"><staff n="-0"><layer n="1">
-        <note xml:id="n1" pname="c" oct="4" dur="4"><accid accid="s"/></note>
+        <note xml:id="n1" pname="c" dur="4"><accid accid="s"/></note>
         <note xml:id="n2" pname="c" dur="4"><dot/></note>
         <chord xml:id="ch" dur="8"><note pname="e" oct="4"/><note pname="g" oct="4"/><artic artic="stacc"/></chord>
         <note copyof="#n1"/>
@@ -645,4 +645,29 @@ describe('Mei2MsmConverter – the MEI it converts is left as it was', () => {
         expect(msms.length).toBeGreaterThan(0);
         expect(mei.toXML()).toBe(before);
       });
+});
+
+describe('Mei2MsmConverter – a note without @oct takes the octave.default in force', () => {
+  const pitches = (scoreDef: string, staffDef: string, layer: string): (string | null)[] =>
+    descendants(
+      convertToMsm(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef ${scoreDef}><staffGrp><staffDef n="1" lines="5" ${staffDef}/></staffGrp></scoreDef>
+    <section><measure n="1"><staff n="1"><layer n="1">${layer}</layer></staff></measure></section>
+  </score></mdiv></body></music>
+</mei>`),
+      'note',
+    ).map((n) => n.getAttributeValue('midi.pitch'));
+
+  const twoCs = '<note pname="c" dur="4"/><note pname="c" dur="4"/>';
+
+  it("reads the score's default", () => {
+    expect(pitches('octave.default="3"', '', twoCs)).toEqual(['48', '48']);
+  });
+
+  it("prefers the part's default over the score's", () => {
+    expect(pitches('octave.default="3"', 'octave.default="5"', twoCs)).toEqual(['72', '72']);
+  });
 });

@@ -1607,7 +1607,7 @@ export class Mei2MsmConverter {
           const octDefault = octs.get(i2);
           const defaultLayer = octDefault.getAttributeValue('layer');
           if (defaultLayer === null || defaultLayer === Mei.getLayerId(Mei.getLayer(accid))) {
-            oct = octDefault.getAttributeValue('oct.default');
+            oct = octDefault.getAttributeValue('oct');
             break;
           }
         }
@@ -3240,7 +3240,7 @@ export class Mei2MsmConverter {
             const octDefault = octs.get(i);
             const defaultLayer = octDefault.getAttributeValue('layer');
             if (defaultLayer === null || defaultLayer === layerId) {
-              oct = parseFloat(requireAttributeValue('oct.default', octDefault));
+              oct = parseFloat(requireAttributeValue('oct', octDefault));
               break;
             }
           }
