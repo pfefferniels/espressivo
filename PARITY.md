@@ -2046,6 +2046,29 @@ left, as `generatesNotes` does.
 _Pinned:_ `tests/comparison/ornamentation.test.ts` ("the pool and the repeat count, read by the
 renderer's own reader") and `tests/mpm/read/ornamentPool.test.ts`.
 
+An `<ornament>`'s `@scale` and `@note.order`, a `<dynamicsGradient>`'s endpoints and a
+`<temporalSpread>`'s `@intensity` are read by `readOrnamentScale`, `readNoteOrderText` and
+`noteOrderList`, `readGradientEndpoints` and `readSpreadIntensity` (`src/mpm/read/ornament.ts`),
+which `OrnamentationMap`, `DynamicsGradient` and `TemporalSpread` are built on. Whether a value
+the renderer reads as NaN or infinite poisons a note depends on the pool, so the comparison
+decides `⊥` with the renderer's arithmetic: a lone chord gets `to·scale` and the frame's far end
+alone, several chords get `scale·(to−from)/(n−1)·k + from·scale` and onsets at
+`(i/(n−1))^intensity` of the frame.
+
+| Input                                                  | Reader     | Reading before                                      | Reading now (the renderer's)                  |
+| ------------------------------------------------------ | ---------- | --------------------------------------------------- | --------------------------------------------- |
+| `note.order="#n1 #n3"` against `note.order="n1 n3"`    | comparison | two pools: a `note-order-ids` finding, no composing | one pool                                      |
+| `note.order="n1 n1"`                                   | comparison | a pool of up to 2: both endpoints priced            | a pool of 1: `transition.to` alone            |
+| `note.order=""` or `note.order="#"`                    | comparison | no list: every note at the date                     | a list naming the id `""`, a pool of up to 1  |
+| `x:note.order="n1"`, in a foreign namespace            | comparison | absent: every note at the date                      | the list `n1`                                 |
+| `transition.from="abc"` or `"Infinity"`, one-note pool | comparison | `⊥` (`renderer-error`)                              | `transition.to·scale`                         |
+| `intensity="abc"`, one-note pool                       | comparison | `⊥`                                                 | inert: a lone chord never reads it            |
+| `intensity="Infinity"`                                 | comparison | `⊥`                                                 | every chord but the last at the frame's start |
+| `intensity="-1"` over more than one chord              | comparison | an exponent of −1                                   | `⊥`: the first onset is infinite              |
+
+_Pinned:_ `tests/comparison/ornamentation.test.ts` ("@scale, the gradient, @intensity and
+@note.order, read as the renderer reads them") and `tests/mpm/read/ornament.test.ts`.
+
 Still read differently: the expression transform scales every `<temporalSpread>` child, the
 dead ones included, since writing a dead child changes nothing the renderer performs; and it
 scales a v3 offset the renderer drops together with its length, since the frame is one atomic

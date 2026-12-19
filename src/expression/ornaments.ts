@@ -17,7 +17,7 @@ import {
   type Result,
 } from '../prelude/index.js';
 import { editTo } from './edits.js';
-import { presentNumber } from '../mpm/read/attributes.js';
+import { ABSENT_ORNAMENT_SCALE, readOrnamentScale } from '../mpm/read/ornament.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -46,7 +46,6 @@ import {
   NOTEOFF_SHIFT_ATTRIBUTE,
   ORNAMENT_DEF_ELEMENT,
   ORNAMENT_MAP,
-  ORNAMENT_SCALE_ATTRIBUTE,
   ORNAMENT_STYLE_COLLECTION,
   TEMPORAL_SPREAD_ELEMENT,
   TRANSITION_TO_ATTRIBUTE,
@@ -64,9 +63,6 @@ import {
   unparameterizedSpaceOf,
   type PlanContext,
 } from './walk.js';
-
-/** `@scale` absent is exactly `@scale = 0` — the multiply-to-zero quirk. */
-const ABSENT_ORNAMENT_SCALE = 0;
 
 /** One child of an `<ornamentDef>`, with the factory for its sites. */
 interface OrnamentChild {
@@ -457,7 +453,7 @@ function ornamentScales(context: PlanContext): ReadonlyMap<Element, number> {
     );
     const def = style === null ? null : findNamedDef(style.styleDef, ORNAMENT_DEF_ELEMENT, nameRef);
     if (def === null) return [];
-    const scale = presentNumber(read, element, ORNAMENT_SCALE_ATTRIBUTE) ?? ABSENT_ORNAMENT_SCALE;
+    const scale = readOrnamentScale(read, element);
     return [{ def, magnitude: Number.isFinite(scale) ? Math.abs(scale) : ABSENT_ORNAMENT_SCALE }];
   });
   return new Map(

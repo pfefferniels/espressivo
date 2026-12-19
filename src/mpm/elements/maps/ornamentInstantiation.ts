@@ -18,6 +18,7 @@ import type { NoteOrderList, PitchSpec, ResolvedNote, Slot } from './data/orname
 import type { OrnamentAlignment } from '../styles/defs/TemporalSpread.js';
 import type { TemporalValue } from '../../read/temporalValue.js';
 import { frameClockOf, v3OffsetOnFrameClock, type FrameClock } from '../../read/frame.js';
+import { hasV3NoteOrderGrammar } from '../../read/ornament.js';
 
 /**
  * The MPM v3 **discrete-note renderer**: it turns an `<ornament>` that carries a note pool
@@ -196,7 +197,7 @@ export interface PreparedOrnament {
 export function generatesNotes(xml: Element, od: Ornament): boolean {
   if (od.notes.length > 0) return true;
   if (attribute('repetitions', xml) !== null) return true;
-  return od.noteOrderText !== null && /[[\]|]/.test(od.noteOrderText);
+  return od.noteOrderText !== null && hasV3NoteOrderGrammar(od.noteOrderText);
 }
 
 /**

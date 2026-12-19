@@ -33,6 +33,8 @@ import {
 } from './ornamentInstantiation.js';
 import { listedUnisonChords, unisonChords } from './unisons.js';
 import { parseOrnamentRepetitions } from '../../read/ornamentPool.js';
+import { readParsed } from '../../read/attributes.js';
+import { noteOrderList, readNoteOrderText, readOrnamentScale } from '../../read/ornament.js';
 import {
   NUMBER_CODEC,
   STRING_CODEC,
@@ -349,12 +351,11 @@ export class OrnamentationMap extends GenericMap {
     const ornamentDef = style.getDef(ornamentDefName) ?? null;
     if (ornamentDef === null) return null;
 
-    const scaleAtt = attribute('scale', xml);
     const idAtt = attribute('id', xml);
     return {
       xmlId: idAtt === null ? null : idAtt.getValue(),
       date: entry.key,
-      scale: scaleAtt === null ? 0.0 : parseFloat(scaleAtt.getValue()),
+      scale: readOrnamentScale(readParsed, xml),
       ornamentDefName,
       ornamentDef,
       noteOrder: OrnamentationMap.readNoteOrder(xml),
@@ -367,11 +368,8 @@ export class OrnamentationMap extends GenericMap {
    * anything else stripped of its `#` prefixes and split on whitespace.
    */
   private static readNoteOrder(xml: Element): readonly string[] | null {
-    const noteOrderAtt = xml.getAttribute('note.order');
-    if (noteOrderAtt === null) return null;
-    const no = noteOrderAtt.getValue().trim();
-    if (no === 'ascending pitch' || no === 'descending pitch') return [no];
-    return no.replace(/#/g, '').split(/\s+/);
+    const text = readNoteOrderText(xml);
+    return text === null ? null : noteOrderList(text);
   }
 
   /**
@@ -390,11 +388,10 @@ export class OrnamentationMap extends GenericMap {
     // `note.order` as written. The flat `noteOrder` cannot carry the v3 grammar — stripping
     // every `#` makes an id and a repeat mark indistinguishable — so a writer that has to
     // reproduce this ornament reads the text instead.
-    const noteOrderAtt = xml.getAttribute('note.order');
     const noteidAtt = attribute('noteid', xml);
     const repetitionsAtt = attribute('repetitions', xml);
     return {
-      noteOrderText: noteOrderAtt === null ? null : noteOrderAtt.getValue(),
+      noteOrderText: readNoteOrderText(xml),
       noteid: noteidAtt === null ? null : noteidAtt.getValue(),
       repetitions:
         repetitionsAtt === null
@@ -604,13 +601,12 @@ export class OrnamentationMap extends GenericMap {
       const ornamentDef = style.getDef(ornamentDefName) ?? null;
       if (ornamentDef === null) continue;
 
-      const scaleAtt = attribute('scale', ornamentXml);
       const idAtt = attribute('id', ornamentXml);
       const noteOrder = OrnamentationMap.readNoteOrder(ornamentXml);
       const od: Ornament = {
         xmlId: idAtt === null ? null : idAtt.getValue(),
         date: entry.key,
-        scale: scaleAtt === null ? 0.0 : parseFloat(scaleAtt.getValue()),
+        scale: readOrnamentScale(readParsed, ornamentXml),
         ornamentDefName,
         ornamentDef,
         noteOrder,
@@ -632,9 +628,9 @@ export class OrnamentationMap extends GenericMap {
 
       let noteOrderAscending = 1; // 1 = ascending pitch, -1 = descending pitch, 0 = ID sequence
       let chordSequence: Element[][] | null = null;
-      const noteOrderAtt = ornamentXml.getAttribute('note.order');
-      if (noteOrderAtt !== null) {
-        switch (noteOrderAtt.getValue().trim()) {
+      const noteOrderText = readNoteOrderText(ornamentXml);
+      if (noteOrderText !== null) {
+        switch (noteOrderText.trim()) {
           case 'ascending pitch':
             break;
           case 'descending pitch':

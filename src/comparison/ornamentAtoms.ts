@@ -61,13 +61,15 @@
  * ## An unresolvable value is `⊥`, not a skip, where the renderer POISONS
  *
  * the design requires a finite guard on every numeric read and routes unusable values to
- * skip-and-report. Measured, the renderer does not skip for two of them: `scale="abc"` makes
- * `ornament.dynamics` NaN and the fold writes velocity NaN onto every note in the pool, and a v2
- * `frameLength="abc"` writes date.perf NaN — the condition, priced at
- * `⊥` because the note vanishes from the MIDI export. Those two take `⊥` (`renderer-error`) and
- * the rest take the renderer's own fallback: `parseOrnamentRepetitions` reports and returns 0,
- * `readPerformedFrame` reports and applies the v3 default. A departure from the wording on the
- * two cases where its route would price a note-destroying document at zero.
+ * skip-and-report. Measured, the renderer does not skip for the numbers it reads with
+ * `parseFloat`: `scale="abc"` makes `ornament.dynamics` NaN and the fold writes velocity NaN onto
+ * every note in the pool, and a v2 `frameLength="abc"` writes date.perf NaN — the condition,
+ * priced at `⊥` because the note vanishes from the MIDI export. Such a value takes `⊥`
+ * (`renderer-error`) exactly where the renderer's own arithmetic turns it into a non-finite
+ * velocity or onset, which for the gradient endpoints and `@intensity` depends on whether the
+ * pool holds one chord. The rest take the renderer's own fallback: `parseOrnamentRepetitions`
+ * reports and returns 0, `readPerformedFrame` reports and applies the v3 default. A departure from
+ * the wording where its route would price a note-destroying document at zero.
  *
  * ## The style is carried, and a failed switch behaves differently per SCOPE
  *
@@ -94,9 +96,18 @@
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
 import { ORNAMENTATION_MAP, ORNAMENTATION_STYLE } from '../mpm/names.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
+import { readAttributeValue, readParsed } from '../mpm/read/attributes.js';
 import { readPerformedFrame, v3OffsetOnFrameClock } from '../mpm/read/frame.js';
-import { performedTransformer } from '../mpm/read/ornament.js';
+import {
+  ABSENT_ORNAMENT_SCALE,
+  hasV3NoteOrderGrammar,
+  noteOrderList,
+  performedTransformer,
+  readGradientEndpoints,
+  readNoteOrderText,
+  readOrnamentScale,
+  readSpreadIntensity,
+} from '../mpm/read/ornament.js';
 import { parseOrnamentRepetitions, readOrnamentNotePool } from '../mpm/read/ornamentPool.js';
 import type { TemporalDomain } from '../mpm/read/temporalValue.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
@@ -106,7 +117,7 @@ import { bottom, valued, type Valued } from './values.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /** `@scale`'s default of 0.0 — and the reason half an unscaled ornament is inert. */
-export const DEFAULT_ORNAMENT_SCALE = 0;
+export const DEFAULT_ORNAMENT_SCALE = ABSENT_ORNAMENT_SCALE;
 
 /** Which engine the renderer runs this ornament through (`generatesNotes`). */
 export type OrnamentShape = 'v2' | 'v3';
@@ -164,6 +175,11 @@ export interface OrnamentAtom {
   /** `@note.order` exactly as written, or null. */
   readonly noteOrder: string | null;
   readonly noteOrderKind: NoteOrderKind | null;
+  /**
+   * An id list's entries as the renderer reads them (`noteOrderList`), each once, in the order
+   * of first mention: the order the pool is struck in. Null for every other kind.
+   */
+  readonly noteOrderIds: readonly string[] | null;
   /** An UPPER BOUND on the performed pool, from an explicit id list; null where it needs an MSM. */
   readonly poolBound: number | null;
   /** `@repetitions`; the group plays `repetitions + 1` times (D9). `-1` fills the frame. */
@@ -198,26 +214,34 @@ export interface OrnamentAtoms {
   readonly notes: readonly OrnamentAtomNote[];
 }
 
-/** A finite number, or null — the guard, at every numeric read. */
-function finiteOr(element: Element, name: string, fallback: number): number | null {
-  const text = readAttributeValue(element, name);
-  if (text === null) return fallback;
-  const value = parseFloat(text);
-  return Number.isFinite(value) ? value : null;
+/** What `@note.order` says, as the renderer reads it. */
+interface NoteOrder {
+  readonly kind: NoteOrderKind;
+  readonly ids: readonly string[] | null;
+  readonly poolBound: number | null;
 }
 
-/** The pool bound and the kind, from `@note.order` as written. */
-function classifyNoteOrder(
-  noteOrder: string | null,
-): { kind: NoteOrderKind; poolBound: number | null } | null {
-  if (noteOrder === null) return null;
-  const trimmed = noteOrder.trim();
-  if (trimmed === 'ascending pitch') return { kind: 'ascending', poolBound: null };
-  if (trimmed === 'descending pitch') return { kind: 'descending', poolBound: null };
+/**
+ * The kind, the ids and the pool bound, from `@note.order`'s text.
+ *
+ * An id list is the renderer's (`noteOrderList`), so `"#n1 #n3"` and `"n1 n3"` name one pool, and
+ * `""` names the notes whose id is empty — none, in any score this port writes — rather than the
+ * date's. An id the list repeats is struck once, so the bound counts distinct entries.
+ */
+function classifyNoteOrder(text: string | null): NoteOrder | null {
+  if (text === null) return null;
   // The v3 grammar's brackets are not ids, and their presence is itself the shape gate.
-  if (/[[\]|]/.test(trimmed)) return { kind: 'v3-grammar', poolBound: null };
-  const ids = trimmed.split(/\s+/).filter((token) => token.length > 0);
-  return ids.length === 0 ? null : { kind: 'id-list', poolBound: ids.length };
+  if (hasV3NoteOrderGrammar(text)) return { kind: 'v3-grammar', ids: null, poolBound: null };
+  switch (text.trim()) {
+    case 'ascending pitch':
+      return { kind: 'ascending', ids: null, poolBound: null };
+    case 'descending pitch':
+      return { kind: 'descending', ids: null, poolBound: null };
+    default: {
+      const ids = [...new Set(noteOrderList(text))];
+      return { kind: 'id-list', ids, poolBound: ids.length };
+    }
+  }
 }
 
 /**
@@ -231,32 +255,44 @@ function shapeOf(element: Element, noteOrderKind: NoteOrderKind | null): Ornamen
   return noteOrderKind === 'v3-grammar' ? 'v3' : 'v2';
 }
 
-/** Read the `<dynamicsGradient>` a def performs into the pair the renderer performs. */
-function gradientOf(def: Element, scale: number | null): Valued<PerformedGradient> | null {
+/**
+ * Read the `<dynamicsGradient>` a def performs into the pair the renderer performs, `⊥` where
+ * `DynamicsGradient.apply` writes a non-finite velocity.
+ *
+ * A lone chord gets `to·scale` and nothing else, so only that product must be finite; over
+ * several chords slot `k` gets `scale·(to−from)/(n−1)·k + from·scale`, so both of those must be.
+ * A one-note pool's ramp is flat at `to·scale`.
+ */
+function gradientOf(
+  def: Element,
+  scale: number,
+  single: boolean,
+): Valued<PerformedGradient> | null {
   const element = performedTransformer(def, 'dynamicsGradient');
   if (element === null) return null;
-  // `scale` is unusable: every endpoint becomes NaN and the fold writes velocity NaN.
-  if (scale === null) return bottom('renderer-error');
-
-  const from = finiteOr(element, 'transition.from', 0);
-  // The renderer's own default for a missing `transition.to` is `transition.from`.
-  const toText = readAttributeValue(element, 'transition.to');
-  const to =
-    toText === null ? from : Number.isFinite(parseFloat(toText)) ? parseFloat(toText) : null;
-  if (from === null || to === null) return bottom('renderer-error');
-  return valued({ from: from * scale, to: to * scale });
+  const { from, to } = readGradientEndpoints(readParsed, element);
+  if (single) {
+    const end = to * scale;
+    return Number.isFinite(end) ? valued({ from: end, to: end }) : bottom('renderer-error');
+  }
+  return Number.isFinite(from * scale) && Number.isFinite(scale * (to - from))
+    ? valued({ from: from * scale, to: to * scale })
+    : bottom('renderer-error');
 }
 
 /**
  * Read the `<temporalSpread>` a def performs into the frame the renderer performs, through the
  * renderer's own frame reader: generation detection, v3 defaults, clamps and domain fallback.
  */
-function spreadOf(def: Element): Valued<PerformedSpread> | null {
+function spreadOf(def: Element, single: boolean): Valued<PerformedSpread> | null {
   const element = performedTransformer(def, 'temporalSpread');
   if (element === null) return null;
 
-  const intensity = finiteOr(element, 'intensity', 1);
-  if (intensity === null) return bottom('renderer-error');
+  // Every chord but the last sits at `(i/(n−1))^intensity` of the frame, so over several chords
+  // a NaN or negative exponent writes a NaN or infinite onset at `i = 0`; `+Infinity` and `-0`
+  // do not. A lone chord never reads it.
+  const intensity = readSpreadIntensity(readParsed, element);
+  if (!single && !(intensity >= 0)) return bottom('renderer-error');
 
   const frame = readPerformedFrame(element);
   if (frame.format === 'v2') {
@@ -286,15 +322,6 @@ function spreadOf(def: Element): Valued<PerformedSpread> | null {
     startDomain: kept ? frame.offset.domain : frame.length.domain,
     source: 'v3',
   });
-}
-
-/** A one-note pool performs `transition.to` alone, so the performed ramp is flat at `to`. */
-function collapseGradient(
-  gradient: Valued<PerformedGradient> | null,
-  single: boolean,
-): Valued<PerformedGradient> | null {
-  if (!single || gradient === null || gradient.kind === 'bottom') return gradient;
-  return valued({ from: gradient.value.to, to: gradient.value.to });
 }
 
 /**
@@ -413,7 +440,7 @@ export function readOrnamentAtoms(
       continue;
     }
 
-    const noteOrder = readAttributeValue(element, 'note.order');
+    const noteOrder = readNoteOrderText(element);
     const order = classifyNoteOrder(noteOrder);
     const shape = shapeOf(element, order?.kind ?? null);
 
@@ -442,8 +469,8 @@ export function readOrnamentAtoms(
           'principal note here, which needs the MSM.',
       });
 
-    const scale = finiteOr(element, 'scale', DEFAULT_ORNAMENT_SCALE);
-    if (scale === null)
+    const scale = readOrnamentScale(readParsed, element);
+    if (!Number.isFinite(scale))
       notes.push({
         kind: 'scale-unusable',
         dateTicks,
@@ -460,8 +487,8 @@ export function readOrnamentAtoms(
     // loop, so the performed frame is a rigid shift by the far edge and `@intensity` is inert.
     // Both are pinned against the renderer.
     const single = order?.poolBound === 1;
-    const gradient = collapseGradient(gradientOf(def, scale), single);
-    const spread = collapseSpread(spreadOf(def), single);
+    const gradient = gradientOf(def, scale, single);
+    const spread = collapseSpread(spreadOf(def, single), single);
 
     if (gradient !== null && scale === 0)
       notes.push({
@@ -511,9 +538,10 @@ export function readOrnamentAtoms(
       id: attribute('id', element)?.getValue() ?? null,
       nameRef,
       shape,
-      scale: scale ?? DEFAULT_ORNAMENT_SCALE,
+      scale: Number.isFinite(scale) ? scale : DEFAULT_ORNAMENT_SCALE,
       noteOrder,
       noteOrderKind: order?.kind ?? null,
+      noteOrderIds: order?.ids ?? null,
       poolBound: order?.poolBound ?? null,
       repetitions,
       repetitionsPresent: repetitionsText !== null,

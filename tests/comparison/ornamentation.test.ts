@@ -642,6 +642,90 @@ describe('a v3 frame offset, used or dropped as the renderer resolves it', () =>
   });
 });
 
+describe('@scale, the gradient, @intensity and @note.order, read as the renderer reads them', () => {
+  const map = (extra = ''): string => `${STYLE0}${ORN(extra)}`;
+  const findingsOf = (a: OrnamentAtoms, b: OrnamentAtoms) =>
+    ornamentationDistance(a, b, { startQuarters: 0, endQuarters: 8 } as never, PPQ).findings.map(
+      (finding) => finding.kind,
+    );
+  const velocityOf = (defs: string, at: string, id: string): number =>
+    perform(defs, at).find((note) => note.id === id)!.velocity;
+
+  it('reads "#n1 #n3" and "n1 n3" as one pool, which they are', () => {
+    expect(chordVelocities(GRAD, map(' note.order="#n1 #n3"'))).toEqual([80, 100, 120]);
+    expect(chordVelocities(GRAD, map(' note.order="n1 n3"'))).toEqual([80, 100, 120]);
+    const hashed = atomsOf(GRAD, map(' note.order="#n1 #n3"'));
+    const bare = atomsOf(GRAD, map(' note.order="n1 n3"'));
+    expect(findingsOf(hashed, bare)).not.toContain('note-order-ids');
+    expect(distance(hashed, bare)).toBe(0);
+    expect(ornamentAt(hashed).noteOrderIds).toEqual(['n1', 'n3']);
+  });
+
+  it('strikes an id written twice once, so "n1 n1" is a one-note pool', () => {
+    const twice = map(' note.order="n1 n1"');
+    expect(velocityOf(GRAD, twice, 'n1')).toBe(120);
+    const atom = ornamentAt(atomsOf(GRAD, twice));
+    expect(atom.poolBound).toBe(1);
+    expect(atom.gradient).toEqual({ kind: 'value', value: { from: 20, to: 20 } });
+  });
+
+  it('reads an empty @note.order as a list naming no note, not as the date’s notes', () => {
+    expect(chordVelocities(GRAD, map(' note.order=""'))).toEqual([100, 100, 100]);
+    expect(chordVelocities(GRAD, map(' note.order="#"'))).toEqual([100, 100, 100]);
+    const atom = ornamentAt(atomsOf(GRAD, map(' note.order=""')));
+    expect(atom.noteOrderKind).toBe('id-list');
+    expect(atom.noteOrderIds).toEqual(['']);
+    expect(atom.poolBound).toBe(1);
+  });
+
+  it('reads @note.order in a foreign namespace, which the renderer orders the pool by', () => {
+    const foreign = map(' xmlns:x="urn:example" x:note.order="n1"');
+    expect(velocityOf(GRAD, foreign, 'n1')).toBe(120);
+    const atom = ornamentAt(atomsOf(GRAD, foreign));
+    expect(atom.gradient).toEqual({ kind: 'value', value: { from: 20, to: 20 } });
+    expect(atom.noteOrderIds).toEqual(['n1']);
+  });
+
+  it('prices a gradient whose @transition.from is no number on a one-note pool, which ignores it', () => {
+    const lone = map(' note.order="#n2"');
+    for (const from of ['abc', 'Infinity']) {
+      const defs = `<ornamentDef name="g"><dynamicsGradient transition.from="${from}" transition.to="10"/></ornamentDef>`;
+      expect(velocityOf(defs, lone, 'n2')).toBe(110);
+      expect(ornamentAt(atomsOf(defs, lone)).gradient).toEqual({
+        kind: 'value',
+        value: { from: 10, to: 10 },
+      });
+    }
+    // Over the date's three notes the same gradient poisons every velocity.
+    const poisoned =
+      '<ornamentDef name="g"><dynamicsGradient transition.from="abc" transition.to="10"/></ornamentDef>';
+    expect(chordVelocities(poisoned, map()).every(Number.isNaN)).toBe(true);
+    expect(isBottom(ornamentAt(atomsOf(poisoned, map())).gradient!)).toBe(true);
+  });
+
+  it('reads @intensity as the renderer spaces the chords with it', () => {
+    const spread = (intensity: string): string =>
+      `<ornamentDef name="g"><temporalSpread frame.start="0.0" frameLength="100.0" intensity="${intensity}"/></ornamentDef>`;
+    // An infinite exponent puts every chord but the last at the frame's start.
+    expect(chordOnsets(spread('Infinity'), map())).toEqual([0, 0, 100]);
+    expect(ornamentAt(atomsOf(spread('Infinity'), map())).spread).toMatchObject({
+      kind: 'value',
+      value: { intensity: Infinity },
+    });
+    // A negative one writes an infinite onset for the first chord.
+    expect(chordOnsets(spread('-1'), map()).every(Number.isFinite)).toBe(false);
+    expect(isBottom(ornamentAt(atomsOf(spread('-1'), map())).spread!)).toBe(true);
+    // A lone chord never reads it.
+    const lone = map(' note.order="#n2"');
+    expect(velocityOf(spread('abc'), lone, 'n2')).toBe(100);
+    expect(perform(spread('abc'), lone).find((note) => note.id === 'n2')!.datePerf).toBe(100);
+    expect(ornamentAt(atomsOf(spread('abc'), lone)).spread).toMatchObject({
+      kind: 'value',
+      value: { frameStart: 100, frameLength: 0, intensity: 1 },
+    });
+  });
+});
+
 describe('the new registry rows', () => {
   it('exports @note.order and @repetitions in the closed vocabulary', () => {
     expect(COMPARISON_JND_KEYS).toContain('ornamentation/ornament@note.order');

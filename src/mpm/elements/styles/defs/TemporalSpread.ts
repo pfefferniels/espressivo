@@ -10,6 +10,8 @@ import {
   readPerformedFrame,
   type FrameFormat,
 } from '../../../read/frame.js';
+import { readParsed } from '../../../read/attributes.js';
+import { readSpreadIntensity } from '../../../read/ornament.js';
 
 /**
  * Unit the frame of a {@link TemporalSpread} is measured in (MPM's `time.unit`).
@@ -151,8 +153,7 @@ export class TemporalSpread {
       this.frameLengthValue = frame.length;
     }
 
-    const intensityAtt = attribute('intensity', xml);
-    if (intensityAtt !== null) this.intensity = parseFloat(intensityAtt.getValue());
+    this.intensity = readSpreadIntensity(readParsed, xml);
     const noteoffAtt = attribute('noteoff.shift', xml);
     if (noteoffAtt !== null) {
       switch (noteoffAtt.getValue()) {

@@ -292,13 +292,13 @@ export function deviationFromNeutral(
  *
  * The pitch-ordered forms and an absent `@note.order` all take "every note at this date", so they
  * share a pool whatever their direction; an explicit id list names its own notes and shares a
- * pool only with the identical list. A v3-shaped ornament generates its own notes and never
+ * pool only with a list the renderer reads as the same ids in the same order. A v3-shaped ornament generates its own notes and never
  * shares, so it is keyed uniquely.
  */
 function poolKey(atom: OrnamentAtom, index: number): string {
   if (atom.shape === 'v3') return `v3:${String(index)}`;
-  if (atom.noteOrderKind === 'id-list')
-    return `ids:${String(atom.dateTicks)}:${(atom.noteOrder ?? '').trim().split(/\s+/).join(' ')}`;
+  if (atom.noteOrderIds !== null)
+    return `ids:${String(atom.dateTicks)}:${JSON.stringify(atom.noteOrderIds)}`;
   return `date:${String(atom.dateTicks)}`;
 }
 
@@ -413,8 +413,11 @@ const ATOMS_B = 'the b-side ornament atoms';
 function findingsFor(x: OrnamentAtom, y: OrnamentAtom): OrnamentFinding[] {
   const found: OrnamentFinding[] = [];
   const at = x.dateTicks;
+  // Two id lists differ when they name different pools, not when they spell one differently.
+  const poolOf = (atom: OrnamentAtom): string =>
+    atom.noteOrderIds === null ? `text:${atom.noteOrder ?? ''}` : JSON.stringify(atom.noteOrderIds);
   if (noteOrderValue(x) === null || noteOrderValue(y) === null) {
-    if ((x.noteOrder ?? '') !== (y.noteOrder ?? ''))
+    if (poolOf(x) !== poolOf(y))
       found.push({
         kind: 'note-order-ids',
         dateTicks: at,

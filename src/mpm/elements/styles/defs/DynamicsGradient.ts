@@ -2,6 +2,8 @@ import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { head, isNonEmpty } from '../../../../prelude/index.js';
+import { readParsed } from '../../../read/attributes.js';
+import { readGradientEndpoints } from '../../../read/ornament.js';
 
 /**
  * The `dynamicsGradient` transformer of an `OrnamentDef`: it ramps velocity linearly
@@ -20,11 +22,9 @@ export class DynamicsGradient {
   constructor(xml?: Element) {
     if (xml === undefined) return;
     this.xml = xml;
-    const att = attribute('transition.from', xml);
-    if (att !== null) this.transitionFrom = parseFloat(att.getValue());
-    const att2 = attribute('transition.to', xml);
-    if (att2 === null) this.transitionTo = this.transitionFrom;
-    else this.transitionTo = parseFloat(att2.getValue());
+    const { from, to } = readGradientEndpoints(readParsed, xml);
+    this.transitionFrom = from;
+    this.transitionTo = to;
     const idAtt = attribute('id', xml);
     if (idAtt !== null) this.id = idAtt.getValue();
   }
