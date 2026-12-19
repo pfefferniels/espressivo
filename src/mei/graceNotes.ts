@@ -24,6 +24,7 @@
  */
 import { Element } from '../xml/XomTypes.js';
 import { attribute, parentElement } from '../xml/tree.js';
+import { filterMap, foldl, head, isNonEmpty } from '../prelude/index.js';
 
 /** One grace note. */
 export interface GraceNote {
@@ -259,34 +260,33 @@ const pnumOf = (note: Element): number | null => {
  * Read after the walk, when two things exist that do not exist during it: the `pnum` and `date`
  * the converter writes back onto every MEI note it converts, and the `@tie` it writes onto both
  * ends of every `<tie>` — which comes after the staves in its measure, so after the group too.
+ *
+ * Precondition: `last` is non-empty. O(|notes of event| + |last|).
  */
 function principalIn(
   event: Element,
   last: readonly PendingGraceNote[],
 ): { note: Element; tied: boolean } | null {
   const candidates = event.getLocalName() === 'chord' ? notesOf(event) : [event];
-  const pitched = candidates.filter((note) => pnumOf(note) !== null);
-  if (pitched.length === 0) return null;
+  const pitched = filterMap(candidates, (note) => {
+    const pitch = pnumOf(note);
+    return pitch === null || Number.isNaN(pitch) ? null : { note, pitch };
+  });
+  if (!isNonEmpty(pitched)) return null;
 
   for (const grace of last) {
     if (!tiedOn(grace.element)) continue;
-    const into = pitched.find((note) => pnumOf(note) === grace.pitch);
-    if (into !== undefined) return { note: into, tied: true };
+    const into = pitched.find((p) => p.pitch === grace.pitch);
+    if (into !== undefined) return { note: into.note, tied: true };
   }
 
+  // the note nearest the last slot's highest pitch; of two as near, the higher, then the first
   const target = Math.max(...last.map((grace) => grace.pitch));
-  let best: Element | null = null;
-  let bestDistance = Infinity;
-  for (const note of pitched) {
-    const pitch = pnumOf(note) ?? 0;
-    const distance = Math.abs(pitch - target);
-    const bestPitch = best === null ? -Infinity : (pnumOf(best) ?? 0);
-    if (distance < bestDistance || (distance === bestDistance && pitch > bestPitch)) {
-      best = note;
-      bestDistance = distance;
-    }
-  }
-  return best === null ? null : { note: best, tied: false };
+  const distance = (p: { pitch: number }): number => Math.abs(p.pitch - target);
+  const best = foldl(pitched, head(pitched), (b, p) =>
+    distance(p) < distance(b) || (distance(p) === distance(b) && p.pitch > b.pitch) ? p : b,
+  );
+  return { note: best.note, tied: false };
 }
 
 /**
