@@ -65,7 +65,7 @@
  * `frameLength="abc"` writes date.perf NaN — the condition, priced at
  * `⊥` because the note vanishes from the MIDI export. Those two take `⊥` (`renderer-error`) and
  * the rest take the renderer's own fallback: `parseOrnamentRepetitions` reports and returns 0,
- * `readV3FrameValue` reports and applies the v3 default. A departure from the wording on the
+ * `readPerformedFrame` reports and applies the v3 default. A departure from the wording on the
  * two cases where its route would price a note-destroying document at zero.
  *
  * ## The style is carried, and a failed switch behaves differently per SCOPE
@@ -90,11 +90,13 @@
  * atom's inline modifiers survive an unresolvable name. An ornament naming an unknown def
  * likewise performs nothing.
  */
-import { elementAtOrNull } from '../prelude/seq.js';
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
 import { ORNAMENTATION_MAP, ORNAMENTATION_STYLE } from '../mpm/names.js';
 import { readAttributeValue } from '../mpm/read/attributes.js';
+import { readPerformedFrame } from '../mpm/read/frame.js';
+import { performedTransformer } from '../mpm/read/ornament.js';
+import type { TemporalDomain } from '../mpm/read/temporalValue.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
 import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { assertSpanEndRule } from './spanEnds.js';
@@ -108,7 +110,7 @@ export const DEFAULT_ORNAMENT_SCALE = 0;
 export type OrnamentShape = 'v2' | 'v3';
 
 /** The three v3 time domains, and the two a v2 frame can be in. */
-export type FrameDomain = 'ticks' | 'milliseconds' | 'relative';
+export type FrameDomain = TemporalDomain;
 
 /** The performed dynamics ramp: both endpoints already multiplied by `@scale`. */
 export interface PerformedGradient {
@@ -184,65 +186,6 @@ export interface OrnamentAtoms {
   readonly notes: readonly OrnamentAtomNote[];
 }
 
-/**
- * The v3 value grammar, transliterated from `TemporalValue.ts` because the comparison zone may
- * not import it. `tests/comparison/ornamentation.test.ts` differential-tests it against
- * the real `parseTemporalValueLenient` over a shared corpus, which is what licenses the copy.
- */
-const SUFFIXED = /^(-?[0-9]+(?:\.[0-9]+)?)(ms|%|ticks)$/;
-const UNSUFFIXED = /^-?[0-9]+(?:\.[0-9]+)?$/;
-const DOMAIN_BY_SUFFIX: Readonly<Record<string, FrameDomain>> = {
-  ticks: 'ticks',
-  ms: 'milliseconds',
-  '%': 'relative',
-};
-
-/** `{ value, domain }` with a null domain where the document stated no unit; null if unusable. */
-export function parseFrameValue(
-  text: string,
-): { value: number; domain: FrameDomain | null } | null {
-  const suffixed = SUFFIXED.exec(text);
-  if (suffixed !== null) {
-    // Both groups are mandatory in the pattern, so a match has both — but a capture read is a
-    // `string | undefined` whatever the pattern says. The defaults are inert: `Number('')` is 0,
-    // and no key of the suffix table is the empty string.
-    const [, digits = '', suffix = ''] = suffixed;
-    return { value: Number(digits), domain: DOMAIN_BY_SUFFIX[suffix] ?? null };
-  }
-  if (!UNSUFFIXED.test(text)) return null;
-  return { value: Number(text), domain: null };
-}
-
-/**
- * v3 iff `@frame.offset` is present, or either frame attribute carries a unit suffix —
- * `TemporalSpread.detectSourceFormat`. The suffix half is easy to miss and decisive: in
- * `frame.start="-22ticks" frameLength="44"` the whole element is v3, so an absent attribute
- * takes the v3 default rather than the v2 one.
- */
-export function spreadSourceFormat(spread: Element): OrnamentShape {
-  if (readAttributeValue(spread, 'frame.offset') !== null) return 'v3';
-  for (const name of ['frame.start', 'frameLength']) {
-    const text = readAttributeValue(spread, name);
-    if (text !== null && /(?:ms|%|ticks)$/.test(text)) return 'v3';
-  }
-  return 'v2';
-}
-
-/** The legacy `@time.unit` fallback for a suffix-less v3 value (D3), ticks otherwise. */
-function legacyFallbackDomain(spread: Element): FrameDomain {
-  switch (readAttributeValue(spread, 'time.unit')) {
-    case 'milliseconds':
-      return 'milliseconds';
-    case 'relative':
-      return 'relative';
-    // Absent, and anything unrecognised, mean ticks. `null` is spelled out so that "the
-    // attribute is missing" reads as a decision rather than the bottom of a fallthrough.
-    case null:
-    default:
-      return 'ticks';
-  }
-}
-
 /** A finite number, or null — the guard, at every numeric read. */
 function finiteOr(element: Element, name: string, fallback: number): number | null {
   const text = readAttributeValue(element, name);
@@ -279,9 +222,9 @@ function shapeOf(element: Element, noteOrderKind: NoteOrderKind | null): Ornamen
   return noteOrderKind === 'v3-grammar' ? 'v3' : 'v2';
 }
 
-/** Read a def's `<dynamicsGradient>` into the pair the renderer performs. */
+/** Read the `<dynamicsGradient>` a def performs into the pair the renderer performs. */
 function gradientOf(def: Element, scale: number | null): Valued<PerformedGradient> | null {
-  const element = elementAtOrNull(def.getChildElements('dynamicsGradient').toArray(), 0);
+  const element = performedTransformer(def, 'dynamicsGradient');
   if (element === null) return null;
   // `scale` is unusable: every endpoint becomes NaN and the fold writes velocity NaN.
   if (scale === null) return bottom('renderer-error');
@@ -295,57 +238,41 @@ function gradientOf(def: Element, scale: number | null): Valued<PerformedGradien
   return valued({ from: from * scale, to: to * scale });
 }
 
-/** Read a def's `<temporalSpread>` into the frame the renderer performs. */
+/**
+ * Read the `<temporalSpread>` a def performs into the frame the renderer performs, through the
+ * renderer's own frame reader: generation detection, v3 defaults, clamps and domain fallback.
+ */
 function spreadOf(def: Element): Valued<PerformedSpread> | null {
-  const element = elementAtOrNull(def.getChildElements('temporalSpread').toArray(), 0);
+  const element = performedTransformer(def, 'temporalSpread');
   if (element === null) return null;
-
-  const source = spreadSourceFormat(element);
 
   const intensity = finiteOr(element, 'intensity', 1);
   if (intensity === null) return bottom('renderer-error');
 
-  if (source === 'v2') {
-    const frameStart = finiteOr(element, 'frame.start', 0);
-    const rawLength = finiteOr(element, 'frameLength', 0);
-    // Non-finite either way is a NaN date offset, which erases the note (the condition).
-    if (frameStart === null || rawLength === null) return bottom('renderer-error');
+  const frame = readPerformedFrame(element);
+  if (frame.format === 'v2') {
+    // Non-finite after the reader's clamp is a NaN or infinite date offset, which erases the
+    // note (the condition). A negative length, `-Infinity` included, is clamped to 0 first: a
+    // rigid shift and not a spread.
+    if (!Number.isFinite(frame.start) || !Number.isFinite(frame.length))
+      return bottom('renderer-error');
     return valued({
-      frameStart,
-      // `setFrameLength` clamps at 0, so a negative length is a rigid shift and not a spread.
-      frameLength: Math.max(0, rawLength),
+      frameStart: frame.start,
+      frameLength: frame.length,
       intensity,
-      domain:
-        readAttributeValue(element, 'time.unit') === 'milliseconds' ? 'milliseconds' : 'ticks',
+      domain: frame.domain,
       source: 'v2',
     });
   }
-
-  const fallback = legacyFallbackDomain(element);
-  const offsetText =
-    readAttributeValue(element, 'frame.offset') ?? readAttributeValue(element, 'frame.start');
-  const offset = offsetText === null ? null : parseFrameValue(offsetText);
-  const lengthText = readAttributeValue(element, 'frameLength');
-  const length = lengthText === null ? null : parseFrameValue(lengthText);
-
-  // A malformed v3 value is reported and DEFAULTED by the renderer, never propagated as NaN —
-  // `frame.offset` to 0 ticks, `frameLength` to 100% (`temporalSpread.xml:38`, D3).
-  const start =
-    offset === null || !Number.isFinite(offset.value)
-      ? { value: 0, domain: 'ticks' as FrameDomain }
-      : { value: offset.value, domain: offset.domain ?? fallback };
-  const width =
-    length === null || !Number.isFinite(length.value)
-      ? { value: 100, domain: 'relative' as FrameDomain }
-      : { value: Math.max(0, length.value), domain: length.domain ?? fallback };
-
+  // A malformed or non-finite v3 value is reported and DEFAULTED by the reader, never
+  // propagated as NaN, so a v3 frame is always usable.
   return valued({
-    frameStart: start.value,
-    frameLength: width.value,
+    frameStart: frame.offset.value,
+    frameLength: frame.length.value,
     intensity,
     // The two halves may state different domains; the frame's own domain is its LENGTH's,
-    // which is what the layout spreads over. A differing offset domain is reported.
-    domain: width.domain,
+    // which is what the layout spreads over.
+    domain: frame.length.domain,
     source: 'v3',
   });
 }

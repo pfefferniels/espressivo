@@ -30,7 +30,16 @@ import {
   noted,
   type Findings,
 } from './findings.js';
-import { readFrame, type Frame, type FrameBound, type FrameRefusal } from '../mpm/read/frame.js';
+import {
+  FRAME_LENGTH_ATTRIBUTE,
+  FRAME_OFFSET_ATTRIBUTE,
+  FRAME_START_ATTRIBUTE,
+  FRAME_TIME_UNIT_ATTRIBUTE,
+  readFrame,
+  type Frame,
+  type FrameBound,
+  type FrameRefusal,
+} from '../mpm/read/frame.js';
 import { gateAndTransform } from './gate.js';
 import {
   DYNAMICS_GRADIENT_ELEMENT,
@@ -43,15 +52,8 @@ import {
   TRANSITION_TO_ATTRIBUTE,
   rowsOf,
 } from './registry.js';
-import {
-  FRAME_LENGTH_ATTRIBUTE,
-  FRAME_OFFSET_ATTRIBUTE,
-  FRAME_START_ATTRIBUTE,
-  FRAME_TIME_UNIT_ATTRIBUTE,
-} from '../mpm/read/temporalValue.js';
 import { siteRefOf, type SiteRef } from './siteRef.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
-import { resolveTemporalDomain } from '../mpm/read/temporalValue.js';
 import {
   defsOf,
   findNamedDef,
@@ -303,14 +305,14 @@ function v3FrameUnitNotes(
 
 /** One bound's domain and where that domain came from, for the v3 `frame-time-unit` note. */
 function frameDomainPhrase(context: PlanContext, spread: Element, bound: FrameBound): string {
-  const domain = resolveTemporalDomain(bound.suffix, spread);
-  if (bound.suffix !== '') return `@${bound.attribute} = ${domain} (its own "${bound.suffix}")`;
+  if (bound.suffix !== '')
+    return `@${bound.attribute} = ${bound.domain} (its own "${bound.suffix}")`;
   const legacy = context.read(spread, FRAME_TIME_UNIT_ATTRIBUTE);
   const source =
     legacy === null
       ? 'no suffix and no @time.unit, so the ticks default'
       : `no suffix, so the legacy @time.unit = ${JSON.stringify(legacy)}`;
-  return `@${bound.attribute} = ${domain} (${source})`;
+  return `@${bound.attribute} = ${bound.domain} (${source})`;
 }
 
 // ---------------------------------------------------------------------------

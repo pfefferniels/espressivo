@@ -14,7 +14,7 @@ import {
   parseOrnamentAlignment,
 } from './TemporalSpread.js';
 import type { MpmSourceFormat, OrnamentAlignment } from './TemporalSpread.js';
-import type { TemporalValue } from './TemporalValue.js';
+import type { TemporalValue } from '../../../read/temporalValue.js';
 
 /**
  * An `ornamentDef`: an ornament name ("arpeggio", "trill", …) plus the transformers that

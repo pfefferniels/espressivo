@@ -1,29 +1,31 @@
 /**
- * The read layer's replication of MPM v3's temporal-value grammar, pinned against the renderer's.
+ * The text view of MPM v3's temporal-value grammar (`parseTemporalText`) and the frame's
+ * generation detection, pinned against the renderer's own readings.
  *
- * The grammar is transliterated rather than shared and these tests are its parity pin: the same
- * text goes to both readers, on separate parses, and the two answers are compared — never one
- * reader's output fed to the other.
+ * The text view keeps the author's suffix bytes where the renderer's view resolves a domain, so
+ * these tests pin that the two views accept the same texts and read the same numbers, and that
+ * `TemporalSpread` reads the generation and the offset alias the way the read layer reports them.
+ * Each side gets its own parse.
  *
- * The one place the two deliberately disagree is serialization, and it has its own describe:
- * the renderer rebuilds a value's text from its resolved domain (canonicalizing `"44"` into
- * `"44ticks"`), while this engine puts the author's own suffix bytes back.
+ * The one place the two views deliberately disagree is serialization, and it has its own
+ * describe: the renderer rebuilds a value's text from its resolved domain (canonicalizing `"44"`
+ * into `"44ticks"`), while the expression transform puts the author's own suffix bytes back.
  */
 import { describe, expect, it } from 'vitest';
 import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
 import {
   detectFrameFormat,
-  parseTemporalText,
   resolveTemporalDomain,
   v3FrameOffsetAttribute,
+} from '../../../src/mpm/read/frame.js';
+import {
+  formatTemporalValue,
+  parseTemporalText,
+  parseTemporalValueLenient,
+  parseTemporalValueStrict,
 } from '../../../src/mpm/read/temporalValue.js';
 import { formatTemporalText } from '../../../src/expression/attributes.js';
 import { TemporalSpread } from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
-import {
-  formatTemporalValue,
-  parseTemporalValueLenient,
-  parseTemporalValueStrict,
-} from '../../../src/mpm/elements/styles/defs/TemporalValue.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 import type { Element } from '../../../src/xml/XomTypes.js';
 

@@ -333,11 +333,15 @@ and no inheritance or incidental data structures. In order:
    not see (RULE T4).
 2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
    (`src/mpm/read/`), and expression and comparison read through it; comparison imports the
-   expression layer for the forward scale-space maps alone. Remaining: frame reading and v2/v3
-   detection, MSM-part-to-MPM-part matching and the ornament note pool are each still read three
-   times (renderer, expression, comparison), and the copies disagree on crafted input. Unify each
-   in the read layer with the renderer's reading as the truth, and record every consumer-visible
-   change in `PARITY.md`.
+   expression layer for the forward scale-space maps alone. The ornament frame is read once
+   (`src/mpm/read/frame.ts`: v2/v3 detection, the v3 grammar, defaults, clamps and domains), and
+   `TemporalSpread`, the expression estimates and the comparison all build on it, as they do on
+   `performedTransformer` for which `<ornamentDef>` child is performed. Remaining:
+   MSM-part-to-MPM-part matching and the ornament note pool are each still read three times
+   (renderer, expression, comparison), and the copies disagree on crafted input; and the
+   comparison does not yet drop a v3 offset the frame cannot resolve, as the renderer's
+   `resolveFrame` does. Unify each in the read layer with the renderer's reading as the truth,
+   and record every consumer-visible change in `PARITY.md` §11.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
    place of passes that talk through string attributes on the MSM tree. After move 1. A part's
    loudness passes are such passes: dynamics, metrical accentuation and a global map's figure

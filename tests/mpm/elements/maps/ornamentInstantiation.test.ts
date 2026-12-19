@@ -27,7 +27,7 @@ import {
   TemporalSpread,
 } from '../../../../src/mpm/elements/styles/defs/TemporalSpread.js';
 import type { OrnamentPitchSpec } from '../../../../src/mpm/elements/maps/data/OrnamentNote.js';
-import type { TemporalValue } from '../../../../src/mpm/elements/styles/defs/TemporalValue.js';
+import type { TemporalValue } from '../../../../src/mpm/read/temporalValue.js';
 
 /** Where a render reports; a test that checks the reports points it at a list for one render. */
 let sink: Report = discard;

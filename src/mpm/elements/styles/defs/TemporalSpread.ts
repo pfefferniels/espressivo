@@ -2,16 +2,22 @@ import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { discard, isNonEmpty, last, type Report } from '../../../../prelude/index.js';
-import { formatTemporalValue, parseTemporalValueLenient } from './TemporalValue.js';
-import type { TemporalDomain, TemporalValue } from './TemporalValue.js';
+import { formatTemporalValue, type TemporalValue } from '../../../read/temporalValue.js';
+import {
+  DEFAULT_V3_FRAME_LENGTH,
+  DEFAULT_V3_FRAME_OFFSET,
+  clampV3FrameLength,
+  readPerformedFrame,
+  type FrameFormat,
+} from '../../../read/frame.js';
 
 /**
  * Unit the frame of a {@link TemporalSpread} is measured in (MPM's `time.unit`).
  *
  * PARITY NOTE — v2 only, and deliberately left a TS `enum`. MPM v3 removed `time.unit` and
- * moved the unit onto each value (see {@link TemporalDomain}, which has a third member
- * `relative` this type cannot express). Converting it to an `as const` union would change the
- * emitted JS and break the tests that import it, so it stays and is
+ * moved the unit onto each value (see `TemporalDomain` in `src/mpm/read/temporalValue.ts`,
+ * which has a third member `relative` this type cannot express). Converting it to an `as const`
+ * union would change the emitted JS and break the tests that import it, so it stays and is
  * simply not used by the v3 reading of the element.
  */
 export enum FrameDomain {
@@ -65,131 +71,7 @@ export function parseOrnamentAlignment(raw: string): OrnamentAlignment | null {
  * what they were: a v2-sourced spread must re-serialize byte-identically, or the `all-maps`
  * fixture comparison goes red.
  */
-export type MpmSourceFormat = 'v2' | 'v3';
-
-/**
- * The `frame.offset` default, `0.0ticks` (`att.time.frame.xml:16`). Applied only on the v3
- * reading — the v2 reading's equivalent is the `frameStart = 0.0` field initialiser.
- */
-const DEFAULT_V3_FRAME_OFFSET: TemporalValue = { value: 0.0, domain: 'ticks' };
-
-/**
- * The `frameLength` default, `100%` (`temporalSpread.xml:38`, the element's own override of
- * `att.time.frameLength`). A bare `<temporalSpread>` in a v3 context spans the whole principal
- * note, where the v2 default of `0.0` spans nothing.
- */
-const DEFAULT_V3_FRAME_LENGTH: TemporalValue = { value: 100.0, domain: 'relative' };
-
-/**
- * A trailing v3 unit suffix, as a format probe — not as a validity check.
- *
- * The generation of a `temporalSpread` is detected structurally, and a unit suffix is one of
- * the two markers (the other is the `frame.offset` attribute name itself). The probe
- * deliberately ignores whether the rest of the value parses: `frameLength="abc%"` is a
- * malformed *v3* value, answered with log-and-default rather than a silent slide back onto the
- * v2 `parseFloat` path.
- */
-const V3_UNIT_SUFFIX = /(?:ms|%|ticks)$/;
-
-/**
- * Decide whether an element is v2 or v3 syntax.
- *
- * Markers, both v3-only by construction: the attribute `frame.offset` (v3 renamed
- * `frame.start` to it and deleted the old name outright — spec commit `71c1980`), or a unit
- * suffix on any frame value (v2 values are bare doubles).
- *
- * RULING pinned by test: ANY v3 marker makes the whole instance v3, including the mixed
- * spelling `frame.start="-22.0" frameLength="44%"`. The `frame.start` value is then read
- * through the alias and re-emitted as canonical `frame.offset`. The alternative, a
- * per-attribute generation, would have to serialize half a v2 and half a v3 element.
- *
- * `alignment` is deliberately NOT a marker here even though it is v3-only: it is not a frame
- * value, it is not serialized by this class at all (its home is `ornamentDef`), and a
- * `temporalSpread` carrying nothing but a reference-style `alignment` is otherwise pure v2 and
- * must keep re-serializing as v2. {@link OrnamentDef} does treat it as a marker, for itself.
- */
-function detectSourceFormat(xml: Element): MpmSourceFormat {
-  if (attribute('frame.offset', xml) !== null) return 'v3';
-  for (const name of ['frame.start', 'frameLength']) {
-    const att = attribute(name, xml);
-    if (att !== null && V3_UNIT_SUFFIX.test(att.getValue())) return 'v3';
-  }
-  return 'v2';
-}
-
-/**
- * The legacy `@time.unit` fallback, for a v3 value written without a suffix.
- *
- * v3 removed `time.unit` from every element (`grep memberOf key="att.time.unit"` over the
- * spec returns nothing), but both frame attributes' own descriptions still point at it and
- * the format's own sample corpus still writes it — `Reger - Moment Musical op 13 no 4.mpm`
- * and the guidelines' first example both do. So it is
- * honoured when present, and ticks is the fallback of the fallback (`att.time.unit.xml:19`).
- *
- * Wider than the v2 reader below, which maps everything that is not `"milliseconds"` onto
- * ticks and has no `relative` at all. That divergence is reachable only from the v3 path, so
- * it cannot move a v2 byte.
- */
-function legacyFallbackDomain(xml: Element): TemporalDomain {
-  const unit = attribute('time.unit', xml);
-  if (unit === null) return 'ticks';
-  switch (unit.getValue()) {
-    case 'milliseconds':
-      return 'milliseconds';
-    case 'relative':
-      return 'relative';
-    default:
-      return 'ticks';
-  }
-}
-
-/**
- * Read one v3 frame attribute: strict-then-lenient (that chain is exactly what
- * {@link parseTemporalValueLenient} runs), then the domain fallback for a suffix-less value.
- *
- * @returns null when the value cannot be used, having reported why. The attribute is then
- *   treated as absent and its default applies — a malformed frame value must never destroy
- *   the whole `ornamentDef` the way the reference implementation's `NumberFormatException`
- *   does.
- */
-function readV3FrameValue(
-  att: Attribute,
-  fallbackDomain: TemporalDomain,
-  report: Report,
-): TemporalValue | null {
-  const parsed = parseTemporalValueLenient(att.getValue());
-  if (parsed === null) {
-    report(
-      `attribute ${att.toXML()} of a temporalSpread element is no MPM v3 temporal value; the attribute is ignored.`,
-    );
-    return null;
-  }
-  // A schema-valid 309-digit integer overflows to Infinity, and the formatter would write it
-  // straight back out as the unreadable "Infinityticks". TemporalValue.ts leaves that decision
-  // to whoever owns the attribute; here it is a value no frame can use, so it takes the same
-  // route as a syntax error.
-  if (!Number.isFinite(parsed.value)) {
-    report(
-      `attribute ${att.toXML()} of a temporalSpread element is out of range; the attribute is ignored.`,
-    );
-    return null;
-  }
-  return { value: parsed.value, domain: parsed.domain ?? fallbackDomain };
-}
-
-/**
- * The v3 counterpart of {@link TemporalSpread.setFrameLength}'s clamp: negative lengths become
- * 0 while keeping their domain. This keeps the v2.1.4 `minInclusive 0.0` intent even though the
- * v3 regex admits a leading `-` on `frameLength` (`temporalSpread.xml:34`); the reference
- * implementation clamps too.
- */
-function clampV3FrameLength(length: TemporalValue, report: Report): TemporalValue {
-  if (length.value >= 0.0) return length;
-  report(
-    `negative frameLength "${formatTemporalValue(length)}" in a temporalSpread element; clamped to 0.`,
-  );
-  return { value: 0.0, domain: length.domain };
-}
+export type MpmSourceFormat = FrameFormat;
 
 /**
  * The `temporalSpread` transformer of an `OrnamentDef`: it distributes the notes of a
@@ -245,28 +127,28 @@ export class TemporalSpread {
 
   /**
    * Without an element the spread starts neutral; with one it parses MPM attributes —
-   * v2 or v3 syntax, whichever {@link detectSourceFormat} finds. Values it cannot use are
-   * ignored or clamped, and `report` hears which.
+   * v2 or v3 syntax, whichever `detectFrameFormat` (`src/mpm/read/frame.ts`) finds. Values it
+   * cannot use are ignored or clamped, and `report` hears which.
    */
   constructor(xml?: Element, report: Report = discard) {
     if (xml === undefined) return;
     this.xml = xml;
-    this.sourceFormat = detectSourceFormat(xml);
 
-    if (this.sourceFormat === 'v2') {
-      // PARITY NOTE — the v2 frame reading, byte-frozen. These three statements are what the
-      // Java reference does (`OrnamentDef.java:235-257`) and what every committed fixture
-      // exercises. Note `parseFloat` rather than `parseJavaDouble`: that is the documented `P1`
-      // residual (PARITY.md §1), and swapping it would change behaviour on malformed input.
-      const domain = attribute('time.unit', xml);
-      if (domain !== null && domain.getValue() === 'milliseconds')
-        this.frameDomain = FrameDomain.Milliseconds;
-      const start = attribute('frame.start', xml);
-      if (start !== null) this.frameStart = parseFloat(start.getValue());
-      const length = attribute('frameLength', xml);
-      if (length !== null) this.setFrameLength(parseFloat(length.getValue()));
+    // PARITY NOTE — the v2 frame reading is byte-frozen: `readPerformedFrame` reads it the way
+    // the Java reference does (`OrnamentDef.java:235-257`) and every committed fixture exercises.
+    // Note `parseFloat` rather than `parseJavaDouble`: that is the documented `P1` residual
+    // (PARITY.md §1), and swapping it would change behaviour on malformed input. Both readings
+    // end up holding state, defaults included, so that `sourceFormat === 'v3'` and "the v3
+    // accessors carry the state" mean the same thing.
+    const frame = readPerformedFrame(xml, report);
+    this.sourceFormat = frame.format;
+    if (frame.format === 'v2') {
+      if (frame.domain === 'milliseconds') this.frameDomain = FrameDomain.Milliseconds;
+      this.frameStart = frame.start;
+      this.setFrameLength(frame.length);
     } else {
-      this.parseV3Frame(xml, report);
+      this.frameOffset = frame.offset;
+      this.frameLengthValue = frame.length;
     }
 
     const intensityAtt = attribute('intensity', xml);
@@ -294,27 +176,6 @@ export class TemporalSpread {
         );
       else this.parsedAlignment = alignment;
     }
-  }
-
-  /**
-   * The v3 frame reading. Both attributes end up non-null, defaults included, so that
-   * `sourceFormat === 'v3'` and "the v3 accessors carry the state" mean the same thing.
-   *
-   * `frame.start` is accepted as an alias of `frame.offset` — the reference implementation
-   * keeps the fallback too — which is what carries the mixed spelling of {@link detectSourceFormat}'s ruling across into
-   * the canonical output.
-   */
-  private parseV3Frame(xml: Element, report: Report): void {
-    const fallbackDomain = legacyFallbackDomain(xml);
-
-    const offsetAtt = attribute('frame.offset', xml) ?? attribute('frame.start', xml);
-    const offset = offsetAtt === null ? null : readV3FrameValue(offsetAtt, fallbackDomain, report);
-    this.frameOffset = offset ?? DEFAULT_V3_FRAME_OFFSET;
-
-    const lengthAtt = attribute('frameLength', xml);
-    const length = lengthAtt === null ? null : readV3FrameValue(lengthAtt, fallbackDomain, report);
-    this.frameLengthValue =
-      length === null ? DEFAULT_V3_FRAME_LENGTH : clampV3FrameLength(length, report);
   }
 
   /** Negative frame lengths are clamped to 0, which is why this is not a plain field. */

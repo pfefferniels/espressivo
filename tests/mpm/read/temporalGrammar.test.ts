@@ -6,7 +6,7 @@ import {
   parseTemporalValueStrict,
   type TemporalDomain,
   type TemporalValue,
-} from '../../../../../src/mpm/elements/styles/defs/TemporalValue.js';
+} from '../../../src/mpm/read/temporalValue.js';
 
 /**
  * Reference: MPM spec at develop @ 1de00bb — `src/specs/att.time.frame.xml`,

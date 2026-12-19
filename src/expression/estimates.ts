@@ -33,9 +33,10 @@
  * fire on. A screening estimate, in the words: "the report carries the frame magnitude
  * and flags cliff risk rather than a bound".
  */
-import { head, isNonEmpty, last } from '../prelude/index.js';
+import { filterMap, head, isNonEmpty, last } from '../prelude/index.js';
 import { readParsed, type AttributeReader } from '../mpm/read/attributes.js';
-import { readFrame } from '../mpm/read/frame.js';
+import { FRAME_LENGTH_ATTRIBUTE, readFrame, type FrameBound } from '../mpm/read/frame.js';
+import { performedTransformer } from '../mpm/read/ornament.js';
 import {
   NOTEOFF_SHIFT_ATTRIBUTE,
   ORNAMENT_DEF_ELEMENT,
@@ -57,7 +58,7 @@ import {
   type MsmPart,
 } from '../mpm/read/msmFacts.js';
 import type { MsmDependentEstimates } from './report.js';
-import { resolveTemporalDomain, type TemporalDomain } from '../mpm/read/temporalValue.js';
+import type { TemporalDomain } from '../mpm/read/temporalValue.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE, DYNAMICS_MAP } from '../mpm/names.js';
 import type { Element } from '../xml/XomTypes.js';
 
@@ -275,7 +276,8 @@ function articulationSites(performance: PerformanceView): readonly Element[] {
  * Each bound of the frame is compared in its OWN domain, which in MPM v3 may differ
  * between the two (`frame.offset="-22.0ms" frameLength="80%"` is legal). A note's
  * offset is drawn from within `[offset, offset + length]`, so either bound's own magnitude
- * reaching a note's length is enough for the guard to have a note to fire on.
+ * reaching a note's length is enough for the guard to have a note to fire on. Only the spread
+ * each `<ornamentDef>` performs is counted (`performedTransformer`).
  */
 function ornamentSpreadCliffs(
   read: AttributeReader,
@@ -316,22 +318,34 @@ function spreadRisk(
   const frame = readFrame(read, spread);
   if (!frame.ok) return 'undecidable';
   if (frame.value.bounds.length === 0) return null;
-  const verdicts = frame.value.bounds.map((bound) =>
-    Number.isFinite(bound.value)
-      ? riskAgainst(Math.abs(bound.value), lengths[resolveTemporalDomain(bound.suffix, spread)])
-      : 'undecidable',
-  );
+  const verdicts = frame.value.bounds.map((bound) => {
+    const magnitude = performedMagnitude(bound);
+    return Number.isFinite(magnitude)
+      ? riskAgainst(magnitude, lengths[bound.domain])
+      : 'undecidable';
+  });
   if (verdicts.includes('undecidable')) return 'undecidable';
   return verdicts.includes('at-risk') ? 'at-risk' : 'clear';
 }
 
+/**
+ * How far one bound reaches from the principal note's date, as the renderer performs it: an
+ * offset reaches its magnitude either way, a length is clamped at 0 first, so a negative length
+ * reaches nowhere (`-Infinity` included).
+ */
+function performedMagnitude(bound: FrameBound): number {
+  return bound.attribute === FRAME_LENGTH_ATTRIBUTE
+    ? Math.max(0, bound.value)
+    : Math.abs(bound.value);
+}
+
+/** The `<temporalSpread>` each `<ornamentDef>` of the performance performs, in walk order. */
 function temporalSpreads(performance: PerformanceView): readonly Element[] {
   return environmentsOf(performance).flatMap((environment) =>
     styleDefsOf(environment, ORNAMENT_STYLE_COLLECTION).flatMap((styleDef) =>
-      styleDef
-        .getChildElements(ORNAMENT_DEF_ELEMENT)
-        .toArray()
-        .flatMap((ornamentDef) => ornamentDef.getChildElements(TEMPORAL_SPREAD_ELEMENT).toArray()),
+      filterMap(styleDef.getChildElements(ORNAMENT_DEF_ELEMENT).toArray(), (ornamentDef) =>
+        performedTransformer(ornamentDef, TEMPORAL_SPREAD_ELEMENT),
+      ),
     ),
   );
 }

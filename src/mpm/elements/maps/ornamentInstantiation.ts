@@ -16,7 +16,7 @@ import type { GenericMap } from './GenericMap.js';
 import { applyGeneratedOrnament, principalNoteId, type Ornament } from './data/ornament.js';
 import type { NoteOrderList, PitchSpec, ResolvedNote, Slot } from './data/ornamentExpansion.js';
 import type { OrnamentAlignment } from '../styles/defs/TemporalSpread.js';
-import type { TemporalValue } from '../styles/defs/TemporalValue.js';
+import type { TemporalValue } from '../../read/temporalValue.js';
 
 /**
  * The MPM v3 **discrete-note renderer**: it turns an `<ornament>` that carries a note pool

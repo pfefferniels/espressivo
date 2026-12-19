@@ -239,7 +239,7 @@ export {
   type OrnamentAlignment,
   type MpmSourceFormat,
 } from './mpm/elements/styles/defs/TemporalSpread.js';
-export type { TemporalValue, TemporalDomain } from './mpm/elements/styles/defs/TemporalValue.js';
+export type { TemporalValue, TemporalDomain } from './mpm/read/temporalValue.js';
 export { DynamicsGradient } from './mpm/elements/styles/defs/DynamicsGradient.js';
 export { matchDef } from './mpm/elements/styles/defs/def.js';
 export type { Def, DefKind } from './mpm/elements/styles/defs/def.js';

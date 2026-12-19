@@ -9,11 +9,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import { performMsm } from '../../src/api/pipeline.js';
-import { parseTemporalValueLenient } from '../../src/mpm/elements/styles/defs/TemporalValue.js';
 import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
 import type { ComparisonDocument } from '../../src/comparison/document.js';
 import {
-  parseFrameValue,
   readOrnamentAtoms,
   type OrnamentAtom,
   type OrnamentAtoms,
@@ -443,42 +441,53 @@ describe('the style is CARRIED, and a failed switch differs by scope', () => {
   });
 });
 
-describe('the v3 temporal-value grammar, against the real parser', () => {
-  it('agrees with parseTemporalValueLenient over a shared corpus', () => {
-    const corpus = [
-      '0',
-      '-0',
-      '22',
-      '-22',
-      '22.5',
-      '-22.5',
-      '100%',
-      '-100%',
-      '22ms',
-      '-22.5ms',
-      '0ticks',
-      '360ticks',
-      '.5',
-      '1e3',
-      '+22',
-      ' 22',
-      '22 ',
-      'abc',
-      '',
-      '22th',
-      '22?',
-      'Infinity',
-      '-0.0ticks',
-    ];
-    for (const text of corpus) {
-      const mine = parseFrameValue(text);
-      const theirs = parseTemporalValueLenient(text);
-      expect(mine === null).toBe(theirs === null);
-      if (mine !== null && theirs !== null) {
-        expect(mine.value).toBe(theirs.value);
-        expect(mine.domain).toBe(theirs.domain);
-      }
-    }
+describe('the transformer a def performs, and its frame, read as the renderer reads them', () => {
+  const def = (children: string): string => `<ornamentDef name="g">${children}</ornamentDef>`;
+  const spreadOf = (defs: string) => ornamentAt(atomsOf(defs, `${STYLE0}${ORN()}`)).spread;
+
+  it('reads the LAST of two <temporalSpread> children, the one the renderer performs', () => {
+    const twice = def(
+      '<temporalSpread frame.start="-22.0" frameLength="44.0"/>' +
+        '<temporalSpread frame.start="-100.0" frameLength="200.0"/>',
+    );
+    expect(chordOnsets(twice, `${STYLE0}${ORN()}`)).toEqual([-100, 0, 100]);
+    expect(spreadOf(twice)).toEqual({
+      kind: 'value',
+      value: { frameStart: -100, frameLength: 200, intensity: 1, domain: 'ticks', source: 'v2' },
+    });
+  });
+
+  it('reads a later v3 spread over an earlier v2 one, in the later one’s generation', () => {
+    const mixed = def(
+      '<temporalSpread frame.start="-22.0" frameLength="44.0"/>' +
+        '<temporalSpread frameLength="50%"/>',
+    );
+    expect(chordOnsets(mixed, `${STYLE0}${ORN()}`)).toEqual([0, 180, 360]);
+    expect(spreadOf(mixed)).toEqual({
+      kind: 'value',
+      value: { frameStart: 0, frameLength: 50, intensity: 1, domain: 'relative', source: 'v3' },
+    });
+  });
+
+  it('reads the LAST of two <dynamicsGradient> children, the one the renderer performs', () => {
+    const twice = def(
+      '<dynamicsGradient transition.from="-30.0" transition.to="30.0"/>' +
+        '<dynamicsGradient transition.from="-10.0" transition.to="10.0"/>',
+    );
+    expect(chordVelocities(twice, `${STYLE0}${ORN()}`)).toEqual([90, 100, 110]);
+    expect(ornamentAt(atomsOf(twice, `${STYLE0}${ORN()}`)).gradient).toEqual({
+      kind: 'value',
+      value: { from: -10, to: 10 },
+    });
+  });
+
+  it('clamps a v2 @frameLength of -Infinity to 0, a rigid shift and not ⊥', () => {
+    const negative = def('<temporalSpread frame.start="-22.0" frameLength="-Infinity"/>');
+    expect(chordOnsets(negative, `${STYLE0}${ORN()}`)).toEqual([-22, -22, -22]);
+    expect(spreadOf(negative)).toEqual({
+      kind: 'value',
+      value: { frameStart: -22, frameLength: 0, intensity: 1, domain: 'ticks', source: 'v2' },
+    });
   });
 });
 

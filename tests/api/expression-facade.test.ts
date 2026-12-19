@@ -784,6 +784,51 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
     expect(cliffs(frame('1e2ticks'))).toBeNull();
   });
 
+  describe('measures the frame the renderer performs', () => {
+    // `tempo.msm`'s shortest note is 720 ticks. Each frame below is at risk under one reading
+    // and clear under the renderer's, at `ornamentSpread = 2`.
+    const cliffs = (ornamentDef: string) =>
+      soleReportOf(
+        exaggerateMpm(
+          document(
+            performance(
+              'P',
+              '',
+              `<ornamentationStyles><styleDef name="S"><ornamentDef name="roll">${ornamentDef}` +
+                '</ornamentDef></styleDef></ornamentationStyles>',
+            ),
+          ),
+          { factors: { ornamentSpread: 2 }, msm: reference('tempo', 'msm') },
+        ),
+      ).estimates.ornamentSpreadCliffs;
+
+    it('reads a v2 @time.unit="relative" as ticks, as the renderer does', () => {
+      // 120 ticks against 720: clear. Read as a percentage, 120 would reach the note's 100.
+      expect(
+        cliffs('<temporalSpread frame.start="0.0" frameLength="60.0" time.unit="relative"/>'),
+      ).toBe(0);
+      expect(cliffs('<temporalSpread frame.start="0.0" frameLength="60.0%"/>')).toBe(1);
+    });
+
+    it('clamps a negative length to 0 before measuring it, as the renderer does', () => {
+      // A negative length performs as 0 whether or not the transform scales it; its magnitude
+      // would reach the 720-tick note.
+      expect(cliffs('<temporalSpread frame.start="0.0" frameLength="-800.0"/>')).toBe(0);
+      expect(cliffs('<temporalSpread frame.start="0.0" frameLength="800.0"/>')).toBe(1);
+    });
+
+    it('counts only the last <temporalSpread> of a def, the one the renderer performs', () => {
+      const wideThenNarrow =
+        '<temporalSpread frame.start="0.0" frameLength="400.0"/>' +
+        '<temporalSpread frame.start="0.0" frameLength="10.0"/>';
+      const narrowThenWide =
+        '<temporalSpread frame.start="0.0" frameLength="10.0"/>' +
+        '<temporalSpread frame.start="0.0" frameLength="400.0"/>';
+      expect(cliffs(wideThenNarrow)).toBe(0);
+      expect(cliffs(narrowThenWide)).toBe(1);
+    });
+  });
+
   it('answers null — not zero — where the risk is a millisecond one and the MSM is a score', () => {
     // The distinction the field exists to keep: `0` means "sites of this family, none at risk",
     // `null` means "sites whose risk this MSM does not determine". A note's length in

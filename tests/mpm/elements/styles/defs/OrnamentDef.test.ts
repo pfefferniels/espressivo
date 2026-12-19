@@ -1157,7 +1157,7 @@ describe('TemporalSpread — v3 parsing (PARITY.md §6.2 D3)', () => {
   });
 
   it('should treat a malformed value marked v3 by its SUFFIX ALONE as absent', () => {
-    // The suffix half of detectSourceFormat: the only v3 marker in this element is the
+    // The suffix half of detectFrameFormat: the only v3 marker in this element is the
     // trailing "%", which is why the probe is a format test and not a validity test.
     // Without it "abc%" would slide back onto the v2 path, where parseFloat("abc%") is NaN,
     // setFrameLength's Math.max(0, NaN) is NaN, and generateXML would write a silent

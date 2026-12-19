@@ -13,7 +13,9 @@ Everything below is therefore one of five things — a bug fixed under that carv
 difference deliberately left in place (§2, §3), a behaviour that reads as a bug and is not
 (§5), a feature measured against a Java baseline the reference fork predates (§8), or a piece
 of the reference deliberately **not** ported (§9). §10 is a record the converter now keeps of
-what it skips — grace notes — and moves no byte of what it converts. Nothing is undocumented, and this file is
+what it skips — grace notes — and moves no byte of what it converts. §11 lists where the
+expression and comparison layers read a document differently from the renderer and now read it
+as the renderer does; no renderer byte moves there either. Nothing is undocumented, and this file is
 the audit trail for [README.md](README.md#equivalence-with-java-meico)'s equivalence claim.
 
 **One divergence is large enough to change what the claim covers.** §9 removes the MEI → MPM
@@ -1310,7 +1312,7 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   with three documented leniencies for the corpus the schematron rejects: a suffix-less value
   takes the legacy `time.unit` if the element still carries one and ticks otherwise, and
   `frame.start` is accepted as the old name of `frame.offset`. Reading is lenient, writing is
-  canonical v3. _Pinned:_ `tests/mpm/elements/styles/defs/TemporalValue.test.ts`,
+  canonical v3. _Pinned:_ `tests/mpm/read/temporalGrammar.test.ts`,
   `tests/mpm/elements/styles/defs/OrnamentDef.test.ts`, and end to end on
   `fixtures-v3/legacy-timeunit`.
 - **D4 — `%` resolves against the principal note's TICK duration**, where the reference uses its
@@ -1970,3 +1972,36 @@ into, else the one nearest in pitch to the group's last note, the higher of two 
 chords outside a `graceGrp` that lead to the same note merge into one group. The date is the
 principal's, written back onto its MEI element by `processNote`; with no principal it is the
 converter's clock at the group.
+
+## 11. Expression and comparison readers agree with the renderer
+
+The expression transform's estimates and the comparison each read an MPM document without
+rendering it, and each had readings of its own for facts the renderer also reads. Those readings
+now come from one place, the read layer (`src/mpm/read/`), and the renderer is the truth: where
+a reader disagreed with it, the reader changed. The renderer's own bytes do not move — the gate
+is unchanged, and it goes red when the shared reader is broken, so the renderer really reads
+through it. None of the inputs below occurs in a reference fixture; each is pinned by a test that
+fails on the reader it replaced.
+
+The frame of a `<temporalSpread>` is read by `readFrame` (as written) and `readPerformedFrame`
+(as performed), the transformer an `<ornamentDef>` performs by `performedTransformer`.
+
+| Input                                                     | Reader               | Reading before                                    | Reading now (the renderer's)                          |
+| --------------------------------------------------------- | -------------------- | ------------------------------------------------- | ----------------------------------------------------- |
+| an `<ornamentDef>` with two `<temporalSpread>` children   | comparison           | the first child is priced                         | the last child, the one `OrnamentDef.parseData` keeps |
+| the same                                                  | expression estimates | every child is counted for `ornamentSpreadCliffs` | the last child alone                                  |
+| an `<ornamentDef>` with two `<dynamicsGradient>` children | comparison           | the first child is priced                         | the last child                                        |
+| a v2 `frameLength="-Infinity"`                            | comparison           | `⊥` (`renderer-error`)                            | a frame of length 0, a rigid shift by `@frame.start`  |
+| a v2 spread with `time.unit="relative"`                   | expression estimates | each bound measured as a percentage of the note   | ticks: v2 knows only `milliseconds` and ticks         |
+| a negative `frameLength`                                  | expression estimates | its magnitude is measured                         | it is clamped to 0 first, and reaches nowhere         |
+
+_Pinned:_ `tests/comparison/ornamentation.test.ts` ("the transformer a def performs, and its
+frame, read as the renderer reads them"), `tests/api/expression-facade.test.ts` ("measures the
+frame the renderer performs"), and against `TemporalSpread` and `OrnamentDef` on separate parses
+in `tests/mpm/read/frame.test.ts`.
+
+Still read differently: a v3 `frame.offset` in a domain the frame cannot resolve it in (`5ms`
+against a `44ticks` length, or `%` against ticks) is dropped to 0 by the renderer's
+`resolveFrame` and kept by the comparison; and the expression transform scales every
+`<temporalSpread>` child, the dead ones included, since writing a dead child changes nothing the
+renderer performs.
