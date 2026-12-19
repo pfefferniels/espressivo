@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { dirname, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
-import { Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
+import { convertMei, Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
 import { elementAt } from '../../src/prelude/index.js';
 import type { Element } from '../../src/xml/XomTypes.js';
 
@@ -18,8 +18,8 @@ import type { Element } from '../../src/xml/XomTypes.js';
  * The corpus is blind to these three for structural reasons, not by oversight:
  * - `tests/integration/fixtures/mei/**` contains no `section` or `phrase` carrying `@label`
  *   or `@n`, so the label the MSM section/phrase maps get is never compared;
- * - `layer` is a *working* attribute — `msmCleanup` strips it, along with `tie`, `endid`
- *   and `tstamp2`, before the MSM is written — so the Java reference MSMs
+ * - `layer` is a *working* attribute — `msmCleanup` strips it, along with `tie`, before the
+ *   MSM is written — so the Java reference MSMs
  *   contain no `layer` at all and a fixture can only catch it through a downstream effect.
  *   The converter's `cleanup` flag is the seam: with it off, the working attributes survive
  *   and the voice tracking becomes directly observable;
@@ -275,9 +275,15 @@ function rootOf(document: { getRootElement(): Element | null }): Element {
 }
 
 /** convert a multi-movement document; `cleanup` defaults to *off* so working state is visible */
-function convertMovements(xml: string, cleanup = false, ppq = 720): { msm: Element[] } {
+function convertMovements(
+  xml: string,
+  cleanup = false,
+  ppq = 720,
+): { msm: Element[]; graces: (string | null)[][] } {
+  const movements = convertMei(Mei.fromXml(xml), { ppq, cleanup });
   return {
-    msm: new Mei2MsmConverter(ppq, true, false, cleanup).convert(Mei.fromXml(xml)).map(rootOf),
+    msm: movements.map(({ msm }) => rootOf(msm)),
+    graces: movements.map(({ graces }) => graces.map((group) => group.id)),
   };
 }
 
@@ -336,6 +342,23 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     expect(messages(elementAt(msm, 0, 'the converted movements'))).toEqual(['ending0', 'ending1']);
     // not `ending2`: the counter belongs to the movement, not to the conversion
     expect(messages(elementAt(msm, 1, 'the converted movements'))).toEqual(['ending0']);
+  });
+
+  // control: drop `this.pendingGraces = []` from reset()
+  it('reports each grace group with the movement it is in', () => {
+    const graceGroup = `<graceGrp xml:id="gg" grace="unacc">
+        <note xml:id="g1" dur="16" pname="d" oct="4"/>
+      </graceGrp>`;
+    const { graces } = convertMovements(
+      twoMovements(
+        `<measure n="1"><staff n="1"><layer n="1">
+           ${graceGroup}<note xml:id="m1n1" pname="c" oct="4" dur="4"/>
+         </layer></staff></measure>`,
+        measure(1, 'm2n1', 'e'),
+      ),
+    );
+
+    expect(graces).toEqual([['gg'], []]);
   });
 
   // control: share one pendingElementEnds table between movements

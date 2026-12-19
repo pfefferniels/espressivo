@@ -12,7 +12,6 @@ import {
 } from '../xml/tree.js';
 import { foldl } from '../prelude/index.js';
 import { v4 as uuidv4 } from 'uuid';
-import type { Msm } from '../msm/Msm.js';
 
 /**
  * The document an empty {@link Mei} starts from. Java loads the equivalent from the resource
@@ -198,38 +197,17 @@ export class Mei extends XmlBase {
   }
 
   /**
-   * The work title, used to name the MSM movements the converter produces.
+   * The work title, used to name the MSM movements the converter produces: the text of
+   * `meiHead/fileDesc/titleStmt/title`, or, if any link of that chain is missing, the source
+   * filename without extension, or the empty string for MEI that never came from a file.
    *
-   * The two fallback paths below are unreachable, in this port and in Java alike. They are
-   * written as `catch (NullPointerException)` handlers around `firstChildElement(name, ofThis)`,
-   * but that method returns null for a null `ofThis` in both languages
-   * (`Helper.java:…getFirstChildElement(String, Element)` opens with
-   * `if (ofThis == null) return null;`), so no exception is ever thrown and control never leaves
-   * the first block. The effective behaviour is: read `meiHead/fileDesc/titleStmt/title`, and if
-   * any link of that chain is missing fall through to the filename. The MEI 3.0
-   * (`workDesc/work/titleStmt/title`) and MEI 4.0+ (`workList/work/title`) locations are never
-   * consulted.
-   *
-   * Kept bug-for-bug: the reference MSM fixtures carry titles produced by exactly this
-   * behaviour, so repairing the fallbacks would rename movements.
-   * @return the title, the source filename without extension, or an empty string
+   * [knowledge] The MEI 3.0 (`workDesc/work/titleStmt/title`) and MEI 4.0+ (`workList/work/title`)
+   * locations are not consulted. meico wrote them as fallbacks, but in `catch` handlers no lookup
+   * ever reaches, and the reference MSM fixtures carry the titles that behaviour produces;
+   * consulting them would rename movements.
    */
   getTitle(): string {
-    let title: Element | null;
-
-    try {
-      title = childPath(this.getMeiHead(), 'fileDesc', 'titleStmt', 'title');
-    } catch {
-      try {
-        title = childPath(this.getMeiHead(), 'workDesc', 'work', 'titleStmt', 'title');
-      } catch {
-        try {
-          title = childPath(this.getMeiHead(), 'workList', 'work', 'title');
-        } catch {
-          return Mei.titleFromFilename(this.getFile());
-        }
-      }
-    }
+    const title = childPath(this.getMeiHead(), 'fileDesc', 'titleStmt', 'title');
     return title !== null ? title.getValue() : Mei.titleFromFilename(this.getFile());
   }
 
@@ -308,36 +286,6 @@ export class Mei extends XmlBase {
       const name = e.getLocalName();
       return name === 'choice' || name === 'app';
     });
-  }
-
-  /**
-   * Convert this MEI into one MSM per movement (`mdiv`).
-   *
-   * @param ppq pulses per quarter note. A floor, not a fixed value: the converter compares
-   *   it against {@link Mei.computeMinimalPPQ} and silently raises it if this resolution
-   *   could not express the shortest note in the source as an integer tick count.
-   * @param dontUseChannel10 keep MIDI channel 10 (the percussion channel) free when
-   *   assigning channels to parts. Decided here rather than at MIDI export so that the MSM
-   *   and the eventual MIDI file agree on channel numbers.
-   * @param ignoreExpansions convert the encoding as written, skipping
-   *   {@link Mei.resolveExpansions} — i.e. do not perform the repeats and reorderings that
-   *   `expansion` elements prescribe.
-   * @param cleanup strip the conversion's working attributes and helper elements from the
-   *   MSM before returning, and restore this MEI to its pre-conversion state. Pass false
-   *   to inspect the intermediate state.
-   *
-   * Not usable: this method throws. `Mei2MsmConverter` imports this module for
-   * `Mei.getLayer`/`getStaff`, so a top-level import here would close a value cycle between
-   * the two modules. Construct the converter yourself, as `tests/integration` does:
-   * `new Mei2MsmConverter(ppq, …).convert(mei)`.
-   */
-  exportMsm(ppq = 720, dontUseChannel10 = true, ignoreExpansions = false, cleanup = true): Msm[] {
-    throw new Error(
-      'Mei.exportMsm is not available: importing Mei2MsmConverter from Mei would close a ' +
-        'module cycle between the two. Run the conversion directly instead — ' +
-        `new Mei2MsmConverter(${ppq}, ${dontUseChannel10}, ${ignoreExpansions}, ${cleanup})` +
-        '.convert(mei)',
-    );
   }
 
   /**
@@ -675,8 +623,7 @@ export class Mei extends XmlBase {
    * merge into a single part sharing one MIDI channel and one instrument. This pass rewrites
    * the encoding so each voice arrives as its own staff, and therefore its own part, channel
    * and instrument — what per-voice performance rendering needs. It is not part of the
-   * conversion pipeline; the converter never calls it, so call it yourself before
-   * `exportMsm`.
+   * conversion pipeline; the converter never calls it, so call it yourself before converting.
    *
    * It mutates the instance, like the other preprocessing passes — clone first if the original
    * is still needed.

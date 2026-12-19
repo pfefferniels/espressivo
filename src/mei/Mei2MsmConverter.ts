@@ -199,7 +199,7 @@ interface WalkContext {
 
 /**
  * The context of an element that no movement, part, layer, measure or chord encloses.
- * {@link Mei2MsmConverter.convertMei} starts from it, walking a `body` whose children are
+ * {@link Mei2MsmConverter.convertMovements} starts from it, walking a `body` whose children are
  * `mdiv`s; {@link Mei2MsmConverter.makeMovement} starts each movement from
  * `{ ...NOTHING_OPEN, movement }`.
  */
@@ -447,6 +447,63 @@ const IGNORE: ElementHandler = () => 'done';
 /** structural wrapper with no meaning of its own: nothing to do but walk its children */
 const DESCEND: ElementHandler = () => 'descend';
 
+/** The settings of one MEI → MSM conversion; see {@link convertMei}. */
+export interface MeiConversionSettings {
+  /**
+   * Pulses per quarter note: a floor, raised to {@link Mei.computeMinimalPPQ} when this grid
+   * could not give the shortest note of the source a whole number of ticks.
+   */
+  readonly ppq: number;
+  /** keep MIDI channel 10, the percussion channel, free when assigning channels to parts */
+  readonly dontUseChannel10: boolean;
+  /** convert the encoding as written, without performing the repeats its `expansion`s prescribe */
+  readonly ignoreExpansions: boolean;
+  /** strip the conversion's working attributes and helper elements from the MSM */
+  readonly cleanup: boolean;
+}
+
+/** The settings meico converts with by default. */
+export const DEFAULT_MEI_CONVERSION: MeiConversionSettings = {
+  ppq: 720,
+  dontUseChannel10: true,
+  ignoreExpansions: false,
+  cleanup: true,
+};
+
+/** One movement — one `mdiv` — of a converted MEI. */
+export interface ConvertedMovement {
+  /** what the movement plays, in symbolic time */
+  readonly msm: Msm;
+  /**
+   * The grace notes `msm` leaves out, one per `graceGrp` or grace `chord`, in document order.
+   *
+   * MSM has no place for a note that takes no time, so the conversion skips them as meico does;
+   * this is the record of what it skipped, for a caller that performs them as an MPM ornament,
+   * whose note pool and `@noteid` this answers. See `src/mei/graceNotes.ts`.
+   */
+  readonly graces: readonly GraceGroup[];
+}
+
+/**
+ * The movements of `mei`, one per `mdiv`, in the order the `mdiv`s are entered; [] if `mei` has
+ * no `music/body`. `mei` is not modified. Settings left out are {@link DEFAULT_MEI_CONVERSION}'s.
+ *
+ * Visits every element of the preprocessed MEI once; what each visit costs is bounded by the
+ * MSM maps it consults.
+ */
+export function convertMei(
+  mei: Mei,
+  settings: Partial<MeiConversionSettings> = {},
+): ConvertedMovement[] {
+  const { ppq, dontUseChannel10, ignoreExpansions, cleanup } = {
+    ...DEFAULT_MEI_CONVERSION,
+    ...settings,
+  };
+  return new Mei2MsmConverter(ppq, dontUseChannel10, ignoreExpansions, cleanup).convertMovements(
+    mei,
+  );
+}
+
 /**
  * Converts MEI into MSM — the score, as written. Essentially all the musical knowledge in the
  * port lives here; {@link Mei} only owns the tree and {@link Msm} only owns the output format.
@@ -456,12 +513,13 @@ const DESCEND: ElementHandler = () => 'descend';
  * comes from outside, and a transcription of the score's own markings is not one
  * (PARITY.md §9).
  *
- * One converter, one conversion: {@link convert} is not re-entrant, because the object *is*
- * the conversion's working state. Instantiate, call `convert(mei)`, discard.
+ * One converter, one conversion: the object *is* the conversion's working state, so
+ * {@link convertMovements} runs once per instance. {@link convertMei} is the entry point; it
+ * makes the instance.
  *
  * ### The shape of the conversion
  *
- * `convert(mei)` ({@link convertMei}) runs a fixed sequence:
+ * {@link convertMovements} runs a fixed sequence:
  * 1. bail out unless there is a `music/body` to convert;
  * 2. copy the MEI document; everything after this works on the copy, so the caller's `Mei`
  *    is never modified;
@@ -469,7 +527,7 @@ const DESCEND: ElementHandler = () => 'descend';
  *    — and remember the original, because the field is restored at the end;
  * 4. preprocess the copy: resolve `copyof`/`sameas`, drop `rend`, resolve `expansion`s (unless
  *    `ignoreExpansions`) — see {@link Mei} for what each does;
- * 5. walk each `body` with {@link convertElement}, which is where the MSMs get built and
+ * 5. walk each `body` with {@link convertElement}, which is where the movements get built and
  *    pushed onto {@link movements};
  * 6. restore `ppq`, clean the MSMs if `cleanup` is set, and name them after the source file.
  *
@@ -515,14 +573,14 @@ const DESCEND: ElementHandler = () => 'descend';
  */
 export class Mei2MsmConverter {
   private mei: Mei | null = null;
-  private readonly ignoreExpansions: boolean = false;
-  private readonly cleanup: boolean = true;
+  private readonly ignoreExpansions: boolean;
+  private readonly cleanup: boolean;
 
-  /** the tick grid; raised during {@link convertMei} if the source needs finer resolution */
-  protected ppq = 720;
+  /** the tick grid; raised during {@link convertMovements} if the source needs finer resolution */
+  protected ppq: number;
   /** serial number for the synthetic markers {@link processEnding} generates */
   protected endingCounter = 0;
-  protected dontUseChannel10 = true;
+  protected readonly dontUseChannel10: boolean;
 
   // --- deferred work, drained at the points named in the class comment ---
   /** accidentals seen in this measure, applying to later notes of the same pitch */
@@ -533,27 +591,26 @@ export class Mei2MsmConverter {
   /** every note and chord of the current mdiv, by id — the target of `startid`/`plist` */
   protected allNotesAndChords = new Map<string, Element>();
 
-  protected movements: Msm[] = [];
-  /**
-   * The grace notes each movement leaves out, parallel to {@link movements}: see
-   * {@link getGraceGroups}. Filled after each movement's walk, from {@link pendingGraces}.
-   */
-  protected graceGroups: GraceGroup[][] = [];
+  /** the movements entered so far, in the order their `mdiv`s were entered */
+  protected movements: ConvertedMovement[] = [];
   /** the grace groups of the movement being walked, before their principals can be known */
   protected pendingGraces: PendingGraceGroup[] = [];
+  /** the grace groups of the last {@link convert}, for {@link getGraceGroups} */
+  private lastGraces: readonly (readonly GraceGroup[])[] = [];
 
-  /** the MEI being converted, set by {@link convertMei} before anything below it runs */
+  /** the MEI being converted, set by {@link convertMovements} before anything below it runs */
   private requireMei(): Mei {
     if (this.mei === null) throw new MissingNodeError('no MEI is currently being converted');
     return this.mei;
   }
 
-  /**
-   * Java overloads this constructor — `(ppq)` for the default settings, `(ppq, …)` for the full
-   * set. Here every setting other than `ppq` is a parameter default, and those defaults are the
-   * field initialisers above spelled a second time; the two have to be kept in step.
-   */
-  constructor(ppq: number, dontUseChannel10 = true, ignoreExpansions = false, cleanup = true) {
+  /** a converter with the given {@link MeiConversionSettings}; the defaults are meico's */
+  constructor(
+    ppq: number,
+    dontUseChannel10 = DEFAULT_MEI_CONVERSION.dontUseChannel10,
+    ignoreExpansions = DEFAULT_MEI_CONVERSION.ignoreExpansions,
+    cleanup = DEFAULT_MEI_CONVERSION.cleanup,
+  ) {
     this.ppq = ppq;
     this.dontUseChannel10 = dontUseChannel10;
     this.ignoreExpansions = ignoreExpansions;
@@ -561,31 +618,32 @@ export class Mei2MsmConverter {
   }
 
   /**
-   * Converts the provided MEI data into MSM and MPM format and returns a tuplet of lists.
-   *
-   * Java overloads this name: `convert(Mei)` is the conversion, `convert(Element)` is the
-   * recursive walker. The walker is {@link convertElement} here and is private, so this method
-   * has one signature and no `instanceof` dispatch.
+   * The MSM of each movement of `mei`; see {@link convertMovements}.
+   * @deprecated Use {@link convertMei}, which returns each movement's grace notes with its MSM.
    */
   convert(mei: Mei): Msm[] {
-    return this.convertMei(mei);
+    const movements = this.convertMovements(mei);
+    this.lastGraces = movements.map((movement) => movement.graces);
+    return movements.map((movement) => movement.msm);
   }
 
   /**
    * The grace notes the last {@link convert} left out of each MSM it returned, in the same
-   * order: one list per movement, one entry per `graceGrp` or grace `chord`.
-   *
-   * MSM has no place for a note that takes no time, so the conversion skips these as the Java
-   * reference does; this is the record of what it skipped, for a caller that wants to perform
-   * them — as an MPM v3 ornament, whose note pool and `@noteid` this answers. Reading them
-   * changes no byte of the MSM. See `src/mei/graceNotes.ts`.
+   * order: one list per movement.
+   * @deprecated Use {@link convertMei}: its {@link ConvertedMovement.graces}.
    */
   getGraceGroups(): readonly (readonly GraceGroup[])[] {
-    return this.graceGroups;
+    return this.lastGraces;
   }
 
-  /** the whole conversion, step by step; see the class comment for the outline */
-  private convertMei(source: Mei): Msm[] {
+  /**
+   * The conversion of `source`, one {@link ConvertedMovement} per `mdiv`, in the order the
+   * `mdiv`s were entered; [] if `source` has no `music/body`. `source` is not modified.
+   *
+   * Precondition: this converter has not converted before (see the class comment). Prefer
+   * {@link convertMei}, which makes a converter per call.
+   */
+  convertMovements(source: Mei): ConvertedMovement[] {
     const music = source.getMusic();
     const sourceDocument = source.getDocument();
     if (
@@ -625,7 +683,8 @@ export class Mei2MsmConverter {
     // outside every cursor — see {@link NOTHING_OPEN}.
     for (let b = 0; b < bodies.size(); ++b) this.convertElement(bodies.get(b), NOTHING_OPEN);
 
-    const msms: Msm[] = [...this.movements];
+    const movements = [...this.movements];
+    const msms = movements.map((movement) => movement.msm);
 
     this.ppq = originalPPQ;
 
@@ -642,7 +701,7 @@ export class Mei2MsmConverter {
       msms.forEach((msm, i) => msm.setFile(exportName(i, msms.length, 'msm')));
     }
 
-    return msms;
+    return movements;
   }
 
   /**
@@ -987,10 +1046,12 @@ export class Mei2MsmConverter {
     const movementId = attribute('id', mdiv)?.getValue() ?? `meico_${uuidv4()}`;
 
     const msm = Msm.createMsm(titleString, movementId, this.ppq);
-    this.movements.push(msm);
-    // pushed with the movement, so the two lists stay parallel whichever way this method returns
+    const msmRoot = msm.getRootElement();
+    if (msmRoot === null) throw new MissingNodeError('Msm.createMsm built an MSM without a root');
+    // Listed now, filled in after the walk: an `mdiv` nested in this one is a movement of its own
+    // and comes after this one.
     const graces: GraceGroup[] = [];
-    this.graceGroups.push(graces);
+    this.movements.push({ msm, graces });
 
     this.reset();
     this.indexNotesAndChords(mdiv);
@@ -1001,7 +1062,7 @@ export class Mei2MsmConverter {
     const n = mdiv.getAttributeValue('n');
     const declsValue = mdiv.getAttributeValue('decls');
     const decls = declsValue === null ? null : declsValue.split(/\s+/);
-    // `getMeiHead()` is null only for an empty MEI, which `convertMei` has already ruled out;
+    // `getMeiHead()` is null only for an empty MEI, which `convertMovements` has already ruled out;
     // the null arms below exist because `firstChildElement`'s typed overload does not take one.
     const meiHead = this.requireMei().getMeiHead();
     let workList = mapPresent(meiHead, (head) => firstChildElement('workList', head));
@@ -1040,16 +1101,6 @@ export class Mei2MsmConverter {
         }
       }
     }
-
-    if (msm.isEmpty()) {
-      console.error('Skipping mdiv. Failed to initialize required data objects.');
-      return;
-    }
-    // `isEmpty` is `data === null`, so a non-empty MSM has a document; `getRootElement` is
-    // typed for the general case, hence the check.
-    const msmRoot = msm.getRootElement();
-    if (msmRoot === null)
-      throw new MissingNodeError('no MSM movement is currently being converted');
 
     const movement: MovementContext = {
       msm: msmRoot,
@@ -3123,30 +3174,6 @@ export class Mei2MsmConverter {
     return dur;
   }
 
-  public isSameLayerInstance(startid: string, endid: string): string {
-    const start = this.allNotesAndChords.get(startid.trim().replace(/#/g, ''));
-    if (start === undefined) return '';
-    const end = this.allNotesAndChords.get(endid.trim().replace(/#/g, ''));
-    if (end === undefined) return '';
-    const startLayerId = Mei.getLayerId(Mei.getLayer(start));
-    if (startLayerId === '') return '';
-    const endLayerId = Mei.getLayerId(Mei.getLayer(end));
-    if (startLayerId !== endLayerId) return '';
-    return startLayerId;
-  }
-
-  public isSameStaff(startid: string, endid: string): string {
-    const start = this.allNotesAndChords.get(startid.trim().replace(/#/g, ''));
-    if (start === undefined) return '';
-    const end = this.allNotesAndChords.get(endid.trim().replace(/#/g, ''));
-    if (end === undefined) return '';
-    const startStaffId = Mei.getStaffId(Mei.getStaff(start));
-    if (startStaffId === '') return '';
-    const endStaffId = Mei.getStaffId(Mei.getStaff(end));
-    if (startStaffId !== endStaffId) return '';
-    return startStaffId;
-  }
-
   /**
    * The MIDI pitch of a note, and — through the out-parameter — the spelling that produced
    * it. The other half of the parity-critical arithmetic, alongside
@@ -3427,11 +3454,10 @@ export class Mei2MsmConverter {
   /**
    * Remove everything the conversion needed but the MSM format does not define: the whole
    * `miscMap` (the converter's scratch space for defaults, tuplet spans and the like) and
-   * the working attributes `tie`, `layer`, `endid`, `tstamp2` and a `goto`'s
-   * `n`. Then drop the maps left empty by all of that.
+   * the working attributes `tie` and `layer`, and a `goto`'s `n`. Then drop the maps left empty
+   * by all of that.
    *
-   * This is what the `cleanup` constructor flag switches on, and it is destructive — an
-   * MSM that has been through here can no longer be resumed by the converter.
+   * This is what {@link MeiConversionSettings.cleanup} switches on.
    *
    * The root element is required rather than guarded: a guard would turn an empty MSM from a
    * thrown error into a silent no-op (ARCHITECTURE.md RULE N2a).
@@ -3453,12 +3479,7 @@ export class Mei2MsmConverter {
   }
 
   /** the working attributes {@link msmScaffolding} strips, wherever they occur */
-  private static readonly MSM_SCAFFOLDING_ATTRIBUTES = [
-    'tie',
-    'layer',
-    'endid',
-    'tstamp2',
-  ] as const;
+  private static readonly MSM_SCAFFOLDING_ATTRIBUTES = ['tie', 'layer'] as const;
 
   /**
    * Every node {@link msmCleanupSingle} has to remove, in document order: each `miscMap`
@@ -3514,21 +3535,6 @@ export class Mei2MsmConverter {
         subtree.detach();
         measure.insertChild(subtree, 0);
       }
-    }
-  }
-
-  /**
-   * Stamp a note with the id of the slur that covers it, so MPM's articulation rendering
-   * can tell two overlapping slurs apart.
-   *
-   * The `_meico_<uuid>` suffix makes the value unique per note while keeping the slur's own
-   * id readable as a prefix. It draws a UUID per stamped note, so this sits on the
-   * order-sensitive path described on {@link addUUID}.
-   */
-  protected static addSlurId(fromThis: Element, toThis: Element): void {
-    const slurid = attribute('id', fromThis);
-    if (slurid !== null) {
-      toThis.addAttribute(new Attribute('slurid', `${slurid.getValue()}_meico_${uuidv4()}`));
     }
   }
 
