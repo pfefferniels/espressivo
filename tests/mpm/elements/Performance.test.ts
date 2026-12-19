@@ -729,6 +729,11 @@ describe('Performance', () => {
           order.push('imprecision');
           imprecisionToMap(map, ...rest);
         });
+        const imprecisionOnTable = imprecision.renderImprecision.bind(imprecision);
+        vi.spyOn(imprecision, 'renderImprecision').mockImplementation((notes, ...rest) => {
+          order.push('imprecision');
+          return imprecisionOnTable(notes, ...rest);
+        });
 
         p.perform(msm, { seed: 7 });
 

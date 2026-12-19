@@ -1,6 +1,5 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
-import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import type { KeyValue } from '../../../supplementary/KeyValue.js';
+import { attribute } from '../../../xml/tree.js';
 import { RandomNumberProvider } from '../../../supplementary/RandomNumberProvider.js';
 import {
   andThen,
@@ -33,6 +32,34 @@ import {
   type AttributeField,
 } from '../../../xml/attributeTable.js';
 import { deriveSeed } from '../../RenderOptions.js';
+import {
+  computed,
+  readPerformedNotes,
+  spelledAs,
+  withAppended,
+  withValue,
+  writePerformedNotes,
+  type PerformedNote,
+  type PerformedNotes,
+} from '../../render/performedNotes.js';
+
+/**
+ * One drawn offset: the row and slot it perturbs, and the value it is added to.
+ *
+ * Invariant: `base` is the slot's value when the offset was drawn, which is its value when the
+ * offset is applied: a walk draws for each slot of each row at most once, and only the
+ * application writes them.
+ */
+interface Offset {
+  /** The offset itself; the chord shake re-rolls it in place. */
+  key: number;
+  readonly row: number;
+  readonly slot: 'millisecondsDate' | 'millisecondsDateEnd' | 'velocity' | 'tuningOffset';
+  readonly base: number;
+}
+
+/** Every offset of one walk, by the millisecond date it was drawn at, each list in draw order. */
+type Offsets = Map<number, Offset[]>;
 import type { RenderContext } from '../../RenderOptions.js';
 
 /**
@@ -852,7 +879,10 @@ export class ImprecisionMap extends GenericMap {
   }
 
   /**
-   * Perturb `map` according to this map's domain and distributions.
+   * Perturb the rows of `notes` according to this map's domain and distributions: the timing
+   * domain moves `milliseconds.date` and `milliseconds.date.end`, tone duration the end alone,
+   * dynamics `velocity`, and tuning `tuning.offset`, which a row without one gets, appended as
+   * `0.0`, before its offset is drawn.
    *
    * Offsets are **collected first and applied last**, and that two-phase structure is
    * required rather than stylistic: `shakeOffsets`/`shakeTimingOffsets` need to see all the
@@ -874,21 +904,43 @@ export class ImprecisionMap extends GenericMap {
    *
    * See the class doc's randomness contract before changing any control flow here: the
    * `continue`s, the deferred `pendingDurations` pass, and the handover calls each
-   * correspond to a specific number of draws from the sequence.
+   * correspond to a specific number of draws from the sequence. Every call takes the next
+   * stream ordinal from `ctx` (RULE F7), whether or not it draws.
+   *
+   * Postcondition: the rows of `notes`, in order, with only the domain's slots and `appended`
+   * changed. O(entries + rows), plus the providers' draws.
    */
-  renderImprecisionToMap(
-    map: GenericMap | null,
+  renderImprecision(
+    notes: PerformedNotes,
     shakePolyphonicPart: boolean,
     ctx?: RenderContext,
-  ): void {
-    // Read once per call, before anything can return early, so it counts calls rather than
-    // distributions: `impIndex` below distinguishes the distributions within one map, this
-    // distinguishes the maps within one render, and the pair is unique per
-    // RandomNumberProvider. Order-dependent by design — for identical input and options the
-    // call order is fixed, so the derived seeds reproduce.
-    const ordinal = ctx !== undefined ? ctx.streamOrdinal++ : 0;
+  ): PerformedNotes {
+    return this.renderImprecisionAs(
+      ImprecisionMap.streamOrdinal(ctx),
+      notes,
+      shakePolyphonicPart,
+      ctx,
+    );
+  }
 
-    if (map === null || this.size() === 0) return;
+  /**
+   * The ordinal of this call's random streams, read once per call, before anything can return
+   * early, so it counts calls rather than distributions: `impIndex` distinguishes the
+   * distributions within one map, this distinguishes the maps within one render, and the pair is
+   * unique per RandomNumberProvider. Order-dependent by design — for identical input and options
+   * the call order is fixed, so the derived seeds reproduce.
+   */
+  private static streamOrdinal(ctx: RenderContext | undefined): number {
+    return ctx !== undefined ? ctx.streamOrdinal++ : 0;
+  }
+
+  private renderImprecisionAs(
+    ordinal: number,
+    notes: PerformedNotes,
+    shakePolyphonicPart: boolean,
+    ctx: RenderContext | undefined,
+  ): PerformedNotes {
+    if (this.size() === 0) return notes;
 
     let domain: number;
     switch (this.getDomain()) {
@@ -905,12 +957,13 @@ export class ImprecisionMap extends GenericMap {
         domain = ImprecisionMap.TUNING;
         break;
       default:
-        return;
+        return notes;
     }
 
-    const pendingDurations: { endDate: number; msDateEnd: number; attribute: Attribute }[] = [];
-    const offsets = new Map<number, KeyValue<number, Attribute>[]>();
-    let mapIndex = 0;
+    const out = [...notes];
+    const pendingDurations: { endDate: number; msDateEnd: number; row: number }[] = [];
+    const offsets: Offsets = new Map();
+    let row = 0;
     let predecessor: Predecessor | null = null;
     let random: RandomNumberProvider | null = null;
 
@@ -949,67 +1002,68 @@ export class ImprecisionMap extends GenericMap {
       // basis: the order of these two statements is the handover.
       predecessor = { timingBasisMs };
 
-      for (; mapIndex < map.size(); ++mapIndex) {
-        // `mapIndex` is a cursor that survives the distribution loop around this one, and the
-        // `break` below leaves the entry that ended this span for the next distribution.
-        const mapEntry = elementAt(map.getAllElements(), mapIndex, 'imprecision target');
+      for (; row < out.length; ++row) {
+        // `row` is a cursor that survives the distribution loop around this one, and the
+        // `break` below leaves the row that ended this span for the next distribution.
+        const note = elementAt(out, row, 'imprecision target');
 
-        if (mapEntry.key < distribution.startDate) continue;
+        if (note.date < distribution.startDate) continue;
 
-        if (mapEntry.key >= endDate) break;
+        if (note.date >= endDate) break;
 
-        const msDateAtt = attribute('milliseconds.date', mapEntry.value);
+        const msDateAtt = note.millisecondsDate;
         if (msDateAtt === null) continue;
 
         let msDate: number;
-        let index: number;
-        let offset: KeyValue<number, Attribute>;
+        let offset: Offset;
 
         switch (domain) {
           case ImprecisionMap.TIMING: {
-            msDate = parseFloat(msDateAtt.getValue());
-            index = msDate / timingBasisMs;
-            offset = { key: random.getValue(index), value: msDateAtt };
+            msDate = msDateAtt.value;
+            offset = {
+              key: random.getValue(msDate / timingBasisMs),
+              row,
+              slot: 'millisecondsDate',
+              base: msDate,
+            };
 
-            const msEndAtt = attribute('milliseconds.date.end', mapEntry.value);
-            if (msEndAtt !== null) {
-              const msDateEnd = parseFloat(msEndAtt.getValue());
-              pendingDurations.push({
-                endDate: parseFloat(getAttributeValue('milliseconds.date.end', mapEntry.value)),
-                msDateEnd: msDateEnd,
-                attribute: msEndAtt,
-              });
-            }
+            const msEndAtt = note.millisecondsDateEnd;
+            if (msEndAtt !== null)
+              pendingDurations.push({ endDate: msEndAtt.value, msDateEnd: msEndAtt.value, row });
             break;
           }
           case ImprecisionMap.TONEDURATION: {
-            const msEndAtt = attribute('milliseconds.date.end', mapEntry.value);
-            if (msEndAtt !== null) {
-              msDate = parseFloat(msEndAtt.getValue());
-              index = msDate / timingBasisMs;
-              offset = { key: random.getValue(index), value: msEndAtt };
-            } else {
-              continue;
-            }
+            const msEndAtt = note.millisecondsDateEnd;
+            if (msEndAtt === null) continue;
+            msDate = msEndAtt.value;
+            offset = {
+              key: random.getValue(msDate / timingBasisMs),
+              row,
+              slot: 'millisecondsDateEnd',
+              base: msDate,
+            };
             break;
           }
           case ImprecisionMap.DYNAMICS: {
-            const velAtt = attribute('velocity', mapEntry.value);
-            if (velAtt === null) continue;
-            msDate = parseFloat(msDateAtt.getValue());
-            index = msDate / timingBasisMs;
-            offset = { key: random.getValue(index), value: velAtt };
+            if (note.velocity === null) continue;
+            msDate = msDateAtt.value;
+            offset = {
+              key: random.getValue(msDate / timingBasisMs),
+              row,
+              slot: 'velocity',
+              base: note.velocity.value,
+            };
             break;
           }
           case ImprecisionMap.TUNING: {
-            msDate = parseFloat(msDateAtt.getValue());
-            index = msDate / timingBasisMs;
-            let tuneAtt = attribute('tuning.offset', mapEntry.value);
-            if (tuneAtt === null) {
-              tuneAtt = new Attribute('tuning.offset', '0.0');
-              mapEntry.value.addAttribute(tuneAtt);
+            msDate = msDateAtt.value;
+            const index = msDate / timingBasisMs;
+            let tuning = note.tuningOffset;
+            if (tuning === null) {
+              tuning = spelledAs('0.0');
+              out[row] = withAppended(note, 'tuningOffset', tuning);
             }
-            offset = { key: random.getValue(index), value: tuneAtt };
+            offset = { key: random.getValue(index), row, slot: 'tuningOffset', base: tuning.value };
             break;
           }
           default:
@@ -1019,17 +1073,22 @@ export class ImprecisionMap extends GenericMap {
         ImprecisionMap.addToOffsetsMap(offsets, msDate, offset);
       }
 
-      // Offset the milliseconds.date.end attributes: drain the leading run of pending
-      // durations that end inside this distribution's span, stopping at the first that does
-      // not. The order entries are consumed in is part of the randomness contract — it is
-      // what the RandomNumberProvider's call sequence is made of.
+      // Offset the milliseconds.date.end values: drain the leading run of pending durations
+      // that end inside this distribution's span, stopping at the first that does not. The
+      // order entries are consumed in is part of the randomness contract — it is what the
+      // RandomNumberProvider's call sequence is made of.
       let drained = 0;
       for (const pd of pendingDurations) {
         if (pd.endDate >= endDate) break;
 
         const msDate = pd.msDateEnd;
         const endIndex = msDate / timingBasisMs;
-        const offset = { key: random.getValue(endIndex), value: pd.attribute };
+        const offset: Offset = {
+          key: random.getValue(endIndex),
+          row: pd.row,
+          slot: 'millisecondsDateEnd',
+          base: msDate,
+        };
         ImprecisionMap.addToOffsetsMap(offsets, msDate, offset);
 
         ++drained;
@@ -1039,32 +1098,30 @@ export class ImprecisionMap extends GenericMap {
 
     if (shakePolyphonicPart) {
       const draws = shakeDraws(ctx, ordinal);
-      if (domain === ImprecisionMap.TIMING) ImprecisionMap.shakeTimingOffsets(offsets, draws);
+      if (domain === ImprecisionMap.TIMING) ImprecisionMap.shakeTimingOffsets(offsets, draws, out);
       else ImprecisionMap.shakeOffsets(offsets, draws);
     }
 
-    ImprecisionMap.addOffsetsToAttributes(offsets, domain);
+    ImprecisionMap.addOffsetsToRows(offsets, domain, out);
+    return out;
   }
 
   private static addToOffsetsMap(
-    offsetsMap: Map<number, KeyValue<number, Attribute>[]>,
+    offsetsMap: Offsets,
     millisecondsDate: number,
-    offsetAndAttribute: KeyValue<number, Attribute>,
+    offset: Offset,
   ): void {
     let list = offsetsMap.get(millisecondsDate);
     if (list === undefined) {
       list = [];
-      list.push(offsetAndAttribute);
+      list.push(offset);
       offsetsMap.set(millisecondsDate, list);
     } else {
-      list.push(offsetAndAttribute);
+      list.push(offset);
     }
   }
 
-  private static shakeOffsets(
-    offsets: Map<number, KeyValue<number, Attribute>[]>,
-    draws: ShakeDraws,
-  ): void {
+  private static shakeOffsets(offsets: Offsets, draws: ShakeDraws): void {
     for (const [, entries] of offsets) {
       if (entries.length < 2) continue;
 
@@ -1079,9 +1136,12 @@ export class ImprecisionMap extends GenericMap {
   }
 
   private static shakeTimingOffsets(
-    offsets: Map<number, KeyValue<number, Attribute>[]>,
+    offsets: Offsets,
     draws: ShakeDraws,
+    rows: PerformedNotes,
   ): void {
+    const pitchOf = (entry: Offset): number | null =>
+      elementAt(rows, entry.row, 'shaken row').pitch;
     for (const [, entries] of offsets) {
       if (entries.length < 2) continue;
 
@@ -1091,38 +1151,24 @@ export class ImprecisionMap extends GenericMap {
       // The kept entry defines the offset for its pitch, so it is filed before the others are
       // looked up against it.
       const keeper = elementAt(entries, keepOffset, 'shake keeper');
-      const keeperParent = keeper.value.getParent();
-      if (keeperParent !== null) {
-        const pitchAtt = attribute('midi.pitch', keeperParent);
-        if (pitchAtt !== null) {
-          const pitch = parseFloat(pitchAtt.getValue());
-          pitchOffsetTuplet.set(pitch, keeper.key);
-        }
-      }
+      const keeperPitch = pitchOf(keeper);
+      if (keeperPitch !== null) pitchOffsetTuplet.set(keeperPitch, keeper.key);
 
       for (const [i, entry] of entries.entries()) {
         if (i === keepOffset) continue;
 
-        const entryParent = entry.value.getParent();
-        let pitchAtt: Attribute | null = null;
-        if (entryParent !== null) {
-          pitchAtt = attribute('midi.pitch', entryParent);
-          if (pitchAtt !== null) {
-            const pitch = parseFloat(pitchAtt.getValue());
-            const existingOffset = pitchOffsetTuplet.get(pitch);
-            if (existingOffset !== undefined) {
-              entry.key = existingOffset;
-              continue;
-            }
+        const pitch = pitchOf(entry);
+        if (pitch !== null) {
+          const existingOffset = pitchOffsetTuplet.get(pitch);
+          if (existingOffset !== undefined) {
+            entry.key = existingOffset;
+            continue;
           }
         }
 
         entry.key = ImprecisionMap.shake(entry.key, draws.seed());
 
-        if (pitchAtt !== null) {
-          const pitch = parseFloat(pitchAtt.getValue());
-          pitchOffsetTuplet.set(pitch, entry.key);
-        }
+        if (pitch !== null) pitchOffsetTuplet.set(pitch, entry.key);
       }
     }
   }
@@ -1160,24 +1206,38 @@ export class ImprecisionMap extends GenericMap {
   }
 
   /**
-   * Apply the collected offsets to the attributes they were paired with. In the timing
-   * domain the result is floored at 0 — a negative offset on an early note must not
-   * produce a negative timestamp — while the other domains are left unclamped, so
-   * velocity and tuning may legitimately leave their nominal ranges here and be clamped
-   * later by the MIDI export.
+   * Apply the collected offsets to the slots they were paired with, each in place. In the timing
+   * domain the result is floored at 0 — a negative offset on an early note must not produce a
+   * negative timestamp — while the other domains are left unclamped, so velocity and tuning may
+   * legitimately leave their nominal ranges here and be clamped later by the MIDI export.
    */
-  private static addOffsetsToAttributes(
-    offsets: Map<number, KeyValue<number, Attribute>[]>,
-    domain: number,
-  ): void {
+  private static addOffsetsToRows(offsets: Offsets, domain: number, rows: PerformedNote[]): void {
     for (const [, entries] of offsets) {
       for (const entry of entries) {
-        const attValue = parseFloat(entry.value.getValue());
-        if (domain === ImprecisionMap.TIMING)
-          entry.value.setValue(String(Math.max(0.0, attValue + entry.key)));
-        else entry.value.setValue(String(attValue + entry.key));
+        const note = elementAt(rows, entry.row, 'offset row');
+        const value =
+          domain === ImprecisionMap.TIMING
+            ? Math.max(0.0, entry.base + entry.key)
+            : entry.base + entry.key;
+        rows[entry.row] = withValue(note, entry.slot, computed(value));
       }
     }
+  }
+
+  /**
+   * {@link renderImprecision} on the tree: `map` read into a table, perturbed and written back,
+   * for a map that is not a part render's table. A null map takes its stream ordinal and is left
+   * alone.
+   */
+  renderImprecisionToMap(
+    map: GenericMap | null,
+    shakePolyphonicPart: boolean,
+    ctx?: RenderContext,
+  ): void {
+    const ordinal = ImprecisionMap.streamOrdinal(ctx);
+    if (map === null) return;
+    const notes = readPerformedNotes(map);
+    writePerformedNotes(this.renderImprecisionAs(ordinal, notes, shakePolyphonicPart, ctx));
   }
 
   static renderImprecisionToMap(

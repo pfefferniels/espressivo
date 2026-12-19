@@ -363,11 +363,12 @@ and no inheritance or incidental data structures. In order:
    loudness (`src/mpm/render/velocity.ts`), articulation (`src/mpm/render/articulation.ts`),
    rubato (`src/mpm/render/rubato.ts`), ornamentation's markers (`src/mpm/render/ornamentation.ts`),
    tempo (`TempoMap.renderTempo`), asynchrony (`src/mpm/render/asynchrony.ts`) and the
-   millisecond halves of articulation and ornamentation map the table of
-   `src/mpm/render/performedNotes.ts`, which the part render reads once from its score and writes
-   back once, before imprecision. A part's own ornaments still run their first pass on the tree,
-   bracketed by a write-back and a re-read. Imprecision, the part's other maps and the global
-   maps' passes still write the tree. The highest gate risk: attribute order on a performed note records which pass first
+   millisecond halves of articulation and ornamentation, and imprecision
+   (`ImprecisionMap.renderImprecision`) map the table of `src/mpm/render/performedNotes.ts`, which
+   the part render reads once from its score and writes back once, after its last pass. A part's
+   own ornaments still run their first pass on the tree, bracketed by a write-back and a re-read.
+   The part's other maps and the global maps are rendered through the same passes, each pass
+   reading a map into a table and writing it back (the `render*ToMap` adapters). The highest gate risk: attribute order on a performed note records which pass first
    introduced each attribute. A row reads every attribute a pass writes as the element
    carries it and records the passes' appends in order (`appended`, kept by `withAppended` as
    `Element.addAttribute` keeps an element); the write-back writes the rest in place and replays

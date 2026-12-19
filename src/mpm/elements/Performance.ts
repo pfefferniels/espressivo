@@ -140,8 +140,8 @@ interface PartVoices {
  * A part between the read of its score into a table and the table's write-back
  * ({@link Performance.renderPart}). The collected maps are held aside, under a name no tree stage
  * takes: a stage that renders the part's other maps on the tree finds them in `collected` and
- * passes the score by, whose values live in `notes`. {@link Performance.writePart} is the one way
- * from here to a {@link PartRender}.
+ * passes the score by, whose values live in `notes` until {@link Performance.writePart}, the last
+ * stage, writes them.
  */
 interface PartTable {
   readonly collected: PartMaps;
@@ -150,9 +150,6 @@ interface PartTable {
 
 /** {@link PartTable} once the voices stage has run. */
 interface VoicedPartTable extends PartTable, PartVoices {}
-
-/** {@link PartMaps} plus {@link PartVoices}: a part on the tree, after its table's write-back. */
-interface PartRender extends PartMaps, PartVoices {}
 
 /**
  * The state {@link Performance.perform}'s fold carries, one interface per stage boundary.
@@ -827,7 +824,6 @@ export class Performance extends AbstractXmlSubtree {
       (part) => this.renderPartTiming(part, mpm, ctx),
       (part) => this.renderPartMilliseconds(part, mpm, ctx),
       (part) => Performance.writePart(part),
-      (part) => Performance.renderPartScoreMilliseconds(part, mpm, ctx),
     );
   }
 
@@ -1036,13 +1032,10 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * The table's write-back: the score's rows onto its elements ({@link writePerformedNotes}),
-   * once, and the collected maps handed on to the tree stages. The only producer of a
-   * {@link PartRender}, so no tree stage runs on a score whose values are still in a table.
+   * once, after every pass has run: it returns nothing, so no stage can follow it.
    */
-  private static writePart<P extends Phase>(state: At<VoicedPartTable, P>): At<PartRender, P> {
+  private static writePart(state: At<VoicedPartTable, 'milliseconds'>): void {
     writePerformedNotes(state.notes);
-    const { collected, channelVolumeMap, positionMap } = state;
-    return { ...collected, channelVolumeMap, positionMap } as PartRender as At<PartRender, P>;
   }
 
   /**
@@ -1149,10 +1142,11 @@ export class Performance extends AbstractXmlSubtree {
    *   tree. The last two deliberately skip rubato, which would put its high-frequency wobble into
    *   the dynamics and position curves.
    * - *score*, in the table: asynchrony, then articulation's millisecond modifiers, then
-   *   ornamentation's ({@link ornamentMilliseconds}) — the deferred halves, in that order; then,
-   *   after the write-back, the stages of {@link renderPartScoreMilliseconds}.
+   *   ornamentation's ({@link ornamentMilliseconds}) — the deferred halves, in that order — and
+   *   finally the four imprecision maps.
    *
-   * A part with no `<score>` still gets its pedal/volume/position maps rendered.
+   * A part with no `<score>` still gets its pedal/volume/position maps rendered; only the
+   * score block is skipped, and its imprecision maps take no stream ordinal.
    */
   private renderPartMilliseconds(
     state: At<VoicedPartTable, 'milliseconds'>,
@@ -1171,29 +1165,21 @@ export class Performance extends AbstractXmlSubtree {
     TempoMap.renderTempoToMap(positionMap, this.getPPQ(), mpm.tempo, ctx.report);
     if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(positionMap);
 
+    if (state.collected.score === null) return state;
     let { notes } = state;
     if (mpm.asynchrony !== null) notes = mpm.asynchrony.renderAsynchrony(notes);
     if (mpm.articulation !== null) notes = articulateMilliseconds(notes);
     if (mpm.ornamentation !== null) notes = ornamentMilliseconds(notes);
-    return { ...state, notes };
-  }
 
-  /** The score's last millisecond passes, on the tree: the four imprecision maps. */
-  private static renderPartScoreMilliseconds(
-    rendered: At<PartRender, 'milliseconds'>,
-    mpm: MpmMaps,
-    ctx: RenderContext,
-  ): void {
-    const { score } = rendered;
-    if (score === null) return;
     if (mpm.imprecisionTiming !== null)
-      mpm.imprecisionTiming.renderImprecisionToMap(score, true, ctx);
+      notes = mpm.imprecisionTiming.renderImprecision(notes, true, ctx);
     if (mpm.imprecisionDynamics !== null)
-      mpm.imprecisionDynamics.renderImprecisionToMap(score, true, ctx);
+      notes = mpm.imprecisionDynamics.renderImprecision(notes, true, ctx);
     if (mpm.imprecisionToneduration !== null)
-      mpm.imprecisionToneduration.renderImprecisionToMap(score, true, ctx);
+      notes = mpm.imprecisionToneduration.renderImprecision(notes, true, ctx);
     if (mpm.imprecisionTuning !== null)
-      mpm.imprecisionTuning.renderImprecisionToMap(score, true, ctx);
+      notes = mpm.imprecisionTuning.renderImprecision(notes, true, ctx);
+    return { ...state, notes };
   }
 
   /**

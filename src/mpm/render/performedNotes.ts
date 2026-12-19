@@ -80,6 +80,8 @@ export interface PerformedValues {
   readonly millisecondsDate: Spelled | null;
   /** `milliseconds.date.end`: the performed end in milliseconds, from the tempo pass on. */
   readonly millisecondsDateEnd: Spelled | null;
+  /** `tuning.offset`: a tuning imprecision's detuning. */
+  readonly tuningOffset: Spelled | null;
 }
 
 /** One attribute a render pass writes, named by its field of {@link PerformedValues}. */
@@ -102,6 +104,7 @@ const SLOT_ATTRIBUTE: Readonly<Record<Slot, string>> = {
   detuneHz: 'detuneHz',
   millisecondsDate: 'milliseconds.date',
   millisecondsDateEnd: 'milliseconds.date.end',
+  tuningOffset: 'tuning.offset',
 };
 
 const SLOTS = Object.keys(SLOT_ATTRIBUTE) as readonly Slot[];
@@ -151,6 +154,8 @@ export interface PerformedNote extends PerformedValues {
   readonly duration: Spelled | null;
   /** `@date.end`, in ticks; null where the entry has none. */
   readonly dateEnd: Spelled | null;
+  /** `@midi.pitch`, by `parseFloat`; null where the entry has none. */
+  readonly pitch: number | null;
   /**
    * `ornament.anchor.date`, in ticks: where the principal of a figure a global ornament
    * generated stands. Null on every other entry.
@@ -254,6 +259,7 @@ export function readPerformedNote(element: Element, date: number): PerformedNote
     dateText: getAttributeValue('date', element),
     duration: spelledAttribute('duration', element),
     dateEnd: spelledAttribute('date.end', element),
+    pitch: numberAttribute('midi.pitch', element),
     anchorDate,
     ornament: isNote ? readOrnamentMarkers(element) : null,
     datePerf: spelled('datePerf'),
@@ -268,6 +274,7 @@ export function readPerformedNote(element: Element, date: number): PerformedNote
     detuneHz: spelled('detuneHz'),
     millisecondsDate: spelled('millisecondsDate'),
     millisecondsDateEnd: spelled('millisecondsDateEnd'),
+    tuningOffset: spelled('tuningOffset'),
     appended: [],
   };
 }

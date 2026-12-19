@@ -54,6 +54,7 @@ const UNCARRIED = {
   detuneHz: null,
   millisecondsDate: null,
   millisecondsDateEnd: null,
+  tuningOffset: null,
 } as const;
 
 /** The ornament markers of a note that carries none. */
@@ -129,6 +130,7 @@ describe('readPerformedNotes', () => {
         dateText: '0.0',
         duration: { value: 360, text: '360.0' },
         dateEnd: { value: 360, text: '360.0' },
+        pitch: null,
         anchorDate: 720,
         ornament: NO_MARKERS,
         datePerf: null,
@@ -147,6 +149,7 @@ describe('readPerformedNotes', () => {
         dateText: '360.0',
         duration: { value: 360, text: '360' },
         dateEnd: null,
+        pitch: null,
         anchorDate: null,
         ornament: null,
         datePerf: { value: 5, text: '5' },
@@ -165,6 +168,7 @@ describe('readPerformedNotes', () => {
         dateText: '720',
         duration: { value: 360, text: '360.0' },
         dateEnd: null,
+        pitch: null,
         anchorDate: null,
         ornament: NO_MARKERS,
         datePerf: null,
