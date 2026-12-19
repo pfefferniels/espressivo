@@ -359,6 +359,46 @@ function performedV3Bound(
 }
 
 /**
+ * The clock a v3 frame is counted on: milliseconds for a millisecond `frameLength`, ticks for a
+ * tick or `%` one.
+ *
+ * A `%` length resolves against the principal note's symbolic tick duration, so it lands in
+ * ticks: a %-frame breathes with rubato, which only tick placement gives.
+ */
+export type FrameClock = 'ticks' | 'milliseconds';
+
+/** The clock a value in `domain` resolves onto: `%` and ticks onto ticks, milliseconds onto its own. */
+export function frameClockOf(domain: TemporalDomain): FrameClock {
+  return domain === 'milliseconds' ? 'milliseconds' : 'ticks';
+}
+
+/**
+ * Whether the renderer uses a v3 frame's `offset` with its `length`, rather than dropping it to 0.
+ *
+ * The offset is used when it resolves onto the frame's clock ({@link frameClockOf} of the
+ * length): `360ticks` or `10%` against a `50%` length, `5ms` against a `200ms` one. Otherwise
+ * ticks and milliseconds are not convertible before the tempo pass has run, and the renderer
+ * drops the offset (reporting it unless its value is 0): `5ms` against a `44ticks` or `50%`
+ * length, `100ticks` or `10%` against a `200ms` one.
+ */
+export function v3OffsetOnFrameClock(offset: TemporalValue, length: TemporalValue): boolean {
+  return frameClockOf(offset.domain) === frameClockOf(length.domain);
+}
+
+/**
+ * The bounds of a frame as written that the renderer counts: every bound but a v3 offset off
+ * its frame's clock ({@link v3OffsetOnFrameClock}), which it drops. An absent v3 length is the
+ * default `100%`, so a lone `frame.offset="22ms"` is dropped too. O(1).
+ */
+export function usedFrameBounds(frame: Frame): readonly FrameBound[] {
+  if (frame.format === 'v2') return frame.bounds;
+  const length =
+    frame.bounds.find((bound) => bound.attribute === FRAME_LENGTH_ATTRIBUTE) ??
+    DEFAULT_V3_FRAME_LENGTH;
+  return frame.bounds.filter((bound) => bound === length || v3OffsetOnFrameClock(bound, length));
+}
+
+/**
  * Read `spread`'s frame as the renderer performs it, reporting every value it ignores or clamps.
  *
  * Reads the element as parsed. Reports, in order: an unusable offset, an unusable length, a

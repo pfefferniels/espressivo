@@ -18,6 +18,7 @@ import {
 } from '../../src/comparison/ornamentAtoms.js';
 import {
   ornamentationDistance,
+  ornamentDistance,
   deviationFromNeutral,
   composeAnchors,
 } from '../../src/comparison/ornamentationDistance.js';
@@ -398,6 +399,7 @@ describe('a one-note pool collapses both families', () => {
       frameLength: 0,
       intensity: 1,
       domain: 'ticks',
+      startDomain: 'ticks',
       source: 'v2',
     });
   });
@@ -484,7 +486,14 @@ describe('the transformer a def performs, and its frame, read as the renderer re
     expect(chordOnsets(twice, `${STYLE0}${ORN()}`)).toEqual([-100, 0, 100]);
     expect(spreadOf(twice)).toEqual({
       kind: 'value',
-      value: { frameStart: -100, frameLength: 200, intensity: 1, domain: 'ticks', source: 'v2' },
+      value: {
+        frameStart: -100,
+        frameLength: 200,
+        intensity: 1,
+        domain: 'ticks',
+        startDomain: 'ticks',
+        source: 'v2',
+      },
     });
   });
 
@@ -496,7 +505,14 @@ describe('the transformer a def performs, and its frame, read as the renderer re
     expect(chordOnsets(mixed, `${STYLE0}${ORN()}`)).toEqual([0, 180, 360]);
     expect(spreadOf(mixed)).toEqual({
       kind: 'value',
-      value: { frameStart: 0, frameLength: 50, intensity: 1, domain: 'relative', source: 'v3' },
+      value: {
+        frameStart: 0,
+        frameLength: 50,
+        intensity: 1,
+        domain: 'relative',
+        startDomain: 'ticks',
+        source: 'v3',
+      },
     });
   });
 
@@ -517,7 +533,111 @@ describe('the transformer a def performs, and its frame, read as the renderer re
     expect(chordOnsets(negative, `${STYLE0}${ORN()}`)).toEqual([-22, -22, -22]);
     expect(spreadOf(negative)).toEqual({
       kind: 'value',
-      value: { frameStart: -22, frameLength: 0, intensity: 1, domain: 'ticks', source: 'v2' },
+      value: {
+        frameStart: -22,
+        frameLength: 0,
+        intensity: 1,
+        domain: 'ticks',
+        startDomain: 'ticks',
+        source: 'v2',
+      },
+    });
+  });
+});
+
+describe('a v3 frame offset, used or dropped as the renderer resolves it', () => {
+  const v3 = (attributes: string): string =>
+    `<ornamentDef name="g"><temporalSpread ${attributes}/></ornamentDef>`;
+  const map = `${STYLE0}${ORN()}`;
+  const spreadOf = (defs: string, at = map) => ornamentAt(atomsOf(defs, at)).spread;
+  const performed = (defs: string): string =>
+    performMsm({ msm: MSM, mpm: mpmDoc(defs, map) }).replace(/xml:id="[^"]*"/g, '');
+
+  it('drops a millisecond offset on a tick frame, which performs as no offset', () => {
+    const ms = v3('frame.offset="100ms" frameLength="360ticks"');
+    const none = v3('frame.offset="0ticks" frameLength="360ticks"');
+    expect(chordOnsets(ms, map)).toEqual([0, 180, 360]);
+    expect(performed(ms)).toBe(performed(none));
+    expect(spreadOf(ms)).toEqual(spreadOf(none));
+    expect(distance(atomsOf(ms, map), atomsOf(none, map))).toBe(0);
+  });
+
+  it('drops a tick offset on a millisecond frame, which performs as no offset', () => {
+    const ticks = v3('frame.offset="100ticks" frameLength="200ms"');
+    const none = v3('frame.offset="0ms" frameLength="200ms"');
+    expect(performed(ticks)).toBe(performed(none));
+    expect(distance(atomsOf(ticks, map), atomsOf(none, map))).toBe(0);
+    expect(spreadOf(ticks)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: 0,
+        frameLength: 200,
+        intensity: 1,
+        domain: 'milliseconds',
+        startDomain: 'milliseconds',
+        source: 'v3',
+      },
+    });
+  });
+
+  it('uses a tick offset on a % frame, and prices it in ticks', () => {
+    const offset = v3('frame.offset="100ticks" frameLength="50%"');
+    expect(chordOnsets(offset, map)).toEqual([100, 280, 460]);
+    // The same 100-tick shift costs the same over a % length as over a tick length.
+    const zero = v3('frame.offset="0ticks" frameLength="50%"');
+    const tickFrame = v3('frame.offset="100ticks" frameLength="360ticks"');
+    const tickZero = v3('frame.offset="0ticks" frameLength="360ticks"');
+    expect(distance(atomsOf(offset, map), atomsOf(zero, map))).toBe(
+      distance(atomsOf(tickFrame, map), atomsOf(tickZero, map)),
+    );
+    expect(spreadOf(offset)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: 100,
+        frameLength: 50,
+        intensity: 1,
+        domain: 'relative',
+        startDomain: 'ticks',
+        source: 'v3',
+      },
+    });
+  });
+
+  it('keeps a % offset and a tick offset apart, since only the principal relates them', () => {
+    const percent = v3('frame.offset="10%" frameLength="50%"');
+    const ticks = v3('frame.offset="72ticks" frameLength="50%"');
+    // Equal on this 720-tick principal only.
+    expect(chordOnsets(percent, map)).toEqual([72, 252, 432]);
+    expect(chordOnsets(ticks, map)).toEqual([72, 252, 432]);
+    // Incomparable: the price does not depend on how far apart the two numbers are.
+    const a = ornamentAt(atomsOf(percent, map));
+    const priceAgainst = (offset: string): number =>
+      ornamentDistance(
+        a,
+        ornamentAt(atomsOf(v3(`frame.offset="${offset}" frameLength="50%"`), map)),
+        PPQ,
+      );
+    expect(priceAgainst('11ticks')).toBe(priceAgainst('72ticks'));
+    expect(priceAgainst('11ticks')).toBeGreaterThan(0);
+  });
+
+  it('places a lone chord at a tick offset plus a % length without adding the two', () => {
+    const lone = `${STYLE0}${ORN(' note.order="#n2"')}`;
+    const offset = v3('frame.offset="100ticks" frameLength="50%" intensity="3"');
+    expect(perform(offset, lone).find((note) => note.id === 'n2')!.datePerf).toBe(460);
+    expect(spreadOf(offset, lone)).toMatchObject({
+      value: { frameStart: 100, frameLength: 50, domain: 'relative' },
+    });
+    expect(spreadOf(offset, lone)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: 100,
+        frameLength: 50,
+        intensity: 1,
+        domain: 'relative',
+        startDomain: 'ticks',
+        source: 'v3',
+      },
     });
   });
 });

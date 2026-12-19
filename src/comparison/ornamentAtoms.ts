@@ -95,7 +95,7 @@ import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
 import { ORNAMENTATION_MAP, ORNAMENTATION_STYLE } from '../mpm/names.js';
 import { readAttributeValue } from '../mpm/read/attributes.js';
-import { readPerformedFrame } from '../mpm/read/frame.js';
+import { readPerformedFrame, v3OffsetOnFrameClock } from '../mpm/read/frame.js';
 import { performedTransformer } from '../mpm/read/ornament.js';
 import { parseOrnamentRepetitions, readOrnamentNotePool } from '../mpm/read/ornamentPool.js';
 import type { TemporalDomain } from '../mpm/read/temporalValue.js';
@@ -120,13 +120,22 @@ export interface PerformedGradient {
   readonly to: number;
 }
 
-/** The performed temporal frame, in whichever domain the reading selects. */
+/**
+ * The performed temporal frame: its start in `startDomain`, its length in `domain`.
+ *
+ * The two domains differ only on a v3 frame whose offset the renderer uses on the clock of a
+ * length in another domain: `frame.offset="360ticks" frameLength="50%"` starts 360 ticks in and
+ * spans half the principal. An offset the renderer drops ({@link v3OffsetOnFrameClock}) reads
+ * as a start of 0 in the length's domain.
+ */
 export interface PerformedSpread {
-  /** `@frame.start`, or the v3 `@frame.offset` that supersedes it. */
+  /** `@frame.start`, or the v3 `@frame.offset` that supersedes it, as performed. */
   readonly frameStart: number;
   readonly frameLength: number;
   readonly intensity: number;
+  /** The length's domain, and the frame's own: the span the notes are spread over. */
   readonly domain: FrameDomain;
+  readonly startDomain: FrameDomain;
   /** Which reading produced these numbers — a structural difference as well as a numeric one. */
   readonly source: OrnamentShape;
 }
@@ -137,6 +146,7 @@ export const NEUTRAL_SPREAD: PerformedSpread = {
   frameLength: 0,
   intensity: 1,
   domain: 'ticks',
+  startDomain: 'ticks',
   source: 'v2',
 };
 
@@ -260,18 +270,20 @@ function spreadOf(def: Element): Valued<PerformedSpread> | null {
       frameLength: frame.length,
       intensity,
       domain: frame.domain,
+      startDomain: frame.domain,
       source: 'v2',
     });
   }
   // A malformed or non-finite v3 value is reported and DEFAULTED by the reader, never
-  // propagated as NaN, so a v3 frame is always usable.
+  // propagated as NaN, so a v3 frame is always usable. The frame's own domain is its LENGTH's,
+  // which is what the layout spreads over; an offset off that clock is dropped, as performed.
+  const kept = v3OffsetOnFrameClock(frame.offset, frame.length);
   return valued({
-    frameStart: frame.offset.value,
+    frameStart: kept ? frame.offset.value : 0,
     frameLength: frame.length.value,
     intensity,
-    // The two halves may state different domains; the frame's own domain is its LENGTH's,
-    // which is what the layout spreads over.
     domain: frame.length.domain,
+    startDomain: kept ? frame.offset.domain : frame.length.domain,
     source: 'v3',
   });
 }
@@ -285,19 +297,24 @@ function collapseGradient(
   return valued({ from: gradient.value.to, to: gradient.value.to });
 }
 
-/** A one-note pool sits at `frameStart + frameLength`, so the performed frame is that shift. */
+/**
+ * A one-note pool sits at `frameStart + frameLength`, so the performed frame is that shift. A
+ * start and a length in two domains do not add without the principal, so they stay apart; only
+ * `@intensity`, which a lone chord never reads, is neutralised.
+ */
 function collapseSpread(
   spread: Valued<PerformedSpread> | null,
   single: boolean,
 ): Valued<PerformedSpread> | null {
   if (!single || spread === null || spread.kind === 'bottom') return spread;
-  const { frameStart, frameLength, domain, source } = spread.value;
+  const { frameStart, frameLength, domain, startDomain } = spread.value;
+  if (startDomain !== domain && frameStart !== 0) return valued({ ...spread.value, intensity: 1 });
   return valued({
+    ...spread.value,
     frameStart: frameStart + frameLength,
     frameLength: 0,
     intensity: 1,
-    domain,
-    source,
+    startDomain: domain,
   });
 }
 

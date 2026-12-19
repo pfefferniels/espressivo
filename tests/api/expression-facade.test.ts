@@ -846,6 +846,15 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
       expect(cliffs(wideThenNarrow)).toBe(0);
       expect(cliffs(narrowThenWide)).toBe(1);
     });
+
+    it('does not measure a v3 offset the renderer drops for being off its frame’s clock', () => {
+      // A millisecond offset on a tick frame is dropped, so only the 10-tick length is measured.
+      // Measured, the offset would need a millisecond note length this score does not have.
+      expect(cliffs('<temporalSpread frame.offset="5000ms" frameLength="10ticks"/>')).toBe(0);
+      expect(cliffs('<temporalSpread frame.offset="5000ms"/>')).toBe(0);
+      // A tick offset on a % frame is on the frame's clock, and is measured.
+      expect(cliffs('<temporalSpread frame.offset="800ticks" frameLength="10%"/>')).toBe(1);
+    });
   });
 
   it('answers null — not zero — where the risk is a millisecond one and the MSM is a score', () => {

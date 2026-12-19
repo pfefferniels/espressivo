@@ -17,6 +17,7 @@ import { applyGeneratedOrnament, principalNoteId, type Ornament } from './data/o
 import type { NoteOrderList, PitchSpec, ResolvedNote, Slot } from './data/ornamentExpansion.js';
 import type { OrnamentAlignment } from '../styles/defs/TemporalSpread.js';
 import type { TemporalValue } from '../../read/temporalValue.js';
+import { frameClockOf, v3OffsetOnFrameClock, type FrameClock } from '../../read/frame.js';
 
 /**
  * The MPM v3 **discrete-note renderer**: it turns an `<ornament>` that carries a note pool
@@ -121,12 +122,9 @@ const NOT_INHERITED: readonly string[] = [
  */
 const FILL_MILLISECONDS_PER_NOTE = 150;
 
-/** The frame's clock. `%` is not one of these — it resolves into ticks. */
-type FrameDomainV3 = 'ticks' | 'milliseconds';
-
 /** A frame, resolved to plain numbers in one domain. Lengths are non-negative. */
 interface FrameSpec {
-  readonly domain: FrameDomainV3;
+  readonly domain: FrameClock;
   readonly offset: number;
   readonly length: number;
   readonly intensity: number;
@@ -479,7 +477,7 @@ function resolveFrame(
     return null;
   }
 
-  const domain: FrameDomainV3 = values.length.domain === 'milliseconds' ? 'milliseconds' : 'ticks';
+  const domain = frameClockOf(values.length.domain);
   const length =
     values.length.domain === 'relative'
       ? (values.length.value / 100.0) * geometry.duration
@@ -488,10 +486,8 @@ function resolveFrame(
   // Compared against the frame's *resolved* domain, not the authored one:
   // `frame.offset="360ticks" frameLength="50%"` is the spec's figure-3 exemplum, and a `%`
   // length resolving into ticks is what makes those two commensurable.
-  const offsetDomain: FrameDomainV3 =
-    values.offset.domain === 'milliseconds' ? 'milliseconds' : 'ticks';
   let offset = 0.0;
-  if (offsetDomain !== domain) {
+  if (!v3OffsetOnFrameClock(values.offset, values.length)) {
     if (values.offset.value !== 0.0)
       report(
         `${label} states frame.offset in a domain its frameLength cannot use; the offset is ignored.`,

@@ -7,7 +7,13 @@
 import { describe, expect, it } from 'vitest';
 import { amend } from '../../../src/expression/edits.js';
 import { readParsed } from '../../../src/mpm/read/attributes.js';
-import { readFrame, readPerformedFrame } from '../../../src/mpm/read/frame.js';
+import {
+  frameClockOf,
+  readFrame,
+  readPerformedFrame,
+  usedFrameBounds,
+  v3OffsetOnFrameClock,
+} from '../../../src/mpm/read/frame.js';
 import { performedTransformer } from '../../../src/mpm/read/ornament.js';
 import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
@@ -18,6 +24,7 @@ import {
 } from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
 import { DynamicsGradient } from '../../../src/mpm/elements/styles/defs/DynamicsGradient.js';
 import type { Element } from '../../../src/xml/XomTypes.js';
+import type { TemporalDomain } from '../../../src/mpm/read/temporalValue.js';
 
 function spread(attributes: string): Element {
   return parseMpmRoot(`<mpm xmlns="${MPM_NAMESPACE}"><temporalSpread ${attributes}/></mpm>`)
@@ -203,5 +210,39 @@ describe('performedTransformer — the child an <ornamentDef> performs', () => {
 
   it('answers null for a def without that child', () => {
     expect(performedTransformer(ornamentDef('<temporalSpread/>'), 'dynamicsGradient')).toBeNull();
+  });
+});
+
+describe('the clock of a v3 frame', () => {
+  it.each([
+    ['ticks', 'ticks'],
+    ['relative', 'ticks'],
+    ['milliseconds', 'milliseconds'],
+  ] as const)('puts %s on the %s clock', (domain, clock) => {
+    expect(frameClockOf(domain)).toBe(clock);
+  });
+
+  const value = (domain: TemporalDomain) => ({ value: 5, domain });
+  it.each([
+    ['ticks', 'relative', true],
+    ['relative', 'relative', true],
+    ['relative', 'ticks', true],
+    ['milliseconds', 'milliseconds', true],
+    ['milliseconds', 'ticks', false],
+    ['milliseconds', 'relative', false],
+    ['ticks', 'milliseconds', false],
+    ['relative', 'milliseconds', false],
+  ] as const)('uses a %s offset on a %s length: %s', (offset, length, used) => {
+    expect(v3OffsetOnFrameClock(value(offset), value(length))).toBe(used);
+  });
+
+  it.each([
+    ['frame.offset="5ms" frameLength="44ticks"', ['frameLength']],
+    ['frame.offset="5ms"', []],
+    ['frame.offset="360ticks" frameLength="50%"', ['frame.offset', 'frameLength']],
+    ['frame.start="-22" frameLength="44" time.unit="milliseconds"', ['frame.start', 'frameLength']],
+  ] as const)('counts the bounds of %j the renderer uses: %j', (attributes, used) => {
+    const frame = readFrame(readParsed, spread(attributes));
+    expect(frame.ok && usedFrameBounds(frame.value).map((bound) => bound.attribute)).toEqual(used);
   });
 });

@@ -35,7 +35,12 @@
  */
 import { filterMap, head, isNonEmpty, last } from '../prelude/index.js';
 import { readParsed, type AttributeReader } from '../mpm/read/attributes.js';
-import { FRAME_LENGTH_ATTRIBUTE, readFrame, type FrameBound } from '../mpm/read/frame.js';
+import {
+  FRAME_LENGTH_ATTRIBUTE,
+  readFrame,
+  usedFrameBounds,
+  type FrameBound,
+} from '../mpm/read/frame.js';
 import { performedTransformer } from '../mpm/read/ornament.js';
 import { correspondingPart, isRenderableMpmPart, partIdentity } from '../mpm/read/parts.js';
 import {
@@ -263,10 +268,12 @@ function articulationSites(performance: PerformanceView): readonly Element[] {
  * the absent case is a shortening cliff, so only it is counted.
  *
  * Each bound of the frame is compared in its OWN domain, which in MPM v3 may differ
- * between the two (`frame.offset="-22.0ms" frameLength="80%"` is legal). A note's
+ * between the two (`frame.offset="360ticks" frameLength="80%"`). A note's
  * offset is drawn from within `[offset, offset + length]`, so either bound's own magnitude
  * reaching a note's length is enough for the guard to have a note to fire on. Only the spread
- * each `<ornamentDef>` performs is counted (`performedTransformer`).
+ * each `<ornamentDef>` performs is counted (`performedTransformer`), and of it only the bounds
+ * the renderer uses (`usedFrameBounds`): `frame.offset="-22.0ms" frameLength="80%"` is legal, and
+ * its offset is dropped.
  */
 function ornamentSpreadCliffs(
   read: AttributeReader,
@@ -306,8 +313,9 @@ function spreadRisk(
 ): Risk | null {
   const frame = readFrame(read, spread);
   if (!frame.ok) return 'undecidable';
-  if (frame.value.bounds.length === 0) return null;
-  const verdicts = frame.value.bounds.map((bound) => {
+  const bounds = usedFrameBounds(frame.value);
+  if (bounds.length === 0) return null;
+  const verdicts = bounds.map((bound) => {
     const magnitude = performedMagnitude(bound);
     return Number.isFinite(magnitude)
       ? riskAgainst(magnitude, lengths[bound.domain])
