@@ -18,7 +18,8 @@ import {
   volumeAt,
   type DynamicsCurve,
 } from '../../src/comparison/dynamicsCurve.js';
-import { dynamicsDistance, dynamicsGridTicks } from '../../src/comparison/dynamicsDistance.js';
+import { dynamicsDistance } from '../../src/comparison/dynamicsDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import { DYNAMICS_JND_NEPERS } from '../../src/comparison/registry.js';
 import { innerControlPointsXPositions, tForDate } from '../../src/mpm/elements/maps/data/bezier.js';
 import { integrateAbsolute } from '../../src/comparison/quadrature.js';
@@ -341,7 +342,7 @@ describe('dynamics distance', () => {
 
   it('builds the grid as a sorted union, symmetric under swapping', () => {
     const forward = readComparisonPair({ a: dynamicsDoc(FLAT_40), b: dynamicsDoc(FLAT_80) });
-    const grid = dynamicsGridTicks(
+    const grid = refinementGridTicks(
       curveOf(forward, 'a'),
       curveOf(forward, 'b'),
       forward.window,

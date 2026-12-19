@@ -70,9 +70,6 @@ export interface PedalDistance {
   readonly controllerFindings: readonly ControllerFinding[];
 }
 
-/** The refinement grid of two pedal curves: {@link refinementGridTicks}. */
-export const pedalGridTicks = refinementGridTicks;
-
 /** Controllers named by one side and not the other, in first-appearance order. */
 export function controllerFindings(a: PedalCurve, b: PedalCurve): readonly ControllerFinding[] {
   const findings: ControllerFinding[] = [];

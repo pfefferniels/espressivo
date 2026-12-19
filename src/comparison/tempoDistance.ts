@@ -30,8 +30,6 @@ import { quarterBpmOverCell, segmentAt, type TempoCurve, type TempoSegment } fro
 import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
-export { refinementGridTicks } from './window.js';
-
 /** One cell of the refinement grid, with the mass it carries. */
 export interface TempoCell {
   readonly startTicks: number;

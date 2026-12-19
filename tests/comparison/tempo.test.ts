@@ -21,7 +21,8 @@ import {
   readTempoSegments,
   type TempoCurve,
 } from '../../src/comparison/tempoCurve.js';
-import { refinementGridTicks, tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import { TEMPO_JND_NEPERS } from '../../src/comparison/registry.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');

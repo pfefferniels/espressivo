@@ -21,9 +21,10 @@ import {
   quarterBpmAt,
   type TempoCurve,
 } from '../../src/comparison/tempoCurve.js';
-import { refinementGridTicks, tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import { readMovementSegments } from '../../src/comparison/pedalCurve.js';
-import { pedalGridTicks, pedalSampler } from '../../src/comparison/pedalDistance.js';
+import { pedalSampler } from '../../src/comparison/pedalDistance.js';
 import { readAccentuationSegments } from '../../src/comparison/accentuationCurve.js';
 import {
   accentuationGridTicks,
@@ -349,7 +350,7 @@ describe('decomposition on the W3a cut 1 dimensions', () => {
     expect(b).not.toBeNull();
     if (a === null || b === null) throw new Error('unreachable');
 
-    const grid = pedalGridTicks(curveA, curveB, pair.window, pair.ppq.lcm);
+    const grid = refinementGridTicks(curveA, curveB, pair.window, pair.ppq.lcm);
     const result = decomposeCurves(a, b, grid);
     expect(result.identity).toBeCloseTo(result.l2Squared, 10);
     expect(result.level).toBeGreaterThan(0);

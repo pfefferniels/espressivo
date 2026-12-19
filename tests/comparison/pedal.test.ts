@@ -26,7 +26,8 @@ import {
   readMovementSegments,
   type PedalCurve,
 } from '../../src/comparison/pedalCurve.js';
-import { pedalDistance, pedalGridTicks } from '../../src/comparison/pedalDistance.js';
+import { pedalDistance } from '../../src/comparison/pedalDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import { PEDAL_POSITION_JND_RATIO, comparisonRowFor } from '../../src/comparison/registry.js';
 import { isBottom } from '../../src/comparison/values.js';
 import { pairwise } from '../../src/prelude/index.js';
@@ -494,7 +495,12 @@ describe('d_pedal', () => {
       ),
       window: windowOf(4),
     });
-    const grid = pedalGridTicks(curveOf(pair, 'a'), curveOf(pair, 'b'), pair.window, pair.ppq.lcm);
+    const grid = refinementGridTicks(
+      curveOf(pair, 'a'),
+      curveOf(pair, 'b'),
+      pair.window,
+      pair.ppq.lcm,
+    );
     expect(grid[0]).toBe(0);
     expect(grid[grid.length - 1]).toBe(4 * PPQ);
     expect(grid).toContain(360);

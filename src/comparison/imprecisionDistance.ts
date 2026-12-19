@@ -224,12 +224,6 @@ export interface ImprecisionDistanceResult {
 }
 
 /**
- * The refinement grid of two readings: {@link refinementGridTicks}, which carries every span
- * edge because a reading's breakpoints do.
- */
-export const imprecisionGridTicks = refinementGridTicks;
-
-/**
  * `d_imprecision` over the window, plus the interpretive decomposition.
  *
  * The law is read at each cell's LEFT EDGE, which is sound because the grid carries every span

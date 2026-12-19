@@ -23,16 +23,14 @@ import {
   readTempoSegments,
   type TempoCurve,
 } from '../../src/comparison/tempoCurve.js';
-import { refinementGridTicks, tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import {
   offsetAt,
   readAsynchronySegments,
   type AsynchronyCurve,
 } from '../../src/comparison/asynchronyCurve.js';
-import {
-  asynchronyDistance,
-  asynchronyGridTicks,
-} from '../../src/comparison/asynchronyDistance.js';
+import { asynchronyDistance } from '../../src/comparison/asynchronyDistance.js';
 import {
   applyInvariance,
   canonicalizationFor,
@@ -180,7 +178,7 @@ describe('asynchrony, a LINEAR space: “level” removes an offset only (the tr
       readAsynchronySegments(scopeOf(pair[side], 'asynchronyMap'), pair[side].scaleFactor);
     const curveA = read('a');
     const curveB = read('b');
-    const grid = asynchronyGridTicks(curveA, curveB, pair.window, pair.ppq.lcm);
+    const grid = refinementGridTicks(curveA, curveB, pair.window, pair.ppq.lcm);
     const sampler =
       (curve: AsynchronyCurve): SampledCurve =>
       (ticks) => {

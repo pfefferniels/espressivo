@@ -49,9 +49,6 @@ export interface AsynchronyDistance {
   readonly capped: boolean;
 }
 
-/** The refinement grid of two asynchrony curves: {@link refinementGridTicks}. */
-export const asynchronyGridTicks = refinementGridTicks;
-
 /**
  * `d_asynchrony` over the window — exact, cell by cell.
  *

@@ -77,9 +77,6 @@ export interface DynamicsDistance {
   readonly jnd: number;
 }
 
-/** The refinement grid of two dynamics curves: {@link refinementGridTicks}. */
-export const dynamicsGridTicks = refinementGridTicks;
-
 /**
  * `d_dynamics` over the window, cell by cell.
  *
