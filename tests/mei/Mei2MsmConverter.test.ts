@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readdirSync, readFileSync } from 'fs';
+import { dirname, join, relative } from 'path';
+import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
 import { Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
 import { elementAt } from '../../src/prelude/index.js';
@@ -583,4 +586,63 @@ describe('Mei2MsmConverter – an expansion plays a repeated section twice', () 
     // the repeat's note carries the copy's id, so every MSM note stays addressable
     expect(notes[2]?.getAttributeValue('xml:id')).toMatch(/^meico_expansion_of_a_/);
   });
+});
+
+describe('Mei2MsmConverter – the MEI it converts is left as it was', () => {
+  /** every MEI file under `tests/`, the documents the byte gate converts */
+  const fixtures = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return fixtures(path);
+      return entry.name.endsWith('.mei') ? [path] : [];
+    });
+  const testsDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+  /**
+   * Everything the conversion writes onto MEI elements, in one score: `copyof` and `rend`
+   * (preprocessing), a repeated `expansion` entry, an mdiv without an id, a staffDef without
+   * `n`, a chord with articulations, an `accid`, a `dot`, a `tie`, a pedal placed by
+   * `startid`, and a `restore`d `del`.
+   */
+  const everyWrite = `<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle <rend>bold</rend></title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef meter.count="4" meter.unit="4"><staffGrp><staffDef lines="5"/></staffGrp></scoreDef>
+    <section>
+      <expansion plist="#A #A"/>
+      <section xml:id="A"><measure n="1"><staff n="-0"><layer n="1">
+        <note xml:id="n1" pname="c" oct="4" dur="4"><accid accid="s"/></note>
+        <note xml:id="n2" pname="c" dur="4"><dot/></note>
+        <chord xml:id="ch" dur="8"><note pname="e" oct="4"/><note pname="g" oct="4"/><artic artic="stacc"/></chord>
+        <note copyof="#n1"/>
+        <restore><del><note pname="a" oct="4" dur="8"/></del></restore>
+      </layer></staff>
+      <tie startid="#n1" endid="#n2"/>
+      <pedal startid="#n2" dir="down"/>
+      <dir><rend>dolce</rend></dir>
+      </measure></section>
+    </section>
+  </score></mdiv></body></music>
+</mei>`;
+
+  const sources = [
+    ...fixtures(testsDir).map((path) => ({
+      name: relative(testsDir, path),
+      xml: readFileSync(path, 'utf-8'),
+    })),
+    { name: 'every write', xml: everyWrite },
+  ];
+
+  for (const { name, xml } of sources)
+    for (const cleanup of [true, false])
+      it(`${name}, cleanup ${String(cleanup)}`, () => {
+        const mei = Mei.fromXml(xml);
+        const before = mei.toXML();
+
+        const msms = new Mei2MsmConverter(720, true, false, cleanup).convert(mei);
+
+        expect(msms.length).toBeGreaterThan(0);
+        expect(mei.toXML()).toBe(before);
+      });
 });

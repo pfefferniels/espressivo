@@ -115,10 +115,8 @@ export interface StaffProvenance {
  * All musical interpretation lives in {@link Mei2MsmConverter}, which calls those three in
  * that order (see its `convertMei`) and then walks the `body` subtrees.
  *
- * The preprocessing passes mutate this instance. The converter works around that by copying the
- * whole document up front and restoring it afterwards when its `cleanup` flag is set — so a
- * caller who converts twice with `cleanup` gets the same result twice, and a caller who
- * converts with `cleanup: false` does not. That is Java's contract too.
+ * The preprocessing passes mutate this instance. The converter runs them on a private copy, so
+ * converting a `Mei` leaves it unchanged.
  *
  * Port of `meico.mei.Mei`.
  * @author Axel Berndt
@@ -666,8 +664,7 @@ export class Mei extends XmlBase {
    * `exportMsm`.
    *
    * It mutates the instance, like the other preprocessing passes — clone first if the original
-   * is still needed. Unlike them it is not undone by the converter's `cleanup` flag, because
-   * the converter never invokes it.
+   * is still needed.
    *
    * The new staffs are numbered by string concatenation of the original `@n` values,
    * `staff@n + layer@n` — staff 2, layer 1 becomes staff `21`. Elements missing an `@n` get a

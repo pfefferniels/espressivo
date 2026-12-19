@@ -1,4 +1,4 @@
-import { Element, Attribute, Elements, Document } from '../xml/XomTypes.js';
+import { Element, Attribute, Elements } from '../xml/XomTypes.js';
 import { addToMap } from '../msm/dateMap.js';
 import { accidString2decimal, pname2midi } from '../music/pitch.js';
 import { extractAllIntegersFromString, getFilenameWithoutExtension } from '../music/text.js';
@@ -273,14 +273,15 @@ const DESCEND: ElementHandler = () => 'descend';
  *
  * `convert(mei)` ({@link convertMei}) runs a fixed sequence:
  * 1. bail out unless there is a `music/body` to convert;
- * 2. raise {@link ppq} if {@link Mei.computeMinimalPPQ} says this score needs a finer grid
+ * 2. copy the MEI document; everything after this works on the copy, so the caller's `Mei`
+ *    is never modified;
+ * 3. raise {@link ppq} if {@link Mei.computeMinimalPPQ} says this score needs a finer grid
  *    — and remember the original, because the field is restored at the end;
- * 3. snapshot the MEI document if `cleanup` is set, since the next step rewrites it;
- * 4. preprocess: resolve `copyof`/`sameas`, drop `rend`, resolve `expansion`s (unless
+ * 4. preprocess the copy: resolve `copyof`/`sameas`, drop `rend`, resolve `expansion`s (unless
  *    `ignoreExpansions`) — see {@link Mei} for what each does;
  * 5. walk each `body` with {@link convertElement}, which is where the MSMs get built and
  *    pushed onto {@link movements};
- * 6. restore `ppq` and the MEI document, clean the MSMs, and name them after the source file.
+ * 6. restore `ppq`, clean the MSMs if `cleanup` is set, and name them after the source file.
  *
  * Step 5 is the recursive heart: {@link convertElement} looks every MEI element name up in
  * {@link ELEMENT_HANDLERS} and either handles it, descends into it, or skips it. Everything
@@ -396,16 +397,22 @@ export class Mei2MsmConverter {
   }
 
   /** the whole conversion, step by step; see the class comment for the outline */
-  private convertMei(mei: Mei): Msm[] {
-    // Java opens with `if (mei == null)` and closes with two progress banners; neither is
-    // reproduced. Nothing can reach the null branch — {@link convert}'s parameter is a
-    // non-nullable `Mei` — and the case it was really guarding, a `Mei` with nothing in it, is
-    // caught two lines below, where `getMusic()` answers null for exactly that.
-    this.mei = mei;
-
-    const music = this.mei.getMusic();
-    if (music === null || music.getFirstChildElement('body', music.getNamespaceURI()) === null)
+  private convertMei(source: Mei): Msm[] {
+    const music = source.getMusic();
+    const sourceDocument = source.getDocument();
+    if (
+      sourceDocument === null ||
+      music === null ||
+      music.getFirstChildElement('body', music.getNamespaceURI()) === null
+    )
       return [];
+
+    // [knowledge] Everything below works on a private copy: preprocessing rewrites the tree and
+    // the walk writes its working attributes (`date`, `pnum`, `tie`, …) onto MEI elements, and
+    // `source` belongs to the caller.
+    this.mei = new Mei(sourceDocument.copy());
+    const file = source.getFile();
+    if (file !== null) this.mei.setFile(file);
 
     const minPPQ = this.mei.computeMinimalPPQ();
     const originalPPQ = this.ppq;
@@ -416,21 +423,12 @@ export class Mei2MsmConverter {
       );
     }
 
-    // The snapshot `cleanup` promises to restore, taken before the three preprocessing passes
-    // rewrite the document in place. `getDocument()` is null only for an empty instance and the
-    // check above has ruled that out, so the `null` arm of `mapPresent` is unreachable.
-    const orig: Document | null = this.cleanup
-      ? mapPresent(this.mei.getDocument(), (document) => document.copy())
-      : null;
-
     this.mei.resolveCopyofsAndSameas();
     this.mei.removeRendElements();
     if (!this.ignoreExpansions) this.mei.resolveExpansions();
 
-    // Re-read rather than reusing `music`: `resolveExpansions` replaces the whole `music`
-    // element with a regularized copy, so the element tested at the top of this method may no
-    // longer be in the tree. Java dereferences the fresh lookup unguarded and would NPE if
-    // preprocessing had destroyed it; the throw below is the same control flow, named.
+    // Re-read rather than reusing `music`: that is the caller's element, and `resolveExpansions`
+    // replaces the copy's `music` with a regularized one.
     const preprocessedMusic = this.mei.getMusic();
     if (preprocessedMusic === null)
       throw new MissingNodeError('preprocessing left the MEI without a music element');
@@ -443,10 +441,7 @@ export class Mei2MsmConverter {
 
     this.ppq = originalPPQ;
 
-    if (this.cleanup) {
-      if (orig !== null) this.mei.setDocument(orig);
-      Mei2MsmConverter.msmCleanup(msms);
-    }
+    if (this.cleanup) Mei2MsmConverter.msmCleanup(msms);
 
     const meiFile = this.mei.getFile();
     if (meiFile !== null) {
@@ -788,8 +783,7 @@ export class Mei2MsmConverter {
    * convert the mdiv's content.
    *
    * The title is the work title plus the mdiv's `n` and `label`, appended in that order. The
-   * movement id is the mdiv's own id, or a fresh `meico_<uuid>` which is written back onto the
-   * mdiv so the MSM and the MEI agree.
+   * movement id is the mdiv's own id, or a fresh `meico_<uuid>`.
    *
    * Then it locates this mdiv's `work` element in `meiHead`: by `decls` reference if the mdiv
    * has one, else by matching `n`, and trivially if there is exactly one `work`. The movement
@@ -802,14 +796,7 @@ export class Mei2MsmConverter {
     const mdivLabel = mdiv.getAttribute('label');
     if (mdivLabel !== null) titleString += ` - ${mdivLabel.getValue()}`;
 
-    let movementId: string;
-    const id = attribute('id', mdiv);
-    if (id !== null) {
-      movementId = id.getValue();
-    } else {
-      movementId = `meico_${uuidv4()}`;
-      mdiv.addAttribute(new Attribute('id', movementId));
-    }
+    const movementId = attribute('id', mdiv)?.getValue() ?? `meico_${uuidv4()}`;
 
     const msm = Msm.createMsm(titleString, movementId, this.ppq);
     this.movements.push(msm);
