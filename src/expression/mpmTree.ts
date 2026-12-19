@@ -5,7 +5,7 @@
  * An *environment* is what the renderer calls a style scope: the `<global>` element, or one
  * `<part>`. Each carries a `<header>` holding style collections and a `<dated>` holding
  * maps, and a level name in a part's map resolves against the part's header first and the
- * global one second (`GenericMap.getStyle`, GenericMap.ts:506-513). Every downstream lookup
+ * global one second (`GenericMap.getStyle`). Every downstream lookup
  * takes the environment it is reading from plus the performance's global environment, and so
  * never has to ask the tree where it is.
  *
@@ -23,7 +23,7 @@
  *   Here a missing `<dated>` yields an environment with no maps, and both duplicates of a map
  *   or a style collection stay in the document, only the last one visible to the index.
  * - `imprecisionMap.timing` and friends are ordinary local names. The imprecision domain is
- *   encoded in the element's own local name (ImprecisionMap.ts:241-243), so keying maps by
+ *   encoded in the element's own local name (`ImprecisionMap.getDomain`), so keying maps by
  *   local name needs no special case and loses nothing.
  */
 import type { Element } from '../xml/XomTypes.js';

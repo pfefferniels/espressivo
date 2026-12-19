@@ -103,7 +103,7 @@ function readPitchValue(
  * both read a v3 attribute that has no grammar to lean on, both must not throw, and one
  * adapter keeps the two from drifting into different ideas of what a number is.
  *
- * The bare `catch` is the shape the five def factories use for the same call (`TempoDef.ts:68`
+ * The bare `catch` is the shape the five def factories use for the same call (`TempoDef`
  * and its four siblings, which mirror Java's `catch`), and it is exactly a `NumberFormatError`
  * catch: `parseJavaDouble` is the only thing inside the `try`, and it throws nothing else.
  */

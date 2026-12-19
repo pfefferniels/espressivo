@@ -3,10 +3,10 @@
  * written back.
  *
  * The renderer does not read a map in document order. `GenericMap.parseData`
- * (GenericMap.ts:131-159) inserts each dated child after the last entry whose date is `<=`
- * its own, then calls `sortXml()` (GenericMap.ts:167-174), which rewrites the DOCUMENT into
- * that order — and, because `insertChild` splices into a `_children` that also holds `Text`
- * nodes (XomTypes.ts:547-556), additionally hoists every instruction in front of all
+ * inserts each dated child after the last entry whose date is `<=`
+ * its own, then calls `sortXml()`, which rewrites the DOCUMENT into
+ * that order — and, because `Element.insertChild` splices into a `_children` that also holds
+ * `Text` nodes, additionally hoists every instruction in front of all
  * whitespace and strands the skipped children at the end. The engine must see the order the
  * renderer sees without performing that rewrite, so the ordering is reproduced here and the
  * tree is left exactly as parsed.
@@ -43,8 +43,8 @@ export interface DatedEntry {
 /**
  * The map's instructions in date-stable order.
  *
- * Two kinds of child are excluded, exactly as `GenericMap.parseData` excludes them
- * (GenericMap.ts:145-146): a child with no `@date`, and a `<style>` with no `@name.ref`.
+ * Two kinds of child are excluded, exactly as `GenericMap.parseData` excludes them:
+ * a child with no `@date`, and a `<style>` with no `@name.ref`.
  * Both stay untouched in the tree and are invisible to every lookup, which is why an
  * in-view `<style>` is guaranteed to carry a `@name.ref`.
  *
@@ -73,10 +73,9 @@ export function orderedEntries(map: Element): readonly DatedEntry[] {
 }
 
 /**
- * The `<style>` switch in scope at view position `index` — `GenericMap.findStyleSwitchAt`
- * (GenericMap.ts:480-486), which is what the renderer actually calls
- * (`TempoMap.getTempoDataOf` at TempoMap.ts:128, `DynamicsMap.getDynamicsDataOf` at
- * DynamicsMap.ts:160).
+ * The `<style>` switch in scope at view position `index` — `GenericMap.findStyleSwitchAt`,
+ * which is what the renderer actually calls (from `TempoMap.getTempoDataOf` and
+ * `DynamicsMap.getDynamicsDataOf`).
  *
  * Positional, and not the same lookup as the public `getStyleAt(date, type)`: the scan runs
  * backwards by array position from `index`, so an instruction that PRECEDES a style switch
@@ -99,11 +98,11 @@ export function styleSwitchAt(entries: readonly DatedEntry[], index: number): El
 
 /**
  * The style name in scope at view position `index`, or null when no switch precedes it —
- * `GenericMap.findStyleNameAt` (GenericMap.ts:493-496).
+ * `GenericMap.findStyleNameAt`.
  *
  * An in-view `<style>` always has a `@name.ref` (see {@link orderedEntries}), but that
- * value may be the empty string, which `GenericMap.getStyle` treats exactly like no style
- * (GenericMap.ts:507). It is returned as-is here and rejected by the resolver, so the two
+ * value may be the empty string, which `GenericMap.getStyle` treats exactly like no style.
+ * It is returned as-is here and rejected by the resolver, so the two
  * distinguishable cases — "no switch yet" and "a switch to nothing" — stay
  * distinguishable for reporting.
  */

@@ -5,9 +5,9 @@
  * Three rules, all byte-visible:
  *
  * - Writes go through the live {@link Attribute}'s `setValue`, which mutates only
- *   `Attribute._value` (XomTypes.ts:218-220) while the serializer walks `_attributes` front
- *   to back (XomTypes.ts:775) — that is what makes a write order-preserving.
- *   `Element.addAttribute` removes and re-pushes (XomTypes.ts:492-500), MOVING the attribute
+ *   `Attribute._value` while the serializer walks `_attributes` front
+ *   to back — that is what makes a write order-preserving.
+ *   `Element.addAttribute` removes and re-pushes, MOVING the attribute
  *   to the end of the list (`date bpm beatLength` becomes `date beatLength bpm`).
  * - The engine never creates an attribute: {@link writeAttributeValue} refuses a site that
  *   does not already exist and says so in its return value (`gate.ts` carries the reasons).
@@ -18,7 +18,7 @@
  * because its three-namespace lookup is what resolves `xml:id` under the bare name `id` —
  * the spelling every id in this port is read with. `xml/tree.js`'s `allChildElements` /
  * `firstChildElement(parent, name)` are NOT safe here: both are implemented with
- * `Element.query` (tree.ts:94, tree.ts:150), the XPath path the design bans. Navigate with
+ * `Element.query`, the XPath path the design bans. Navigate with
  * `Element.getChildElements` / `Element.getFirstChildElement` instead.
  */
 import type { Element } from '../xml/XomTypes.js';

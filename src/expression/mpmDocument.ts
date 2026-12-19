@@ -17,10 +17,10 @@
  *
  * `parse → serialize` is NOT the identity on bytes, for any MPM document, whatever this
  * module does. `Element.wrap` drops `xmlns`/`xmlns:*` declarations at parse
- * (XomTypes.ts:410) and `Element.toXML` re-emits one on every namespaced element with no
- * check for an inherited declaration (XomTypes.ts:766-771), which inflates a real fixture
+ * and `Element.toXML` re-emits one on every namespaced element with no
+ * check for an inherited declaration, which inflates a real fixture
  * from 2444 to 3972 bytes; comments, processing instructions and CDATA are dropped
- * (XomTypes.ts:381-383). What DOES hold, and is what P1's identity predicate is asserted
+ * as well. What DOES hold, and is what P1's identity predicate is asserted
  * against, is that the round trip is idempotent after one application:
  * `serialize(parse(serialize(parse(t)))) === serialize(parse(t))`. The canonical baseline
  * every identity claim compares to is therefore `serialize(parse(t))`, never `t`.
@@ -28,7 +28,7 @@
  * Serialization is `getRootElement().toXML()`, not `Document.toXML()` — RULE F2a. The
  * declaration-free form is the byte sequence the equivalence suite compares against the
  * Java fixtures; `Document.toXML` would additionally rewrite `<?xml version="1.0"?>` into
- * its own spelling (XomTypes.ts:836-838).
+ * its own spelling.
  */
 import { Builder, type Document, type Element } from '../xml/XomTypes.js';
 

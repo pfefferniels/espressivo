@@ -6,7 +6,7 @@
  * merely how it finds them.
  *
  * Whole-styleDef shadowing, never a per-def merge. `GenericMap.getStyle`
- * (GenericMap.ts:506-513) asks the part's header for a `styleDef` of the wanted name and falls
+ * asks the part's header for a `styleDef` of the wanted name and falls
  * back to the global header only when the part has no `styleDef` OF THAT NAME; it never merges
  * the two. So a part that redeclares `<styleDef name="MEI export">` with a single
  * `<dynamicsDef name="p">` shadows the global `"MEI export"` WHOLESALE: a level of `"f"` under
@@ -76,9 +76,9 @@ export type LevelReading =
  * The last `<styleDef name="name">` child of `collection`, or null.
  *
  * LAST, not first, because `Header.addStyleType` builds its index by assigning into a `Map`
- * keyed by name in document order (Header.ts:128), so a duplicate name silently keeps the later
+ * keyed by name in document order, so a duplicate name silently keeps the later
  * element. A `styleDef` without `@name` is skipped: `GenericStyle.parseData` throws on it
- * (GenericStyle.ts:40-42) and the factory turns that into a `null` the index never receives.
+ * and the factory turns that into a `null` the index never receives.
  */
 function findStyleDefIn(collection: Element, name: string): Element | null {
   let found: Element | null = null;
@@ -94,7 +94,7 @@ function findStyleDefIn(collection: Element, name: string): Element | null {
  *
  * Returns the whole `styleDef` element and the environment it came from; the caller looks up
  * its own def inside it and does NOT fall back a second time. An empty or null `styleName`
- * resolves to nothing, matching `GenericMap.getStyle`'s first line (GenericMap.ts:507) — the
+ * resolves to nothing, matching `GenericMap.getStyle`'s first line — the
  * state of every instruction before the map's first `<style>` switch.
  */
 export function findStyleDef(
@@ -122,7 +122,7 @@ export function findStyleDef(
  *
  * `TempoDef`/`DynamicsDef` parse `@value` with {@link parseJavaDouble}, which THROWS on anything
  * Java's `Double.parseDouble` rejects; the surrounding factory catches that and returns null,
- * and `parseDefs` then skips the def entirely (GenericStyle.ts:62-63). So a
+ * and `parseDefs` then skips the def entirely. So a
  * `<dynamicsDef name="f" value="loud"/>` does not exist for lookup purposes, and a level of
  * `"f"` under it falls through to `parseFloat("f")` rather than to a NaN-valued def. The
  * `try`/`catch` here IS that factory's behaviour.
@@ -153,8 +153,8 @@ export function readDefValue(def: Element, read: AttributeReader = readParsed): 
  * where the date-based one would not.
  *
  * The def scan keeps the last VALID def of the name rather than the last def of the name:
- * `parseDefs` `continue`s past a def its factory rejected without assigning it
- * (GenericStyle.ts:62-63), so an invalid duplicate does not displace a valid earlier one.
+ * `parseDefs` `continue`s past a def its factory rejected without assigning it,
+ * so an invalid duplicate does not displace a valid earlier one.
  *
  * `read` supplies each def's `@value` text, as in {@link readDefValue}.
  */

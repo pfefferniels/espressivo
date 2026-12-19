@@ -138,17 +138,17 @@ export function estimatesFromMsm(
  *
  * Two shapes, both from `DynamicsMap.renderDynamicsToMap`:
  *
- * - Before the first instruction: the render loop writes a flat `velocity="100.0"` onto every
- *   note earlier than the first instruction's date (DynamicsMap.ts:251-253), so those notes
- *   carry a constant the document never wrote and no exaggeration of it can move.
- * - Under an unterminated transition: `getEndDate` answers `Number.MAX_VALUE` for the last
- *   instruction in a map (DynamicsMap.ts:190-196), so a final `<dynamics>` carrying
- *   `@transition.to` ramps across an unbounded span and never arrives — its target is scaled
- *   by the transform and still never rendered.
+ * - Before the first instruction: `DynamicsMap.renderDynamicsToMap` writes a flat
+ *   `velocity="100.0"` onto every note earlier than the first instruction's date, so those
+ *   notes carry a constant the document never wrote and no exaggeration of it can move.
+ * - Under an unterminated transition: `GenericMap.nextDateOfType` answers `Number.MAX_VALUE`
+ *   for the last instruction in a map, so a final `<dynamics>` carrying `@transition.to`
+ *   ramps across an unbounded span and never arrives — its target is scaled by the transform
+ *   and still never rendered.
  *
  * A part with no dynamics map at all — neither its own nor a global one — is the first case
  * taken to the whole part: `DynamicsMap.renderDynamicsToMap`'s static form writes 100.0 onto
- * every note (DynamicsMap.ts:286-289). Always a number, never null: both facts are symbolic,
+ * every note. Always a number, never null: both facts are symbolic,
  * and every MSM has them.
  */
 function unreachableLevels(
@@ -184,7 +184,7 @@ function unreachableLevels(
  * The dynamics map that governs one MSM part: its own MPM part's, or the global one.
  *
  * A part with a local map of a type does not additionally receive the global map of that type
- * — `Performance.getGlobalMapRecipients` (Performance.ts:792-808) hands the global map only to
+ * — `Performance.resolvePartMaps` hands the global map only to
  * the parts that have none.
  */
 function governingDynamicsMap(
@@ -198,7 +198,7 @@ function governingDynamicsMap(
 
 /**
  * The MPM part corresponding to an MSM part: by `@number` first, then by `@name` —
- * `Performance.getCorrespondingPart` (Performance.ts:313-319), in that order.
+ * `Performance.getCorrespondingPart`, in that order.
  */
 function correspondingEnvironment(
   read: AttributeReader,
@@ -354,9 +354,9 @@ function scaleOrNull(value: number | null, factor: number): number | null {
 /**
  * Toneduration distributions whose offsets can put a note's end before its start.
  *
- * The domain applies its offset to `@milliseconds.date.end` and to nothing else
- * (ImprecisionMap.ts:587-597), so the guard is reached when the widest value a distribution
- * can draw reaches a note's rendered length — and the same code path skips any note carrying
+ * `ImprecisionMap.renderImprecisionToMap` applies the domain's offset to
+ * `@milliseconds.date.end` and to nothing else, so the guard is reached when the widest value
+ * a distribution can draw reaches a note's rendered length — and the same code path skips any note carrying
  * no `@milliseconds.date.end`, which is the second reason a raw score cannot answer this.
  *
  * The magnitude is the largest of the distribution's atomic group, which is exactly the

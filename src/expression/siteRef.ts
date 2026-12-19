@@ -55,9 +55,9 @@ function reportableDate(element: Element): number | null {
 }
 
 /**
- * `@xml:id` / `@id`, read through the three-namespace lookup that resolves both spellings
- * (tree.ts:400-413) — MEI puts ids in the XML namespace, this converter's own output does
- * not, and both appear in real MPM.
+ * `@xml:id` / `@id`, read through the three-namespace lookup of `attribute` in `xml/tree.ts`,
+ * which resolves both spellings — MEI puts ids in the XML namespace, this converter's own
+ * output does not, and both appear in real MPM.
  */
 function xmlIdOf(element: Element): string | null {
   return attribute('id', element)?.getValue() ?? null;
