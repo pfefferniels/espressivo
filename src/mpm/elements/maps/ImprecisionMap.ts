@@ -1,6 +1,5 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
 import { RandomNumberProvider } from '../../../supplementary/RandomNumberProvider.js';
 import {
@@ -11,23 +10,247 @@ import {
   mapPresent,
   matchKind,
   ok,
+  optional,
   type Result,
 } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { GenericMap } from './GenericMap.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import {
-  DISTRIBUTION_BROWNIAN,
-  DISTRIBUTION_COMPENSATING_TRIANGLE,
-  DISTRIBUTION_GAUSSIAN,
-  DISTRIBUTION_TRIANGULAR,
-  DISTRIBUTION_UNIFORM,
+  DISTRIBUTION_LOCAL_NAME,
+  appendMeasurements,
+  distributionKindOf,
+  measurementValues,
   minAndMaxOfDistributionList,
   parseDistribution,
   type Distribution,
+  type DistributionKind,
   type UnknownDistributionFamily,
 } from './data/distribution.js';
+import {
+  NUMBER_CODEC,
+  writeAttributes,
+  type AttributeCodec,
+  type AttributeField,
+} from '../../../xml/attributeTable.js';
 import { deriveSeed } from '../../RenderOptions.js';
 import type { RenderContext } from '../../RenderOptions.js';
+
+/**
+ * Everything a `<distribution.uniform>` can say, for {@link ImprecisionMap.addDistribution}.
+ * Each field but `date`, the record's `startDate`, is named as in the record the renderer
+ * reads, {@link Distribution}'s arm of the same kind; so are the other families'.
+ */
+export interface AddUniformDistributionOptions {
+  readonly kind: 'uniform';
+  /** `@date`, in ticks. */
+  readonly date: number;
+  /** `@limit.lower`. */
+  readonly lowerLimit: number;
+  /** `@limit.upper`. */
+  readonly upperLimit: number;
+  /** `@seed`; a seed in the document beats `RenderOptions.seed` (RULE F7). */
+  readonly seed?: number;
+}
+
+/** Everything a `<distribution.gaussian>` can say; see {@link AddUniformDistributionOptions}. */
+export interface AddGaussianDistributionOptions {
+  readonly kind: 'gaussian';
+  readonly date: number;
+  /** `@deviation.standard`. */
+  readonly standardDeviation: number;
+  readonly lowerLimit: number;
+  readonly upperLimit: number;
+  readonly seed?: number;
+}
+
+/** Everything a `<distribution.triangular>` can say; see {@link AddUniformDistributionOptions}. */
+export interface AddTriangularDistributionOptions {
+  readonly kind: 'triangular';
+  readonly date: number;
+  readonly lowerLimit: number;
+  readonly upperLimit: number;
+  /** `@mode`. */
+  readonly mode: number;
+  /** `@clip.lower`. */
+  readonly lowerClip: number;
+  /** `@clip.upper`. */
+  readonly upperClip: number;
+  readonly seed?: number;
+}
+
+/**
+ * Everything a `<distribution.correlated.brownianNoise>` can say; see
+ * {@link AddUniformDistributionOptions}.
+ */
+export interface AddBrownianNoiseDistributionOptions {
+  readonly kind: 'brownian';
+  readonly date: number;
+  /** `@stepWidth.max`. */
+  readonly maxStepWidth: number;
+  readonly lowerLimit: number;
+  readonly upperLimit: number;
+  /** `@milliseconds.timingBasis`: the grid a note's millisecond date indexes the series on. */
+  readonly millisecondsTimingBasis: number;
+  readonly seed?: number;
+}
+
+/**
+ * Everything a `<distribution.correlated.compensatingTriangle>` can say; see
+ * {@link AddUniformDistributionOptions}.
+ */
+export interface AddCompensatingTriangleDistributionOptions {
+  readonly kind: 'compensatingTriangle';
+  readonly date: number;
+  /** `@degreeOfCorrelation`, written clamped at 0, as meico writes it. */
+  readonly degreeOfCorrelation: number;
+  readonly lowerLimit: number;
+  readonly upperLimit: number;
+  readonly lowerClip: number;
+  readonly upperClip: number;
+  readonly millisecondsTimingBasis: number;
+  readonly seed?: number;
+}
+
+/** Everything a `<distribution.list>` can say; see {@link AddUniformDistributionOptions}. */
+export interface AddDistributionListOptions {
+  readonly kind: 'list';
+  readonly date: number;
+  /** The series, written as `<measurement value="…">` children in this order. */
+  readonly measurements: readonly number[];
+  readonly millisecondsTimingBasis: number;
+}
+
+/** One distribution of any family, for {@link ImprecisionMap.addDistribution}. */
+export type AddDistributionOptions =
+  | AddUniformDistributionOptions
+  | AddGaussianDistributionOptions
+  | AddTriangularDistributionOptions
+  | AddBrownianNoiseDistributionOptions
+  | AddCompensatingTriangleDistributionOptions
+  | AddDistributionListOptions;
+
+/**
+ * The fields of family `K`'s options written as attributes: all but `kind`, which is the
+ * element's name, and a list's measurements, which are its children.
+ */
+type DistributionAttributes<K extends DistributionKind> = Omit<
+  Extract<AddDistributionOptions, { readonly kind: K }>,
+  'kind' | 'measurements'
+>;
+
+/**
+ * What {@link ImprecisionMap.updateDistributionAt} accepts: the family of the distribution to
+ * patch, and any of its attributes. A list's measurements are children, not attributes, and
+ * are not patchable.
+ */
+export type DistributionPatch = {
+  readonly [K in DistributionKind]: { readonly kind: K } & Partial<DistributionAttributes<K>>;
+}[DistributionKind];
+
+const DATE: AttributeField<number, true> = { name: 'date', codec: NUMBER_CODEC, required: true };
+const LOWER_LIMIT: AttributeField<number, true> = {
+  name: 'limit.lower',
+  codec: NUMBER_CODEC,
+  required: true,
+};
+const UPPER_LIMIT: AttributeField<number, true> = {
+  name: 'limit.upper',
+  codec: NUMBER_CODEC,
+  required: true,
+};
+const LOWER_CLIP: AttributeField<number, true> = {
+  name: 'clip.lower',
+  codec: NUMBER_CODEC,
+  required: true,
+};
+const UPPER_CLIP: AttributeField<number, true> = {
+  name: 'clip.upper',
+  codec: NUMBER_CODEC,
+  required: true,
+};
+const TIMING_BASIS: AttributeField<number, true> = {
+  name: 'milliseconds.timingBasis',
+  codec: NUMBER_CODEC,
+  required: true,
+};
+const SEED: AttributeField<number, false> = { name: 'seed', codec: NUMBER_CODEC, required: false };
+
+/**
+ * A degree of correlation, written clamped at 0 as meico's
+ * `addDistributionCompensatingTriangle` writes it, and read back as written.
+ */
+const CORRELATION_CODEC: AttributeCodec<number> = {
+  encode: (value) => NUMBER_CODEC.encode(Math.max(value, 0.0)),
+  decode: NUMBER_CODEC.decode,
+};
+
+/**
+ * Each family's element: its attributes named once, shared rows by one constant, in the order
+ * written, which is byte-visible and meico's (date, the family's own parameter, the limits, the
+ * mode and clips, the timing basis, the seed). Total over {@link DistributionKind}.
+ */
+const DISTRIBUTION: {
+  readonly [K in DistributionKind]: InstructionCodec<DistributionAttributes<K>>;
+} = {
+  uniform: {
+    localName: DISTRIBUTION_LOCAL_NAME.uniform,
+    attributes: { date: DATE, lowerLimit: LOWER_LIMIT, upperLimit: UPPER_LIMIT, seed: SEED },
+  },
+  gaussian: {
+    localName: DISTRIBUTION_LOCAL_NAME.gaussian,
+    attributes: {
+      date: DATE,
+      standardDeviation: { name: 'deviation.standard', codec: NUMBER_CODEC, required: true },
+      lowerLimit: LOWER_LIMIT,
+      upperLimit: UPPER_LIMIT,
+      seed: SEED,
+    },
+  },
+  triangular: {
+    localName: DISTRIBUTION_LOCAL_NAME.triangular,
+    attributes: {
+      date: DATE,
+      lowerLimit: LOWER_LIMIT,
+      upperLimit: UPPER_LIMIT,
+      mode: { name: 'mode', codec: NUMBER_CODEC, required: true },
+      lowerClip: LOWER_CLIP,
+      upperClip: UPPER_CLIP,
+      seed: SEED,
+    },
+  },
+  brownian: {
+    localName: DISTRIBUTION_LOCAL_NAME.brownian,
+    attributes: {
+      date: DATE,
+      maxStepWidth: { name: 'stepWidth.max', codec: NUMBER_CODEC, required: true },
+      lowerLimit: LOWER_LIMIT,
+      upperLimit: UPPER_LIMIT,
+      millisecondsTimingBasis: TIMING_BASIS,
+      seed: SEED,
+    },
+  },
+  compensatingTriangle: {
+    localName: DISTRIBUTION_LOCAL_NAME.compensatingTriangle,
+    attributes: {
+      date: DATE,
+      degreeOfCorrelation: {
+        name: 'degreeOfCorrelation',
+        codec: CORRELATION_CODEC,
+        required: true,
+      },
+      lowerLimit: LOWER_LIMIT,
+      upperLimit: UPPER_LIMIT,
+      lowerClip: LOWER_CLIP,
+      upperClip: UPPER_CLIP,
+      millisecondsTimingBasis: TIMING_BASIS,
+      seed: SEED,
+    },
+  },
+  list: {
+    localName: DISTRIBUTION_LOCAL_NAME.list,
+    attributes: { date: DATE, millisecondsTimingBasis: TIMING_BASIS },
+  },
+};
 
 /** One distribution together with the stretch of the timeline it governs. */
 export interface DistributionSpan {
@@ -392,20 +615,107 @@ export class ImprecisionMap extends GenericMap {
     return this.getXml().getAttributeValue('detuneUnit') ?? '';
   }
 
+  /**
+   * Add a distribution of any family, after every entry already at its date. Its attributes
+   * are written in the order of the family's table in `DISTRIBUTION`, each always but the
+   * optional `seed`; a list's measurements follow as `<measurement value="…">` children, in the
+   * order given.
+   *
+   * @returns the new entry's index. O(entries + measurements).
+   */
+  addDistribution(options: AddDistributionOptions): number {
+    return matchKind(options, {
+      uniform: (o) => this.addInstruction(DISTRIBUTION.uniform, o),
+      gaussian: (o) => this.addInstruction(DISTRIBUTION.gaussian, o),
+      triangular: (o) => this.addInstruction(DISTRIBUTION.triangular, o),
+      brownian: (o) => this.addInstruction(DISTRIBUTION.brownian, o),
+      compensatingTriangle: (o) => this.addInstruction(DISTRIBUTION.compensatingTriangle, o),
+      list: (o) => {
+        const index = this.addInstruction(DISTRIBUTION.list, o);
+        appendMeasurements(this.entryAt(index).value, o.measurements);
+        return index;
+      },
+    });
+  }
+
+  /**
+   * The distribution at `index` as the options that would write it, the document as it stands,
+   * or null where the entry is not a distribution of a known family or lacks an attribute its
+   * options require. The entry is found as {@link distributionAt} finds it: an index past the
+   * end reads the last one.
+   *
+   * A list's measurements are read with the renderer's own reader, which skips a
+   * `<measurement>` without a value; every list {@link addDistribution} wrote survives it.
+   * O(attributes + measurements).
+   */
+  getDistributionOptionsOf(index: number): AddDistributionOptions | null {
+    const i = this.clampEntryIndex(index);
+    if (i < 0) return null;
+    const element = this.entryAt(i).value;
+    const kind = distributionKindOf(element.getLocalName());
+    if (kind === null) return null;
+    const tagged = <K extends DistributionKind, O extends { readonly date: number }>(
+      family: K,
+      codec: InstructionCodec<O>,
+    ): ({ readonly kind: K } & O) | null =>
+      mapPresent(this.instructionOptionsOf(i, codec), (options) => ({ kind: family, ...options }));
+    switch (kind) {
+      case 'uniform':
+        return tagged(kind, DISTRIBUTION.uniform);
+      case 'gaussian':
+        return tagged(kind, DISTRIBUTION.gaussian);
+      case 'triangular':
+        return tagged(kind, DISTRIBUTION.triangular);
+      case 'brownian':
+        return tagged(kind, DISTRIBUTION.brownian);
+      case 'compensatingTriangle':
+        return tagged(kind, DISTRIBUTION.compensatingTriangle);
+      case 'list':
+        return mapPresent(tagged(kind, DISTRIBUTION.list), (options) => ({
+          ...options,
+          measurements: measurementValues(element),
+        }));
+    }
+  }
+
+  /**
+   * Patch the distribution at `index` in place: a field the patch omits is left alone, one it
+   * carries as `undefined` has its attribute removed, anything else is written as
+   * {@link addDistribution} writes it. Patching `date` re-sorts the map
+   * ({@link GenericMap.updateInstructionAt}).
+   *
+   * @returns false, writing nothing, where the entry is not a distribution of `patch.kind`.
+   *   O(attributes), or O(entries²) when `date` is patched.
+   */
+  updateDistributionAt(index: number, patch: DistributionPatch): boolean {
+    return matchKind(patch, {
+      uniform: (p) => this.updateInstructionAt(index, DISTRIBUTION.uniform, p),
+      gaussian: (p) => this.updateInstructionAt(index, DISTRIBUTION.gaussian, p),
+      triangular: (p) => this.updateInstructionAt(index, DISTRIBUTION.triangular, p),
+      brownian: (p) => this.updateInstructionAt(index, DISTRIBUTION.brownian, p),
+      compensatingTriangle: (p) =>
+        this.updateInstructionAt(index, DISTRIBUTION.compensatingTriangle, p),
+      list: (p) => this.updateInstructionAt(index, DISTRIBUTION.list, p),
+    });
+  }
+
+  /** {@link addDistribution} for a uniform distribution; a null `seed` writes none. */
   addDistributionUniform(
     date: number,
     lowerLimit: number,
     upperLimit: number,
     seed?: number | null,
   ): number {
-    const e = new Element(DISTRIBUTION_UNIFORM, MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(date)));
-    e.addAttribute(new Attribute('limit.lower', String(lowerLimit)));
-    e.addAttribute(new Attribute('limit.upper', String(upperLimit)));
-    if (seed !== undefined && seed !== null) e.addAttribute(new Attribute('seed', String(seed)));
-    return this.insertElement({ key: date, value: e }, false);
+    return this.addDistribution({
+      kind: 'uniform',
+      date,
+      lowerLimit,
+      upperLimit,
+      seed: optional(seed),
+    });
   }
 
+  /** {@link addDistribution} for a gaussian distribution; a null `seed` writes none. */
   addDistributionGaussian(
     date: number,
     standardDeviation: number,
@@ -413,15 +723,17 @@ export class ImprecisionMap extends GenericMap {
     upperLimit: number,
     seed?: number | null,
   ): number {
-    const e = new Element(DISTRIBUTION_GAUSSIAN, MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(date)));
-    e.addAttribute(new Attribute('deviation.standard', String(standardDeviation)));
-    e.addAttribute(new Attribute('limit.lower', String(lowerLimit)));
-    e.addAttribute(new Attribute('limit.upper', String(upperLimit)));
-    if (seed !== undefined && seed !== null) e.addAttribute(new Attribute('seed', String(seed)));
-    return this.insertElement({ key: date, value: e }, false);
+    return this.addDistribution({
+      kind: 'gaussian',
+      date,
+      standardDeviation,
+      lowerLimit,
+      upperLimit,
+      seed: optional(seed),
+    });
   }
 
+  /** {@link addDistribution} for a triangular distribution; a null `seed` writes none. */
   addDistributionTriangular(
     date: number,
     lowerLimit: number,
@@ -431,17 +743,19 @@ export class ImprecisionMap extends GenericMap {
     upperClip: number,
     seed?: number | null,
   ): number {
-    const e = new Element(DISTRIBUTION_TRIANGULAR, MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(date)));
-    e.addAttribute(new Attribute('limit.lower', String(lowerLimit)));
-    e.addAttribute(new Attribute('limit.upper', String(upperLimit)));
-    e.addAttribute(new Attribute('mode', String(mode)));
-    e.addAttribute(new Attribute('clip.lower', String(lowerClip)));
-    e.addAttribute(new Attribute('clip.upper', String(upperClip)));
-    if (seed !== undefined && seed !== null) e.addAttribute(new Attribute('seed', String(seed)));
-    return this.insertElement({ key: date, value: e }, false);
+    return this.addDistribution({
+      kind: 'triangular',
+      date,
+      lowerLimit,
+      upperLimit,
+      mode,
+      lowerClip,
+      upperClip,
+      seed: optional(seed),
+    });
   }
 
+  /** {@link addDistribution} for brownian noise; a null `seed` writes none. */
   addDistributionBrownianNoise(
     date: number,
     maxStepWidth: number,
@@ -450,16 +764,21 @@ export class ImprecisionMap extends GenericMap {
     millisecondsTimingBasis: number,
     seed?: number | null,
   ): number {
-    const e = new Element(DISTRIBUTION_BROWNIAN, MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(date)));
-    e.addAttribute(new Attribute('stepWidth.max', String(maxStepWidth)));
-    e.addAttribute(new Attribute('limit.lower', String(lowerLimit)));
-    e.addAttribute(new Attribute('limit.upper', String(upperLimit)));
-    e.addAttribute(new Attribute('milliseconds.timingBasis', String(millisecondsTimingBasis)));
-    if (seed !== undefined && seed !== null) e.addAttribute(new Attribute('seed', String(seed)));
-    return this.insertElement({ key: date, value: e }, false);
+    return this.addDistribution({
+      kind: 'brownian',
+      date,
+      maxStepWidth,
+      lowerLimit,
+      upperLimit,
+      millisecondsTimingBasis,
+      seed: optional(seed),
+    });
   }
 
+  /**
+   * {@link addDistribution} for a compensating triangle; a negative `degreeOfCorrelation` is
+   * written as 0, and a null `seed` writes none.
+   */
   addDistributionCompensatingTriangle(
     date: number,
     degreeOfCorrelation: number,
@@ -470,23 +789,32 @@ export class ImprecisionMap extends GenericMap {
     millisecondsTimingBasis: number,
     seed?: number | null,
   ): number {
-    const e = new Element(DISTRIBUTION_COMPENSATING_TRIANGLE, MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(date)));
-    e.addAttribute(
-      new Attribute('degreeOfCorrelation', String(Math.max(degreeOfCorrelation, 0.0))),
-    );
-    e.addAttribute(new Attribute('limit.lower', String(lowerLimit)));
-    e.addAttribute(new Attribute('limit.upper', String(upperLimit)));
-    e.addAttribute(new Attribute('clip.lower', String(lowerClip)));
-    e.addAttribute(new Attribute('clip.upper', String(upperClip)));
-    e.addAttribute(new Attribute('milliseconds.timingBasis', String(millisecondsTimingBasis)));
-    if (seed !== undefined && seed !== null) e.addAttribute(new Attribute('seed', String(seed)));
-    return this.insertElement({ key: date, value: e }, false);
+    return this.addDistribution({
+      kind: 'compensatingTriangle',
+      date,
+      degreeOfCorrelation,
+      lowerLimit,
+      upperLimit,
+      lowerClip,
+      upperClip,
+      millisecondsTimingBasis,
+      seed: optional(seed),
+    });
   }
 
+  /**
+   * Add `list`, a `<distribution.list>` the caller built with its `<measurement>` children,
+   * after every entry already at its date: `@date` and `@milliseconds.timingBasis` are
+   * appended to its attributes in the list table's order, and the element itself becomes the
+   * entry, so the caller's reference is to the map's element. {@link addDistribution} builds
+   * the element instead.
+   *
+   * Precondition: `list` carries neither attribute.
+   *
+   * @returns the new entry's index. O(entries).
+   */
   addDistributionList(date: number, list: Element, millisecondsTimingBasis: number): number {
-    list.addAttribute(new Attribute('date', String(date)));
-    list.addAttribute(new Attribute('milliseconds.timingBasis', String(millisecondsTimingBasis)));
+    writeAttributes(list, DISTRIBUTION.list.attributes, { date, millisecondsTimingBasis });
     return this.insertElement({ key: date, value: list }, false);
   }
 

@@ -192,7 +192,12 @@ export {
   type AddAccentuationPatternOptions,
 } from './mpm/elements/maps/MetricalAccentuationMap.js';
 export { AsynchronyMap, type AddAsynchronyOptions } from './mpm/elements/maps/AsynchronyMap.js';
-export { ImprecisionMap, type DistributionSpan } from './mpm/elements/maps/ImprecisionMap.js';
+export {
+  ImprecisionMap,
+  type AddDistributionOptions,
+  type DistributionPatch,
+  type DistributionSpan,
+} from './mpm/elements/maps/ImprecisionMap.js';
 
 // Map kinds: `Dated.getMapOfKind` is typed through `MapOfKind`; `mapOfKind` is the checked
 // narrowing of a map already held.

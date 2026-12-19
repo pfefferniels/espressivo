@@ -1,4 +1,5 @@
-import type { Element } from '../../../../xml/XomTypes.js';
+import { Attribute, Element } from '../../../../xml/XomTypes.js';
+import { MPM_NAMESPACE } from '../../../names.js';
 import {
   err,
   filterMap,
@@ -84,6 +85,11 @@ const KIND_OF_LOCAL_NAME: ReadonlyMap<string, DistributionKind> = new Map(
     ([kind, localName]) => [localName, kind as DistributionKind] as const,
   ),
 );
+
+/** The family an element named `localName` is, or null for a name no family has. */
+export function distributionKindOf(localName: string): DistributionKind | null {
+  return KIND_OF_LOCAL_NAME.get(localName) ?? null;
+}
 
 /**
  * What every family carries, whichever it is.
@@ -218,9 +224,29 @@ function intAttribute(xml: Element, name: string): number | null {
   return mapPresent(xml.getAttribute(name), (a) => parseInt(a.getValue()));
 }
 
-/** The `<measurement value="…">` children, in document order. A child with no value is skipped. */
-function measurementValues(xml: Element): readonly number[] {
-  return filterMap(xml.getChildElements('measurement'), (m) => floatAttribute(m, 'value'));
+/** A `distribution.list` child, one per value of the series, and the attribute holding it. */
+const MEASUREMENT = 'measurement';
+const MEASUREMENT_VALUE = 'value';
+
+/**
+ * The `<measurement value="…">` children, in document order. A child with no value is skipped.
+ * O(children).
+ */
+export function measurementValues(xml: Element): readonly number[] {
+  return filterMap(xml.getChildElements(MEASUREMENT), (m) => floatAttribute(m, MEASUREMENT_VALUE));
+}
+
+/**
+ * Append to `list` a `<measurement value="…">` per value, in order, each value spelled as
+ * `String` spells it, so that {@link measurementValues} reads `values` back after any
+ * measurements `list` already has. O(values).
+ */
+export function appendMeasurements(list: Element, values: readonly number[]): void {
+  for (const value of values) {
+    const measurement = new Element(MEASUREMENT, MPM_NAMESPACE);
+    measurement.addAttribute(new Attribute(MEASUREMENT_VALUE, String(value)));
+    list.appendChild(measurement);
+  }
 }
 
 /**

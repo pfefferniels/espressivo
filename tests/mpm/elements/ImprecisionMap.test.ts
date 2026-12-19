@@ -4,6 +4,7 @@ import {
   ImprecisionMap,
   providerFor,
   resolveTimingBasis,
+  type AddDistributionOptions,
   type DistributionSpan,
 } from '../../../src/mpm/elements/maps/ImprecisionMap.js';
 import {
@@ -22,6 +23,7 @@ import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Builder, Element, Attribute } from '../../../src/xml/XomTypes.js';
 import { RandomNumberProvider } from '../../../src/supplementary/RandomNumberProvider.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
+import { expectOptionsRoundTrip } from '../../support/optionsRoundTrip.js';
 
 /**
  * Narrow inside a test without an `!` or a cast: `expect(...)` cannot narrow a type, so this
@@ -357,6 +359,173 @@ describe('ImprecisionMap', () => {
           `<measurement value="1.0" />` +
           `</distribution.list>`,
       );
+    });
+  });
+
+  describe('addDistribution / getDistributionOptionsOf / updateDistributionAt', () => {
+    const NS = Mpm.MPM_NAMESPACE;
+    const makeMap = () => ImprecisionMap.createImprecisionMap('timing');
+
+    it('writes a list with its measurements as children, in the order given', () => {
+      const map = makeMap();
+      const index = map.addDistribution({
+        kind: 'list',
+        date: 0,
+        measurements: [-3.5, 0, 7.25],
+        millisecondsTimingBasis: 400,
+      });
+      expect(map.getElement(index)?.toXML()).toBe(
+        `<distribution.list xmlns="${NS}" date="0" milliseconds.timingBasis="400">` +
+          `<measurement value="-3.5" /><measurement value="0" /><measurement value="7.25" />` +
+          `</distribution.list>`,
+      );
+      const d = distributionOf(map, index);
+      assume(d.kind === 'list');
+      expect(d.distributionList).toEqual([-3.5, 0, 7.25]);
+    });
+
+    it('round-trips every family addDistribution can write', () => {
+      expectOptionsRoundTrip<ImprecisionMap, AddDistributionOptions>({
+        makeMap,
+        add: (map, o) => map.addDistribution(o),
+        read: (map, i) => map.getDistributionOptionsOf(i),
+        samples: [
+          { kind: 'uniform', date: 0, lowerLimit: -20, upperLimit: 30 },
+          { kind: 'uniform', date: 10, lowerLimit: -1.5, upperLimit: 1.5, seed: 42 },
+          { kind: 'gaussian', date: 0, standardDeviation: 3.5, lowerLimit: -4, upperLimit: 4 },
+          {
+            kind: 'triangular',
+            date: 50,
+            lowerLimit: -20,
+            upperLimit: 20,
+            mode: 5,
+            lowerClip: -15,
+            upperClip: 15,
+            seed: 123,
+          },
+          {
+            kind: 'brownian',
+            date: 0,
+            maxStepWidth: 2.5,
+            lowerLimit: -10,
+            upperLimit: 10,
+            millisecondsTimingBasis: 500,
+          },
+          {
+            kind: 'compensatingTriangle',
+            date: 0,
+            degreeOfCorrelation: -0.5,
+            lowerLimit: -10,
+            upperLimit: 10,
+            lowerClip: -5,
+            upperClip: 5,
+            millisecondsTimingBasis: 300,
+            seed: 7,
+          },
+          { kind: 'list', date: 0, measurements: [], millisecondsTimingBasis: 100 },
+          { kind: 'list', date: 480, measurements: [1, -2.5], millisecondsTimingBasis: 250 },
+        ],
+      });
+    });
+
+    it('reads the family and every attribute, an absent seed as undefined', () => {
+      const map = makeMap();
+      map.addDistributionTriangular(50, -20, 20, 5, -15, 15);
+      expect(map.getDistributionOptionsOf(0)).toStrictEqual({
+        kind: 'triangular',
+        date: 50,
+        lowerLimit: -20,
+        upperLimit: 20,
+        mode: 5,
+        lowerClip: -15,
+        upperClip: 15,
+        seed: undefined,
+      });
+    });
+
+    it('reads an index past the end as the last entry', () => {
+      const map = makeMap();
+      map.addDistributionUniform(0, -1, 1);
+      map.addDistributionGaussian(480, 2, -4, 4, 9);
+      expect(map.getDistributionOptionsOf(5)?.kind).toBe('gaussian');
+    });
+
+    it('answers null for a style switch, an unknown family, and a missing parameter', () => {
+      const map = makeMap();
+      map.addStyleSwitch(0, 'style');
+      expect(map.getDistributionOptionsOf(0)).toBeNull();
+
+      const unknown = makeMap();
+      const wibble = new Element('distribution.wibble', NS);
+      wibble.addAttribute(new Attribute('date', '0'));
+      unknown.addElement(wibble);
+      expect(unknown.getDistributionOptionsOf(0)).toBeNull();
+
+      const partial = makeMap();
+      partial.addDistributionUniform(0, -1, 1);
+      const e = partial.getElement(0)!;
+      e.removeAttribute(e.getAttribute('limit.upper')!);
+      expect(partial.getDistributionOptionsOf(0)).toBeNull();
+    });
+
+    it('patches in place, appends a new attribute in table order, removes an undefined one', () => {
+      const map = makeMap();
+      map.addDistributionTriangular(0, -2, 2, 0, -1, 1);
+      map.getElement(0)?.addAttribute(new Attribute('corresp', 'arg1'));
+
+      expect(map.updateDistributionAt(0, { kind: 'triangular', seed: 5, mode: 1 })).toBe(true);
+      expect(map.getElement(0)?.toXML()).toBe(
+        `<distribution.triangular xmlns="${NS}" date="0" limit.lower="-2" limit.upper="2" mode="1" clip.lower="-1" clip.upper="1" corresp="arg1" seed="5" />`,
+      );
+
+      map.updateDistributionAt(0, { kind: 'triangular', seed: undefined });
+      expect(map.getElement(0)?.getAttribute('seed')).toBeNull();
+    });
+
+    it('clamps a patched correlation at 0, as the writer does', () => {
+      const map = makeMap();
+      map.addDistributionCompensatingTriangle(0, 0.5, -1, 1, -1, 1, 200);
+      map.updateDistributionAt(0, { kind: 'compensatingTriangle', degreeOfCorrelation: -2 });
+      expect(map.getElement(0)?.getAttributeValue('degreeOfCorrelation')).toBe('0');
+    });
+
+    it('leaves a list’s measurements alone', () => {
+      const map = makeMap();
+      map.addDistribution({
+        kind: 'list',
+        date: 0,
+        measurements: [1, 2],
+        millisecondsTimingBasis: 100,
+      });
+      map.updateDistributionAt(0, { kind: 'list', millisecondsTimingBasis: 50 });
+      expect(map.getDistributionOptionsOf(0)).toStrictEqual({
+        kind: 'list',
+        date: 0,
+        millisecondsTimingBasis: 50,
+        measurements: [1, 2],
+      });
+    });
+
+    it('re-keys and re-sorts the map when @date is patched', () => {
+      const map = makeMap();
+      map.addDistributionUniform(0, -1, 1);
+      map.addDistributionGaussian(480, 2, -4, 4);
+
+      map.updateDistributionAt(0, { kind: 'uniform', date: 960 });
+      expect(map.getAllElements().map((e) => e.key)).toEqual([480, 960]);
+      expect(map.getDistributionOptionsOf(1)?.kind).toBe('uniform');
+    });
+
+    it('refuses, writing nothing, an entry of another family or no family', () => {
+      const map = makeMap();
+      map.addDistributionUniform(0, -1, 1);
+      const before = map.getElement(0)?.toXML();
+      expect(map.updateDistributionAt(0, { kind: 'gaussian', standardDeviation: 3 })).toBe(false);
+      expect(map.getElement(0)?.toXML()).toBe(before);
+
+      const styled = makeMap();
+      styled.addStyleSwitch(0, 'style');
+      expect(styled.updateDistributionAt(0, { kind: 'uniform', lowerLimit: 0 })).toBe(false);
     });
   });
 
