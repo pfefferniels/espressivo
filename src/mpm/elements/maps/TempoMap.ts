@@ -1,6 +1,4 @@
-import { Attribute, Element } from '../../../xml/XomTypes.js';
-import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import type { KeyValue } from '../../../supplementary/KeyValue.js';
+import { Element } from '../../../xml/XomTypes.js';
 import { discard, elementAt, type Report } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
@@ -14,6 +12,28 @@ import {
 } from './data/tempo.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
 import { NUMBER_CODEC, NUMBER_OR_STRING_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
+import {
+  computed,
+  readPerformedNotes,
+  withAppended,
+  writePerformedNotes,
+  type PerformedNote,
+  type PerformedNotes,
+} from '../../render/performedNotes.js';
+
+/** An end date waiting for the tempo instruction whose span holds it: the row's index and the date. */
+interface PendingEnd {
+  readonly row: number;
+  readonly endDate: number;
+}
+
+// [knowledge] meico reads a performed onset with `parseFloat` of the attribute's value, and the
+// value of an absent attribute is the empty string, so an entry without `date.perf` is timed at
+// NaN. Every map a render collects is seeded with one; an entry without one reaches here only
+// through `renderTempoToMap` on a map the caller did not seed.
+function performedOnset(note: PerformedNote): number {
+  return note.datePerf === null ? NaN : note.datePerf.value;
+}
 
 /**
  * Everything a `<tempo>` element can say, for {@link TempoMap.addTempo} (RULE F5's
@@ -207,50 +227,38 @@ export class TempoMap extends GenericMap {
   }
 
   /**
-   * Write `milliseconds.date` and `milliseconds.date.end` onto every entry of `map`.
-   * This is the tick ⇒ millisecond conversion the rest of the pipeline builds on.
+   * Time every row of `notes`: `milliseconds.date` and `milliseconds.date.end`, appended. This is
+   * the tick ⇒ millisecond conversion the rest of the pipeline builds on.
    *
-   * With no tempo instructions at all, everything is timed at MPM's default 100 bpm via
-   * {@link computeMillisecondsForNoTempo} and the method returns early.
+   * With no tempo instructions at all, every row is timed at MPM's default 100 bpm via
+   * {@link computeMillisecondsForNoTempo}, its end from `duration.perf` alone.
    *
-   * Otherwise both the tempo map and the target map are walked **once**, together:
-   * `mapIndex` is declared outside the tempo loop and never rewound, so each map entry
-   * is timed by exactly one tempo instruction. Milliseconds accumulate — a tempo
-   * instruction's own start is the previous instruction's start plus the elapsed
-   * duration of that previous span (`computeDiffTiming` returns a *difference*, hence
-   * the name), so the running sum in `startDateMilliseconds` is what keeps successive
-   * tempi continuous. Do not restructure this into two independent passes.
+   * Otherwise the instructions and the rows are walked **once**, together: the row cursor is
+   * declared outside the tempo loop and never rewound, so each row is timed by exactly one tempo
+   * instruction. Milliseconds accumulate — a tempo instruction's own start is the previous
+   * instruction's start plus the elapsed duration of that previous span (`computeDiffTiming`
+   * returns a *difference*, hence the name), so the running sum in `startDateMilliseconds` is what
+   * keeps successive tempi continuous. Do not restructure this into two independent passes.
    *
-   * `pendingDurations` exists because a note can start under one tempo and end under a
-   * later one. Such notes are parked and retried against each subsequent instruction; an end
-   * date beyond the current span leaves the entry pending for the next round.
+   * `pending` exists because a note can start under one tempo and end under a later one. Such
+   * rows are parked and retried against each subsequent instruction; an end date beyond the current
+   * span leaves the row pending for the next round. A row with a `duration.perf` but no
+   * `date.end.perf` gets one, appended before its end is timed.
+   *
+   * The walk stops reading instructions once every row is timed, so a malformed instruction past
+   * that point is not reported: `report` hears what meico's walk reads.
+   *
+   * Postcondition: the rows of `notes`, in order, with only `millisecondsDate`,
+   * `millisecondsDateEnd`, `dateEndPerf` and `appended` changed. O(rows + instructions), plus a
+   * transition's Simpson sum per timed date.
    */
-  renderTempoToMap(map: GenericMap | null, ppq: number, report: Report = discard): void {
-    if (map === null) return;
+  renderTempo(notes: PerformedNotes, ppq: number, report: Report = discard): PerformedNotes {
+    if (this.size() === 0) return notes.map((note) => TempoMap.timedWithoutTempo(note, ppq));
 
-    let mapIndex = 0;
-
-    if (this.size() === 0) {
-      for (; mapIndex < map.size(); ++mapIndex) {
-        const mapEntry = elementAt(map.getAllElements(), mapIndex, 'target entry');
-        const date = parseFloat(getAttributeValue('date.perf', mapEntry.value));
-        const ms = TempoMap.computeMillisecondsForNoTempo(date, ppq);
-        mapEntry.value.addAttribute(new Attribute('milliseconds.date', String(ms)));
-        const durAtt = attribute('duration.perf', mapEntry.value);
-        if (durAtt === null) continue;
-        const endDate = date + parseFloat(durAtt.getValue());
-        mapEntry.value.addAttribute(
-          new Attribute(
-            'milliseconds.date.end',
-            String(TempoMap.computeMillisecondsForNoTempo(endDate, ppq)),
-          ),
-        );
-      }
-      return;
-    }
-
+    const out = [...notes];
+    let row = 0;
     let previous: { readonly tempo: Tempo; readonly startDateMilliseconds: number } | null = null;
-    const pendingDurations: KeyValue<number, number>[] = [];
+    const pending: PendingEnd[] = [];
 
     for (let tempoIndex = 0; tempoIndex < this.size(); ++tempoIndex) {
       const td = this.getTempoDataOf(tempoIndex, report);
@@ -265,82 +273,110 @@ export class TempoMap extends GenericMap {
             previous.startDateMilliseconds;
       previous = { tempo: td, startDateMilliseconds };
 
-      let milliseconds: number;
-      for (; mapIndex < map.size(); ++mapIndex) {
-        const mapEntry = elementAt(map.getAllElements(), mapIndex, 'target entry');
-        if (mapEntry.key > td.endDate) break;
+      for (; row < out.length; ++row) {
+        let note = elementAt(out, row, 'performed note');
+        if (note.date > td.endDate) break;
 
-        const date = parseFloat(getAttributeValue('date.perf', mapEntry.value));
-        if (mapEntry.key <= td.startDate)
-          milliseconds = TempoMap.computeDiffTiming(date, ppq, null);
-        else milliseconds = TempoMap.computeDiffTiming(date, ppq, td) + startDateMilliseconds;
-        mapEntry.value.addAttribute(new Attribute('milliseconds.date', String(milliseconds)));
+        const date = performedOnset(note);
+        const milliseconds =
+          note.date <= td.startDate
+            ? TempoMap.computeDiffTiming(date, ppq, null)
+            : TempoMap.computeDiffTiming(date, ppq, td) + startDateMilliseconds;
+        note = withAppended(note, 'millisecondsDate', computed(milliseconds));
 
-        const dateEndAtt = attribute('date.end.perf', mapEntry.value);
-        if (dateEndAtt !== null) {
-          const endDate = parseFloat(dateEndAtt.getValue());
-          pendingDurations.push({ key: endDate, value: mapIndex });
-          continue;
+        if (note.dateEndPerf !== null) {
+          pending.push({ row, endDate: note.dateEndPerf.value });
+        } else if (note.durationPerf !== null) {
+          const endDate = date + note.durationPerf.value;
+          note = withAppended(note, 'dateEndPerf', computed(endDate));
+          pending.push({ row, endDate });
         }
-        const durAtt = attribute('duration.perf', mapEntry.value);
-        if (durAtt !== null) {
-          const endDate = date + parseFloat(durAtt.getValue());
-          mapEntry.value.addAttribute(new Attribute('date.end.perf', String(endDate)));
-          pendingDurations.push({ key: endDate, value: mapIndex });
-        }
+        out[row] = note;
       }
 
-      // Resolve the pending durations that fall under this tempo instruction, packing the
-      // rest back down to the front of the array in their old order.
+      // Resolve the pending ends that fall under this tempo instruction, packing the rest back
+      // down to the front of the array in their old order.
       //
-      // NOT a prefix drain like `RubatoMap`'s: every entry is examined, because a note ending
-      // past this span may sit in front of one ending inside it.
+      // NOT a prefix drain like rubato's: every entry is examined, because a note ending past
+      // this span may sit in front of one ending inside it.
       let kept = 0;
-      for (const pd of pendingDurations) {
-        const endDate = pd.key;
+      for (const pd of pending) {
+        const { endDate } = pd;
         if (endDate > td.endDate) {
-          pendingDurations[kept++] = pd;
+          pending[kept++] = pd;
           continue;
         }
-        if (endDate <= td.startDate) milliseconds = TempoMap.computeDiffTiming(endDate, ppq, null);
-        else milliseconds = TempoMap.computeDiffTiming(endDate, ppq, td) + startDateMilliseconds;
-        elementAt(map.getAllElements(), pd.value, 'target entry').value.addAttribute(
-          new Attribute('milliseconds.date.end', String(milliseconds)),
-        );
+        const milliseconds =
+          endDate <= td.startDate
+            ? TempoMap.computeDiffTiming(endDate, ppq, null)
+            : TempoMap.computeDiffTiming(endDate, ppq, td) + startDateMilliseconds;
+        const note = elementAt(out, pd.row, 'performed note');
+        out[pd.row] = withAppended(note, 'millisecondsDateEnd', computed(milliseconds));
       }
-      pendingDurations.length = kept;
+      pending.length = kept;
 
-      if (mapIndex >= map.size() && pendingDurations.length === 0) break;
+      if (row >= out.length && pending.length === 0) break;
     }
+    return out;
   }
 
+  /** One row timed at MPM's default tempo, its end from `duration.perf` alone. */
+  private static timedWithoutTempo(note: PerformedNote, ppq: number): PerformedNote {
+    const date = performedOnset(note);
+    const ms = TempoMap.computeMillisecondsForNoTempo(date, ppq);
+    const timed = withAppended(note, 'millisecondsDate', computed(ms));
+    if (note.durationPerf === null) return timed;
+    const endDate = date + note.durationPerf.value;
+    const endMs = TempoMap.computeMillisecondsForNoTempo(endDate, ppq);
+    return withAppended(timed, 'millisecondsDateEnd', computed(endMs));
+  }
+
+  /**
+   * {@link renderTempo} on the tree: `map` read into a table, timed and written back, for a map
+   * that is not a part render's table. Nothing for a null map.
+   */
+  renderTempoToMap(map: GenericMap | null, ppq: number, report: Report = discard): void {
+    if (map === null) return;
+    writePerformedNotes(this.renderTempo(readPerformedNotes(map), ppq, report));
+  }
+
+  /**
+   * Time `notes` by `tempoMap` ({@link renderTempo}), or, with no tempo map at all, take the
+   * performed tick dates as the millisecond dates, each copied as spelled: `milliseconds.date`
+   * from `date.perf`, and `milliseconds.date.end` from `date.end.perf`, or, where a row has none
+   * but has `date.perf` and `duration.perf`, from their sum, appended as `date.end.perf` first.
+   *
+   * Postcondition: as {@link renderTempo}'s. O(rows) without a tempo map.
+   */
+  static renderTempo(
+    notes: PerformedNotes,
+    ppq: number,
+    tempoMap: TempoMap | null,
+    report: Report = discard,
+  ): PerformedNotes {
+    if (tempoMap !== null) return tempoMap.renderTempo(notes, ppq, report);
+    return notes.map(TempoMap.untimed);
+  }
+
+  private static untimed(note: PerformedNote): PerformedNote {
+    const { datePerf, dateEndPerf, durationPerf } = note;
+    const dated = datePerf === null ? note : withAppended(note, 'millisecondsDate', datePerf);
+    if (dateEndPerf !== null) return withAppended(dated, 'millisecondsDateEnd', dateEndPerf);
+    if (durationPerf === null || datePerf === null) return dated;
+    const dateEnd = computed(datePerf.value + durationPerf.value);
+    const ended = withAppended(dated, 'dateEndPerf', dateEnd);
+    return withAppended(ended, 'millisecondsDateEnd', dateEnd);
+  }
+
+  /** {@link renderTempo} on the tree, by `tempoMap` or with none; nothing for a null map. */
   static renderTempoToMap(
     map: GenericMap | null,
     ppq: number,
     tempoMap: TempoMap | null,
     report: Report = discard,
   ): void {
-    if (tempoMap !== null) {
-      tempoMap.renderTempoToMap(map, ppq, report);
-      return;
-    }
     if (map === null) return;
-    for (const entry of map.getAllElements()) {
-      const e = entry.value;
-      const dateAtt = attribute('date.perf', e);
-      if (dateAtt !== null) e.addAttribute(new Attribute('milliseconds.date', dateAtt.getValue()));
-      const endAtt = attribute('date.end.perf', e);
-      if (endAtt !== null)
-        e.addAttribute(new Attribute('milliseconds.date.end', endAtt.getValue()));
-      else {
-        const durAtt = attribute('duration.perf', e);
-        if (durAtt !== null && dateAtt !== null) {
-          const dateEnd = parseFloat(dateAtt.getValue()) + parseFloat(durAtt.getValue());
-          e.addAttribute(new Attribute('date.end.perf', String(dateEnd)));
-          e.addAttribute(new Attribute('milliseconds.date.end', String(dateEnd)));
-        }
-      }
-    }
+    writePerformedNotes(TempoMap.renderTempo(readPerformedNotes(map), ppq, tempoMap, report));
   }
 
   /**

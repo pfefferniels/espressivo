@@ -52,6 +52,8 @@ const UNCARRIED = {
   articulationAbsoluteDurationChangeMs: null,
   detuneCents: null,
   detuneHz: null,
+  millisecondsDate: null,
+  millisecondsDateEnd: null,
 } as const;
 
 /** The ornament markers of a note that carries none. */

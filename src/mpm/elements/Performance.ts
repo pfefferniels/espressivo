@@ -137,9 +137,10 @@ interface PartVoices {
 
 /**
  * A part between the read of its score into a table and the table's write-back
- * ({@link Performance.renderPartTable}). The collected maps are held aside, under a name no tree
- * stage takes, so that no stage can reach the score's elements while their values live in
- * `notes`: {@link Performance.writePart} is the one way from here to a {@link PartRender}.
+ * ({@link Performance.renderPart}). The collected maps are held aside, under a name no tree stage
+ * takes: a stage that renders the part's other maps on the tree finds them in `collected` and
+ * passes the score by, whose values live in `notes`. {@link Performance.writePart} is the one way
+ * from here to a {@link PartRender}.
  */
 interface PartTable {
   readonly collected: PartMaps;
@@ -478,7 +479,7 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * {@link addMsmMapToList} without the priming: for the `score`, whose `.perf` and `modified`
-   * attributes are its table's to write ({@link renderPartTable}).
+   * attributes are its table's to write ({@link writePart}).
    */
   private static collectMsmMap(
     mapName: string,
@@ -542,9 +543,8 @@ export class Performance extends AbstractXmlSubtree {
    * {@link PartMaps}: collect the MSM maps, run the symbolic passes, cross into the millisecond
    * domain with the tempo pass, then run the millisecond passes. The state is **not** immutable:
    * the maps are views onto the clone's XML and the passes write through them. The exception is a
-   * part's symbolic stages, loudness, articulation, rubato and ornamentation, which map a table of
-   * performed notes to a new table that {@link renderPartTable} writes back once, before the first
-   * tree pass.
+   * part's score through its tempo stage: loudness, articulation, rubato, ornamentation and tempo
+   * map a table of performed notes to a new table, which {@link writePart} writes back once.
    *
    * ## Which edges are mechanised, and which are only written down
    *
@@ -800,9 +800,17 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * One part, in two segments. {@link renderPartTable} reads the score into a table of performed
-   * notes, runs the symbolic passes over it as pure functions and writes it back; the stages after
-   * it run on the tree: tempo and the millisecond side.
+   * One part. {@link collectPartMaps} reads the score into a table of performed notes; the
+   * loudness, articulation, rubato, ornamentation and tempo stages map that table to new tables as
+   * pure functions; {@link writePart} writes it back onto the score, once; and the millisecond
+   * stages after it run on the tree. A part's own ornaments run their first pass on the tree, and
+   * the table is written before it and read back after ({@link renderPartOrnamentation}). Every
+   * other pass reads and writes nothing but the table, so the score's elements are untouched
+   * between a read and the next write-back, which is what lets the write-back reproduce the
+   * attribute order the tree passes would have left ({@link writePerformedNotes}).
+   *
+   * The part's other maps are rendered on the tree, each where the reference renders it, in the
+   * stage that renders the score.
    *
    * The chain returns nothing. Everything it produced is in the clone's XML, which the maps in
    * the folded state are views onto.
@@ -811,39 +819,32 @@ export class Performance extends AbstractXmlSubtree {
     const mpm = Performance.resolvePartMaps(mpmPart, state.globalMaps);
     const { ctx, global } = state;
     pipe(
-      this.renderPartTable(dated, mpm, global, ctx),
+      this.renderPartLoudness(dated, mpm, global, ctx),
+      (part) => Performance.renderPartArticulation(part, mpm, ctx),
+      (part) => Performance.renderPartRubato(part, mpm),
+      (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
       (part) => this.renderPartTiming(part, mpm, ctx),
+      (part) => Performance.writePart(part),
       (part) => this.renderPartMilliseconds(part, mpm, ctx),
     );
   }
 
   /**
-   * The part's table segment: collect the MSM maps and read the score into a table, give the
-   * notes their loudness (dynamics, metrical accentuation, then a global map's figures), articulate
-   * them, displace them by rubato, ornament them, and write the table back onto the score, once.
-   * A part's own ornaments run their first pass on the tree, and the table is written before it
-   * and read back after ({@link renderPartOrnamentation}).
-   *
-   * Every other pass reads and writes nothing but the table, so the score's elements are
-   * untouched between a read and the next write-back, which is what lets the write-back reproduce
-   * the attribute order the tree passes would have left ({@link writePerformedNotes}).
+   * Collect the part's MSM maps and read the score into a table, then give the notes their
+   * loudness: dynamics, metrical accentuation, then a global map's figures.
    */
-  private renderPartTable(
+  private renderPartLoudness(
     dated: Element,
     mpm: MpmMaps,
     global: GlobalRender,
     ctx: RenderContext,
-  ): At<PartRender, 'displaced'> {
+  ): At<VoicedPartTable, 'symbolic'> {
     return pipe(
       Performance.collectPartMaps(dated),
       (part) => this.renderPartVoices(part, dated, mpm, ctx),
       (part) => this.renderPartAccentuation(part, mpm, global),
       // a global map's figures last, once both passes their loudness is read from have run
       (part) => this.renderGlobalFigureLoudness(part, mpm, global, ctx),
-      (part) => Performance.renderPartArticulation(part, mpm, ctx),
-      (part) => Performance.renderPartRubato(part, mpm),
-      (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
-      (part) => Performance.writePart(part),
     );
   }
 
@@ -1125,12 +1126,17 @@ export class Performance extends AbstractXmlSubtree {
    * milliseconds, which is what the phase in the return type states.
    */
   private renderPartTiming(
-    state: At<PartRender, 'displaced'>,
+    state: At<VoicedPartTable, 'displaced'>,
     mpm: MpmMaps,
     ctx: RenderContext,
-  ): At<PartRender, 'milliseconds'> {
-    for (const m of state.maps) TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo, ctx.report);
-    return state as PartRender as At<PartRender, 'milliseconds'>;
+  ): At<VoicedPartTable, 'milliseconds'> {
+    const { maps, score } = state.collected;
+    let { notes } = state;
+    // In `maps` order, the score's place included: each map reports the tempo map's diagnostics.
+    for (const m of maps)
+      if (m === score) notes = TempoMap.renderTempo(notes, this.getPPQ(), mpm.tempo, ctx.report);
+      else TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo, ctx.report);
+    return { ...state, notes } as VoicedPartTable as At<VoicedPartTable, 'milliseconds'>;
   }
 
   /**

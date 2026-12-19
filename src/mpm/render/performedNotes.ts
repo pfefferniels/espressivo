@@ -76,6 +76,10 @@ export interface PerformedValues {
   readonly detuneCents: Spelled | null;
   /** `detuneHz`. */
   readonly detuneHz: Spelled | null;
+  /** `milliseconds.date`: the performed onset in milliseconds, from the tempo pass on. */
+  readonly millisecondsDate: Spelled | null;
+  /** `milliseconds.date.end`: the performed end in milliseconds, from the tempo pass on. */
+  readonly millisecondsDateEnd: Spelled | null;
 }
 
 /** One attribute a render pass writes, named by its field of {@link PerformedValues}. */
@@ -96,6 +100,8 @@ const SLOT_ATTRIBUTE: Readonly<Record<Slot, string>> = {
   articulationAbsoluteDurationChangeMs: 'articulation.absoluteDurationChangeMs',
   detuneCents: 'detuneCents',
   detuneHz: 'detuneHz',
+  millisecondsDate: 'milliseconds.date',
+  millisecondsDateEnd: 'milliseconds.date.end',
 };
 
 const SLOTS = Object.keys(SLOT_ATTRIBUTE) as readonly Slot[];
@@ -260,6 +266,8 @@ export function readPerformedNote(element: Element, date: number): PerformedNote
     articulationAbsoluteDurationChangeMs: spelled('articulationAbsoluteDurationChangeMs'),
     detuneCents: spelled('detuneCents'),
     detuneHz: spelled('detuneHz'),
+    millisecondsDate: spelled('millisecondsDate'),
+    millisecondsDateEnd: spelled('millisecondsDateEnd'),
     appended: [],
   };
 }
