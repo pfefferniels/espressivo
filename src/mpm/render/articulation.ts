@@ -7,18 +7,19 @@ import {
   computed,
   withAppended,
   withModifiedBy,
+  withRemoved,
   withValue,
   type PerformedNote,
   type PerformedNotes,
 } from './performedNotes.js';
 
 /**
- * Articulation over a table of performed notes, the symbolic half: it changes a note's
+ * Articulation over a table of performed notes, in two halves. The symbolic half changes a note's
  * `date.perf`, `duration.perf` and `velocity` and parks the millisecond modifiers on it as
- * `articulation.*Ms`, for the millisecond half to fold in once milliseconds exist. Pure: rows in,
+ * `articulation.*Ms`; the millisecond half folds them in once milliseconds exist. Pure: rows in,
  * rows out.
  *
- * RENDERING MATH. Each function is meico's `ArticulationDef.articulateNote`,
+ * RENDERING MATH. Each function of the symbolic half is meico's `ArticulationDef.articulateNote`,
  * `ArticulationData.articulateNote` and `ArticulationMap.renderArticulationToMap` statement for
  * statement: which value a step reads, the one before the previous step wrote or the one it
  * wrote, and which attribute it appends in which order, are what decide the bytes, so the steps
@@ -287,4 +288,56 @@ export function articulate(
     timingChanged = result.dateChanged || timingChanged;
   }
   return { notes: out, timingChanged };
+}
+
+/**
+ * Articulation's millisecond half for one row: the `articulation.*Ms` modifiers the symbolic half
+ * parked, folded into `milliseconds.date` and `milliseconds.date.end` now that they exist.
+ *
+ * A row without `milliseconds.date` is returned as it is. Otherwise every modifier it carries is
+ * removed, the delay shifting the onset, the absolute duration setting the end from the shifted
+ * onset and the duration change shifting the end, an end applied only where the row has one. The
+ * new dates are kept only if the end, where there is one, still falls after the onset: a modifier
+ * that would invert or zero a duration is dropped wholesale, start and end both keeping their old
+ * values. Kept dates are written in place and spelled as `String` spells them, changed or not.
+ *
+ * RENDERING MATH. Mirrors meico's `ArticulationMap.renderArticulationToMap_millisecondModifiers`
+ * statement for statement.
+ *
+ * Postcondition: `note` with only `millisecondsDate`, `millisecondsDateEnd`, the three
+ * `articulation*Ms` slots and `appended` changed. O(slots).
+ */
+export function articulatedInMilliseconds(note: PerformedNote): PerformedNote {
+  const { millisecondsDate, millisecondsDateEnd } = note;
+  if (millisecondsDate === null) return note;
+  let out = note;
+  let dateNew = millisecondsDate.value;
+  let endNew = millisecondsDateEnd === null ? null : millisecondsDateEnd.value;
+  const delay = note.articulationAbsoluteDelayMs;
+  if (delay !== null) {
+    dateNew += delay.value;
+    out = withRemoved(out, 'articulationAbsoluteDelayMs');
+  }
+  const duration = note.articulationAbsoluteDurationMs;
+  if (duration !== null) {
+    if (endNew !== null) endNew = dateNew + duration.value;
+    out = withRemoved(out, 'articulationAbsoluteDurationMs');
+  }
+  const change = note.articulationAbsoluteDurationChangeMs;
+  if (change !== null) {
+    if (endNew !== null) endNew += change.value;
+    out = withRemoved(out, 'articulationAbsoluteDurationChangeMs');
+  }
+  if (endNew !== null && !(dateNew < endNew)) return out;
+  out = withValue(out, 'millisecondsDate', computed(dateNew));
+  return endNew === null ? out : withValue(out, 'millisecondsDateEnd', computed(endNew));
+}
+
+/**
+ * Articulation's millisecond half over a table ({@link articulatedInMilliseconds}), every row.
+ *
+ * Postcondition: the rows of `notes`, in order, each as that function leaves it. O(rows).
+ */
+export function articulateMilliseconds(notes: PerformedNotes): PerformedNotes {
+  return notes.map(articulatedInMilliseconds);
 }

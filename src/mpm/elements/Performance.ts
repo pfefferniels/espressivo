@@ -63,7 +63,8 @@ import {
   type TimeSignature,
 } from '../render/performedNotes.js';
 import { defaultVelocities, figureVelocities } from '../render/velocity.js';
-import { ornamentNotes } from '../render/ornamentation.js';
+import { ornamentMilliseconds, ornamentNotes } from '../render/ornamentation.js';
+import { articulateMilliseconds } from '../render/articulation.js';
 
 /**
  * The coordinate system a scope's dates are currently expressed in. Each phase names what the
@@ -1093,8 +1094,8 @@ export class Performance extends AbstractXmlSubtree {
   /**
    * Ornamentation, still in the symbolic domain: the part's own ornaments write their `ornament.*`
    * markers (`OrnamentationMap.applyToScore`), and the tick-domain markers are folded into the
-   * table ({@link ornamentNotes}); {@link OrnamentationMap.renderMillisecondsModifiersToMap} folds
-   * the millisecond ones in once the tempo pass has run — the same two-half arrangement
+   * table ({@link ornamentNotes}); {@link ornamentMilliseconds} folds the millisecond ones in
+   * once the tempo pass has run — the same two-half arrangement
    * articulation has. A part without a score is not ornamented.
    *
    * Placed after rubato because Java places it there, and it is not indifferent to that: the
@@ -1147,8 +1148,9 @@ export class Performance extends AbstractXmlSubtree {
    * - *pedal, channelVolume and position maps* get their own tempo/asynchrony treatment, on the
    *   tree. The last two deliberately skip rubato, which would put its high-frequency wobble into
    *   the dynamics and position curves.
-   * - *score*: asynchrony, in the table; then, after the write-back, the stages of
-   *   {@link renderPartScoreMilliseconds}.
+   * - *score*, in the table: asynchrony, then articulation's millisecond modifiers, then
+   *   ornamentation's ({@link ornamentMilliseconds}) — the deferred halves, in that order; then,
+   *   after the write-back, the stages of {@link renderPartScoreMilliseconds}.
    *
    * A part with no `<score>` still gets its pedal/volume/position maps rendered.
    */
@@ -1169,15 +1171,14 @@ export class Performance extends AbstractXmlSubtree {
     TempoMap.renderTempoToMap(positionMap, this.getPPQ(), mpm.tempo, ctx.report);
     if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(positionMap);
 
-    if (mpm.asynchrony === null) return state;
-    return { ...state, notes: mpm.asynchrony.renderAsynchrony(state.notes) };
+    let { notes } = state;
+    if (mpm.asynchrony !== null) notes = mpm.asynchrony.renderAsynchrony(notes);
+    if (mpm.articulation !== null) notes = articulateMilliseconds(notes);
+    if (mpm.ornamentation !== null) notes = ornamentMilliseconds(notes);
+    return { ...state, notes };
   }
 
-  /**
-   * The score's millisecond passes after asynchrony, on the tree: articulation's millisecond
-   * modifiers, then ornamentation's ({@link OrnamentationMap.renderMillisecondsModifiersToMap}) —
-   * the deferred halves, in that order — and finally the four imprecision maps.
-   */
+  /** The score's last millisecond passes, on the tree: the four imprecision maps. */
   private static renderPartScoreMilliseconds(
     rendered: At<PartRender, 'milliseconds'>,
     mpm: MpmMaps,
@@ -1185,10 +1186,6 @@ export class Performance extends AbstractXmlSubtree {
   ): void {
     const { score } = rendered;
     if (score === null) return;
-    if (mpm.articulation !== null)
-      mpm.articulation.renderArticulationToMap_millisecondModifiers(score);
-    OrnamentationMap.renderMillisecondsModifiersToMap(score, mpm.ornamentation);
-
     if (mpm.imprecisionTiming !== null)
       mpm.imprecisionTiming.renderImprecisionToMap(score, true, ctx);
     if (mpm.imprecisionDynamics !== null)

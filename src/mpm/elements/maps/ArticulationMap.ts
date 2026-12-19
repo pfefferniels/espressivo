@@ -19,7 +19,11 @@ import {
   writePerformedNotes,
   type PerformedNotes,
 } from '../../render/performedNotes.js';
-import { articulate, type ArticulatedNotes } from '../../render/articulation.js';
+import {
+  articulate,
+  articulateMilliseconds,
+  type ArticulatedNotes,
+} from '../../render/articulation.js';
 
 /**
  * Everything {@link ArticulationMap.addArticulation} can write into an `<articulation>`
@@ -376,47 +380,13 @@ export class ArticulationMap extends GenericMap {
   }
 
   /**
-   * Pass two of two: consume the `articulation.*Ms` attributes that pass one parked on
-   * the notes, now that the tempo map has produced real millisecond dates.
-   *
-   * Each attribute is removed as it is applied, so the markers do not survive into the
-   * serialized output. The new values are committed only if the note still ends after it
-   * starts: a millisecond modifier that would invert or zero a note's duration is dropped
-   * wholesale, start and end both keeping their old values rather than half the change
-   * landing.
+   * Pass two of two on the tree: the `articulation.*Ms` modifiers pass one parked on `map`'s
+   * entries folded into their millisecond dates and removed ({@link articulateMilliseconds}),
+   * through a table read from `map` and written back. Nothing for a null map.
    */
   renderArticulationToMap_millisecondModifiers(map: GenericMap | null): void {
     if (map === null) return;
-    for (const entry of map.getAllElements()) {
-      const dateAtt = attribute('milliseconds.date', entry.value);
-      if (dateAtt === null) continue;
-      const date = parseFloat(dateAtt.getValue());
-      let dateNew = date;
-      const endAtt = attribute('milliseconds.date.end', entry.value);
-      let endNew = endAtt !== null ? parseFloat(endAtt.getValue()) : null;
-      const absoluteDelayMs = attribute('articulation.absoluteDelayMs', entry.value);
-      if (absoluteDelayMs !== null) {
-        dateNew += parseFloat(absoluteDelayMs.getValue());
-        entry.value.removeAttribute(absoluteDelayMs);
-      }
-      const absoluteDurationMs = attribute('articulation.absoluteDurationMs', entry.value);
-      if (absoluteDurationMs !== null) {
-        if (endNew !== null) endNew = dateNew + parseFloat(absoluteDurationMs.getValue());
-        entry.value.removeAttribute(absoluteDurationMs);
-      }
-      const absoluteDurationChangeMs = attribute(
-        'articulation.absoluteDurationChangeMs',
-        entry.value,
-      );
-      if (absoluteDurationChangeMs !== null) {
-        if (endNew !== null) endNew += parseFloat(absoluteDurationChangeMs.getValue());
-        entry.value.removeAttribute(absoluteDurationChangeMs);
-      }
-      if (endNew === null || dateNew < endNew) {
-        dateAtt.setValue(String(dateNew));
-        if (endAtt !== null && endNew !== null) endAtt.setValue(String(endNew));
-      }
-    }
+    writePerformedNotes(articulateMilliseconds(readPerformedNotes(map)));
   }
 
   static renderArticulationToMap_millisecondModifiers(

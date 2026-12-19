@@ -1,4 +1,4 @@
-import { Attribute, Element } from '../../../xml/XomTypes.js';
+import { Element } from '../../../xml/XomTypes.js';
 import { attribute, firstChildElement, getAttributeValue } from '../../../xml/tree.js';
 import { ORNAMENTATION_STYLE } from '../../names.js';
 import { DEFAULT_EXPAND_ORNAMENTS } from '../../RenderOptions.js';
@@ -45,7 +45,7 @@ import {
 import type { OrnamentNote } from './data/OrnamentNote.js';
 import type { PreparedOrnament } from './ornamentInstantiation.js';
 import { readPerformedNotes, writePerformedNotes } from '../../render/performedNotes.js';
-import { ornamentNotes } from '../../render/ornamentation.js';
+import { ornamentMilliseconds, ornamentNotes } from '../../render/ornamentation.js';
 
 /**
  * Everything an MPM v3 `<ornament>` can say, for {@link OrnamentationMap.addOrnamentV3}
@@ -202,17 +202,15 @@ const ORNAMENT_V2: InstructionCodec<OrnamentV2Attributes> = {
  * 2. `ornamentNotes` (`src/mpm/render/ornamentation.ts`) folds the tick-domain markers
  *    (`ornament.dynamics`, `ornament.date.offset`, `ornament.duration`) into `velocity`,
  *    `date.perf`, `duration.perf` and `date.end.perf` — before the tempo map runs.
- * 3. {@link renderMillisecondsModifiersToMap} folds the millisecond-domain markers into
- *    `milliseconds.date` and `milliseconds.date.end` — after it has. Pass 3 is NOT the copy
- *    the pipeline runs; see that method's own note.
+ * 3. `ornamentMilliseconds` (`src/mpm/render/ornamentation.ts`) folds the millisecond-domain
+ *    markers into `milliseconds.date` and `milliseconds.date.end` — after it has.
  *
  * `ornament.noteoff.shift` decides, in passes 2 and 3 alike, whether a shifted onset
  * drags the note's end with it (duration preserved) or not (duration absorbs the shift).
  * The attribute is written only when true, so its mere presence is the flag.
  *
- * PARITY WARNING — passes 2 and 3 were reconstructed against the Java reference
- * (OrnamentationMap.java:477-509 for the millisecond one) and every line of their
- * arithmetic is load-bearing. Treat them as frozen.
+ * PARITY WARNING — passes 2 and 3 were reconstructed against the Java reference and every
+ * line of their arithmetic is load-bearing. Treat them as frozen.
  *
  * Port of meico.mpm.elements.maps.OrnamentationMap
  */
@@ -716,93 +714,17 @@ export class OrnamentationMap extends GenericMap {
   }
 
   /**
-   * Pass three: fold the millisecond-domain `ornament.*` markers into
-   * `milliseconds.date` and `milliseconds.date.end`. Runs after the tempo map, which is
-   * what makes those attributes exist.
-   *
-   * A note without `milliseconds.date` is skipped outright — it is the reference point
-   * every transformation here is relative to, so there is nothing to compute without it.
-   *
-   * MPM v3 adds exactly one branch, `ornament.milliseconds.fromend.offset`: a frame aligned
-   * `at end` in the millisecond domain is anchored at a note's
-   * millisecond END, which the symbolic phase cannot compute, so it is expressed as a static
-   * offset from that end and resolved back into an ordinary onset shift here. Everything after
-   * it is v2, unchanged, and reads the resolved shift. That branch is character-identical to
-   * the copy in `Performance.ts`, which `tests/mpm/elements/OrnamentationMap.test.ts` pins.
-   *
-   * `millisecondsDate` is captured BEFORE the attribute is overwritten, and the
-   * absolute-duration branch computes the end as
-   * `millisecondsDate + ornamentMillisecondsDateOffset + duration` from those saved values,
-   * not from the attribute it has just rewritten. `ornamentMillisecondsDateOffset` stays 0.0
-   * when no offset marker is present, so the same expression serves both cases. With no
-   * absolute duration, `ornament.noteoff.shift` again decides: present (meaning true) shifts
-   * the end and preserves the duration; absent leaves the end alone so the duration absorbs
-   * the shift.
-   *
-   * FROZEN — mirrors OrnamentationMap.java:477-509 statement for statement. Every addition's
-   * operand order is load-bearing. Do not refactor, do not extract the repeated
-   * sub-expression, do not reorder the attribute lookups.
+   * Pass three on the tree: the millisecond-domain `ornament.*` markers of `map`'s notes folded
+   * into `milliseconds.date` and `milliseconds.date.end` (`ornamentMilliseconds` in
+   * `src/mpm/render/ornamentation.ts`), through a table read from `map` and written back. Runs
+   * after the tempo map, which is what makes those attributes exist. Nothing for a null map or
+   * without an ornamentation map.
    */
   static renderMillisecondsModifiersToMap(
     map: GenericMap | null,
     ornamentationMap: OrnamentationMap | null,
   ): void {
     if (ornamentationMap === null || map === null) return;
-    for (const e of map.getAllElementsOfType('note')) {
-      const note = e.value;
-      const millisecondsDateAtt = attribute('milliseconds.date', note);
-      if (millisecondsDateAtt === null) continue;
-      const millisecondsDate = parseFloat(millisecondsDateAtt.getValue());
-      const ornamentMillisecondsDateAtt = attribute('ornament.milliseconds.date.offset', note);
-      let ornamentMillisecondsDateOffset = 0.0;
-      if (ornamentMillisecondsDateAtt !== null) {
-        ornamentMillisecondsDateOffset = parseFloat(ornamentMillisecondsDateAtt.getValue());
-        millisecondsDateAtt.setValue(String(millisecondsDate + ornamentMillisecondsDateOffset));
-      }
-
-      // MPM v3: a millisecond frame aligned "at end" is anchored at
-      // this note's millisecond END, which the symbolic phase cannot know, so it writes an
-      // end-anchored marker instead of an onset offset. Resolving it into
-      // ornamentMillisecondsDateOffset keeps the rest of this method v2. The end is read
-      // BEFORE anything writes to it; a note without one cannot be placed from its end at all.
-      const ornamentMillisecondsFromEndAtt = attribute(
-        'ornament.milliseconds.fromend.offset',
-        note,
-      );
-      if (ornamentMillisecondsFromEndAtt !== null) {
-        const millisecondsDateEndBeforeAtt = attribute('milliseconds.date.end', note);
-        if (millisecondsDateEndBeforeAtt !== null) {
-          const millisecondsDateFromEnd =
-            parseFloat(millisecondsDateEndBeforeAtt.getValue()) +
-            parseFloat(ornamentMillisecondsFromEndAtt.getValue());
-          ornamentMillisecondsDateOffset = millisecondsDateFromEnd - millisecondsDate;
-          millisecondsDateAtt.setValue(String(millisecondsDateFromEnd));
-        }
-      }
-
-      const millisecondsDateEndAtt = attribute('milliseconds.date.end', note);
-      const ornamentMillisecondsDurationAtt = attribute('ornament.milliseconds.duration', note);
-      if (ornamentMillisecondsDurationAtt !== null) {
-        const millisecondsDateEnd = String(
-          millisecondsDate +
-            ornamentMillisecondsDateOffset +
-            parseFloat(ornamentMillisecondsDurationAtt.getValue()),
-        );
-        if (millisecondsDateEndAtt !== null) millisecondsDateEndAtt.setValue(millisecondsDateEnd);
-        else note.addAttribute(new Attribute('milliseconds.date.end', millisecondsDateEnd));
-      } else {
-        // The attribute exists only when it is "true": present shifts the end and preserves
-        // the duration, absent leaves the end unaltered so the duration absorbs the shift.
-        const ornamentNoteoffShiftAtt = attribute('ornament.noteoff.shift', note);
-        if (ornamentNoteoffShiftAtt !== null) {
-          if (millisecondsDateEndAtt !== null)
-            millisecondsDateEndAtt.setValue(
-              String(
-                parseFloat(millisecondsDateEndAtt.getValue()) + ornamentMillisecondsDateOffset,
-              ),
-            );
-        }
-      }
-    }
+    writePerformedNotes(ornamentMilliseconds(readPerformedNotes(map)));
   }
 }
