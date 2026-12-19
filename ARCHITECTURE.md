@@ -217,8 +217,10 @@ inside one of these boundaries:
 2. one `convertMei` call: the private MEI copy it preprocesses, and each movement's
    `MovementContext`;
 3. `Performance.perform` and its render passes, on the clone `perform` makes first; the caller's
-   `Msm` is never written. A pass over a table of performed notes writes nothing; the part render
-   writes the table onto the clone once (`writePerformedNotes`);
+   `Msm` is never written. A pass over a table of performed notes writes nothing. Each scope reads
+   the maps it renders into tables once and writes them onto the clone once
+   (`writePerformedNotes`); in between, only the voices stage, appending the maps it makes, and
+   the ornament passes that make notes write the clone;
 4. `Midi` and its tracks while a MIDI file is built;
 5. `RandomNumberProvider`'s memoized series;
 6. `RenderContext.streamOrdinal`, for the `perform` call that created the context;
@@ -323,9 +325,10 @@ it needs a test that fails when the change is reverted. Known blind spots: docum
 one `mdiv` (converter state lifetimes, pinned in `tests/mei/Mei2MsmConverter.test.ts`), `<choice>`,
 `absoluteDurationChange`, the millisecond-domain ornament renderer, writing instructions (no
 fixture calls `add<X>` or `update<X>At`, so each map's test file pins its kind's written bytes), and
-the performed-note table's write-back: the gate reads numbers with a tolerance and no fixture
-score carries a velocity the render keeps in place, so `tests/mpm/render/performedNotes.test.ts`
-pins its bytes.
+the performed-note tables: the gate reads numbers with a tolerance and no fixture score carries a
+velocity the render keeps in place, so `tests/mpm/render/performedNotes.test.ts` pins the
+write-back's bytes and the pass tests beside it pin the attribute order each pass leaves on a
+whole render.
 
 ## 4. Direction
 
@@ -358,21 +361,24 @@ and no inheritance or incidental data structures. In order:
    `PARITY.md` §11: the transform scales an offset the renderer drops along with its length, and
    its `ornamentDynamics` plan counts a non-finite `@scale` as 0.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
-   place of passes that talk through string attributes on the MSM tree. After move 1. A part's
-   symbolic passes are such passes: dynamics, metrical accentuation and a global map's figure
-   loudness (`src/mpm/render/velocity.ts`), articulation (`src/mpm/render/articulation.ts`),
-   rubato (`src/mpm/render/rubato.ts`), ornamentation's markers (`src/mpm/render/ornamentation.ts`),
-   tempo (`TempoMap.renderTempo`), asynchrony (`src/mpm/render/asynchrony.ts`) and the
-   millisecond halves of articulation and ornamentation, and imprecision
-   (`ImprecisionMap.renderImprecision`) map the table of `src/mpm/render/performedNotes.ts`, which
-   the part render reads once from its score and writes back once, after its last pass. A part's
-   own ornaments still run their first pass on the tree, bracketed by a write-back and a re-read.
-   The part's other maps are tables of the same part render, and the global render reads each
-   global map into a table once and writes it back once; the `render*ToMap` adapters, which read
-   one map, run one pass and write it back, serve callers outside `Performance`. The highest gate
-   risk: attribute order on a performed note records which pass first introduced each attribute. A row reads every attribute a pass writes as the element
-   carries it and records the passes' appends in order (`appended`, kept by `withAppended` as
-   `Element.addAttribute` keeps an element); the write-back writes the rest in place and replays
+   place of passes that talk through string attributes on the MSM tree. Every render pass is such
+   a pass: dynamics, metrical accentuation and a global map's figure loudness
+   (`src/mpm/render/velocity.ts`), articulation (`src/mpm/render/articulation.ts`), rubato
+   (`src/mpm/render/rubato.ts`), ornamentation's markers (`src/mpm/render/ornamentation.ts`), tempo
+   (`TempoMap.renderTempo`), asynchrony (`src/mpm/render/asynchrony.ts`), the millisecond halves of
+   articulation and ornamentation, and imprecision (`ImprecisionMap.renderImprecision`) map the
+   tables of `src/mpm/render/performedNotes.ts`. Each scope reads every map it renders into a table
+   once and writes the tables back once, after its last pass; the `render*ToMap` adapters, which
+   read one map, run one pass and write it back, serve callers outside `Performance`. Remaining:
+   the ornament passes that make notes run on the tree, the global ones before the parts are read
+   and a part's own bracketed by a write-back and a re-read of its score. Moving them needs a
+   generated note as a row without an element, which the write-back inserts where
+   `OrnamentationMap.apply` inserts it. A row also still carries its XML (the element it was read
+   from, each slot's spelling, and `appended`), which move 1 lifts into the XML adapter so that the
+   passes compute on numbers. The highest gate risk: attribute order on a performed note records
+   which pass first introduced each attribute. A row reads every attribute a pass writes as the
+   element carries it and records the passes' appends in order (`appended`, kept by `withAppended`
+   as `Element.addAttribute` keeps an element); the write-back writes the rest in place and replays
    the appends, so a pass moved onto the table appends where the tree pass appended.
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
