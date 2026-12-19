@@ -4,7 +4,7 @@ import { dirname, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
 import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
-import { elementAt } from '../../src/prelude/index.js';
+import { collectInto, elementAt } from '../../src/prelude/index.js';
 import type { Element } from '../../src/xml/XomTypes.js';
 
 /**
@@ -791,5 +791,35 @@ describe('Mei2MsmConverter – where a control event span ends', () => {
 
   it('nowhere, when it names neither', () => {
     expect(pedalSpans('<pedal tstamp="1" dir="down"/>')).toEqual([['0', null]]);
+  });
+});
+
+describe('convertMei – what it skips goes to the report, not the console', () => {
+  const withPedal = (pedal: string): Mei =>
+    Mei.fromXml(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+    <section><measure n="1">
+      <staff n="1"><layer n="1"><note xml:id="n1" pname="c" oct="4" dur="4"/></layer></staff>
+      ${pedal}
+    </measure></section>
+  </score></mdiv></body></music>
+</mei>`);
+
+  it('reports a pedal without @dir, and converts the rest', () => {
+    const reports: string[] = [];
+    const movements = convertMei(withPedal('<pedal startid="#n1"/>'), {}, collectInto(reports));
+
+    expect(reports).toEqual([expect.stringMatching(/Missing attribute 'dir'/)]);
+    expect(movements).toHaveLength(1);
+  });
+
+  it('reports nothing for a pedal it can read', () => {
+    const reports: string[] = [];
+    convertMei(withPedal('<pedal startid="#n1" dir="down"/>'), {}, collectInto(reports));
+
+    expect(reports).toEqual([]);
   });
 });

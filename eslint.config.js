@@ -312,30 +312,9 @@ export default tseslint.config(
 
   // --- A library does not narrate to stdout ---
   //
-  // `console.log` is progress, and progress is the host's business, not a library's. The six
-  // directories below have none, and the ban keeps it that way. `src/msm/**` and `src/midi/**`
-  // still print, so they are not in the glob yet; widen it when they reach zero.
-  //
-  // `console.error` is deliberately NOT banned. The remaining sites in `src/mpm` are mostly
-  // warn-and-repair ("this value is out of range, here is the clamped one"), not "this element
-  // cannot be read". Converting one to a `Result` changes what the function returns on the
-  // SUCCESS path too; ARCHITECTURE.md's direction (diagnostics as values) is where that
-  // happens.
+  // RULE E5: nothing in `src/` prints; a repair or skip goes to a `Report` sink.
   {
-    files: ['src/mei/**/*.ts', 'src/xml/**/*.ts', 'src/expression/**/*.ts'],
-    rules: {
-      'no-console': ['error', { allow: ['error'] }],
-    },
-  },
-  {
-    // RULE E5: these never print; a repair or skip goes to a `Report` sink.
-    files: [
-      'src/mpm/**/*.ts',
-      'src/msm/**/*.ts',
-      'src/midi/**/*.ts',
-      'src/music/**/*.ts',
-      'src/prelude/**/*.ts',
-    ],
+    files: ['src/**/*.ts'],
     rules: {
       'no-console': 'error',
     },

@@ -13,14 +13,13 @@
  * it resolves to no def at all and falls through to `parseFloat("f")` rather than picking up
  * the global `"MEI export"`'s `f`.
  *
- * Def lookup first, then `parseFloat`. `TempoStyle.getNumericBpmValueStatic`
- * (TempoStyle.ts:49-56) and `DynamicsStyle.getNumericValueStatic` (DynamicsStyle.ts:49-56) both
- * try the def index before reading the string as a number. A strict `Number()`-or-regex
+ * Def lookup first, then `parseFloat`. `numericBpmValue` and `numericDynamicsValue`
+ * (`src/mpm/elements/styles/style.ts`) both try the def index before reading the string as a number. A strict `Number()`-or-regex
  * classifier is wrong in both directions: `bpm="120bpm"` renders as 120 because `parseFloat`
  * stops at the first non-numeric character, and `<tempoDef name="120" value="60"/>` makes
  * `bpm="120"` render as 60 because the def wins over the numeral it looks like.
  *
- * The renderer's third step — the 100.0 fallback with a `console.error` — is deliberately NOT
+ * The renderer's third step — the 100.0 fallback it reports — is deliberately NOT
  * reproduced: 100.0 is a rendering default, not a reading of the document, and feeding it into
  * a geometric mean would invent a level the author never wrote and move every other level.
  * Unresolvable levels are reported as such ({@link LevelReading}'s `unresolvable`) and skipped,

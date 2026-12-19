@@ -256,11 +256,10 @@ read (`readable`, `checkNested`, `requireOptionBag` in `src/api/validate.ts`). T
 
 RULE E5 (the library never prints). A reader or render pass that repairs or skips input says so
 through a `Report` sink (`src/prelude/report.ts`): `RenderOptions.onDiagnostic` for a render or a
-MIDI export, the trailing `report` argument of `new Mpm(...)` and of the readers and factories it
-calls for a parse. The default sink is `discard`, and a report never changes what is produced.
+MIDI export, the trailing `report` argument of `new Mpm(...)`, of `convertMei` and of the readers
+and factories they call. The default sink is `discard`, and a report never changes what is produced.
 A dropped `Result` error goes to the sink through `valueOrReport` (`src/mpm/elements/parseError.ts`),
-not through `unwrapOr(..., null)`. `no-console` enforces it in `src/mpm`, `src/msm`, `src/midi`,
-`src/music` and `src/prelude`.
+not through `unwrapOr(..., null)`. `no-console` enforces it in all of `src/`.
 
 ### 3.7 Units
 
@@ -327,9 +326,6 @@ and no inheritance or incidental data structures. In order:
    `integrateDifference` that walks both partitions), replacing the per-dimension curve and distance
    near-copies; `prepare(doc)` once per corpus item; one alignment algorithm shared by
    `editScript` and `alignEvents`. The risk is summation order moving distances in the last bits.
-5. Diagnostics as values: RULE E5 holds in `src/mpm`, `src/msm`, `src/midi` and `src/music`;
-   `src/mei`, `src/xml` and `src/expression` still print. Bytes are safe as long as the same
-   elements are skipped (RULE E1).
 
 ## 5. Proving a change is byte-neutral
 

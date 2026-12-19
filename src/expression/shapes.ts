@@ -43,8 +43,8 @@ import type { PerformanceView } from './mpmTree.js';
 import type { Element } from '../xml/XomTypes.js';
 
 /**
- * The level the renderer invents when a level string resolves to nothing: `getNumericBpmValue`
- * and `getNumericValue` both fall through to it after a `console.error`.
+ * The level the renderer invents when a level string resolves to nothing: `numericBpmValue`
+ * and `numericDynamicsValue` both fall through to it, and report it.
  *
  * [knowledge] Used only to decide whether the renderer sees an instruction as constant. It must
  * stay out of the level dimensions' center population: a rendering default is not a reading of

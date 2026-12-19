@@ -9,7 +9,7 @@ import {
   firstChildElement,
   getAttributeValue,
 } from '../xml/tree.js';
-import { foldl } from '../prelude/index.js';
+import { discard, foldl, type Report } from '../prelude/index.js';
 import { v4 as uuidv4 } from 'uuid';
 
 /**
@@ -398,9 +398,10 @@ export class Mei {
    * - iteration order is insertion order (a JS `Map`) where Java's `HashMap` order is
    *   unspecified, so the two draw their UUIDs in different orders.
    *
+   * A reference cycle, and the placeholders left unresolved, go to `report`.
    * @return the XML of the placeholders that could not be resolved (empty if all were)
    */
-  resolveCopyofs(): string[] {
+  resolveCopyofs(report: Report = discard): string[] {
     const e = this.getRootElement();
 
     const notResolved: string[] = [];
@@ -451,7 +452,7 @@ export class Mei {
           const parent = elem.getParent();
           if (parent) parent.removeChild(elem);
         }
-        console.error(' circular copyof or sameas referencing detected, cannot be resolved,');
+        report('circular copyof or sameas referencing detected, cannot be resolved');
         break;
       }
       previousPlaceholders = placeholders;
@@ -500,7 +501,7 @@ export class Mei {
     }
 
     if (notResolved.length > 0)
-      console.error(`The following placeholders could not be resolved:\n${notResolved.toString()}`);
+      report(`The following placeholders could not be resolved:\n${notResolved.toString()}`);
 
     return notResolved;
   }

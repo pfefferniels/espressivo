@@ -25,6 +25,7 @@ import { Goto } from '../msm/Goto.js';
 import { Msm } from '../msm/Msm.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
+  discard,
   firstPresent,
   foldl,
   head,
@@ -33,6 +34,7 @@ import {
   mapPresent,
   normalize,
   orDefault,
+  type Report,
 } from '../prelude/index.js';
 import { elementAt, filterMap, find, findLast, lowerBoundBy } from '../prelude/seq.js';
 import {
@@ -532,6 +534,7 @@ export interface ConvertedMovement {
 /**
  * The movements of `mei`, one per `mdiv`, in the order the `mdiv`s are entered; [] if `mei` has
  * no `music/body`. `mei` is not modified. Settings left out are {@link DEFAULT_MEI_CONVERSION}'s.
+ * Every element the conversion skips or repairs, and a raised `ppq`, goes to `report`.
  *
  * Visits every element of the preprocessed MEI once; what each visit costs is bounded by the
  * MSM maps it consults.
@@ -539,12 +542,9 @@ export interface ConvertedMovement {
 export function convertMei(
   mei: Mei,
   settings: Partial<MeiConversionSettings> = {},
+  report: Report = discard,
 ): ConvertedMovement[] {
-  const { ppq, dontUseChannel10, ignoreExpansions, cleanup } = {
-    ...DEFAULT_MEI_CONVERSION,
-    ...settings,
-  };
-  return new Mei2MsmConverter(ppq, dontUseChannel10, ignoreExpansions, cleanup).convertMovements(
+  return new Mei2MsmConverter({ ...DEFAULT_MEI_CONVERSION, ...settings }, report).convertMovements(
     mei,
   );
 }
@@ -613,6 +613,7 @@ export class Mei2MsmConverter {
   private mei: Mei | null = null;
   private readonly ignoreExpansions: boolean;
   private readonly cleanup: boolean;
+  private readonly report: Report;
 
   /** the tick grid; raised during {@link convertMovements} if the source needs finer resolution */
   protected ppq: number;
@@ -627,17 +628,13 @@ export class Mei2MsmConverter {
     return this.mei;
   }
 
-  /** a converter with the given {@link MeiConversionSettings}; the defaults are meico's */
-  constructor(
-    ppq: number,
-    dontUseChannel10 = DEFAULT_MEI_CONVERSION.dontUseChannel10,
-    ignoreExpansions = DEFAULT_MEI_CONVERSION.ignoreExpansions,
-    cleanup = DEFAULT_MEI_CONVERSION.cleanup,
-  ) {
-    this.ppq = ppq;
-    this.dontUseChannel10 = dontUseChannel10;
-    this.ignoreExpansions = ignoreExpansions;
-    this.cleanup = cleanup;
+  /** a converter with the given settings, reporting what it skips or repairs to `report` */
+  constructor(settings: MeiConversionSettings, report: Report) {
+    this.ppq = settings.ppq;
+    this.dontUseChannel10 = settings.dontUseChannel10;
+    this.ignoreExpansions = settings.ignoreExpansions;
+    this.cleanup = settings.cleanup;
+    this.report = report;
   }
 
   /**
@@ -663,12 +660,12 @@ export class Mei2MsmConverter {
     const originalPPQ = this.ppq;
     if (minPPQ > this.ppq) {
       this.ppq = minPPQ;
-      console.error(
+      this.report(
         `The specified pulses per quarter note resolution (ppq) is too coarse to capture the shortest duration values in the mei source with integer values. Using the minimal required resolution of ${this.ppq} instead`,
       );
     }
 
-    this.mei.resolveCopyofs();
+    this.mei.resolveCopyofs(this.report);
     this.mei.removeRendElements();
     if (!this.ignoreExpansions) this.mei.resolveExpansions();
 
@@ -1256,7 +1253,7 @@ export class Mei2MsmConverter {
       setPartClock(ctx, s, this.currentClock(ctx));
       part = s;
     } else {
-      console.error(
+      this.report(
         `There is an undefined staff element in the score with no corresponding staffDef.\n${staff.toXML()}\nGenerating a new part for it.`,
       );
       part = this.makePart(staff, ctx);
@@ -2022,14 +2019,14 @@ export class Mei2MsmConverter {
         const pname = keyAccid.getAttributeValue('pname');
         const accid = keyAccid.getAttributeValue('accid');
         if (pname === null || accid === null) {
-          console.error(
+          this.report(
             `The following keyAccid element requires a pname and accid attribute for processing in meico: ${keyAccid.toXML()}`,
           );
           continue;
         }
         const pitch = pname2midi(pname);
         if (pitch < 0.0) {
-          console.error(`No valid value in attribute pname: ${keyAccid.toXML()}`);
+          this.report(`No valid value in attribute pname: ${keyAccid.toXML()}`);
           continue;
         }
         const accidental = new Element('accidental');
@@ -2075,7 +2072,7 @@ export class Mei2MsmConverter {
             break;
           default:
             accidCount = 0;
-            console.error(
+            this.report(
               `Unknown sig or key.sig attribute value in ${meiSource.toXML()}. Assume 0 in the further processing.`,
             );
         }
@@ -2226,7 +2223,7 @@ export class Mei2MsmConverter {
 
   private processTupletSpan(tupletSpan: Element, ctx: WalkContext): void {
     if (tupletSpan.getAttribute('num') === null || tupletSpan.getAttribute('numbase') === null) {
-      console.error(
+      this.report(
         `Cannot process MEI element ${tupletSpan.toXML()}. Attributes 'num' and 'numbase' both need to be specified.`,
       );
       return;
@@ -2497,7 +2494,7 @@ export class Mei2MsmConverter {
 
   private processOctave(octave: Element, ctx: WalkContext): void {
     if (octave.getAttribute('dis') === null || octave.getAttribute('dis.place') === null) {
-      console.error(
+      this.report(
         `Cannot process MEI element ${octave.toXML()}. Missing attribute 'dis' or 'dis.place'.`,
       );
       return;
@@ -2518,7 +2515,7 @@ export class Mei2MsmConverter {
       // `@dis`. Named alongside the default because that is where a reader asks.
       case null:
       default:
-        console.error(
+        this.report(
           `An invalid octave transposition occured (dis=${octave.getAttributeValue('dis')}).`,
         );
         return;
@@ -2527,7 +2524,7 @@ export class Mei2MsmConverter {
     if (octave.getAttributeValue('dis.place') === 'below') {
       result = -result;
     } else if (octave.getAttributeValue('dis.place') !== 'above') {
-      console.error(
+      this.report(
         `An invalid octave transposition occured (dis.place=${octave.getAttributeValue('dis.place')}).`,
       );
       return;
@@ -2574,7 +2571,7 @@ export class Mei2MsmConverter {
 
   private processPedal(pedal: Element, ctx: WalkContext): void {
     if (pedal.getAttribute('dir') === null) {
-      console.error(`Cannot process MEI element ${pedal.toXML()}. Missing attribute 'dir'.`);
+      this.report(`Cannot process MEI element ${pedal.toXML()}. Missing attribute 'dir'.`);
       return;
     }
     const timing = this.computeControlEventTiming(pedal, ctx.part, ctx);

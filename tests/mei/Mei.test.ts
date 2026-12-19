@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { collectInto } from '../../src/prelude/index.js';
 import { Mei } from '../../src/mei/Mei.js';
 import { getAttributeValue } from '../../src/xml/tree.js';
 import { Element, Attribute, Builder, ParsingException } from '../../src/xml/XomTypes.js';
@@ -509,22 +510,21 @@ describe('Mei – resolveCopyofs', () => {
   it('should report and drop a placeholder whose target does not exist', () => {
     const mei = new Mei(wrap('<note xml:id="n1" dur="4"/><note xml:id="n2" copyof="#missing"/>'));
 
-    const notResolved = mei.resolveCopyofs()!;
+    const notResolved = mei.resolveCopyofs();
 
     expect(notResolved.length).toBe(1);
     expect(notResolved[0]).toContain('copyof');
     expect(mei.getMusic()!.query("descendant::*[local-name()='note']").size()).toBe(1);
   });
 
-  it('should detect a circular reference and give up', () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  it('should detect a circular reference, report it and give up', () => {
     const mei = new Mei(wrap('<note xml:id="n1" copyof="#n2"/><note xml:id="n2" copyof="#n1"/>'));
+    const reports: string[] = [];
 
-    const notResolved = mei.resolveCopyofs()!;
+    const notResolved = mei.resolveCopyofs(collectInto(reports));
 
     expect(notResolved.length).toBeGreaterThan(0);
-    expect(errSpy).toHaveBeenCalled();
-    errSpy.mockRestore();
+    expect(reports[0]).toMatch(/circular copyof or sameas/);
   });
 
   it('should give the copied descendants fresh ids', () => {
