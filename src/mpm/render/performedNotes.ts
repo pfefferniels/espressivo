@@ -1,3 +1,4 @@
+import { lowerBoundBy, upperBoundBy } from '../../prelude/index.js';
 import { Attribute, type Element } from '../../xml/XomTypes.js';
 import { attribute, getAttributeValue, requireAttribute } from '../../xml/tree.js';
 import type { GenericMap } from '../elements/maps/GenericMap.js';
@@ -65,6 +66,16 @@ export interface PerformedValues {
   readonly modified: string | null;
   /** `velocity`, 0..127 in MIDI velocity units. */
   readonly velocity: Spelled | null;
+  /** `articulation.absoluteDelayMs`: an articulation's onset shift, parked until milliseconds exist. */
+  readonly articulationAbsoluteDelayMs: Spelled | null;
+  /** `articulation.absoluteDurationMs`: an articulation's duration, parked likewise. */
+  readonly articulationAbsoluteDurationMs: Spelled | null;
+  /** `articulation.absoluteDurationChangeMs`: an articulation's duration change, parked likewise. */
+  readonly articulationAbsoluteDurationChangeMs: Spelled | null;
+  /** `detuneCents`. */
+  readonly detuneCents: Spelled | null;
+  /** `detuneHz`. */
+  readonly detuneHz: Spelled | null;
 }
 
 /** One attribute a render pass writes, named by its field of {@link PerformedValues}. */
@@ -80,6 +91,11 @@ const SLOT_ATTRIBUTE: Readonly<Record<Slot, string>> = {
   dateEndPerf: 'date.end.perf',
   modified: 'modified',
   velocity: 'velocity',
+  articulationAbsoluteDelayMs: 'articulation.absoluteDelayMs',
+  articulationAbsoluteDurationMs: 'articulation.absoluteDurationMs',
+  articulationAbsoluteDurationChangeMs: 'articulation.absoluteDurationChangeMs',
+  detuneCents: 'detuneCents',
+  detuneHz: 'detuneHz',
 };
 
 const SLOTS = Object.keys(SLOT_ATTRIBUTE) as readonly Slot[];
@@ -98,6 +114,8 @@ export interface PerformedNote extends PerformedValues {
   readonly element: Element;
   /** Whether the entry is a `<note>`; the dynamics passes give velocities to notes alone. */
   readonly isNote: boolean;
+  /** `xml:id`, or null where the entry has none. */
+  readonly id: string | null;
   /** `@date`, in ticks: the symbolic date the map is ordered and keyed by. */
   readonly date: number;
   /** `@date` as the entry spells it, which `date.perf` is seeded with. */
@@ -169,35 +187,97 @@ function spelledAttribute(name: string, element: Element): Spelled | null {
 }
 
 /**
- * Read every entry of `map` into a row, as it stands: each slot holds the attribute the element
- * carries, spelled as it carries it, and nothing is appended.
+ * Read `element`, an entry of an MSM map dated `date`, into a row as it stands: each slot holds
+ * the attribute the element carries, spelled as it carries it, and nothing is appended.
+ *
+ * Precondition: `date` is `parseFloat` of the element's `@date`, as a `GenericMap` keys it.
+ * Reads the tree and writes nothing. O(slots × attributes).
+ */
+export function readPerformedNote(element: Element, date: number): PerformedNote {
+  const isNote = element.getLocalName() === 'note';
+  const id = attribute('id', element);
+  const anchorDate = isNote ? attribute('ornament.anchor.date', element) : null;
+  const modified = attribute(SLOT_ATTRIBUTE.modified, element);
+  const spelled = (slot: Exclude<Slot, 'modified'>): Spelled | null =>
+    spelledAttribute(SLOT_ATTRIBUTE[slot], element);
+  return {
+    element,
+    isNote,
+    id: id === null ? null : id.getValue(),
+    date,
+    dateText: getAttributeValue('date', element),
+    duration: spelledAttribute('duration', element),
+    dateEnd: spelledAttribute('date.end', element),
+    anchorDate: anchorDate === null ? null : parseFloat(anchorDate.getValue()),
+    datePerf: spelled('datePerf'),
+    durationPerf: spelled('durationPerf'),
+    dateEndPerf: spelled('dateEndPerf'),
+    modified: modified === null ? null : modified.getValue(),
+    velocity: spelled('velocity'),
+    articulationAbsoluteDelayMs: spelled('articulationAbsoluteDelayMs'),
+    articulationAbsoluteDurationMs: spelled('articulationAbsoluteDurationMs'),
+    articulationAbsoluteDurationChangeMs: spelled('articulationAbsoluteDurationChangeMs'),
+    detuneCents: spelled('detuneCents'),
+    detuneHz: spelled('detuneHz'),
+    appended: [],
+  };
+}
+
+/**
+ * Read every entry of `map` into a row, as {@link readPerformedNote} reads one.
  *
  * Postcondition: one row per entry of `map`, in its order; the empty table for a null map. Reads
- * the tree and writes nothing. O(entries × attributes per entry).
+ * the tree and writes nothing. O(entries × slots × attributes per entry).
  */
 export function readPerformedNotes(map: GenericMap | null): PerformedNotes {
   if (map === null) return [];
-  return map.getAllElements().map(({ key, value: element }): PerformedNote => {
-    const isNote = element.getLocalName() === 'note';
-    const anchorDate = isNote ? attribute('ornament.anchor.date', element) : null;
-    const modified = attribute(SLOT_ATTRIBUTE.modified, element);
-    return {
-      element,
-      isNote,
-      // `key` is `parseFloat` of `@date`: `GenericMap` indexes no entry without one.
-      date: key,
-      dateText: getAttributeValue('date', element),
-      duration: spelledAttribute('duration', element),
-      dateEnd: spelledAttribute('date.end', element),
-      anchorDate: anchorDate === null ? null : parseFloat(anchorDate.getValue()),
-      datePerf: spelledAttribute(SLOT_ATTRIBUTE.datePerf, element),
-      durationPerf: spelledAttribute(SLOT_ATTRIBUTE.durationPerf, element),
-      dateEndPerf: spelledAttribute(SLOT_ATTRIBUTE.dateEndPerf, element),
-      modified: modified === null ? null : modified.getValue(),
-      velocity: spelledAttribute(SLOT_ATTRIBUTE.velocity, element),
-      appended: [],
-    };
-  });
+  // `key` is `parseFloat` of `@date`: `GenericMap` indexes no entry without one.
+  return map.getAllElements().map(({ key, value }) => readPerformedNote(value, key));
+}
+
+function rowDate(note: PerformedNote): number {
+  return note.date;
+}
+
+/**
+ * The rows dated exactly `date`, plus, when there is none, the first row after it: the rows
+ * `GenericMap.getAllElementsAt` answers for the map the table was read from.
+ *
+ * Precondition: `notes` is in a map's date order. O(log rows + answer).
+ */
+export function rowsAt(notes: PerformedNotes, date: number): PerformedNotes {
+  const start = lowerBoundBy(notes, rowDate, date);
+  if (start === notes.length) return [];
+  const end = upperBoundBy(notes, rowDate, date);
+  return notes.slice(start, Math.max(end, start + 1));
+}
+
+/**
+ * Each `xml:id` of the table with the first row that carries it, as `GenericMap.firstEntriesById`
+ * answers for the map the table was read from. O(rows).
+ */
+export function firstRowsById(notes: PerformedNotes): ReadonlyMap<string, PerformedNote> {
+  const byId = new Map<string, PerformedNote>();
+  for (const note of notes) if (note.id !== null && !byId.has(note.id)) byId.set(note.id, note);
+  return byId;
+}
+
+/**
+ * `note` with `id` added to its `modified` list, as `addToListAttribute` adds it: nothing where
+ * `id` is null or empty or the list holds it already, otherwise the list re-joined by single
+ * spaces, written in place, or appended where the entry has no `modified`. O(list).
+ */
+export function withModifiedBy(note: PerformedNote, id: string | null): PerformedNote {
+  if (id === null || id === '') return note;
+  const ids = (note.modified ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter((s) => s !== '');
+  if (ids.includes(id)) return note;
+  const text = [...ids, id].join(' ');
+  return note.modified === null
+    ? withAppended(note, 'modified', text)
+    : withValue(note, 'modified', text);
 }
 
 /**
@@ -233,25 +313,37 @@ function slotText(note: PerformedNote, slot: Slot): string | null {
  * boundary 3). O(rows × slots × attributes).
  */
 export function writePerformedNotes(notes: PerformedNotes): void {
-  for (const note of notes) {
-    const { element, appended } = note;
-    for (const slot of SLOTS) {
-      if (appended.includes(slot)) continue;
-      const text = slotText(note, slot);
-      const name = SLOT_ATTRIBUTE[slot];
-      if (text === null) {
-        const stale = attribute(name, element);
-        if (stale !== null) element.removeAttribute(stale);
-        continue;
-      }
-      // Not appended, so read from this attribute (the invariant of `PerformedNote`).
-      const kept = requireAttribute(name, element);
-      if (kept.getValue() !== text) kept.setValue(text);
+  for (const note of notes) writeOnto(note.element, note);
+}
+
+/**
+ * The XML of `note`'s element as {@link writePerformedNotes} would leave it, for a diagnostic that
+ * quotes the entry mid-render. Writes a copy, never the element. O(slots × attributes).
+ */
+export function performedXml(note: PerformedNote): string {
+  const copy = note.element.copy();
+  writeOnto(copy, note);
+  return copy.toXML();
+}
+
+function writeOnto(element: Element, note: PerformedNote): void {
+  const { appended } = note;
+  for (const slot of SLOTS) {
+    if (appended.includes(slot)) continue;
+    const text = slotText(note, slot);
+    const name = SLOT_ATTRIBUTE[slot];
+    if (text === null) {
+      const stale = attribute(name, element);
+      if (stale !== null) element.removeAttribute(stale);
+      continue;
     }
-    for (const slot of appended) {
-      const text = slotText(note, slot);
-      if (text !== null) element.addAttribute(new Attribute(SLOT_ATTRIBUTE[slot], text));
-    }
+    // Not appended, so read from this attribute (the invariant of `PerformedNote`).
+    const kept = requireAttribute(name, element);
+    if (kept.getValue() !== text) kept.setValue(text);
+  }
+  for (const slot of appended) {
+    const text = slotText(note, slot);
+    if (text !== null) element.addAttribute(new Attribute(SLOT_ATTRIBUTE[slot], text));
   }
 }
 

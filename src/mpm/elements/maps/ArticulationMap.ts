@@ -2,19 +2,24 @@ import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
-import { discard, elementAt, type Report } from '../../../prelude/index.js';
+import { discard, type Report } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
-import {
-  articulateNote,
-  NEUTRAL_ARTICULATION_MODIFIERS,
-  type Articulation,
-} from './data/articulation.js';
+import { NEUTRAL_ARTICULATION_MODIFIERS, type Articulation } from './data/articulation.js';
 import { ArticulationDef } from '../styles/defs/ArticulationDef.js';
 import type { ArticulationStyle } from '../styles/style.js';
 import { NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
+import {
+  firstRowsById,
+  performedXml,
+  readPerformedNotes,
+  rowsAt,
+  writePerformedNotes,
+  type PerformedNotes,
+} from '../../render/performedNotes.js';
+import { articulate, type ArticulatedNotes } from '../../render/articulation.js';
 
 /**
  * Everything {@link ArticulationMap.addArticulation} can write into an `<articulation>`
@@ -180,7 +185,7 @@ export class ArticulationMap extends GenericMap {
    *
    * Both halves of an articulation are read: the identifying fields, which resolve the
    * `articulationDef` the style in scope supplies, and the twelve numeric modifiers the
-   * element may carry itself. The two meet in {@link articulateNote},
+   * element may carry itself. The two meet in `articulatedBy` (`src/mpm/render/articulation.ts`),
    * which runs the def first and these on top of its result — so an inline *absolute*
    * modifier replaces what the def wrote, while an inline *relative* one compounds with
    * it. An absent modifier keeps its neutral default (`relativeDuration` 1.0,
@@ -277,27 +282,21 @@ export class ArticulationMap extends GenericMap {
   }
 
   /**
-   * Pass one of two: apply every tick-domain articulation to `map`, and park the
+   * Pass one of two over a table: apply every tick-domain articulation to `notes`, and park the
    * millisecond ones for later (see the class doc).
    *
-   * Explicit articulations are indexed by the note element they target (one note can collect
-   * several), the style switches are resolved into a date-ordered list of default defs, and
-   * the map is then walked once: a note with explicit articulations gets those and *only*
-   * those — the default is deliberately not also applied — and every other note gets whichever
-   * default is current, tracked by a forward-only `defaultArticulationIndex`.
+   * Explicit articulations are filed under the note they target (one note can collect several):
+   * by `noteid`, the first row carrying that id, reporting a date that does not match the
+   * note's; without one, every note among the rows `GenericMap.getAllElementsAt` answers for the
+   * instruction's date. The style switches are resolved into a date-ordered list of default
+   * defs, reporting a `defaultArticulation` that names no def. {@link articulate} then walks the
+   * table once: a note with explicit articulations gets those and *only* those, every other note
+   * the default in force.
    *
-   * The `mapTimingChanged` accumulator is why `map.sort()` runs at the end. Articulation
-   * can move a note's onset, which can reorder the map; leaving it unsorted would break
-   * every later pass, all of which assume date order. Note the `||` operands' order:
-   * `articulateNote` must be called for its side effects on every note, so it has to come
-   * first and cannot be short-circuited away.
+   * Postcondition: the rows of `notes`, in order, with only the articulated notes changed, and
+   * whether any `date.perf` moved. O(rows + instructions × log rows).
    */
-  renderArticulationToMap_noMillisecondModifiers(
-    map: GenericMap | null,
-    report: Report = discard,
-  ): void {
-    if (map === null) return;
-
+  renderArticulation(notes: PerformedNotes, report: Report = discard): ArticulatedNotes {
     // Notes with an explicit (i.e. non-default) articulation, and the data targeting each.
     const noteArtics = new Map<Element, Articulation[]>();
     /** Append to the note's list, starting one where there is none. */
@@ -306,30 +305,25 @@ export class ArticulationMap extends GenericMap {
       if (adList === undefined) noteArtics.set(note, [ad]);
       else adList.push(ad);
     };
-    let mapTimingChanged = false;
-    const entriesById = map.firstEntriesById();
+    const rowsById = firstRowsById(notes);
 
     for (let articIndex = 0; articIndex < this.size(); ++articIndex) {
       const ad = this.getArticulationDataOf(articIndex);
       if (ad === null) continue;
 
       if (ad.noteid !== null) {
-        const referee = entriesById.get(ad.noteid);
+        const referee = rowsById.get(ad.noteid);
         if (referee === undefined) continue;
-        if (referee.key !== ad.date)
+        if (referee.date !== ad.date)
           report(
-            `articulation date and referee date do not match!\n    ${this.entryAt(articIndex).value.toXML()}\n    ${referee.value.toXML()}`,
+            `articulation date and referee date do not match!\n    ${this.entryAt(articIndex).value.toXML()}\n    ${performedXml(referee)}`,
           );
-        fileUnder(referee.value, ad);
+        fileUnder(referee.element, ad);
         continue;
       }
 
       // With no noteid the articulation applies to every note at its own date.
-      const elements = map.getAllElementsAt(ad.date);
-      for (const element of elements) {
-        if (element.value.getLocalName() !== 'note') continue;
-        fileUnder(element.value, ad);
-      }
+      for (const row of rowsAt(notes, ad.date)) if (row.isNote) fileUnder(row.element, ad);
     }
 
     // The default articulation def in force from each style switch, in date order.
@@ -353,37 +347,24 @@ export class ArticulationMap extends GenericMap {
       defaultArticulations.push({ key: styleEntry.key, value: aDef });
     }
 
-    let defaultArticulationIndex = 0;
-    for (const mapEntry of map.getAllElements()) {
-      if (mapEntry.value.getLocalName() !== 'note') continue;
+    return articulate(notes, noteArtics, defaultArticulations);
+  }
 
-      const artics = noteArtics.get(mapEntry.value);
-      if (artics !== undefined) {
-        for (const artic of artics) {
-          mapTimingChanged = articulateNote(artic, mapEntry.value) || mapTimingChanged;
-        }
-        continue;
-      }
-
-      // Otherwise the default articulation, advanced to the latest switch at or before this
-      // note. `at(…) ?? Infinity`: no successor means no later switch to advance to.
-      if (defaultArticulations.length === 0) continue;
-      while (
-        (defaultArticulations.at(defaultArticulationIndex + 1)?.key ?? Infinity) <= mapEntry.key
-      )
-        defaultArticulationIndex++;
-
-      const defaultArticulationDef = elementAt(
-        defaultArticulations,
-        defaultArticulationIndex,
-        'default articulation',
-      ).value;
-      if (defaultArticulationDef === null) continue;
-
-      mapTimingChanged = defaultArticulationDef.articulateNote(mapEntry.value) || mapTimingChanged;
-    }
-
-    if (mapTimingChanged) map.sort();
+  /**
+   * {@link renderArticulation} on the tree: `map` read into a table, articulated, written back,
+   * and re-sorted when an onset moved, for a map that is not a part render's table.
+   *
+   * The re-sort keys on `@date`, which articulation never writes, so it moves nothing on a map
+   * whose index is in date order; it is kept for a caller that edited `@date` before.
+   */
+  renderArticulationToMap_noMillisecondModifiers(
+    map: GenericMap | null,
+    report: Report = discard,
+  ): void {
+    if (map === null) return;
+    const { notes, timingChanged } = this.renderArticulation(readPerformedNotes(map), report);
+    writePerformedNotes(notes);
+    if (timingChanged) map.sort();
   }
 
   static renderArticulationToMap_noMillisecondModifiers(

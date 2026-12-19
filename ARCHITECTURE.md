@@ -359,11 +359,12 @@ and no inheritance or incidental data structures. In order:
    its `ornamentDynamics` plan counts a non-finite `@scale` as 0.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
    place of passes that talk through string attributes on the MSM tree. After move 1. A part's
-   loudness passes are such passes: dynamics, metrical accentuation and a global map's figure
-   loudness (`src/mpm/render/velocity.ts`) map the table of `src/mpm/render/performedNotes.ts`,
-   which the part render reads once from its score and writes back once, before articulation.
-   Articulation, rubato, ornamentation, tempo, the millisecond passes and the global maps' passes
-   still write the tree. The highest gate risk: attribute order on a performed note records which
+   loudness passes and the symbolic half of articulation are such passes: dynamics, metrical
+   accentuation and a global map's figure loudness (`src/mpm/render/velocity.ts`) and
+   articulation (`src/mpm/render/articulation.ts`) map the table of
+   `src/mpm/render/performedNotes.ts`, which the part render reads once from its score and writes
+   back once, before rubato. Rubato, ornamentation, tempo, the millisecond passes and the global
+   maps' passes still write the tree. The highest gate risk: attribute order on a performed note records which
    pass first introduced each attribute. A row reads every attribute a pass writes as the element
    carries it and records the passes' appends in order (`appended`, kept by `withAppended` as
    `Element.addAttribute` keeps an element); the write-back writes the rest in place and replays

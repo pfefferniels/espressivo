@@ -72,13 +72,13 @@ that fail if the fix is reverted, and proven not to touch fixture bytes.
 
 ### `articulateNote` no longer hangs
 
-|                           |                                                      |
-| ------------------------- | ---------------------------------------------------- |
-| Item                      | `TD1`, approved 2026-08-08                           |
-| Java                      | `ArticulationData.java:197`                          |
-| TypeScript                | `src/mpm/elements/maps/data/articulation.ts:170-178` |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`         |
-| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`     |
+|                           |                                                   |
+| ------------------------- | ------------------------------------------------- |
+| Item                      | `TD1`, approved 2026-08-08                        |
+| Java                      | `ArticulationData.java:197`                       |
+| TypeScript                | `src/mpm/render/articulation.ts`, `articulatedBy` |
+| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`      |
+| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`  |
 
 Java writes the `absoluteDurationChange` loop as
 `for (double reduce = 2.0; durNew >= 0.0; reduce *= 2.0)` with no guard, **and that loop never
@@ -88,7 +88,7 @@ the duration change causes the duration to become 0.0 or negative" — describes
 test, so the code contradicts its author's stated intent.
 
 The port instead uses the spelling Java's own `ArticulationDef.java:420-423` gives the same
-computation (mirrored in `src/mpm/elements/styles/defs/ArticulationDef.ts:355-363`): **both**
+computation (mirrored in `articulatedByDef`, `src/mpm/render/articulation.ts`): **both**
 the `duration > 0.0` guard **and** `durNew <= 0.0`. Both are needed. With `<=` alone and no
 guard, a note whose `duration.perf` is zero or negative plus a negative change still spins
 forever — and a zero `duration.perf` is not hypothetical, the reference output

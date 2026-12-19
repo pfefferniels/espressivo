@@ -541,8 +541,8 @@ export class Performance extends AbstractXmlSubtree {
    * {@link PartMaps}: collect the MSM maps, run the symbolic passes, cross into the millisecond
    * domain with the tempo pass, then run the millisecond passes. The state is **not** immutable:
    * the maps are views onto the clone's XML and the passes write through them. The exception is a
-   * part's loudness stages, which map a table of performed notes to a new table that
-   * {@link renderPartTable} writes back once, before the first tree pass.
+   * part's loudness and articulation stages, which map a table of performed notes to a new table
+   * that {@link renderPartTable} writes back once, before the first tree pass.
    *
    * ## Which edges are mechanised, and which are only written down
    *
@@ -799,8 +799,8 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * One part, in two segments. {@link renderPartTable} reads the score into a table of performed
-   * notes, runs the loudness passes over it as pure functions and writes it back; the stages after
-   * it run on the tree: articulation, rubato, ornamentation and the millisecond side.
+   * notes, runs the loudness and articulation passes over it as pure functions and writes it
+   * back; the stages after it run on the tree: rubato, ornamentation and the millisecond side.
    *
    * The chain returns nothing. Everything it produced is in the clone's XML, which the maps in
    * the folded state are views onto.
@@ -810,7 +810,6 @@ export class Performance extends AbstractXmlSubtree {
     const { ctx, global } = state;
     pipe(
       this.renderPartTable(dated, mpm, global, ctx),
-      (part) => Performance.renderPartArticulation(part, mpm, ctx),
       (part) => Performance.renderPartRubato(part, mpm),
       (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
       (part) => this.renderPartTiming(part, mpm, ctx),
@@ -820,10 +819,10 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * The part's table segment: collect the MSM maps and read the score into a table, give the
-   * notes their loudness (dynamics, metrical accentuation, then a global map's figures), and write
-   * the table back onto the score, once.
+   * notes their loudness (dynamics, metrical accentuation, then a global map's figures), articulate
+   * them, and write the table back onto the score, once.
    *
-   * The loudness passes read and write nothing but the table, so the score's elements are
+   * These passes read and write nothing but the table, so the score's elements are
    * untouched between the read and the write-back, which is what lets the write-back reproduce
    * the attribute order the tree passes would have left ({@link writePerformedNotes}).
    */
@@ -839,6 +838,7 @@ export class Performance extends AbstractXmlSubtree {
       (part) => this.renderPartAccentuation(part, mpm, global),
       // a global map's figures last, once both passes their loudness is read from have run
       (part) => this.renderGlobalFigureLoudness(part, mpm, global, ctx),
+      (part) => Performance.renderPartArticulation(part, mpm, ctx),
       (part) => Performance.writePart(part),
     );
   }
@@ -1043,22 +1043,25 @@ export class Performance extends AbstractXmlSubtree {
    * shifts `date.perf`, scales `duration.perf` and changes `velocity`, and parks the
    * millisecond-domain modifiers on the notes as `articulation.*Ms` attributes for
    * {@link renderPartMilliseconds} to consume once milliseconds exist. That split is the reason
-   * `ArticulationMap` has two entry points.
+   * `ArticulationMap` has two entry points. A part without a score is not articulated and reports
+   * nothing.
    *
-   * Unlike the two stages above it, this one is pinned to the `symbolic` phase, in both
+   * Unlike the loudness stages before it, this one is pinned to the `symbolic` phase, in both
    * directions. It must not sink below rubato: rubato's transformation of `date.perf` is
    * non-linear in the date, so articulating before and after it give different numbers. And its
    * millisecond half must not rise above the tempo pass — the same constraint one phase later.
    * Both are compile errors.
    */
   private static renderPartArticulation(
-    state: At<PartRender, 'symbolic'>,
+    state: At<VoicedPartTable, 'symbolic'>,
     mpm: MpmMaps,
     ctx: RenderContext,
-  ): At<PartRender, 'symbolic'> {
-    if (mpm.articulation !== null)
-      mpm.articulation.renderArticulationToMap_noMillisecondModifiers(state.score, ctx.report);
-    return state;
+  ): At<VoicedPartTable, 'symbolic'> {
+    if (mpm.articulation === null || state.collected.score === null) return state;
+    // [knowledge] The tree pass re-sorts the score when an onset moved. The sort keys on `@date`,
+    // which no pass writes, and the score was indexed in date order by `collectPartMaps`, so it
+    // moves no entry and no child: the table keeps the score's order and drops the flag.
+    return { ...state, notes: mpm.articulation.renderArticulation(state.notes, ctx.report).notes };
   }
 
   /**

@@ -45,13 +45,27 @@ describe('computed and spelledAs', () => {
   });
 });
 
+/** The slots no entry below carries. */
+const UNCARRIED = {
+  articulationAbsoluteDelayMs: null,
+  articulationAbsoluteDurationMs: null,
+  articulationAbsoluteDurationChangeMs: null,
+  detuneCents: null,
+  detuneHz: null,
+} as const;
+
 describe('readPerformedNotes', () => {
   it('reads the empty table from no map', () => {
     expect(readPerformedNotes(null)).toEqual([]);
   });
 
   it('reads one row per entry in date order, each attribute as the entry spells it', () => {
-    const late = element('note', { date: '720', duration: '360.0', velocity: '77.50' });
+    const late = element('note', {
+      date: '720',
+      duration: '360.0',
+      velocity: '77.50',
+      'xml:id': 'n1',
+    });
     const rest = element('rest', {
       date: '360.0',
       duration: '360',
@@ -71,6 +85,7 @@ describe('readPerformedNotes', () => {
     expect(notes).toEqual([
       {
         element: early,
+        id: null,
         isNote: true,
         date: 0,
         dateText: '0.0',
@@ -82,10 +97,12 @@ describe('readPerformedNotes', () => {
         dateEndPerf: { value: -3, text: '-3' },
         modified: null,
         velocity: null,
+        ...UNCARRIED,
         appended: [],
       },
       {
         element: rest,
+        id: null,
         isNote: false,
         date: 360,
         dateText: '360.0',
@@ -97,10 +114,12 @@ describe('readPerformedNotes', () => {
         dateEndPerf: null,
         modified: 'x y',
         velocity: null,
+        ...UNCARRIED,
         appended: [],
       },
       {
         element: late,
+        id: 'n1',
         isNote: true,
         date: 720,
         dateText: '720',
@@ -112,6 +131,7 @@ describe('readPerformedNotes', () => {
         dateEndPerf: null,
         modified: null,
         velocity: { value: 77.5, text: '77.50' },
+        ...UNCARRIED,
         appended: [],
       },
     ]);

@@ -1,16 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { okValue } from '../../support/result.js';
 import { at } from '../../support/at.js';
-import { Element } from '../../../src/xml/XomTypes.js';
+import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import { MissingNodeError } from '../../../src/xml/errors.js';
 import { resolveDynamics, type Dynamics } from '../../../src/mpm/elements/maps/data/dynamics.js';
 import type { MetricalAccentuation } from '../../../src/mpm/elements/maps/data/metricalAccentuation.js';
 import { AccentuationPatternDef } from '../../../src/mpm/elements/styles/defs/AccentuationPatternDef.js';
 import {
   computed,
+  readPerformedNote,
+  seedPerformance,
+  withAppended,
   type PerformedNote,
   type PerformedNotes,
-  type Slot,
 } from '../../../src/mpm/render/performedNotes.js';
 import {
   DEFAULT_VELOCITY,
@@ -38,22 +40,15 @@ function row(
   date: number,
   { isNote = true, velocity = null, anchorDate = null }: RowOptions = {},
 ): PerformedNote {
-  const seeded: Slot[] = ['datePerf', 'durationPerf', 'modified'];
-  return {
-    element: new Element(isNote ? 'note' : 'rest'),
-    isNote,
-    date,
-    dateText: String(date),
-    duration: computed(720),
-    dateEnd: null,
-    anchorDate,
-    datePerf: computed(date),
-    durationPerf: computed(720),
-    dateEndPerf: null,
-    modified: '',
-    velocity: velocity === null ? null : { value: velocity.value, text: velocity.text },
-    appended: velocity?.appended === true ? [...seeded, 'velocity'] : seeded,
-  };
+  const e = new Element(isNote ? 'note' : 'rest');
+  e.addAttribute(new Attribute('date', String(date)));
+  e.addAttribute(new Attribute('duration', '720'));
+  if (velocity !== null && !velocity.appended)
+    e.addAttribute(new Attribute('velocity', velocity.text));
+  const note = { ...at(seedPerformance([readPerformedNote(e, date)]), 0), anchorDate };
+  return velocity?.appended === true
+    ? withAppended(note, 'velocity', { value: velocity.value, text: velocity.text })
+    : note;
 }
 
 /** A velocity the score brought: written in place. */

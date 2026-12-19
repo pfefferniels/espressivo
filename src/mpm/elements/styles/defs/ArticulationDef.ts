@@ -1,5 +1,7 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
-import { attribute } from '../../../../xml/tree.js';
+import { attribute, getAttributeValue } from '../../../../xml/tree.js';
+import { articulatedByDef } from '../../../render/articulation.js';
+import { readPerformedNote, writePerformedNotes } from '../../../render/performedNotes.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { parseJavaDouble } from '../../../../supplementary/parseJavaDouble.js';
 import { AbstractXmlSubtree } from '../../../../xml/AbstractXmlSubtree.js';
@@ -337,83 +339,23 @@ export class ArticulationDef extends AbstractXmlSubtree {
   }
 
   /**
-   * Apply this articulation to a note element, in place.
-   * @returns whether `date.perf` changed — the caller has to re-sort the map if it did
+   * Apply this articulation to a note element, in place: `articulatedByDef` on the tree.
+   * @returns whether `date.perf` changed — the caller has to re-sort the map if it did; false
+   *   for a null note
    *
-   * The order of the writes is load-bearing and must not be rearranged: duration is set
-   * absolutely, then scaled relatively, then shifted, and each step re-reads `duration.perf`
-   * from the attribute the previous step wrote. Velocity works the same way. So the effects
-   * compose multiplicatively-then-additively, not independently.
-   *
-   * `absoluteDurationMs` short-circuits the whole tick-domain duration branch: when it is
-   * set, the note only gets the `articulation.absoluteDurationMs` attribute and its
-   * `duration.perf` is left untouched.
-   *
-   * The `for (let reduce = 2.0; durNew <= 0.0; reduce *= 2.0)` loop halves a negative
-   * `absoluteDurationChange` until the resulting duration is positive, so an articulation
-   * that would annihilate a short note shortens it instead. It terminates because `dur` is
-   * known positive.
+   * Duration is set absolutely, then scaled relatively, then shifted, each step on what the
+   * previous one wrote; velocity likewise. `absoluteDurationMs` short-circuits the whole
+   * tick-domain duration branch. A negative `absoluteDurationChange` is halved until the
+   * duration stays positive, so an articulation that would annihilate a short note shortens it
+   * instead.
    */
   articulateNote(note: Element | null): boolean {
     if (note === null) return false;
-    let dateChanged = false;
-
-    const durationAtt = attribute('duration.perf', note);
-    if (durationAtt !== null) {
-      if (this.absoluteDurationMs !== null) {
-        note.addAttribute(
-          new Attribute('articulation.absoluteDurationMs', String(this.absoluteDurationMs)),
-        );
-      } else {
-        if (this.absoluteDuration !== null) durationAtt.setValue(String(this.absoluteDuration));
-        if (this.relativeDuration !== 1.0)
-          durationAtt.setValue(String(parseFloat(durationAtt.getValue()) * this.relativeDuration));
-        if (this.absoluteDurationChange !== 0.0) {
-          const dur = parseFloat(durationAtt.getValue());
-          if (dur > 0.0) {
-            let durNew = dur + this.absoluteDurationChange;
-            for (let reduce = 2.0; durNew <= 0.0; reduce *= 2.0)
-              durNew = dur + this.absoluteDurationChange / reduce;
-            durationAtt.setValue(String(durNew));
-          }
-        }
-      }
-      if (this.absoluteDurationChangeMs !== 0.0)
-        note.addAttribute(
-          new Attribute(
-            'articulation.absoluteDurationChangeMs',
-            String(this.absoluteDurationChangeMs),
-          ),
-        );
-    }
-
-    const dateAtt = attribute('date.perf', note);
-    if (dateAtt !== null) {
-      if (this.absoluteDelay !== 0.0) {
-        dateAtt.setValue(String(parseFloat(dateAtt.getValue()) + this.absoluteDelay));
-        dateChanged = true;
-      }
-      if (this.absoluteDelayMs !== 0.0)
-        note.addAttribute(
-          new Attribute('articulation.absoluteDelayMs', String(this.absoluteDelayMs)),
-        );
-    }
-
-    const velocityAtt = attribute('velocity', note);
-    if (velocityAtt !== null) {
-      if (this.absoluteVelocity !== null) velocityAtt.setValue(String(this.absoluteVelocity));
-      if (this.relativeVelocity !== 1.0)
-        velocityAtt.setValue(String(parseFloat(velocityAtt.getValue()) * this.relativeVelocity));
-      if (this.absoluteVelocityChange !== 0.0)
-        velocityAtt.setValue(
-          String(parseFloat(velocityAtt.getValue()) + this.absoluteVelocityChange),
-        );
-    }
-
-    if (this.detuneCents !== 0.0)
-      note.addAttribute(new Attribute('detuneCents', String(this.detuneCents)));
-    if (this.detuneHz !== 0.0) note.addAttribute(new Attribute('detuneHz', String(this.detuneHz)));
-
+    const { note: articulated, dateChanged } = articulatedByDef(
+      this,
+      readPerformedNote(note, parseFloat(getAttributeValue('date', note))),
+    );
+    writePerformedNotes([articulated]);
     return dateChanged;
   }
 }
