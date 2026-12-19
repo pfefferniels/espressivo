@@ -350,15 +350,15 @@ export class ArticulationMap extends GenericMap {
       else adList.push(ad);
     };
     let mapTimingChanged = false;
+    const entriesById = map.firstEntriesById();
 
     for (let articIndex = 0; articIndex < this.size(); ++articIndex) {
       const ad = this.getArticulationDataOf(articIndex);
       if (ad === null) continue;
 
       if (ad.noteid !== null) {
-        const index = map.getElementIndexByID(ad.noteid);
-        if (index < 0) continue;
-        const referee = elementAt(map.getAllElements(), index, 'articulation referee');
+        const referee = entriesById.get(ad.noteid);
+        if (referee === undefined) continue;
         if (referee.key !== ad.date)
           console.error(
             `Warning: articulation date and referee date do not match!\n    ${this.entryAt(articIndex).value.toXML()}\n    ${referee.value.toXML()}`,

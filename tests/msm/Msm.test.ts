@@ -12,7 +12,6 @@ import {
 } from '../../src/midi/MidiTypes.js';
 import { EventMaker } from '../../src/midi/EventMaker.js';
 
-
 /** Append a note to the given score element. */
 function addNote(
   score: Element,

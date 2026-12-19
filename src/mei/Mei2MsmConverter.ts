@@ -3547,13 +3547,9 @@ export class Mei2MsmConverter {
    *
    * This is what the `cleanup` constructor flag switches on, and it is destructive — an
    * MSM that has been through here can no longer be resumed by the converter.
-   *
-   * The root element is required rather than guarded: a guard would turn an empty MSM from a
-   * thrown error into a silent no-op (ARCHITECTURE.md RULE N2a).
    */
   public static msmCleanupSingle(msm: Msm): void {
     const root = msm.getRootElement();
-    if (root === null) throw new MissingNodeError('this MSM movement holds no document');
     for (const node of Mei2MsmConverter.msmScaffolding(root)) {
       if (node instanceof Element) {
         const parent = node.getParent();

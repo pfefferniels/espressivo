@@ -10,7 +10,7 @@ import {
   type StyleKind,
   type StyleOfKind,
 } from '../styles/style.js';
-import { elementAt, lowerBoundBy, upperBoundBy } from '../../../prelude/seq.js';
+import { elementAt, lowerBoundBy, optionAt, scanl, upperBoundBy } from '../../../prelude/seq.js';
 import { err, isErr, mapPresent, ok, orCompute, type Result } from '../../../prelude/index.js';
 import { attemptParse, type MpmParseError } from '../parseError.js';
 
@@ -81,6 +81,13 @@ const MPM_NAMES = new Set([
  */
 export class GenericMap extends AbstractXmlSubtree {
   private elements: KeyValue<number, Element>[] = [];
+
+  /**
+   * Entry `i + 1` is the `<style>` switch in scope at entry `i`, or null; built by
+   * {@link styleSwitchAt} on first use and reset by every method that inserts, removes or
+   * reorders {@link elements}.
+   */
+  private styleScope: readonly (Element | null)[] | null = null;
   private globalHeader: Header | null = null;
   private localHeader: Header | null = null;
 
@@ -203,6 +210,7 @@ export class GenericMap extends AbstractXmlSubtree {
    */
   private indexElements(xml: Element): void {
     this.elements = [];
+    this.styleScope = null;
     this.setXml(xml);
 
     // The child list is a fixed snapshot, so the splice below — which rewrites `elements`,
@@ -263,6 +271,7 @@ export class GenericMap extends AbstractXmlSubtree {
       if (moveToIndex !== i) {
         this.elements.splice(i, 1);
         this.elements.splice(moveToIndex, 0, e);
+        this.styleScope = null;
       }
     }
     this.sortXml();
@@ -331,6 +340,20 @@ export class GenericMap extends AbstractXmlSubtree {
    */
   getElement(index: number): Element | null {
     return index < 0 ? null : (this.elements.at(index)?.value ?? null);
+  }
+
+  /**
+   * Each `xml:id` in the map, mapped to the first entry that carries it, as
+   * {@link getElementIndexByID} would find it. A fresh map: later changes to this one do not
+   * reach it. O(n).
+   */
+  firstEntriesById(): ReadonlyMap<string, KeyValue<number, Element>> {
+    const byId = new Map<string, KeyValue<number, Element>>();
+    for (const entry of this.elements) {
+      const id = attribute('id', entry.value)?.getValue();
+      if (id !== undefined && !byId.has(id)) byId.set(id, entry);
+    }
+    return byId;
   }
 
   getElementByID(id: string): Element | null {
@@ -429,6 +452,7 @@ export class GenericMap extends AbstractXmlSubtree {
     // the map.
     const at = index < 0 ? 0 : index;
     this.elements.splice(at, 0, element);
+    this.styleScope = null;
     this.getXml().insertChild(element.value, at);
     return at;
   }
@@ -462,6 +486,7 @@ export class GenericMap extends AbstractXmlSubtree {
     if (index >= this.elements.length) return;
     this.getXml().removeChild(elementAt(this.elements, index, 'removeElement').value);
     this.elements.splice(index, 1);
+    this.styleScope = null;
   }
 
   /** Remove this very element, if it is in the map; an element it does not hold is a no-op. */
@@ -470,6 +495,7 @@ export class GenericMap extends AbstractXmlSubtree {
     if (at < 0) return;
     this.getXml().removeChild(xml);
     this.elements.splice(at, 1);
+    this.styleScope = null;
   }
 
   addStyleSwitch(date: number, styleName: string, id?: string): number {
@@ -543,16 +569,16 @@ export class GenericMap extends AbstractXmlSubtree {
   }
 
   /**
-   * The `<style>` switch in scope at entry `index`: the nearest one at or before it, or
-   * null when no style has been switched on yet. Note the scan starts *at* `index`, so a
-   * style switch is in scope for an instruction sharing its position.
+   * The `<style>` switch in scope at entry `index`: the nearest one at or before it, or null
+   * when no style has been switched on yet. A switch is in scope at its own position.
+   *
+   * O(1) amortized: the first call after a change to the entries costs O(n).
    */
   protected findStyleSwitchAt(index: number): Element | null {
-    for (let j = index; j >= 0; --j) {
-      const s = elementAt(this.elements, j, 'findStyleSwitchAt').value;
-      if (s.getLocalName() === 'style') return s;
-    }
-    return null;
+    this.styleScope ??= scanl(this.elements, null as Element | null, (inScope, entry) =>
+      entry.value.getLocalName() === 'style' ? entry.value : inScope,
+    );
+    return optionAt(this.styleScope, index + 1, 'the style scope');
   }
 
   /**
