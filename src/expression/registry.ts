@@ -43,7 +43,7 @@ import {
   type ScaleSpace,
   type ScaleSpaceTag,
 } from './transforms.js';
-import type { LevelDomain } from './styleScope.js';
+import type { LevelDomain } from '../mpm/read/styleScope.js';
 
 /**
  * the fifteen user-facing dimensions (the v2 set), and the vocabulary the validator
@@ -892,34 +892,6 @@ export const TIMING_BASIS_ATTRIBUTE = 'milliseconds.timingBasis';
 export const INERT_IMPRECISION_MAP = IMPRECISION_MAP_TUNING;
 
 /**
- * the enum that decides whether a `<temporalSpread>` frame is measured in
- * PPQ-relative ticks or in absolute milliseconds.
- *
- * Excluded as an enum, but load-bearing for the FACTOR: the `ornamentSpread` row makes the
- * caller's admissible `s` depend on it ("in the milliseconds frame domain the same s is
- * absolute rather than tempo-relative — halve it, or sample against the value"), and a caller
- * cannot judge that from a document it has not parsed, so every transformed spread reports
- * which regime it was in.
- *
- * v3's spec deletes the attribute; its reader does not. A suffix-less v3 value still falls back
- * to a sibling `@time.unit` before defaulting to ticks (`temporalValue.ts`'s
- * `resolveTemporalDomain`), and suffix-less is what the format's own sample corpus writes, so
- * the read-it obligation survives into v3 — the report just names the value's own domain there
- * instead of the enum.
- */
-export const FRAME_TIME_UNIT_ATTRIBUTE = 'time.unit';
-
-/**
- * The two spellings of the ornament frame's offset and the one spelling of its length. Named
- * because the applier's generation detection is keyed on them structurally rather than on a row
- * lookup: `@frame.offset`'s mere PRESENCE is what makes a `<temporalSpread>` v3, and
- * `@frame.start` is both the v2 name and the alias v3 still reads it under.
- */
-export const FRAME_OFFSET_ATTRIBUTE = 'frame.offset';
-export const FRAME_START_ATTRIBUTE = 'frame.start';
-export const FRAME_LENGTH_ATTRIBUTE = 'frameLength';
-
-/**
  * the enum that decides which attribute absorbs the scaled offset, and which can
  * flip the SIGN of the rendered effect. Absent, `duration.perf` absorbs the offset with no
  * floor; `"true"` moves the note end with the onset (the safe mode); `"monophonic"` makes a
@@ -966,18 +938,6 @@ export const EXCLUDED_ARTICULATION_LEVERS: readonly string[] = [
   // onto the MSM note and read by nothing, and Hz is not a perceptually linear pitch unit.
   'detuneCents',
   'detuneHz',
-];
-
-/**
- * on an INLINE `<articulation>` the original duration is read once up front, so the
- * tick-duration attributes do not compose: the last non-neutral one wins, with precedence
- * `absoluteDurationChange > relativeDuration > absoluteDuration`. On `<articulationDef>` they
- * DO compose, so this rule is keyed on the element, never on the attribute name.
- */
-export const INLINE_DURATION_PRECEDENCE: readonly string[] = [
-  'absoluteDurationChange',
-  'relativeDuration',
-  'absoluteDuration',
 ];
 
 /** The style collection each level domain's defs live in — the def side. */

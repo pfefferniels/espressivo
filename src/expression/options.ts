@@ -10,7 +10,7 @@
  *
  * These functions answer with a `Result` carrying the sentence, which the facade turns into
  * `InvalidOptionError`; this layer has no typed-error vocabulary of its own, since
- * `src/expression/**` imports only `src/xml/**`, the prelude and the MPM name constants. Every
+ * `src/expression/**` imports only the leaves, the MPM name constants and the raw readers. Every
  * message names the offender, which is the part the facade cannot reconstruct.
  *
  * The two numeric defaults are the only numbers the engine needs that no document supplies,

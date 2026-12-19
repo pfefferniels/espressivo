@@ -8,7 +8,7 @@
  * written `"0"`, never expressed by deleting it, and an absent `@scale` is never materialized.
  */
 import { METRICAL_ACCENTUATION_MAP } from '../mpm/names.js';
-import { presentNumber } from './edits.js';
+import { presentNumber } from '../mpm/read/attributes.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -28,7 +28,7 @@ import {
   STICK_TO_MEASURES_ATTRIBUTE,
 } from './registry.js';
 import { instructionSiteRef, type SiteRef } from './siteRef.js';
-import { findStyleDef } from './styleScope.js';
+import { findStyleDef } from '../mpm/read/styleScope.js';
 import {
   findNamedDef,
   instructionsOf,

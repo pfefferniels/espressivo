@@ -23,7 +23,7 @@ import {
   type XmlText,
 } from '../../src/api/index.js';
 import { applyExaggeration } from '../../src/expression/applier.js';
-import { parseMpmRoot, serializeMpmRoot } from '../../src/expression/mpmDocument.js';
+import { parseMpmRoot, serializeMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import { EXPRESSION_DIMENSIONS, type ExpressionDimension } from '../../src/expression/registry.js';
 import {
   IDENTITY_WEIGHT,

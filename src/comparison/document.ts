@@ -8,7 +8,7 @@
  *
  * ## Reading discipline
  *
- * The parse is `expression/mpmDocument`'s raw `Builder` (`parseMpmRoot`), because `new
+ * The parse is `mpm/read/mpmDocument`'s raw `Builder` (`parseMpmRoot`), because `new
  * Mpm(text)` rewrites the document in its own constructor: `rubatoDef` gains
  * `intensity`/`lateStart`/`earlyEnd` and has present values respelled,
  * `accentuationPatternDef` gains `length="4"` and has its children reordered,
@@ -16,8 +16,8 @@
  * `Dated.addMap`/`Header.addStyleType` delete duplicates. The design forbids mutating an input, and a
  * reader that provoked those edits could not honestly report what the document says.
  *
- * Navigation is `expression/mpmTree` (which reproduces `Header`/`Dated`'s descendant-axis,
- * last-one-wins discovery without repairing anything) and ordering is `expression/datedView`
+ * Navigation is `mpm/read/mpmTree` (which reproduces `Header`/`Dated`'s descendant-axis,
+ * last-one-wins discovery without repairing anything) and ordering is `mpm/read/datedView`
  * (which reproduces `GenericMap.parseData`'s insertion loop including its NaN-to-front
  * behaviour, and the positional `<style>` scope the renderer actually uses rather than the
  * public date-based lookup).
@@ -31,13 +31,13 @@
 import { head, isNonEmpty } from '../prelude/index.js';
 import { elementAt } from '../prelude/seq.js';
 import type { Element } from '../xml/XomTypes.js';
-import { parseMpmRoot } from '../expression/mpmDocument.js';
+import { parseMpmRoot } from '../mpm/read/mpmDocument.js';
 import {
   readPerformances,
   type MpmEnvironment,
   type PerformanceView,
-} from '../expression/mpmTree.js';
-import { orderedEntries, styleNamesOf, type DatedEntry } from '../expression/datedView.js';
+} from '../mpm/read/mpmTree.js';
+import { orderedEntries, styleNamesOf, type DatedEntry } from '../mpm/read/datedView.js';
 import {
   PerformanceSelectionAmbiguousError,
   PerformanceSelectionNotFoundError,

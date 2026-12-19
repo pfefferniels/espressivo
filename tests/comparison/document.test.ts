@@ -12,8 +12,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
-import { readPerformances } from '../../src/expression/mpmTree.js';
+import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
+import { readPerformances } from '../../src/mpm/read/mpmTree.js';
 import {
   documentDateToQuarters,
   readComparisonPair,

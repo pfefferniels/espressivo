@@ -9,12 +9,13 @@
  */
 import type { Element } from '../xml/XomTypes.js';
 import { mapOk, zipWith, type Result } from '../prelude/index.js';
-import { readAttributeValue } from './attributes.js';
-import { orderedEntries, styleNamesOf, type DatedEntry } from './datedView.js';
-import { editTo, readNumber, type AttributeReader, type Edit } from './edits.js';
+import { readAttributeValue } from '../mpm/read/attributes.js';
+import { orderedEntries, styleNamesOf, type DatedEntry } from '../mpm/read/datedView.js';
+import { editTo, type Edit } from './edits.js';
+import { readNumber, type AttributeReader } from '../mpm/read/attributes.js';
 import { combine, counted, edited, noted, type Findings } from './findings.js';
 import { gateAndTransform, type GateRefusal } from './gate.js';
-import { environmentsOf, type MpmEnvironment, type PerformanceView } from './mpmTree.js';
+import { environmentsOf, type MpmEnvironment, type PerformanceView } from '../mpm/read/mpmTree.js';
 import type { ResolvedOptions } from './options.js';
 import { bindRowSpace, rowFor, type RegistryRow } from './registry.js';
 import { defContainerLabel, type SiteRef } from './siteRef.js';

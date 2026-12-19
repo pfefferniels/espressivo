@@ -14,7 +14,8 @@
  */
 import type { Element } from '../xml/XomTypes.js';
 import { filterMap, ok, traverse, type Result } from '../prelude/index.js';
-import { editTo, presentNumber, type AttributeReader, type EngineFault } from './edits.js';
+import { editTo, type EngineFault } from './edits.js';
+import { presentNumber, type AttributeReader } from '../mpm/read/attributes.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -32,7 +33,7 @@ import {
   type RegistryRow,
 } from './registry.js';
 import { instructionSiteRef, siteRefOf, type SiteRef } from './siteRef.js';
-import { findStyleDef } from './styleScope.js';
+import { findStyleDef } from '../mpm/read/styleScope.js';
 import { jointTrimWindow } from './transforms.js';
 import {
   defsOf,

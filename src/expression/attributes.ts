@@ -1,6 +1,6 @@
 /**
- * Attribute primitives for the expression engine — the only place it reads or writes an
- * XML attribute value.
+ * Attribute writes for the expression engine — the only place it writes an XML attribute
+ * value. Reads are `src/mpm/read/attributes.ts`'s.
  *
  * Three rules, all byte-visible:
  *
@@ -13,16 +13,10 @@
  *   does not already exist and says so in its return value (`gate.ts` carries the reasons).
  * - Every number reaches the document through {@link numberToString}, so the formatting of
  *   every written value can be changed, or audited, in one place.
- *
- * Reads use {@link attribute} from `xml/tree.js` rather than `Element.getAttribute`,
- * because its three-namespace lookup is what resolves `xml:id` under the bare name `id` —
- * the spelling every id in this port is read with. `xml/tree.js`'s `allChildElements` /
- * `firstChildElement(parent, name)` are NOT safe here: both are implemented with
- * `Element.query`, the XPath path the design bans. Navigate with
- * `Element.getChildElements` / `Element.getFirstChildElement` instead.
  */
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
+import type { TemporalText } from '../mpm/read/temporalValue.js';
 
 /**
  * The single formatting rule for every number the engine writes: `String(x)`.
@@ -35,25 +29,6 @@ import { attribute } from '../xml/tree.js';
  */
 export function numberToString(value: number): string {
   return String(value);
-}
-
-/** The raw text of `name` on `element`, or null when the attribute is absent. */
-export function readAttributeValue(element: Element, name: string): string | null {
-  return attribute(name, element)?.getValue() ?? null;
-}
-
-/**
- * `name` read as a number with `parseFloat` semantics — the renderer's own reading for
- * every attribute that is not a style-resolvable level (levels go through
- * `styleScope.resolveLevel`, which must try the def lookup first).
- *
- * NaN for both "absent" and "not a number"; callers that care distinguish them with
- * {@link readAttributeValue}. `parseFloat` is lenient in the same way the renderer is:
- * `"120bpm"` reads as 120.
- */
-export function readNumericAttributeValue(element: Element, name: string): number {
-  const raw = readAttributeValue(element, name);
-  return raw === null ? NaN : parseFloat(raw);
 }
 
 /**
@@ -73,4 +48,14 @@ export function writeAttributeValue(element: Element, name: string, value: strin
 /** {@link writeAttributeValue} with {@link numberToString} applied. */
 export function writeNumericAttributeValue(element: Element, name: string, value: number): boolean {
   return writeAttributeValue(element, name, numberToString(value));
+}
+
+/**
+ * Put a scaled number back under the suffix it was found with. The number goes through
+ * {@link numberToString} — the engine's one formatting choke point — and the suffix is
+ * concatenated verbatim, so `"80%"` scaled by 1.5 is `"120%"` and `"44"` scaled by 2 is `"88"`,
+ * where the renderer's own `formatTemporalValue` would write `"88ticks"`.
+ */
+export function formatTemporalText(temporal: TemporalText): string {
+  return `${numberToString(temporal.value)}${temporal.suffix}`;
 }

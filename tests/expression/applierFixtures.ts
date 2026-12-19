@@ -13,7 +13,7 @@
  * `<style>` switch at the same date as the instruction it would govern.
  */
 import { applyExaggeration } from '../../src/expression/applier.js';
-import { parseMpmRoot, serializeMpmRoot } from '../../src/expression/mpmDocument.js';
+import { parseMpmRoot, serializeMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import type { ExaggerateOptions } from '../../src/expression/options.js';
 import type { ExaggerationFactors } from '../../src/expression/registry.js';
 import type {

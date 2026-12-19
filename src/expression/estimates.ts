@@ -34,8 +34,8 @@
  * and flags cliff risk rather than a bound".
  */
 import { head, isNonEmpty, last } from '../prelude/index.js';
-import { readParsed, type AttributeReader } from './edits.js';
-import { readFrame } from './frame.js';
+import { readParsed, type AttributeReader } from '../mpm/read/attributes.js';
+import { readFrame } from '../mpm/read/frame.js';
 import {
   NOTEOFF_SHIFT_ATTRIBUTE,
   ORNAMENT_DEF_ELEMENT,
@@ -48,16 +48,16 @@ import {
   IMPRECISION_DIMENSION_MAPS,
   imprecisionGroupAttributes,
 } from './registry.js';
-import { orderedEntries } from './datedView.js';
-import { environmentsOf, type MpmEnvironment, type PerformanceView } from './mpmTree.js';
+import { orderedEntries } from '../mpm/read/datedView.js';
+import { environmentsOf, type MpmEnvironment, type PerformanceView } from '../mpm/read/mpmTree.js';
 import {
   shortestNoteInMilliseconds,
   shortestNoteInTicks,
   type MsmFacts,
   type MsmPart,
-} from './msmFacts.js';
+} from '../mpm/read/msmFacts.js';
 import type { MsmDependentEstimates } from './report.js';
-import { resolveTemporalDomain, type TemporalDomain } from './temporalValue.js';
+import { resolveTemporalDomain, type TemporalDomain } from '../mpm/read/temporalValue.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE, DYNAMICS_MAP } from '../mpm/names.js';
 import type { Element } from '../xml/XomTypes.js';
 

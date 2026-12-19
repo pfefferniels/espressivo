@@ -16,7 +16,8 @@ import {
   traverse,
   type Result,
 } from '../prelude/index.js';
-import { editTo, presentNumber } from './edits.js';
+import { editTo } from './edits.js';
+import { presentNumber } from '../mpm/read/attributes.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -29,14 +30,10 @@ import {
   noted,
   type Findings,
 } from './findings.js';
-import { readFrame, type Frame, type FrameBound, type FrameRefusal } from './frame.js';
+import { readFrame, type Frame, type FrameBound, type FrameRefusal } from '../mpm/read/frame.js';
 import { gateAndTransform } from './gate.js';
 import {
   DYNAMICS_GRADIENT_ELEMENT,
-  FRAME_LENGTH_ATTRIBUTE,
-  FRAME_OFFSET_ATTRIBUTE,
-  FRAME_START_ATTRIBUTE,
-  FRAME_TIME_UNIT_ATTRIBUTE,
   NOTEOFF_SHIFT_ATTRIBUTE,
   ORNAMENT_DEF_ELEMENT,
   ORNAMENT_MAP,
@@ -46,9 +43,15 @@ import {
   TRANSITION_TO_ATTRIBUTE,
   rowsOf,
 } from './registry.js';
+import {
+  FRAME_LENGTH_ATTRIBUTE,
+  FRAME_OFFSET_ATTRIBUTE,
+  FRAME_START_ATTRIBUTE,
+  FRAME_TIME_UNIT_ATTRIBUTE,
+} from '../mpm/read/temporalValue.js';
 import { siteRefOf, type SiteRef } from './siteRef.js';
-import { findStyleDef } from './styleScope.js';
-import { resolveTemporalDomain } from './temporalValue.js';
+import { findStyleDef } from '../mpm/read/styleScope.js';
+import { resolveTemporalDomain } from '../mpm/read/temporalValue.js';
 import {
   defsOf,
   findNamedDef,
@@ -238,6 +241,10 @@ function frameRegimeNotes(
 /**
  * The v2 frame unit: one `@time.unit` for the whole element, or the default domain. The
  * `ornamentSpread` sampling range is stated for the tick domain, so the caller's `s` depends on it.
+ *
+ * `@time.unit` is excluded as an enum but load-bearing for the factor: in the milliseconds frame
+ * domain the same `s` is absolute rather than tempo-relative, and a caller cannot judge that
+ * from a document it has not parsed, so every transformed spread reports which regime it was in.
  */
 function v2FrameUnitNote(
   context: PlanContext,

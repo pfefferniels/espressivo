@@ -7,8 +7,8 @@
  * in `src/expression/` is exactly what a facade adds anywhere in this package:
  *
  * - **the typed-error boundary** (RULE E2). The engine has no error vocabulary of its own —
- *   `src/expression/**` may import `src/xml/**` and the MPM name constants and nothing else,
- *   so the hierarchy cannot live down there — and it answers with values: a refusal sentence
+ *   `src/expression/**` may import the leaves, the MPM name constants and the raw readers in
+ *   `src/mpm/read/**` and nothing else, so the hierarchy cannot live down there — and it answers with values: a refusal sentence
  *   for an option a caller got wrong, an `EngineFault` for an invariant the engine broke. Both
  *   become typed here, and no function in this module returns `null`;
  * - **the document boundary** (RULE F2). XML crosses as text and the XOM tree stays interior;
@@ -29,9 +29,9 @@ import {
   type ExaggerationPlan,
 } from '../expression/applier.js';
 import { applyEdits, type EngineFault } from '../expression/edits.js';
-import { parseMpmRoot, serializeMpmRoot } from '../expression/mpmDocument.js';
-import { readPerformances, type PerformanceView } from '../expression/mpmTree.js';
-import { parseMsmRoot, readMsmFacts, type MsmFacts } from '../expression/msmFacts.js';
+import { parseMpmRoot, serializeMpmRoot } from '../mpm/read/mpmDocument.js';
+import { readPerformances, type PerformanceView } from '../mpm/read/mpmTree.js';
+import { parseMsmRoot, readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
 import {
   IDENTITY_FACTOR,
   resolveRun,

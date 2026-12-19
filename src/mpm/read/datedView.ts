@@ -7,7 +7,7 @@
  * its own, then calls `sortXml()`, which rewrites the DOCUMENT into
  * that order — and, because `Element.insertChild` splices into a `_children` that also holds
  * `Text` nodes, additionally hoists every instruction in front of all
- * whitespace and strands the skipped children at the end. The engine must see the order the
+ * whitespace and strands the skipped children at the end. A reader must see the order the
  * renderer sees without performing that rewrite, so the ordering is reproduced here and the
  * tree is left exactly as parsed.
  *
@@ -16,13 +16,13 @@
  * `GenericMap.parseData`; on an unparseable date it does not. `parseFloat('later')` is
  * `NaN`, every `date >= entries[j].date` comparison against or from a NaN is false, so the
  * loop falls through to its initial `index = 0` and puts the element at the FRONT — where a
- * comparator-based sort would leave it wherever the engine's sort happened to put it.
+ * comparator-based sort would leave it wherever the JavaScript engine's sort happened to put it.
  * Documents carry such dates (nothing validates `@date`), and the difference decides which
  * `<style>` is in scope for everything after it.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
-import { elementAt, optionAt, scanl } from '../prelude/index.js';
+import type { Element } from '../../xml/XomTypes.js';
+import { attribute } from '../../xml/tree.js';
+import { elementAt, optionAt, scanl } from '../../prelude/index.js';
 
 /** One entry of the ordered view: an instruction (or a `<style>` switch) and where it sits. */
 export interface DatedEntry {

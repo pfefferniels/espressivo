@@ -2,8 +2,8 @@
  * Style resolution and level reading — how a string in `@bpm`, `@volume` or
  * `@transition.to` becomes the number the renderer uses.
  *
- * Two rules live here, both deciding which numbers the engine writes, not
- * merely how it finds them.
+ * Two rules live here, both deciding which numbers a reader sees (and the expression transform
+ * writes), not merely how it finds them.
  *
  * Whole-styleDef shadowing, never a per-def merge. `GenericMap.getStyle`
  * asks the part's header for a `styleDef` of the wanted name and falls
@@ -14,8 +14,8 @@
  * the global `"MEI export"`'s `f`.
  *
  * Def lookup first, then `parseFloat`. `numericBpmValue` and `numericDynamicsValue`
- * (`src/mpm/elements/styles/style.ts`) both try the def index before reading the string as a number. A strict `Number()`-or-regex
- * classifier is wrong in both directions: `bpm="120bpm"` renders as 120 because `parseFloat`
+ * (`src/mpm/elements/styles/style.ts`) both try the def index before reading the string as a
+ * number. A strict `Number()`-or-regex classifier is wrong in both directions: `bpm="120bpm"` renders as 120 because `parseFloat`
  * stops at the first non-numeric character, and `<tempoDef name="120" value="60"/>` makes
  * `bpm="120"` render as 60 because the def wins over the numeral it looks like.
  *
@@ -25,11 +25,11 @@
  * Unresolvable levels are reported as such ({@link LevelReading}'s `unresolvable`) and skipped,
  * MEI's `'+'`, `'-'` and `'?'` all land here.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
-import { DYNAMICS_STYLE, TEMPO_STYLE } from '../mpm/names.js';
-import { parseJavaDouble } from '../supplementary/parseJavaDouble.js';
-import { readParsed, type AttributeReader } from './edits.js';
+import type { Element } from '../../xml/XomTypes.js';
+import { attribute } from '../../xml/tree.js';
+import { DYNAMICS_STYLE, TEMPO_STYLE } from '../names.js';
+import { parseJavaDouble } from '../../supplementary/parseJavaDouble.js';
+import { readParsed, type AttributeReader } from './attributes.js';
 import type { MpmEnvironment } from './mpmTree.js';
 
 /** The two level families that resolve through a style: tempo and dynamics. */
@@ -50,7 +50,7 @@ export interface ResolvedStyleDef {
 }
 
 /**
- * What a level string resolved to — the engine's three site dispositions. `def` means the
+ * What a level string resolved to — the expression transform's three site dispositions. `def` means the
  * writable site is the def's `@value` and the instruction attribute must be left alone (the rule
  * forbids rewriting a name as a number: it severs the style linkage); `literal` means the
  * instruction attribute is itself the site; `unresolvable` means skip and report.

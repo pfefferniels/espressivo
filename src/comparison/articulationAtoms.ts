@@ -52,10 +52,10 @@ import { optionAt } from '../prelude/seq.js';
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE } from '../mpm/names.js';
-import { readAttributeValue } from '../expression/attributes.js';
-import { INLINE_DURATION_PRECEDENCE } from '../expression/registry.js';
-import { findStyleDef } from '../expression/styleScope.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import { readAttributeValue } from '../mpm/read/attributes.js';
+import { INLINE_DURATION_PRECEDENCE } from '../mpm/read/articulation.js';
+import { findStyleDef } from '../mpm/read/styleScope.js';
+import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { resolutionAt, type OrderedMapView } from './document.js';
 

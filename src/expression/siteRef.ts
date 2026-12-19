@@ -17,8 +17,8 @@
  */
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
-import type { DatedEntry } from './datedView.js';
-import type { MpmEnvironment } from './mpmTree.js';
+import type { DatedEntry } from '../mpm/read/datedView.js';
+import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 
 /** One transform site, as data. */
 export interface SiteRef {

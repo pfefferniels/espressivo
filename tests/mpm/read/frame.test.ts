@@ -2,11 +2,12 @@
  * `readFrame`, the one reader of an ornament frame, shared by the planner and the estimates.
  */
 import { describe, expect, it } from 'vitest';
-import { amend, readParsed } from '../../src/expression/edits.js';
-import { readFrame } from '../../src/expression/frame.js';
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
-import { MPM_NAMESPACE } from '../../src/mpm/names.js';
-import type { Element } from '../../src/xml/XomTypes.js';
+import { amend } from '../../../src/expression/edits.js';
+import { readParsed } from '../../../src/mpm/read/attributes.js';
+import { readFrame } from '../../../src/mpm/read/frame.js';
+import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
+import type { Element } from '../../../src/xml/XomTypes.js';
 
 function spread(attributes: string): Element {
   return parseMpmRoot(`<mpm xmlns="${MPM_NAMESPACE}"><temporalSpread ${attributes}/></mpm>`)

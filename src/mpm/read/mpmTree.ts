@@ -26,9 +26,9 @@
  *   encoded in the element's own local name (`ImprecisionMap.getDomain`), so keying maps by
  *   local name needs no special case and loses nothing.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
-import { isMapName, isStyleCollectionName } from '../mpm/names.js';
+import type { Element } from '../../xml/XomTypes.js';
+import { attribute } from '../../xml/tree.js';
+import { isMapName, isStyleCollectionName } from '../names.js';
 
 export type EnvironmentScope = 'global' | 'part';
 
@@ -135,8 +135,8 @@ export function readPerformances(root: Element): readonly PerformanceView[] {
  *
  * It carries the performance element rather than a fresh one so that a `SiteRef` derived
  * through it still points at a node of the real document. Nothing can be derived here — the
- * environment is empty by construction — but no part of the engine should be able to hand
- * out a reference into a tree the caller cannot see.
+ * environment is empty by construction — but no reader should be able to hand out a reference
+ * into a tree the caller cannot see.
  */
 function emptyGlobalEnvironment(performance: Element): MpmEnvironment {
   return {
@@ -150,7 +150,7 @@ function emptyGlobalEnvironment(performance: Element): MpmEnvironment {
   };
 }
 
-/** Global first, then the parts in document order — the order the engine walks sites in. */
+/** Global first, then the parts in document order — the order the transform walks sites in. */
 export function environmentsOf(performance: PerformanceView): readonly MpmEnvironment[] {
   return [performance.global, ...performance.parts];
 }

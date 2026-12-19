@@ -36,8 +36,8 @@ import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/i
 import { optionAt } from '../prelude/seq.js';
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
-import { readAttributeValue, readNumericAttributeValue } from '../expression/attributes.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
+import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { resolveComparisonLevel } from './values.js';
 import { TEMPO_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';

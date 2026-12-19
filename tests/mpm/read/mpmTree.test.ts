@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { parseMpmRoot, serializeMpmRoot } from '../../src/expression/mpmDocument.js';
-import { environmentsOf, readPerformances } from '../../src/expression/mpmTree.js';
+import { parseMpmRoot, serializeMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { environmentsOf, readPerformances } from '../../../src/mpm/read/mpmTree.js';
 import {
   DYNAMICS_STYLE,
   IMPRECISION_MAP_TIMING,
   TEMPO_MAP,
   TEMPO_STYLE,
-} from '../../src/mpm/names.js';
+} from '../../../src/mpm/names.js';
 import {
   globalEnvironment,
   mpmDocument,

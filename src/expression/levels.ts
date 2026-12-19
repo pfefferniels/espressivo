@@ -36,8 +36,9 @@
  */
 import type { Element } from '../xml/XomTypes.js';
 import { filterMap, groupBy, head, mapErr, type Result } from '../prelude/index.js';
-import { readAttributeValue } from './attributes.js';
-import { editTo, readNumber, type AttributeReader } from './edits.js';
+import { readAttributeValue } from '../mpm/read/attributes.js';
+import { editTo } from './edits.js';
+import { readNumber, type AttributeReader } from '../mpm/read/attributes.js';
 import {
   CLAMPED,
   NO_FINDINGS,
@@ -50,7 +51,7 @@ import {
   type Findings,
 } from './findings.js';
 import { clampIntoRange, gateAndTransform } from './gate.js';
-import type { PerformanceView } from './mpmTree.js';
+import type { PerformanceView } from '../mpm/read/mpmTree.js';
 import type { ResolvedOptions } from './options.js';
 import {
   LEVEL_ATTRIBUTES,
@@ -64,7 +65,7 @@ import {
   type RegistryRow,
 } from './registry.js';
 import { defSiteRef, instructionSiteRef, type SiteRef } from './siteRef.js';
-import { resolveLevel, type LevelDomain, type LevelReading } from './styleScope.js';
+import { resolveLevel, type LevelDomain, type LevelReading } from '../mpm/read/styleScope.js';
 import { geometricMean } from './transforms.js';
 import { instructionsOf, requireRow, type InstructionSite } from './walk.js';
 

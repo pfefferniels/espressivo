@@ -6,8 +6,9 @@
  * any per-dimension test noticing.
  */
 import { describe, expect, it } from 'vitest';
-import { amend, applyEdits, editTo, readParsed, type Edit } from '../../src/expression/edits.js';
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
+import { amend, applyEdits, editTo, type Edit } from '../../src/expression/edits.js';
+import { readParsed } from '../../src/mpm/read/attributes.js';
+import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import { MPM_NAMESPACE } from '../../src/mpm/names.js';
 import { attribute } from '../../src/xml/tree.js';
 import type { Element } from '../../src/xml/XomTypes.js';

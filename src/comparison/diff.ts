@@ -29,8 +29,8 @@
  */
 import { filterMap } from '../prelude/index.js';
 import { attribute } from '../xml/tree.js';
-import { readAttributeValue, readNumericAttributeValue } from '../expression/attributes.js';
-import { serializeMpmRoot, parseMpmRoot } from '../expression/mpmDocument.js';
+import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
+import { serializeMpmRoot, parseMpmRoot } from '../mpm/read/mpmDocument.js';
 import {
   effectiveJnd,
   epsilonRecord,

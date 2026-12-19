@@ -1,6 +1,6 @@
 /**
- * Raw MPM text in, raw MPM text out — the two ends of the expression engine's document
- * layer.
+ * Raw MPM text in, raw MPM text out — the two ends of every reader in this layer, and of the
+ * expression transform and the comparison above it.
  *
  * The raw-tree discipline forbids `new Mpm(text)` here: the `Mpm`
  * constructor runs the def parsers eagerly through `Header.parseData`'s `addStyleType`
@@ -30,7 +30,7 @@
  * Java fixtures; `Document.toXML` would additionally rewrite `<?xml version="1.0"?>` into
  * its own spelling.
  */
-import { Builder, type Document, type Element } from '../xml/XomTypes.js';
+import { Builder, type Document, type Element } from '../../xml/XomTypes.js';
 
 /**
  * Parse MPM text into a raw XOM tree, without constructing a single MPM class.
@@ -66,8 +66,8 @@ export function serializeMpmRoot(root: Element): string {
  * The canonical baseline of `text`: what an untouched document serializes to once it has
  * been through this module.
  *
- * Every identity claim in the engine — `exaggerate(mpm, {})`, `exaggerate(mpm, {every
- * dimension: 1})` — is byte-compared against this.
+ * Every identity claim of the expression transform — `exaggerate(mpm, {})`,
+ * `exaggerate(mpm, {every dimension: 1})` — is byte-compared against this.
  */
 export function canonicalBaseline(text: string): string {
   return serializeMpmRoot(parseMpmRoot(text));

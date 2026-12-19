@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { okValue } from '../support/result.js';
+import { okValue } from '../../support/result.js';
 import {
   orderedEntries,
   styleNameAt,
   styleNamesOf,
   styleSwitchAt,
-} from '../../src/expression/datedView.js';
-import { parseMpmRoot, serializeMpmRoot } from '../../src/expression/mpmDocument.js';
-import { GenericMap } from '../../src/mpm/elements/maps/GenericMap.js';
-import { MPM_NAMESPACE } from '../../src/mpm/names.js';
+} from '../../../src/mpm/read/datedView.js';
+import { parseMpmRoot, serializeMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
+import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 
 /** A bare map document — the view is computed on the map element itself. */
 function map(children: string): string {

@@ -31,20 +31,14 @@ import type { Element } from '../xml/XomTypes.js';
 import { planAccentuation } from './accentuation.js';
 import { planArticulation } from './articulation.js';
 import { planAsynchrony } from './asynchrony.js';
-import {
-  amend,
-  applyEdits,
-  readParsed,
-  type AttributeReader,
-  type Edit,
-  type EngineFault,
-} from './edits.js';
+import { amend, applyEdits, type Edit, type EngineFault } from './edits.js';
+import { readParsed, type AttributeReader } from '../mpm/read/attributes.js';
 import { estimatesFromMsm } from './estimates.js';
 import { combine, dimensionReport, noted, type Findings } from './findings.js';
 import { planImprecision, reportInertTuningDomain } from './imprecision.js';
 import { planLevelDimension, type LevelPlan } from './levels.js';
-import { readPerformances, type PerformanceView } from './mpmTree.js';
-import type { MsmFacts } from './msmFacts.js';
+import { readPerformances, type PerformanceView } from '../mpm/read/mpmTree.js';
+import type { MsmFacts } from '../mpm/read/msmFacts.js';
 import {
   IDENTITY_FACTOR,
   resolveRun,

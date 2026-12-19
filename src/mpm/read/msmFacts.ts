@@ -1,18 +1,16 @@
 /**
- * The MSM facts the report's MSM-dependent estimates need — and nothing else.
+ * The MSM facts an MPM reader needs beside its MPM — and nothing else.
  *
- * the design makes this engine a pure MPM→MPM transform, with exactly one carve-out:
- * an optional MSM may be read to *describe* what the transform did, never to decide it. This
- * module is that carve-out's whole surface. It reads a score, not a performance: note dates,
- * note durations, the part identities the renderer matches on, and — when the MSM has already
- * been through a render — each note's millisecond extent.
+ * The expression transform reads an optional MSM to *describe* what it did, never to decide it,
+ * and the comparison reads one for its window, its measure grid and its part count. Both read
+ * a score, not a performance: note dates, note durations, the part identities the renderer
+ * matches on, and — when the MSM has already been through a render — each note's millisecond
+ * extent.
  *
- * It re-reads the MSM rather than importing `src/msm/` for the reason `temporalValue.ts` and
- * `datedView.ts` replicate: the layer zone (eslint.config.js, `expression`) admits
- * `src/xml/**` and the MPM name constants and nothing else, because `new Mpm(text)` rewrites
- * the document in its own constructor. `new Msm(text)` is not implicated in that
- * finding, but the zone is drawn around the engine rather than around one class, and what is
- * read here is four attributes and one element path.
+ * It re-reads the MSM rather than importing `src/msm/` because this layer imports leaves and
+ * `src/mpm/names.ts` only (RULE M1). `new Msm(text)` does not rewrite its input the way
+ * `new Mpm(text)` does, but the layer is drawn around the raw-tree discipline rather than
+ * around one class, and what is read here is four attributes and one element path.
  *
  * ## Ticks and milliseconds are different questions, and only one is always answerable
  *
@@ -21,13 +19,14 @@
  * applied, and no arithmetic recovers it from the score: converting ticks to milliseconds
  * needs the tempo map, i.e. a render, which the design puts out of reach. So {@link MsmNote} reports
  * the millisecond pair as `null` for a raw score, and every estimate that would compare a
- * millisecond offset against it answers `null` rather than guessing (see `estimates.ts`).
+ * millisecond offset against it answers `null` rather than guessing (see the expression
+ * transform's `estimates.ts`).
  *
  * For a caller: pass the score for the symbolic estimates, and pass `performMsm({msm, mpm})`'s
  * output — the performance of the document *before* exaggeration, which is the baseline the
  * renderer's cliffs are measured against — for the millisecond ones.
  */
-import { Builder, type Element } from '../xml/XomTypes.js';
+import { Builder, type Element } from '../../xml/XomTypes.js';
 import { readAttributeValue, readNumericAttributeValue } from './attributes.js';
 
 /** The MSM's own default tick grid, used when the root declares none. */
@@ -99,7 +98,7 @@ function readPart(part: Element, index: number): MsmPart {
   };
 }
 
-/** `<part><dated><score><note>`, navigated with the child walkers the design permits. */
+/** `<part><dated><score><note>`, navigated with child walkers that scan one child list. */
 function noteElements(part: Element): readonly Element[] {
   const dated = part.getFirstChildElement('dated');
   if (dated === null) return [];

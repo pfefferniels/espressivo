@@ -51,7 +51,7 @@ import {
   PerformanceSelectionNotFoundError,
   PerformanceSelectorInvalidError,
 } from '../comparison/errors.js';
-import { parseMpmRoot } from '../expression/mpmDocument.js';
+import { parseMpmRoot } from '../mpm/read/mpmDocument.js';
 import { parseMsmRoot } from '../comparison/msm.js';
 import {
   COMPARISON_DIMENSIONS,

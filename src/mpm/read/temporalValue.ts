@@ -1,14 +1,13 @@
 /**
- * MPM v3's unit-suffixed temporal values, as much of them as a document transform needs.
+ * MPM v3's unit-suffixed temporal values, read as written: the number, and the suffix bytes
+ * after it.
  *
  * v2 put the time unit on the `<temporalSpread>` element (one `@time.unit` for the whole
  * frame); v3 put it on each value, so `frame.offset="-22.0ms" frameLength="80%"` is legal and
  * the two bounds of one frame can be measured on different clocks.
  *
- * A replication rather than an import: the layer zone (eslint.config.js, `expression`) forbids
- * importing anything under `src/mpm/**` except `names.ts`, because `new Mpm(text)` rewrites the
- * document in its own constructor. `tests/expression/temporalValue.test.ts` pins the
- * transliteration against the real parser on a separate parse of the same text.
+ * A replication rather than an import of the renderer's `TemporalValue.ts`, pinned against it by
+ * `tests/mpm/read/temporalValue.test.ts` on a separate parse of the same text.
  *
  * It carries the SUFFIX, where the renderer's `TemporalValue.ts` carries a domain. The renderer
  * parses `80%` into `{ value: 80, domain: 'relative' }` and serializes it back through
@@ -17,21 +16,32 @@
  * raw-tree discipline
  * permits changing only the NUMBER the caller asked to scale. A document whose corpus spelling
  * is `frameLength="44"`, which is what the format's own sample encodings write (PARITY.md §6.2
- * D3), must come back as `"88"` and not `"88ticks"`, or the engine has silently upgraded a
- * document generation on the caller's behalf.
+ * D3), must come back as `"88"` and not `"88ticks"`, or the expression transform has silently
+ * upgraded a document generation on the caller's behalf.
  *
- * So {@link parseTemporalText} keeps the suffix as the bytes it found, `''` included, and
- * {@link formatTemporalText} puts those same bytes back. The domain is derived separately by
- * {@link resolveTemporalDomain} and used only for the report, never to rewrite a value.
+ * So {@link parseTemporalText} keeps the suffix as the bytes it found, `''` included, and the
+ * expression transform's `formatTemporalText` puts those same bytes back. The domain is derived
+ * separately by {@link resolveTemporalDomain}, never from rewriting a value.
  */
-import { numberToString, readAttributeValue } from './attributes.js';
-import {
-  FRAME_LENGTH_ATTRIBUTE,
-  FRAME_OFFSET_ATTRIBUTE,
-  FRAME_START_ATTRIBUTE,
-  FRAME_TIME_UNIT_ATTRIBUTE,
-} from './registry.js';
-import type { Element } from '../xml/XomTypes.js';
+import { readAttributeValue } from './attributes.js';
+import type { Element } from '../../xml/XomTypes.js';
+
+/**
+ * The v2 enum that decides whether a `<temporalSpread>` frame is measured in PPQ-relative
+ * ticks or in absolute milliseconds. v3's spec deletes the attribute; its reader does not: a
+ * suffix-less v3 value still falls back to it ({@link resolveTemporalDomain}).
+ */
+export const FRAME_TIME_UNIT_ATTRIBUTE = 'time.unit';
+
+/**
+ * The two spellings of the ornament frame's offset and the one spelling of its length.
+ * `@frame.offset`'s mere PRESENCE is what makes a `<temporalSpread>` v3
+ * ({@link detectFrameFormat}), and `@frame.start` is both the v2 name and the alias v3 still
+ * reads it under ({@link v3FrameOffsetAttribute}).
+ */
+export const FRAME_OFFSET_ATTRIBUTE = 'frame.offset';
+export const FRAME_START_ATTRIBUTE = 'frame.start';
+export const FRAME_LENGTH_ATTRIBUTE = 'frameLength';
 
 /**
  * The three v3 unit suffixes, plus the empty one a suffix-less value carries. `''` is not a
@@ -45,7 +55,7 @@ export type TemporalSuffix = '' | 'ms' | '%' | 'ticks';
 export type TemporalDomain = 'ticks' | 'milliseconds' | 'relative';
 
 /**
- * A v3 temporal value split into the part this engine scales and the part it must not touch.
+ * A v3 temporal value split into the part a transform scales and the part it must not touch.
  * `value` is the bare number as written — `"80%"` is `80`, not `0.8`, since resolving a
  * percentage against a principal note is the renderer's job (PARITY.md §6.2 D4 puts it in the
  * tick domain). `suffix` is the trailing bytes verbatim.
@@ -110,23 +120,13 @@ export function parseTemporalText(text: string): TemporalText | null {
 }
 
 /**
- * Put a scaled number back under the suffix it was found with. The number goes through
- * {@link numberToString} — the engine's one formatting choke point — and the suffix is
- * concatenated verbatim, so `"80%"` scaled by 1.5 is `"120%"` and `"44"` scaled by 2 is `"88"`,
- * where the renderer's own `formatTemporalValue` would write `"88ticks"`.
- */
-export function formatTemporalText(temporal: TemporalText): string {
-  return `${numberToString(temporal.value)}${temporal.suffix}`;
-}
-
-/**
  * The clock a value is on: its own suffix, else the legacy `@time.unit` of its element, else
  * ticks.
  *
  * That fallback chain is `TemporalSpread.ts`'s `legacyFallbackDomain` (PARITY.md §6.2 D3), and
  * it is why the claim that v3 "removes the branch on the unit" is only half true:
  * a suffix-less v3 value still defers to a sibling enum, and suffix-less is what the format's
- * own sample corpus writes. The applier reads it for the report only.
+ * own sample corpus writes.
  *
  * Wider than the v2 reader, which maps everything that is not `"milliseconds"` onto ticks and
  * has no `relative` at all — the divergence is reachable only from the v3 path.
@@ -181,8 +181,8 @@ export function detectFrameFormat(spread: Element): FrameFormat {
 /**
  * Which attribute physically carries the frame's offset on a v3 spread, or null when it carries
  * none. `frame.offset` first, then `frame.start` as the legacy alias the v3 reader still accepts
- * (PARITY.md §6.2 D3) — the same `??` chain `TemporalSpread.parseV3Frame` reads with, so the
- * engine writes the bound the renderer reads. When both are present the alias is dead: the
+ * (PARITY.md §6.2 D3) — the same `??` chain `TemporalSpread.parseV3Frame` reads with, so a
+ * writer writes the bound the renderer reads. When both are present the alias is dead: the
  * reader never looks at it and the writer never emits it.
  */
 export function v3FrameOffsetAttribute(spread: Element): string | null {

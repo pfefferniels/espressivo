@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { orderedEntries, styleNameAt } from '../../src/expression/datedView.js';
+import { orderedEntries, styleNameAt } from '../../src/mpm/read/datedView.js';
 import {
   defContainerLabel,
   defSiteRef,
@@ -7,7 +7,7 @@ import {
   siteRefOf,
   type SiteRef,
 } from '../../src/expression/siteRef.js';
-import { resolveLevel } from '../../src/expression/styleScope.js';
+import { resolveLevel } from '../../src/mpm/read/styleScope.js';
 import { DYNAMICS_MAP, DYNAMICS_STYLE } from '../../src/mpm/names.js';
 import {
   globalEnvironment,
@@ -15,7 +15,7 @@ import {
   partEnvironment,
   performanceDocument,
   soleOf,
-} from './rawFixtures.js';
+} from '../mpm/read/rawFixtures.js';
 import { elementAt } from '../../src/prelude/index.js';
 
 const STYLES =

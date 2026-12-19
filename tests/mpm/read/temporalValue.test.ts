@@ -1,33 +1,31 @@
 /**
- * The expression layer's replication of MPM v3's temporal-value grammar, pinned against the
- * real one.
+ * The read layer's replication of MPM v3's temporal-value grammar, pinned against the renderer's.
  *
- * The layer zone forbids `src/expression/**` from importing anything under `src/mpm/**` except
- * `names.ts`, so the grammar is transliterated rather than shared and these tests are its parity
- * pin: the same text goes to both readers, on separate parses, and the two answers are compared
- * — never one reader's output fed to the other.
+ * The grammar is transliterated rather than shared and these tests are its parity pin: the same
+ * text goes to both readers, on separate parses, and the two answers are compared — never one
+ * reader's output fed to the other.
  *
  * The one place the two deliberately disagree is serialization, and it has its own describe:
  * the renderer rebuilds a value's text from its resolved domain (canonicalizing `"44"` into
  * `"44ticks"`), while this engine puts the author's own suffix bytes back.
  */
 import { describe, expect, it } from 'vitest';
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
+import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
 import {
   detectFrameFormat,
-  formatTemporalText,
   parseTemporalText,
   resolveTemporalDomain,
   v3FrameOffsetAttribute,
-} from '../../src/expression/temporalValue.js';
-import { TemporalSpread } from '../../src/mpm/elements/styles/defs/TemporalSpread.js';
+} from '../../../src/mpm/read/temporalValue.js';
+import { formatTemporalText } from '../../../src/expression/attributes.js';
+import { TemporalSpread } from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
 import {
   formatTemporalValue,
   parseTemporalValueLenient,
   parseTemporalValueStrict,
-} from '../../src/mpm/elements/styles/defs/TemporalValue.js';
-import { MPM_NAMESPACE } from '../../src/mpm/names.js';
-import type { Element } from '../../src/xml/XomTypes.js';
+} from '../../../src/mpm/elements/styles/defs/TemporalValue.js';
+import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
+import type { Element } from '../../../src/xml/XomTypes.js';
 
 /** A bare `<temporalSpread>` document, for the element-level readers. */
 function spread(attributes: string): Element {

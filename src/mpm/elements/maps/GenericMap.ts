@@ -648,7 +648,7 @@ export class GenericMap extends AbstractXmlSubtree {
 
   /**
    * The style name in force at `date` by DATE — the date-based sibling of the positional
-   * {@link findStyleNameAt}, and not the same lookup (see `expression/datedView.ts`'s
+   * {@link findStyleNameAt}, and not the same lookup (see `mpm/read/datedView.ts`'s
    * `styleSwitchAt`, which documents where the two diverge and why the renderer wants the
    * positional one). Answers with the highest-positioned switch dated at or before `date`.
    */

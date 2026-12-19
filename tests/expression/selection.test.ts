@@ -11,7 +11,7 @@
  * no longer supports.
  */
 import { describe, it, expect } from 'vitest';
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
+import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import { REGISTRY_ROWS, EXPRESSION_DIMENSIONS } from '../../src/expression/registry.js';
 import {
   SELECTABLE_IMPRECISION_MAPS,

@@ -6,7 +6,7 @@
  * `x^s·μ^(1−s)` passes an epsilon comparison while giving up P2 (composition to ~1 ULP).
  */
 import { describe, expect, it } from 'vitest';
-import { canonicalBaseline } from '../../src/expression/mpmDocument.js';
+import { canonicalBaseline } from '../../src/mpm/read/mpmDocument.js';
 import {
   exaggerate,
   globalDocument,

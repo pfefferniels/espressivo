@@ -8,7 +8,7 @@
  * ## What it reads, and what it deliberately does not
  *
  * The score end, the global `<timeSignatureMap>`, and the measure grid that follows from the
- * two. The note-level facts stay in `expression/msmFacts.ts` and are reused rather than
+ * two. The note-level facts stay in `mpm/read/msmFacts.ts` and are reused rather than
  * reimplemented; two readers of one format is how they drift.
  *
  * the forward-only `timeSignatureMap` walk is NOT implemented in full.
@@ -25,12 +25,12 @@
  * supplied grid — never in the MSM's own ticks, which nothing downstream knows how to read.
  */
 import { filterMap, head, isNonEmpty, withNext } from '../prelude/index.js';
-import { readMsmFacts, type MsmFacts } from '../expression/msmFacts.js';
-import { readNumericAttributeValue } from '../expression/attributes.js';
+import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
+import { readNumericAttributeValue } from '../mpm/read/attributes.js';
 import type { Element } from '../xml/XomTypes.js';
 import type { BeatGrid } from './accentuationCurve.js';
 
-export { parseMsmRoot } from '../expression/msmFacts.js';
+export { parseMsmRoot } from '../mpm/read/msmFacts.js';
 
 /** One `<timeSignature>` of the global map, in quarters. */
 export interface TimeSignatureEntry {

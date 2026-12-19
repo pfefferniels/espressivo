@@ -9,7 +9,7 @@
  */
 import { groupBy } from '../prelude/index.js';
 import { MOVEMENT_MAP } from '../mpm/names.js';
-import { presentNumber } from './edits.js';
+import { presentNumber } from '../mpm/read/attributes.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -29,7 +29,7 @@ import {
   type RegistryRow,
 } from './registry.js';
 import { instructionSiteRef } from './siteRef.js';
-import { resolveLevel, type LevelDomain } from './styleScope.js';
+import { resolveLevel, type LevelDomain } from '../mpm/read/styleScope.js';
 import {
   instructionsOf,
   planScalar,
@@ -38,8 +38,8 @@ import {
   type InstructionSite,
   type PlanContext,
 } from './walk.js';
-import type { AttributeReader } from './edits.js';
-import type { PerformanceView } from './mpmTree.js';
+import type { AttributeReader } from '../mpm/read/attributes.js';
+import type { PerformanceView } from '../mpm/read/mpmTree.js';
 import type { Element } from '../xml/XomTypes.js';
 
 /**

@@ -18,7 +18,7 @@
  * performed goes unreported here — a stated limitation, and the band it would have tripped is
  * the same band the referencing instruction's own attributes are checked against.
  */
-import { readAttributeValue, readNumericAttributeValue } from '../expression/attributes.js';
+import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
 import { readScopeMapViews, type ComparisonDocument } from './document.js';
 import { COMPARISON_REGISTRY_ROWS, type ComparisonJndKey } from './registry.js';
 import type { ComparisonDocumentRole } from './errors.js';

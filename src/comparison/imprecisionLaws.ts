@@ -75,7 +75,7 @@
  */
 import { filterMap, withNext } from '../prelude/index.js';
 import type { Element } from '../xml/XomTypes.js';
-import { readAttributeValue } from '../expression/attributes.js';
+import { readAttributeValue } from '../mpm/read/attributes.js';
 import { bottom, valued, type Valued } from './values.js';
 import {
   DELTA_ZERO,

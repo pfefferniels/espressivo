@@ -5,8 +5,8 @@ import {
   parseMpmRoot,
   serializeMpmDocument,
   serializeMpmRoot,
-} from '../../src/expression/mpmDocument.js';
-import { MPM_NAMESPACE } from '../../src/mpm/names.js';
+} from '../../../src/mpm/read/mpmDocument.js';
+import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 import { globalEnvironment, mpmDocument, performanceDocument } from './rawFixtures.js';
 
 const FLAT = performanceDocument(

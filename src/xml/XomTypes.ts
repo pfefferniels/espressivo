@@ -1104,9 +1104,10 @@ function stripByteOrderMark(xml: string): string {
  * result to {@link Element.wrap}, which is where the DOM stops being authoritative.
  *
  * This is the one choke point every document in the port passes through — the `Mei`, `Msm`
- * and `Mpm` constructors, and the expression layer's raw parses in `expression/mpmDocument.ts`
- * and `expression/msmFacts.ts`, which deliberately bypass those classes. Input normalization therefore belongs here and
- * nowhere else: anything applied further up would cover one path and miss the others.
+ * and `Mpm` constructors, and the raw parses in `mpm/read/mpmDocument.ts` and
+ * `mpm/read/msmFacts.ts`, which deliberately bypass those classes. Input normalization
+ * therefore belongs here and nowhere else: anything applied further up would cover one path and
+ * miss the others.
  */
 export class Builder {
   build(xml: string): Document {

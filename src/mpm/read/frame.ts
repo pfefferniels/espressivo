@@ -1,6 +1,7 @@
 /**
- * The one reader of an ornament frame — `<temporalSpread>`'s offset and length — shared by the
- * planner, which scales it, and the estimates, which measure it.
+ * The one reader of an ornament frame as written — `<temporalSpread>`'s offset and length —
+ * shared by the expression transform's planner, which scales it, and its estimates, which
+ * measure it.
  *
  * The generation is detected per element ({@link detectFrameFormat}), because that is how the
  * renderer detects it and one performance may hold both. A v2 frame reads as bare doubles under
@@ -9,11 +10,12 @@
  * grammar is refused rather than slid onto `parseFloat`, which would read
  * `frameLength="80abc"` as 80 and invent a well-formed frame out of a malformed one.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { err, filterMap, mapOk, ok, traverse, type Result } from '../prelude/index.js';
-import { readNumber, type AttributeReader } from './edits.js';
-import { FRAME_LENGTH_ATTRIBUTE, FRAME_START_ATTRIBUTE } from './registry.js';
+import type { Element } from '../../xml/XomTypes.js';
+import { err, filterMap, mapOk, ok, traverse, type Result } from '../../prelude/index.js';
+import { readNumber, type AttributeReader } from './attributes.js';
 import {
+  FRAME_LENGTH_ATTRIBUTE,
+  FRAME_START_ATTRIBUTE,
   detectFrameFormat,
   parseTemporalText,
   v3FrameOffsetAttribute,

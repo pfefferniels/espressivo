@@ -10,37 +10,14 @@
  */
 import type { Element } from '../xml/XomTypes.js';
 import { err, ok, traverse, type Result } from '../prelude/index.js';
-import { numberToString, readAttributeValue, writeAttributeValue } from './attributes.js';
+import { readAttributeValue, type AttributeReader } from '../mpm/read/attributes.js';
+import { numberToString, writeAttributeValue } from './attributes.js';
 
 /** One planned assignment: `element`'s existing `@attribute` reads `text` once applied. */
 export interface Edit {
   readonly element: Element;
   readonly attribute: string;
   readonly text: string;
-}
-
-/** The text of `@name` on `element` as a run sees it, or null when the attribute is absent. */
-export type AttributeReader = (element: Element, name: string) => string | null;
-
-/** The parsed tree, unamended. */
-export const readParsed: AttributeReader = readAttributeValue;
-
-/**
- * `@name` read through `read` with `parseFloat` semantics — the renderer's own reading for every
- * attribute that is not a style-resolvable level. NaN for both absent and non-numeric.
- */
-export function readNumber(read: AttributeReader, element: Element, name: string): number {
-  const raw = read(element, name);
-  return raw === null ? NaN : parseFloat(raw);
-}
-
-/** `parseFloat` of an attribute that is physically present, or null when it is not. */
-export function presentNumber(
-  read: AttributeReader,
-  element: Element,
-  name: string,
-): number | null {
-  return read(element, name) === null ? null : readNumber(read, element, name);
 }
 
 /**

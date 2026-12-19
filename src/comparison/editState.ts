@@ -30,7 +30,7 @@
  */
 import { optionAt } from '../prelude/seq.js';
 import type { Element } from '../xml/XomTypes.js';
-import type { DatedEntry } from '../expression/datedView.js';
+import type { DatedEntry } from '../mpm/read/datedView.js';
 import { spanEndRuleOf } from './spanEnds.js';
 import type { EditableInstruction } from './editScript.js';
 import type { EntryResolution, OrderedMapView } from './document.js';

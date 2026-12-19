@@ -17,7 +17,7 @@ import {
   canonicalBaseline,
   parseMpmRoot,
   serializeMpmRoot,
-} from '../../src/expression/mpmDocument.js';
+} from '../../src/mpm/read/mpmDocument.js';
 import {
   EXPRESSION_DIMENSIONS,
   rowFor,
@@ -25,7 +25,7 @@ import {
   type RowSpace,
 } from '../../src/expression/registry.js';
 import type { ReportNoteKind } from '../../src/expression/report.js';
-import { parseTemporalText } from '../../src/expression/temporalValue.js';
+import { parseTemporalText } from '../../src/mpm/read/temporalValue.js';
 import { exaggerate, globalDocument, numberAt, textAt } from './applierFixtures.js';
 import { elementAt } from '../../src/prelude/index.js';
 

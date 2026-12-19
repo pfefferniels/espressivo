@@ -83,7 +83,7 @@ import {
 import { coveringSegmentAt } from './segments.js';
 import type { Element } from '../xml/XomTypes.js';
 import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
-import { readAttributeValue } from '../expression/attributes.js';
+import { readAttributeValue } from '../mpm/read/attributes.js';
 import { MOVEMENT_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { idealCurveParameter } from './dynamicsCurve.js';

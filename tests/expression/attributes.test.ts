@@ -1,12 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { readAttributeValue, readNumericAttributeValue } from '../../src/mpm/read/attributes.js';
 import {
   numberToString,
-  readAttributeValue,
-  readNumericAttributeValue,
   writeAttributeValue,
   writeNumericAttributeValue,
 } from '../../src/expression/attributes.js';
-import { parseMpmRoot, serializeMpmRoot } from '../../src/expression/mpmDocument.js';
+import { parseMpmRoot, serializeMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import { Attribute } from '../../src/xml/XomTypes.js';
 import { MPM_NAMESPACE } from '../../src/mpm/names.js';
 

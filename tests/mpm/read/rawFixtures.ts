@@ -1,5 +1,5 @@
 /**
- * Hand-built MPM strings for the expression engine's raw-document tests.
+ * Hand-built MPM strings for the raw-document readers' tests.
  *
  * the design records why these are hand-built rather than taken from the integration
  * corpus: that corpus is a blind spot for exactly the paths this layer exercises. Every
@@ -8,11 +8,11 @@
  * would govern. A test drawn from those fixtures could not fail on any of the orderings or
  * scope rules this layer exists to reproduce.
  */
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
-import { readPerformances, type PerformanceView } from '../../src/expression/mpmTree.js';
-import { MPM_NAMESPACE } from '../../src/mpm/names.js';
-import type { Element } from '../../src/xml/XomTypes.js';
-import { elementAt } from '../../src/prelude/index.js';
+import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { readPerformances, type PerformanceView } from '../../../src/mpm/read/mpmTree.js';
+import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
+import type { Element } from '../../../src/xml/XomTypes.js';
+import { elementAt } from '../../../src/prelude/index.js';
 
 /** Wrap a body in an `<mpm>` root carrying the MPM default namespace. */
 export function mpmDocument(body: string): string {

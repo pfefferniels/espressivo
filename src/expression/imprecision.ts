@@ -32,7 +32,7 @@ import {
   rowForIn,
 } from './registry.js';
 import { instructionSiteRef, siteRefOf } from './siteRef.js';
-import { environmentsOf, type PerformanceView } from './mpmTree.js';
+import { environmentsOf, type PerformanceView } from '../mpm/read/mpmTree.js';
 import {
   mapEntriesOf,
   planScalar,

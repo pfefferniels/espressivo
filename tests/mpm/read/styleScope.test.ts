@@ -1,18 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { orderedEntries, styleNameAt } from '../../src/expression/datedView.js';
-import type { MpmEnvironment } from '../../src/expression/mpmTree.js';
+import { orderedEntries, styleNameAt } from '../../../src/mpm/read/datedView.js';
+import type { MpmEnvironment } from '../../../src/mpm/read/mpmTree.js';
 import {
   findStyleDef,
   readDefValue,
   readLevel,
   resolveLevel,
   type LevelReading,
-} from '../../src/expression/styleScope.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
-import { DynamicsMap } from '../../src/mpm/elements/maps/DynamicsMap.js';
-import { numericDynamicsValue, parseStyle } from '../../src/mpm/elements/styles/style.js';
-import { elementAt, unwrapOr } from '../../src/prelude/index.js';
-import { DYNAMICS_MAP, DYNAMICS_STYLE, TEMPO_STYLE } from '../../src/mpm/names.js';
+} from '../../../src/mpm/read/styleScope.js';
+import { Mpm } from '../../../src/mpm/Mpm.js';
+import { DynamicsMap } from '../../../src/mpm/elements/maps/DynamicsMap.js';
+import { numericDynamicsValue, parseStyle } from '../../../src/mpm/elements/styles/style.js';
+import { elementAt, unwrapOr } from '../../../src/prelude/index.js';
+import { DYNAMICS_MAP, DYNAMICS_STYLE, TEMPO_STYLE } from '../../../src/mpm/names.js';
 import {
   globalEnvironment,
   partAt,

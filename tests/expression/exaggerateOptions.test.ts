@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { applyExaggeration } from '../../src/expression/applier.js';
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
+import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import {
   DEFAULT_MIN_RUBATO_WINDOW,
   DEFAULT_SCOPE,

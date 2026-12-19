@@ -27,8 +27,8 @@
  * 100.0 and say so through the `renderer-default-level` note channel, with no span excluded.
  */
 import type { Element } from '../xml/XomTypes.js';
-import { resolveLevel, type LevelDomain } from '../expression/styleScope.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import { resolveLevel, type LevelDomain } from '../mpm/read/styleScope.js';
+import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 
 /**
  * Why a side has no comparable value.

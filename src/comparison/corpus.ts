@@ -38,7 +38,7 @@ import {
   sortNotes,
   type InteriorCompareOptions,
 } from './compare.js';
-import { readPerformances } from '../expression/mpmTree.js';
+import { readPerformances } from '../mpm/read/mpmTree.js';
 import { CorpusLabelCollisionError, CorpusOptionRangeError, CorpusSizeError } from './errors.js';
 import {
   COMPARISON_DIMENSIONS,

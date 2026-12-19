@@ -37,6 +37,11 @@ import importPlugin from 'eslint-plugin-import';
  * A `comparison` glob appears in every zone below it for the same reason, the `expression` zone
  * included: the comparison module sits above the expression
  * transform, which it reads for the forward scale-space maps and nothing else.
+ *
+ * `src/mpm/read/**` is the one directory under `src/mpm/` that expression and comparison may
+ * import: the raw, non-mutating MPM readers. Its own zone comes after the `mpm` zone, so that for
+ * its files it replaces the `mpm` zone's rule rather than adding to it, and lets it import
+ * leaves and `src/mpm/names.ts` only.
  */
 const LAYER_ZONES = [
   {
@@ -86,6 +91,40 @@ const LAYER_ZONES = [
     why: 'src/mpm/** is L4 and must not import the MEI layer or the two document layers above it (RULE M1/M2).',
   },
   {
+    layer: 'read',
+    files: ['src/mpm/read/**/*.ts'],
+    // The specifiers are relative to `src/mpm/read/`, so `../*` is everything one level up — the
+    // renderer's `Mpm.ts`, `elements/`, `render/` and the rest of `src/mpm/` — and it also
+    // excludes `../..`, the source root, as a directory. The negations re-include `names.ts` and
+    // the source root, and the globs after them re-exclude every non-leaf directory under it.
+    // gitignore semantics, as in the `comparison` zone below: a file under an excluded directory
+    // cannot be re-included, which is why `!../..` comes before the per-layer exclusions.
+    // Verified by negative control: `../Mpm.js`, `../elements/Part.js`, `../../midi/Midi.js` and
+    // `../../expression/edits.js` error while `../names.js`, `../../xml/tree.js` and
+    // `../../prelude/index.js` pass.
+    forbidden: [
+      '../*',
+      '!../names.js',
+      '!../..',
+      '**/api/**',
+      '**/midi/**',
+      '**/msm/**',
+      '**/mei/**',
+      '**/musicxml/**',
+      '**/expression/**',
+      '**/comparison/**',
+      '**/mpm/**',
+      '!**/mpm/names.js',
+      '!**/mpm/read',
+      '!**/mpm/read/*',
+    ],
+    why:
+      'src/mpm/read/** is the raw MPM reader layer shared by the renderer, the expression ' +
+      'transform and the comparison: it may import the leaves and the MPM name constants, and ' +
+      'nothing else. A renderer class here would bring the mutating def parsers of ' +
+      '`new Mpm(text)` into every reader above it (ARCHITECTURE.md RULE M1).',
+  },
+  {
     layer: 'mei',
     files: ['src/mei/**/*.ts'],
     forbidden: ['**/expression/**', '**/comparison/**'],
@@ -96,9 +135,11 @@ const LAYER_ZONES = [
     files: ['src/expression/**/*.ts'],
     // Negated last, gitignore-style: everything under `src/mpm/` is forbidden EXCEPT
     // `names.ts`, which is the MPM vocabulary — the namespace URI plus the six style-collection
-    // and thirteen map local names. That module is a documented leaf that imports nothing (it
-    // exists precisely to break the `Mpm` ⇄ element-module cycle), so depending on it is
-    // depending on the format's spelling, not on the renderer.
+    // and thirteen map local names — and the raw reader layer `read/`. `names.ts` is a
+    // documented leaf that imports nothing (it exists precisely to break the `Mpm` ⇄
+    // element-module cycle), and `read/` imports leaves and `names.ts` only, so depending on
+    // either is depending on the format, not on the renderer. `!**/mpm/read` re-includes the
+    // directory `**/mpm/**` excluded, which a re-include of its files needs first.
     forbidden: [
       '**/midi/**',
       '**/msm/**',
@@ -107,10 +148,13 @@ const LAYER_ZONES = [
       '**/mpm/**',
       '**/comparison/**',
       '!**/mpm/names.js',
+      '!**/mpm/read',
+      '!**/mpm/read/*',
     ],
     why:
       'src/expression/** is a document transform over raw MPM XML: it may use src/xml/**, ' +
-      'src/supplementary/** and the MPM name constants, and nothing else. Importing a renderer ' +
+      'src/supplementary/**, the MPM name constants and the raw MPM readers in src/mpm/read/**, ' +
+      'and nothing else. Importing a renderer ' +
       'class would reintroduce exactly what this layering forbids — `new Mpm(text)` runs the ' +
       'mutating def parsers in its CONSTRUCTOR, so merely parsing a document rewrites it.',
   },
@@ -122,9 +166,10 @@ const LAYER_ZONES = [
     // scale-space maps `T` live in `expression/transforms.ts` so they sit beside the closed
     // forms they are property-tested against, and comparison is their only consumer.
     //
-    // Two carve-outs, both narrow, both measured:
+    // Three carve-outs, all narrow, all measured:
     //   - `mpm/names.js`, exactly as the expression zone carves it out — the format's
     //     spelling, from a leaf that imports nothing.
+    //   - `mpm/read/*`, the raw MPM readers, exactly as the expression zone carves them out.
     //   - `mpm/elements/maps/data/bezier.js`, the ideal-curve math the dynamics and pedal
     //     comparisons measure against rather than transliterating another copy of. Safe for
     //     the same reason: it imports nothing, so it drags in neither `Mpm.js` nor the map
@@ -150,6 +195,8 @@ const LAYER_ZONES = [
       '**/units.js',
       '**/mpm/**',
       '!**/mpm/names.js',
+      '!**/mpm/read',
+      '!**/mpm/read/*',
       '!**/mpm/elements',
       '**/mpm/elements/*',
       '!**/mpm/elements/maps',
@@ -161,7 +208,8 @@ const LAYER_ZONES = [
     why:
       'src/comparison/** reads two MPM documents and writes none: it may use src/xml/**, ' +
       'src/supplementary/**, src/expression/** (the forward scale-space maps), ' +
-      'the MPM name constants and the dependency-free Bézier math, and nothing else. The ban ' +
+      'the MPM name constants, the raw MPM readers in src/mpm/read/** and the ' +
+      'dependency-free Bézier math, and nothing else. The ban ' +
       'on the renderer classes is the same one the expression zone carries and for the same ' +
       'reason — `new Mpm(text)` runs the mutating def parsers in its CONSTRUCTOR, so merely ' +
       'parsing a document rewrites it, and a comparison that mutates its input is not one. ' +

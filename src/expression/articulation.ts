@@ -12,7 +12,7 @@
  */
 import type { Element } from '../xml/XomTypes.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE } from '../mpm/names.js';
-import { readNumber, type AttributeReader } from './edits.js';
+import { readNumber, type AttributeReader } from '../mpm/read/attributes.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -25,12 +25,8 @@ import {
   noted,
   type Findings,
 } from './findings.js';
-import {
-  EXCLUDED_ARTICULATION_LEVERS,
-  INLINE_DURATION_PRECEDENCE,
-  rowsOf,
-  type RegistryRow,
-} from './registry.js';
+import { EXCLUDED_ARTICULATION_LEVERS, rowsOf, type RegistryRow } from './registry.js';
+import { INLINE_DURATION_PRECEDENCE } from '../mpm/read/articulation.js';
 import { instructionSiteRef, siteRefOf, type SiteRef } from './siteRef.js';
 import { defsOf, instructionsOf, planScalar, type PlanContext } from './walk.js';
 

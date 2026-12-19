@@ -31,7 +31,7 @@
 import { filterMap, partitionWith } from '../prelude/index.js';
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
-import type { MpmEnvironment, PerformanceView } from '../expression/mpmTree.js';
+import type { MpmEnvironment, PerformanceView } from '../mpm/read/mpmTree.js';
 
 /**
  * One evaluation scope: the global environment, or one `<part>` with the global one behind

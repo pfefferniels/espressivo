@@ -38,22 +38,28 @@ up. A module imports from its own directory and from the layers named for it, no
 
 - leaves: `src/prelude/`, `src/xml/`, `src/music/`, `src/supplementary/`, `src/version.ts`, and
   `src/units.ts`, which imports nothing (RULE U1). Leaves import only leaves.
+- read: `src/mpm/read/`, the raw MPM readers: parse and serialize, performances and
+  environments, the date-stable map view and its `<style>` scope, style-def and level
+  resolution, attribute reads, the ornament frame, and the MSM facts an MPM reader corresponds
+  against. Imports leaves and `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
 - msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above.
-- mpm: `src/mpm/`. Imports leaves, midi and msm.
+- mpm: `src/mpm/`. Imports leaves, read, midi and msm.
 - mei: `src/mei/`. Imports leaves, midi, msm and mpm.
-- expression: `src/expression/`. Imports leaves and `src/mpm/names.ts`.
-- comparison: `src/comparison/`. Imports leaves other than `src/music/` and `src/units.ts`, the
-  expression layer, `src/mpm/names.ts` and `src/mpm/elements/maps/data/bezier.ts`.
+- expression: `src/expression/`. Imports leaves, read and `src/mpm/names.ts`.
+- comparison: `src/comparison/`. Imports leaves other than `src/music/` and `src/units.ts`, read,
+  the expression layer, `src/mpm/names.ts` and `src/mpm/elements/maps/data/bezier.ts`.
 - api: `src/api/`, the facade. It has no zone and may import any layer; no layer imports it, and
   the comparison zone forbids it by name.
 - barrel: `src/index.ts`. Re-exports the facade and the class surface.
 
 The renderer is midi, msm, mpm and mei. Expression and comparison sit beside it and read raw MPM
-XML through `src/xml/`; the facade in `src/api/` joins them.
+XML through the read layer; the facade in `src/api/` joins them.
 
-<!-- [knowledge] Expression and comparison must not import a renderer class: the `Mpm` constructor
-runs the def parsers, which rewrite the document, so merely parsing with it mutates the input. -->
+<!-- [knowledge] Expression, comparison and the read layer must not import a renderer class: the
+`Mpm` constructor runs the def parsers, which rewrite the document, so merely parsing with it
+mutates the input. A reading rule all three consumers share belongs in the read layer, where the
+renderer can use it too, never in one consumer for another to import. -->
 
 ## 3. Design rules
 
@@ -61,7 +67,8 @@ runs the def parsers, which rewrite the document, so merely parsing with it muta
 
 RULE M1 (dependency direction). Imports follow the layers in §2. `LAYER_ZONES` encodes it as
 `no-restricted-imports` zones and `import/no-cycle` bans runtime cycles; an `import type` edge is
-erased by the compiler and may close a cycle.
+erased by the compiler and may close a cycle. The read zone sits after the mpm zone, so for files
+under `src/mpm/read/` it replaces the mpm zone's rule rather than adding to it.
 
 <!-- [knowledge] import/no-cycle passes silently when its resolver or `import/parsers` mapping is
 broken. After changing either, re-point a src/mpm/elements module's names.js import at Mpm.js and
@@ -79,8 +86,9 @@ and a test pins the difference: `tests/xml/overloadArmDifferences.test.ts`,
 `tests/xml/navigationEquivalence.test.ts`, `tests/msm/navigationEquivalence.test.ts`.
 
 RULE M3 (MPM names are a leaf). `src/mpm/names.ts` holds the MPM vocabulary (namespace URI, style
-collection names, map names) and imports nothing. Modules under `src/mpm/elements/`, expression and
-comparison read names from it, never from `Mpm`; `Mpm` re-exports them as statics for other callers.
+collection names, map names) and imports nothing. Modules under `src/mpm/elements/` and
+`src/mpm/read/`, expression and comparison read names from it, never from `Mpm`; `Mpm` re-exports
+them as statics for other callers.
 
 RULE M4 (kind tables, not registries). Which class reads which `<dated>` child is `MAP_SHAPE` in
 `src/mpm/elements/maps/map.ts`, declared total over `MapKind`; styles use `STYLE_SHAPE` in
@@ -323,10 +331,13 @@ and no inheritance or incidental data structures. In order:
    every instruction kind but ornamentation and imprecision names its attributes once, in a codec
    table (RULE C3). The risk is attribute order and number spelling on write, which the gate does
    not see (RULE T4).
-2. One MPM reader for renderer, expression and comparison, replacing the parallel readers in
-   `src/expression/` and the duplicated part matching and frame reading. Two of those readers
-   disagree today, so unifying them changes one consumer's output; decide which is right and record
-   it in `PARITY.md`.
+2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
+   (`src/mpm/read/`), and expression and comparison read through it; comparison imports the
+   expression layer for the forward scale-space maps alone. Remaining: frame reading and v2/v3
+   detection, MSM-part-to-MPM-part matching and the ornament note pool are each still read three
+   times (renderer, expression, comparison), and the copies disagree on crafted input. Unify each
+   in the read layer with the renderer's reading as the truth, and record every consumer-visible
+   change in `PARITY.md`.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
    place of passes that talk through string attributes on the MSM tree. After move 1. A part's
    loudness passes are such passes: dynamics, metrical accentuation and a global map's figure
