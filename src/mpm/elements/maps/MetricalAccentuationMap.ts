@@ -1,5 +1,6 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
+import { MissingNodeError } from '../../../xml/errors.js';
 import { MPM_NAMESPACE } from '../../names.js';
 import { elementAt } from '../../../prelude/index.js';
 import { GenericMap } from './GenericMap.js';
@@ -262,15 +263,15 @@ export class MetricalAccentuationMap extends GenericMap {
     for (let accIndex = 0; accIndex < this.size(); ++accIndex) {
       const md = this.getMetricalAccentuationDataOf(accIndex);
       if (md === null) continue;
-      // PARITY — the abort is deliberate. Java reads a datum whose `accentuationPatternDef` is
-      // null when the style is in scope but names no def by this name, and then dereferences
-      // it unguarded: the render dies with a NullPointerException. Skipping the instruction
-      // instead would render a document the reference refuses, and
-      // `src/comparison/accentuationCurve.ts` measures the difference between the two.
-      // The comparison layer quotes this error text verbatim, so do not "improve" it without reading
-      // that module first.
+      // PARITY: Java dereferences the null def and the render dies (NullPointerException).
+      // Skipping would render a document the reference refuses.
       const def = md.accentuationPatternDef;
-      if (def === null) throw new TypeError("Cannot read properties of null (reading 'getLength')");
+      if (def === null) {
+        throw new MissingNodeError(
+          `<accentuationPattern date="${String(md.startDate)}">: the style in scope has no ` +
+            `<accentuationPatternDef name="${md.accentuationPatternDefName}">`,
+        );
+      }
       let patternLengthTicks = (def.getLength() * ppq4) / tsDenominator;
       for (; mapIndex < map.size(); ++mapIndex) {
         const mapEntry = elementAt(map.getAllElements(), mapIndex, 'target entry');

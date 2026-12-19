@@ -8,6 +8,7 @@ import {
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Element, Attribute } from '../../../src/xml/XomTypes.js';
+import { MissingNodeError } from '../../../src/xml/errors.js';
 
 describe('MetricalAccentuationMap', () => {
   describe('createMetricalAccentuationMap', () => {
@@ -207,7 +208,7 @@ describe('MetricalAccentuationMap', () => {
       expect(md!.accentuationPatternDef).toBeNull();
     });
 
-    it('and the render then ABORTS on it, naming getLength, exactly as Java NPEs', () => {
+    it('and the render then aborts on it, naming the missing def, as Java NPEs', () => {
       const map = mapWith('<accentuationPattern date="0.0" name.ref="nosuch" scale="1.0" />');
       const score = okValue(GenericMap.createGenericMap('score'));
       const note = new Element('note', Mpm.MPM_NAMESPACE);
@@ -215,7 +216,10 @@ describe('MetricalAccentuationMap', () => {
       note.addAttribute(new Attribute('velocity', '64.0'));
       score.addElement(note);
 
-      expect(() => map.renderMetricalAccentuationToMap(score, null, 720)).toThrow(/getLength/);
+      expect(() => map.renderMetricalAccentuationToMap(score, null, 720)).toThrow(MissingNodeError);
+      expect(() => map.renderMetricalAccentuationToMap(score, null, 720)).toThrow(
+        /no <accentuationPatternDef name="nosuch">/,
+      );
       // and the velocity is untouched, because the abort happens before any note is reached
       expect(note.getAttributeValue('velocity')).toBe('64.0');
     });
