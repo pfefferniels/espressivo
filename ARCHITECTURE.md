@@ -337,8 +337,11 @@ and no inheritance or incidental data structures. In order:
    once at the end. `Mei`, `Msm` and `Mpm` already hold their document rather than inherit it, and
    every instruction kind writes, reads and patches its attributes through one codec table
    (RULE C3); the ornament and distribution data readers the render passes share still name
-   theirs by hand. The risk is attribute order and number spelling on write, which the gate does
-   not see (RULE T4).
+   theirs by hand. A record holds numbers, names and ids: no `Element`, no attribute text. What
+   byte-equivalence needs beyond the values, each number's spelling and each element's attribute
+   order, belongs to the XML adapter that reads and writes the records, so a second format is a
+   second adapter and not a change to the passes. The risk is attribute order and number spelling
+   on write, which the gate does not see (RULE T4).
 2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
    (`src/mpm/read/`), and expression and comparison read through it; comparison imports the
    expression layer for the forward scale-space maps alone. The ornament frame is read once
