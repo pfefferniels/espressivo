@@ -337,10 +337,12 @@ and no inheritance or incidental data structures. In order:
    passes touched it. A row records a velocity's origin for it; `date.end.perf`, which rubato,
    ornamentation or tempo can introduce, and the attributes articulation re-adds need the stage
    that introduced each recorded in the row before those passes move onto the table.
-4. Comparison on one generic piecewise-curve engine (`PiecewiseCurve<S>` with an
-   `integrateDifference` that walks both partitions), replacing the per-dimension curve and distance
-   near-copies; `prepare(doc)` once per corpus item; one alignment algorithm shared by
-   `editScript` and `alignEvents`. The risk is summation order moving distances in the last bits.
+4. Each comparison document read once per corpus item. Every dimension prices its cells through
+   `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
+   `leastCostMonotonePath` in `src/comparison/monotonePath.ts`; the readers still run once per pair,
+   on that pair's least-common-multiple tick grid. A `prepare(doc)` keyed on the scale factor is
+   bit-identical by construction and reads each item once for a corpus of uniform ppq; one keyed on
+   the document alone needs proof that every reader gives the same result on any tick scale.
 
 ## 5. Proving a change is byte-neutral
 
