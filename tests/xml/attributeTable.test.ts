@@ -10,6 +10,7 @@ import {
   NUMBER_OR_STRING_CODEC,
   STRING_CODEC,
   TRUE_OR_ABSENT_CODEC,
+  absentAt,
   patchAttributes,
   readAttributes,
   writeAttributes,
@@ -122,6 +123,65 @@ describe('a row with a writeDefault', () => {
     patchAttributes(e, FLAGGED, { loop: undefined });
     expect(e.toXML()).toBe('<flagged date="0" />');
     expect(readAttributes(e, FLAGGED)).toStrictEqual({ at: 0, loop: undefined });
+  });
+});
+
+describe('a row with a readDefault', () => {
+  interface Scaled {
+    readonly at: number;
+    readonly scale?: number;
+  }
+  const SCALED: AttributeTable<Scaled> = {
+    at: { name: 'date', codec: NUMBER_CODEC, required: true },
+    scale: { name: 'scale', codec: NUMBER_CODEC, required: false, writeDefault: 0, readDefault: 0 },
+  };
+
+  it('reads an absent attribute as the default', () => {
+    const e = new Element('scaled');
+    e.addAttribute(new Attribute('date', '0'));
+    expect(readAttributes(e, SCALED)).toStrictEqual({ at: 0, scale: 0 });
+  });
+
+  it('is written by a patch to undefined, in place or appended, never removed', () => {
+    const e = new Element('scaled');
+    writeAttributes(e, SCALED, { at: 0, scale: 0.5 });
+    e.addAttribute(new Attribute('corresp', 'arg1'));
+    patchAttributes(e, SCALED, { scale: undefined });
+    expect(e.toXML()).toBe('<scaled date="0" scale="0" corresp="arg1" />');
+
+    const bare = new Element('scaled');
+    bare.addAttribute(new Attribute('date', '0'));
+    bare.addAttribute(new Attribute('corresp', 'arg1'));
+    patchAttributes(bare, SCALED, { scale: undefined });
+    expect(bare.toXML()).toBe('<scaled date="0" corresp="arg1" scale="0" />');
+  });
+
+  it('round-trips with a writeDefault equal to it', () => {
+    const e = new Element('scaled');
+    writeAttributes(e, SCALED, { at: 0 });
+    const again = new Element('scaled');
+    writeAttributes(again, SCALED, readAttributes(e, SCALED)!);
+    expect(again.toXML()).toBe('<scaled date="0" scale="0" />');
+  });
+});
+
+describe('absentAt', () => {
+  const NONZERO = absentAt(0, NUMBER_CODEC);
+  const NONEMPTY = absentAt('', STRING_CODEC);
+
+  it('spells the omitted value by absence and every other as the codec does', () => {
+    expect(NONZERO.encode(0)).toBeUndefined();
+    expect(NONZERO.encode(-0)).toBeUndefined();
+    expect(NONZERO.encode(2)).toBe('2');
+    expect(NONZERO.encode(NaN)).toBe('NaN');
+    expect(NONEMPTY.encode('')).toBeUndefined();
+    expect(NONEMPTY.encode(' ')).toBe(' ');
+  });
+
+  it('decodes every text as the codec does, the omitted value spelled out included', () => {
+    expect(NONZERO.decode('0')).toBe(0);
+    expect(NONZERO.decode('2.5')).toBe(2.5);
+    expect(NONEMPTY.decode('')).toBe('');
   });
 });
 
