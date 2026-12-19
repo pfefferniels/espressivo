@@ -1,9 +1,8 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
 import { discard, elementAt, type Report } from '../../../prelude/index.js';
-import { GenericMap } from './GenericMap.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import {
@@ -13,7 +12,8 @@ import {
   type Tempo,
   type TransitioningTempo,
 } from './data/tempo.js';
-import { patchAttribute, readId, readNumber, readNumberOrString } from '../../../xml/attributes.js';
+import { attributeTextOf } from '../../../xml/attributes.js';
+import { NUMBER_CODEC, NUMBER_OR_STRING_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 
 /**
  * Everything a `<tempo>` element can say, for {@link TempoMap.addTempo} (RULE F5's
@@ -42,6 +42,22 @@ export interface AddTempoOptions {
   /** `xml:id` of the tempo element. */
   readonly id?: string;
 }
+
+/**
+ * The `<tempo>` element: each attribute named once, in the order {@link TempoMap.addTempo}
+ * writes them. That order is byte-visible.
+ */
+const TEMPO: InstructionCodec<AddTempoOptions> = {
+  localName: 'tempo',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    bpm: { name: 'bpm', codec: NUMBER_OR_STRING_CODEC, required: true },
+    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC, required: false },
+    meanTempoAt: { name: 'meanTempoAt', codec: NUMBER_CODEC, required: false },
+    beatLength: { name: 'beatLength', codec: NUMBER_CODEC, required: true },
+    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
+  },
+};
 
 /**
  * An MPM `tempoMap`: the tempo in force across the timeline, and the map that converts
@@ -79,25 +95,15 @@ export class TempoMap extends GenericMap {
   }
 
   /**
-   * Add a `<tempo>`.
+   * Add a `<tempo>`, after every entry already at its date.
    *
-   * Attribute order is `date`, `bpm`, `transition.to`, `meanTempoAt`, `beatLength`, `xml:id`,
-   * each omitted where the caller supplied nothing. Order is byte-visible, and this is the one
-   * the MEI export path has always written; the `addTempoTransition` arm this replaces put
-   * `beatLength` before `meanTempoAt`, which no fixture and no assertion depended on.
+   * Attributes are written in the order of the `TEMPO` table: `date`, `bpm`, `transition.to`,
+   * `meanTempoAt`, `beatLength`, `xml:id`, each omitted where the caller supplied nothing.
+   *
+   * @returns the new entry's index. O(entries).
    */
   addTempo(tempo: AddTempoOptions): number {
-    const e = new Element('tempo', MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(tempo.date)));
-    e.addAttribute(new Attribute('bpm', String(tempo.bpm)));
-    if (tempo.transitionTo !== undefined)
-      e.addAttribute(new Attribute('transition.to', String(tempo.transitionTo)));
-    if (tempo.meanTempoAt !== undefined)
-      e.addAttribute(new Attribute('meanTempoAt', String(tempo.meanTempoAt)));
-    e.addAttribute(new Attribute('beatLength', String(tempo.beatLength)));
-    if (tempo.id !== undefined)
-      e.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', tempo.id));
-    return this.insertElement({ key: tempo.date, value: e }, false);
+    return this.addInstruction(TEMPO, tempo);
   }
 
   /**
@@ -112,28 +118,26 @@ export class TempoMap extends GenericMap {
    * normalisations and the choice of arm.
    */
   getTempoDataOf(index: number, report: Report = discard): Tempo | null {
-    const i = this.resolveEntryIndex(index, 'tempo');
+    const i = this.resolveEntryIndex(index, TEMPO.localName);
     if (i < 0) return null;
 
     const entry = this.entryAt(i);
     const e = entry.value;
-    const bpmAtt = attribute('bpm', e);
-    if (bpmAtt === null) return null;
-    const beatLengthAtt = attribute('beatLength', e);
-    if (beatLengthAtt === null) return null;
-
-    const transitionToAtt = attribute('transition.to', e);
-    const meanTempoAtAtt = attribute('meanTempoAt', e);
+    const { bpm, transitionTo, meanTempoAt, beatLength } = TEMPO.attributes;
+    const bpmText = attributeTextOf(e, bpm.name);
+    if (bpmText === null) return null;
+    const beatLengthText = attributeTextOf(e, beatLength.name);
+    if (beatLengthText === null) return null;
 
     return resolveTempo(
       {
         startDate: entry.key,
-        endDate: this.nextDateOfType(i, 'tempo'),
-        beatLength: parseFloat(beatLengthAtt.getValue()),
+        endDate: this.nextDateOfType(i, TEMPO.localName),
+        beatLength: beatLength.codec.decode(beatLengthText),
       },
-      bpmAtt.getValue(),
-      transitionToAtt === null ? null : transitionToAtt.getValue(),
-      meanTempoAtAtt === null ? null : meanTempoAtAtt.getValue(),
+      bpmText,
+      attributeTextOf(e, transitionTo.name),
+      attributeTextOf(e, meanTempoAt.name),
       this.getStyle('tempo', this.findStyleNameAt(i)),
       report,
     );
@@ -142,7 +146,7 @@ export class TempoMap extends GenericMap {
   /**
    * The tempo instruction at `index` as the options that would write it — the document as it
    * stands, with nothing resolved and nothing defaulted. Null if the entry is not a `<tempo>`,
-   * or carries neither `@bpm` nor `@beatLength`, which are the two {@link addTempo} requires.
+   * or lacks `@date`, `@bpm` or `@beatLength`, the three {@link addTempo} requires.
    *
    * The complement of {@link getTempoDataOf}, not a variant of it: that one answers what the
    * renderer will do, this one what the document says. A fitter revising a tempo needs the
@@ -150,48 +154,18 @@ export class TempoMap extends GenericMap {
    * the same instruction to rewrite.
    */
   getTempoOptionsOf(index: number): AddTempoOptions | null {
-    const i = this.resolveEntryIndex(index, 'tempo');
-    if (i < 0) return null;
-
-    const e = this.entryAt(i).value;
-    const bpm = readNumberOrString(e, 'bpm');
-    const beatLength = readNumber(e, 'beatLength');
-    if (bpm === undefined || beatLength === undefined) return null;
-
-    return {
-      date: readNumber(e, 'date') ?? this.entryAt(i).key,
-      bpm,
-      transitionTo: readNumberOrString(e, 'transition.to'),
-      meanTempoAt: readNumber(e, 'meanTempoAt'),
-      beatLength,
-      id: readId(e),
-    };
+    return this.instructionOptionsOf(index, TEMPO);
   }
 
   /**
    * Patch the `<tempo>` at `index` in place: a field the patch omits is left alone, one it
-   * carries as `undefined` has its attribute removed, anything else is written.
-   *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * carries as `undefined` has its attribute removed, anything else is written. Patching
+   * `date` re-sorts the map ({@link GenericMap.updateInstructionAt}).
    *
    * @returns false if the entry is not a `<tempo>`, in which case nothing was written.
    */
   updateTempoAt(index: number, patch: Partial<AddTempoOptions>): boolean {
-    const i = this.resolveEntryIndex(index, 'tempo');
-    if (i < 0) return false;
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, patch, 'date');
-    patchAttribute(e, patch, 'bpm');
-    patchAttribute(e, patch, 'transitionTo', 'transition.to');
-    patchAttribute(e, patch, 'meanTempoAt');
-    patchAttribute(e, patch, 'beatLength');
-    patchAttribute(e, patch, 'id', 'xml:id');
-
-    if ('date' in patch) this.sort();
-    return true;
+    return this.updateInstructionAt(index, TEMPO, patch);
   }
 
   getTempoAt(date: number): number {

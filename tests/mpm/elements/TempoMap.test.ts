@@ -158,15 +158,18 @@ describe('TempoMap', () => {
       expect(map.getElement(index)!.getAttributeValue('bpm')).toBe('120');
     });
 
-    /** Attribute order is byte-visible: meanTempoAt goes before beatLength, xml:id last. */
-    it('should write the transitioning attributes in serialization order', () => {
+    /**
+     * The whole element, byte for byte: no fixture writes a `<tempo>`, so this is what pins the
+     * attribute order of the `TEMPO` table and the number spelling of its codecs (RULE T4).
+     */
+    it('should write every attribute in serialization order', () => {
       const map = TempoMap.createTempoMap();
       const xml = map
         .getElement(
           map.addTempo({
-            date: 0,
+            date: 720,
             bpm: 60,
-            transitionTo: 120,
+            transitionTo: 'Presto',
             meanTempoAt: 0.5,
             beatLength: 0.25,
             id: 'tempo-full',
@@ -174,11 +177,10 @@ describe('TempoMap', () => {
         )!
         .toXML();
 
-      expect(xml).toContain('bpm="60"');
-      expect(xml).toContain('transition.to="120"');
-      expect(xml.indexOf('transition.to=')).toBeLessThan(xml.indexOf('meanTempoAt='));
-      expect(xml.indexOf('meanTempoAt=')).toBeLessThan(xml.indexOf('beatLength='));
-      expect(xml.indexOf('beatLength=')).toBeLessThan(xml.indexOf('xml:id='));
+      expect(xml).toBe(
+        '<tempo xmlns="http://www.cemfi.de/mpm/ns/1.0" date="720" bpm="60" transition.to="Presto" ' +
+          'meanTempoAt="0.5" beatLength="0.25" xml:id="tempo-full" />',
+      );
     });
 
     it('should maintain sorted order when adding out of order', () => {
@@ -1030,6 +1032,17 @@ describe('getTempoOptionsOf / updateTempoAt', () => {
     expect(map.getElement(0)?.getAttributeValue('xml:id')).toBe('second');
     // The lookup index moved with it, which is the half that writing the attribute alone misses.
     expect(map.getElementBeforeAt(2500)?.getAttributeValue('xml:id')).toBe('first');
+  });
+
+  // `@date` is a required attribute like `@bpm`: an entry a patch has stripped of it is no
+  // longer one `addTempo` could have written, and reads as nothing rather than as the map key.
+  it('refuses a <tempo> a patch has stripped of @date, @bpm or @beatLength', () => {
+    for (const patch of [{ date: undefined }, { bpm: undefined }, { beatLength: undefined }]) {
+      const map = makeMap();
+      map.addTempo({ date: 0, bpm: 120, beatLength: 0.25 });
+      map.updateTempoAt(0, patch);
+      expect(map.getTempoOptionsOf(0), JSON.stringify(Object.keys(patch))).toBeNull();
+    }
   });
 
   it('refuses an entry that is not a <tempo>', () => {

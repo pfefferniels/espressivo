@@ -13,6 +13,12 @@ import {
 import { elementAt, lowerBoundBy, optionAt, scanl, upperBoundBy } from '../../../prelude/seq.js';
 import { err, isErr, mapPresent, ok, orCompute, type Result } from '../../../prelude/index.js';
 import { attemptParse, type MpmParseError } from '../parseError.js';
+import {
+  patchAttributes,
+  readAttributes,
+  writeAttributes,
+  type AttributeTable,
+} from '../../../xml/attributeTable.js';
 
 const MPM_NAMESPACE = 'http://www.cemfi.de/mpm/ns/1.0';
 
@@ -53,6 +59,16 @@ const MPM_NAMES = new Set([
   'movement',
   'style',
 ]);
+
+/**
+ * One kind of dated instruction: the element's local name, in the MPM namespace, and the table
+ * of the attributes its options are written to. The table's `date` row is the date the map
+ * keys the instruction by.
+ */
+export interface InstructionCodec<O extends { readonly date: number }> {
+  readonly localName: string;
+  readonly attributes: AttributeTable<O>;
+}
 
 /**
  * Base class for every MPM map: a date-ordered sequence of instruction elements living
@@ -491,6 +507,59 @@ export class GenericMap extends AbstractXmlSubtree {
     if (id !== undefined)
       e.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', id));
     return this.insertElement({ key: date, value: e }, true);
+  }
+
+  /**
+   * Add an instruction of `kind`, its attributes written in table order (`writeAttributes`),
+   * after every entry already at its date.
+   *
+   * @returns the new entry's index. O(entries + fields).
+   */
+  protected addInstruction<O extends { readonly date: number }>(
+    kind: InstructionCodec<O>,
+    options: O,
+  ): number {
+    const e = new Element(kind.localName, MPM_NAMESPACE);
+    writeAttributes(e, kind.attributes, options);
+    return this.insertElement({ key: options.date, value: e }, false);
+  }
+
+  /**
+   * The instruction at `index` as the options that would write it, the document as it stands
+   * (`readAttributes`). Null if the entry {@link resolveEntryIndex} lands on is not a `kind`, or
+   * lacks an attribute the options require.
+   */
+  protected instructionOptionsOf<O extends { readonly date: number }>(
+    index: number,
+    kind: InstructionCodec<O>,
+  ): O | null {
+    const i = this.resolveEntryIndex(index, kind.localName);
+    if (i < 0) return null;
+    return readAttributes(this.entryAt(i).value, kind.attributes);
+  }
+
+  /**
+   * Patch the instruction at `index` in place (`patchAttributes`): a field the patch omits is
+   * left alone, one it carries as `undefined` has its attribute removed, anything else is
+   * written.
+   *
+   * Patching `date` re-keys and re-sorts the map, which writing the attribute alone would not
+   * do: {@link elements} keys on the date read when the element was added, and a stale key
+   * makes every later lookup answer from the wrong position.
+   *
+   * @returns false, writing nothing, if the entry {@link resolveEntryIndex} lands on is not a
+   *   `kind`. O(fields), or O(entries²) when `date` is patched.
+   */
+  protected updateInstructionAt<O extends { readonly date: number }>(
+    index: number,
+    kind: InstructionCodec<O>,
+    patch: Partial<O>,
+  ): boolean {
+    const i = this.resolveEntryIndex(index, kind.localName);
+    if (i < 0) return false;
+    patchAttributes(this.entryAt(i).value, kind.attributes, patch);
+    if ('date' in patch) this.sort();
+    return true;
   }
 
   /**
