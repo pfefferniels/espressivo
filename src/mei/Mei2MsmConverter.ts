@@ -1164,9 +1164,9 @@ export class Mei2MsmConverter {
 
     {
       const transSemi = scoreDef.getAttributeValue('trans.semi');
-      let trans = 0;
-      trans = transSemi === null ? 0.0 : parseFloat(transSemi);
-      trans += Mei2MsmConverter.processClefDis();
+      // [knowledge] `clef.dis` adds nothing: meico's `processClefDis` returns 0 with its body
+      // commented out, so the reference converts a displaced clef as an undisplaced one.
+      const trans = transSemi === null ? 0.0 : parseFloat(transSemi);
       const d = new Element('transposition');
       d.addAttribute(new Attribute('date', this.getMidiTimeAsString(ctx)));
       d.addAttribute(new Attribute('semi', String(trans)));
@@ -1220,9 +1220,9 @@ export class Mei2MsmConverter {
 
     {
       const transSemi = staffDef.getAttributeValue('trans.semi');
-      let trans = 0;
-      trans = transSemi === null ? 0.0 : parseFloat(transSemi);
-      trans += Mei2MsmConverter.processClefDis();
+      // [knowledge] `clef.dis` adds nothing: meico's `processClefDis` returns 0 with its body
+      // commented out, so the reference converts a displaced clef as an undisplaced one.
+      const trans = transSemi === null ? 0.0 : parseFloat(transSemi);
       const d = new Element('transposition');
       d.addAttribute(new Attribute('semi', String(trans)));
       d.addAttribute(new Attribute('date', this.getMidiTimeAsString(inPart)));
@@ -3567,23 +3567,6 @@ export class Mei2MsmConverter {
       marker.addAttribute(id);
       addToMap(marker, sequencingMap);
     }
-  }
-
-  /**
-   * Octave-displacement clefs (`clef.dis`, e.g. a tenor G clef sounding an octave down).
-   *
-   * Not implemented — always 0. Java computes a semitone offset from the `clef.dis` and
-   * `clef.dis.place` attributes here; this port does not, so a displaced clef is converted as
-   * an undisplaced one. Latent for the fixture corpus, which contains no `clef.dis`. Left as a
-   * stub rather than removed so the gap stays visible at the two `trans += processClefDis()`
-   * call sites.
-   *
-   * Java's signature is `private static double processClefDis(Element scoreStaffDef)`; the
-   * parameter is dropped here because nothing reads it, and whoever implements the method adds
-   * it back with the code that does.
-   */
-  protected static processClefDis(): number {
-    return 0.0;
   }
 
   /**
