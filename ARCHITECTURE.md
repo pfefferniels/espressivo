@@ -202,7 +202,8 @@ inside one of these boundaries:
 2. one `convertMei` call: the private MEI copy it preprocesses, and each movement's
    `MovementContext`;
 3. `Performance.perform` and its render passes, on the clone `perform` makes first; the caller's
-   `Msm` is never written;
+   `Msm` is never written. A pass over a table of performed notes writes nothing; the part render
+   writes the table onto the clone once (`writePerformedNotes`);
 4. `Midi` and its tracks while a MIDI file is built;
 5. `RandomNumberProvider`'s memoized series;
 6. `RenderContext.streamOrdinal`, for the `perform` call that created the context;
@@ -305,8 +306,11 @@ draws, never by timing. Timing belongs to `npm run bench`.
 RULE T4 (fixture blind spots). A change on a path no fixture reaches is not proven by the byte gate;
 it needs a test that fails when the change is reverted. Known blind spots: documents with more than
 one `mdiv` (converter state lifetimes, pinned in `tests/mei/Mei2MsmConverter.test.ts`), `<choice>`,
-`absoluteDurationChange`, the millisecond-domain ornament renderer, and writing instructions: no
-fixture calls `add<X>` or `update<X>At`, so each map's test file pins its kind's written bytes.
+`absoluteDurationChange`, the millisecond-domain ornament renderer, writing instructions (no
+fixture calls `add<X>` or `update<X>At`, so each map's test file pins its kind's written bytes), and
+the performed-note table's write-back: the gate reads numbers with a tolerance and no fixture
+score carries a velocity the render keeps in place, so `tests/mpm/render/performedNotes.test.ts`
+pins its bytes.
 
 ## 4. Direction
 
@@ -324,8 +328,15 @@ and no inheritance or incidental data structures. In order:
    disagree today, so unifying them changes one consumer's output; decide which is right and record
    it in `PARITY.md`.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
-   place of passes that talk through string attributes on the MSM tree. After move 1. The highest
-   gate risk: attribute order on a performed note records which passes touched it.
+   place of passes that talk through string attributes on the MSM tree. After move 1. A part's
+   loudness passes are such passes: dynamics, metrical accentuation and a global map's figure
+   loudness (`src/mpm/render/velocity.ts`) map the table of `src/mpm/render/performedNotes.ts`,
+   which the part render reads once from its score and writes back once, before articulation.
+   Articulation, rubato, ornamentation, tempo, the millisecond passes and the global maps' passes
+   still write the tree. The highest gate risk: attribute order on a performed note records which
+   passes touched it. A row records a velocity's origin for it; `date.end.perf`, which rubato,
+   ornamentation or tempo can introduce, and the attributes articulation re-adds need the stage
+   that introduced each recorded in the row before those passes move onto the table.
 4. Comparison on one generic piecewise-curve engine (`PiecewiseCurve<S>` with an
    `integrateDifference` that walks both partitions), replacing the per-dimension curve and distance
    near-copies; `prepare(doc)` once per corpus item; one alignment algorithm shared by

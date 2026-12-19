@@ -1,0 +1,273 @@
+import { describe, it, expect } from 'vitest';
+import { okValue } from '../../support/result.js';
+import { at } from '../../support/at.js';
+import { Attribute, Element } from '../../../src/xml/XomTypes.js';
+import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
+import { Mpm } from '../../../src/mpm/Mpm.js';
+import { Msm } from '../../../src/msm/Msm.js';
+import {
+  computed,
+  readPerformedNotes,
+  readTimeSignatures,
+  spelledAs,
+  writePerformedNotes,
+  writeVelocities,
+  type PerformedNote,
+} from '../../../src/mpm/render/performedNotes.js';
+import { DEFAULT_VELOCITY } from '../../../src/mpm/render/velocity.js';
+
+/** An element named `name` carrying `attributes` in the order given. */
+function element(name: string, attributes: Record<string, string>): Element {
+  const e = new Element(name);
+  Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
+  return e;
+}
+
+function mapOf(type: string, elements: Element[]): GenericMap {
+  const map = okValue(GenericMap.createGenericMap(type));
+  elements.forEach((e) => map.addElement(e));
+  return map;
+}
+
+describe('computed and spelledAs', () => {
+  it('spells a computed number as String does and reads a spelled one verbatim', () => {
+    expect(computed(63.5)).toEqual({ value: 63.5, text: '63.5' });
+    expect(computed(100)).toEqual({ value: 100, text: '100' });
+    expect(spelledAs('720.0')).toEqual({ value: 720, text: '720.0' });
+  });
+
+  it('keeps parseFloat(text) equal to value for -0', () => {
+    const zero = computed(-0);
+    expect(Object.is(parseFloat(zero.text), zero.value)).toBe(true);
+  });
+});
+
+describe('readPerformedNotes', () => {
+  it('reads the empty table from no score', () => {
+    expect(readPerformedNotes(null)).toEqual([]);
+  });
+
+  it('reads one row per entry in date order, seeding the performance values with their spelling', () => {
+    const late = element('note', { date: '720', duration: '360.0', velocity: '77.50' });
+    const rest = element('rest', { date: '360.0', duration: '360', 'ornament.anchor.date': '0' });
+    const early = element('note', {
+      date: '0.0',
+      duration: '360.0',
+      'date.end': '360.0',
+      'ornament.anchor.date': '720.0',
+    });
+    const notes = readPerformedNotes(mapOf('score', [late, rest, early]));
+    expect(notes).toEqual([
+      {
+        element: early,
+        isNote: true,
+        date: 0,
+        datePerf: { value: 0, text: '0.0' },
+        durationPerf: { value: 360, text: '360.0' },
+        dateEndPerf: { value: 360, text: '360.0' },
+        velocity: null,
+        anchorDate: 720,
+      },
+      {
+        element: rest,
+        isNote: false,
+        date: 360,
+        datePerf: { value: 360, text: '360.0' },
+        durationPerf: { value: 360, text: '360' },
+        dateEndPerf: null,
+        velocity: null,
+        anchorDate: null,
+      },
+      {
+        element: late,
+        isNote: true,
+        date: 720,
+        datePerf: { value: 720, text: '720' },
+        durationPerf: { value: 360, text: '360.0' },
+        dateEndPerf: null,
+        velocity: { value: 77.5, text: '77.50', origin: 'msm' },
+        anchorDate: null,
+      },
+    ]);
+  });
+
+  it('writes nothing', () => {
+    const note = element('note', { date: '0.0', duration: '360.0', velocity: '64' });
+    const before = note.toXML();
+    readPerformedNotes(mapOf('score', [note]));
+    expect(note.toXML()).toBe(before);
+  });
+});
+
+describe('writePerformedNotes', () => {
+  /** The rows of a one-entry score holding `attributes`, after `edit`. */
+  function written(
+    attributes: Record<string, string>,
+    edit: (note: PerformedNote) => PerformedNote = (note) => note,
+  ): string {
+    const e = element('note', attributes);
+    writePerformedNotes(readPerformedNotes(mapOf('score', [e])).map(edit));
+    return e.toXML();
+  }
+
+  // The order and spelling below are those the tree passes leave: the seeding appends date.perf,
+  // duration.perf and date.end.perf, then modified, and the dynamics pass then appends velocity.
+  it('appends the seeded attributes in their order, each spelled as the score spells it', () => {
+    expect(written({ date: '0.0', duration: '360', 'date.end': '360.0' })).toBe(
+      '<note date="0.0" duration="360" date.end="360.0" date.perf="0.0" duration.perf="360" ' +
+        'date.end.perf="360.0" modified="" />',
+    );
+  });
+
+  it('appends a velocity a pass gave after modified, spelled as the row spells it', () => {
+    expect(written({ date: '0.0' }, (note) => ({ ...note, velocity: DEFAULT_VELOCITY }))).toBe(
+      '<note date="0.0" date.perf="0.0" modified="" velocity="100.0" />',
+    );
+    expect(
+      written({ date: '0', velocity: '64' }, (note) => ({
+        ...note,
+        velocity: { ...computed(63.5), origin: 'performance' },
+      })),
+    ).toBe('<note date="0" date.perf="0" modified="" velocity="63.5" />');
+  });
+
+  it('writes a velocity the score brought through in place', () => {
+    expect(
+      written({ date: '0', velocity: '64', duration: '1' }, (note) => ({
+        ...note,
+        velocity: { ...computed(66.5), origin: 'msm' },
+      })),
+    ).toBe(
+      '<note date="0" velocity="66.5" duration="1" date.perf="0" duration.perf="1" modified="" />',
+    );
+    expect(written({ date: '0', velocity: '64.0' })).toBe(
+      '<note date="0" velocity="64.0" date.perf="0" modified="" />',
+    );
+  });
+
+  it('moves seeded attributes the score already carried to the end', () => {
+    expect(written({ date: '0', modified: 'x', 'date.perf': '5', 'midi.pitch': '60' })).toBe(
+      '<note date="0" midi.pitch="60" date.perf="0" modified="" />',
+    );
+  });
+});
+
+describe('writeVelocities', () => {
+  it('writes the velocity alone, appending a given one and writing a read one in place', () => {
+    const given = element('note', { date: '0', velocity: '64' });
+    const read = element('note', { date: '720', velocity: '64', duration: '1' });
+    const none = element('note', { date: '1440' });
+    const notes = readPerformedNotes(mapOf('score', [given, read, none]));
+    writeVelocities([
+      { ...at(notes, 0), velocity: DEFAULT_VELOCITY },
+      { ...at(notes, 1), velocity: { ...computed(70), origin: 'msm' } },
+      at(notes, 2),
+    ]);
+    expect(given.toXML()).toBe('<note date="0" velocity="100.0" />');
+    expect(read.toXML()).toBe('<note date="720" velocity="70" duration="1" />');
+    expect(none.toXML()).toBe('<note date="1440" />');
+  });
+});
+
+describe('readTimeSignatures', () => {
+  it('reads none from no map, and each entry by its key, numerator and denominator', () => {
+    expect(readTimeSignatures(null)).toEqual([]);
+    const map = mapOf('timeSignatureMap', [
+      element('timeSignature', { date: '2160', numerator: '6.0', denominator: '8' }),
+      element('timeSignature', { date: '0.0', numerator: '3', denominator: '4.0' }),
+    ]);
+    expect(readTimeSignatures(map)).toEqual([
+      { date: 0, numerator: 3, denominator: 4 },
+      { date: 2160, numerator: 6, denominator: 8 },
+    ]);
+  });
+});
+
+/**
+ * The performed notes of whole renders, byte for byte, as the tree passes wrote them before the
+ * loudness passes moved onto a table. The gate's XML comparison reads numbers with a tolerance, so
+ * a velocity the write-back spelled `100` rather than `100.0`, or a source velocity it moved, would
+ * pass it; these would not.
+ */
+describe('the part render writes its table back as the tree passes would have', () => {
+  const MSM =
+    '<msm title="t" pulsesPerQuarter="720"><global><dated><timeSignatureMap>' +
+    '<timeSignature date="0.0" numerator="3" denominator="4"/></timeSignatureMap></dated></global>' +
+    '<part name="P" number="1" midi.channel="0" midi.port="0"><dated><score>' +
+    '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0"/>' +
+    '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" velocity="77.5"/>' +
+    '<rest xml:id="r" date="720.0" duration="360.0" velocity="50"/>' +
+    '<note xml:id="c" date="720" duration="720" date.end="1440" midi.pitch="64"/>' +
+    '<note xml:id="f" date="1440.0" duration="720.0" midi.pitch="69.0" date.perf="1" modified="x"/>' +
+    '</score></dated></part></msm>';
+
+  function mpm(dated: string, header = ''): string {
+    return (
+      '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+      `<global><header>${header}</header><dated>${dated}</dated></global></performance></mpm>`
+    );
+  }
+
+  function performedNotes(mpmText: string): string[] {
+    const performance = at(new Mpm(mpmText).getAllPerformances(), 0, 'performance');
+    const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
+    const found = xml.match(/<(note|rest) [^>]*\/>/g);
+    if (found === null) throw new Error('the performed MSM holds no note or rest');
+    return found;
+  }
+
+  const TIMING = (end: number): string =>
+    `date.end.perf="${String(end)}" milliseconds.date.end="${String(end)}"`;
+
+  it('with no dynamics: every note at 100.0, a rest keeping its own velocity in place', () => {
+    expect(performedNotes(mpm(''))).toEqual([
+      '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="360.0" modified="" velocity="100.0" milliseconds.date="0.0" ' +
+        `${TIMING(360)} />`,
+      '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" date.perf="360.0" duration.perf="360.0" modified="" velocity="100.0" milliseconds.date="360.0" ' +
+        `${TIMING(720)} />`,
+      '<rest xml:id="r" date="720.0" duration="360.0" velocity="50" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720.0" ' +
+        `${TIMING(1080)} />`,
+      '<note xml:id="c" date="720" duration="720" date.end="1440" midi.pitch="64" date.perf="720" duration.perf="720" date.end.perf="1440" modified="" velocity="100.0" milliseconds.date="720" milliseconds.date.end="1440" />',
+      '<note xml:id="f" date="1440.0" duration="720.0" midi.pitch="69.0" date.perf="1440.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="1440.0" ' +
+        `${TIMING(2160)} />`,
+    ]);
+  });
+
+  it('with dynamics: computed velocities spelled by String, the default before the first', () => {
+    const dynamics =
+      '<dynamicsMap><dynamics date="360.0" volume="60" transition.to="90"/>' +
+      '<dynamics date="1440.0" volume="40"/></dynamicsMap>';
+    expect(performedNotes(mpm(dynamics)).map((n) => /velocity="[^"]*"/.exec(n)?.[0])).toEqual([
+      'velocity="100.0"',
+      'velocity="60"',
+      'velocity="50"',
+      'velocity="69.98956561088562"',
+      'velocity="40"',
+    ]);
+  });
+
+  it('with a sub-note span first and accentuation: score velocities accented in place', () => {
+    const dated =
+      '<dynamicsMap><dynamics date="720.0" volume="60" subNoteDynamics="true"/>' +
+      '<dynamics date="1440.0" volume="40"/></dynamicsMap>' +
+      '<metricalAccentuationMap><style date="0.0" name.ref="s"/>' +
+      '<accentuationPattern date="0.0" name.ref="p" scale="3" loop="true"/></metricalAccentuationMap>';
+    const header =
+      '<styles><metricalAccentuationStyles><styleDef name="s">' +
+      '<accentuationPatternDef name="p" length="3">' +
+      '<accentuation beat="1" value="1" transition.from="1" transition.to="0"/>' +
+      '<accentuation beat="2" value="-0.5" transition.from="-0.5" transition.to="0.25"/>' +
+      '</accentuationPatternDef></styleDef></metricalAccentuationStyles></styles>';
+    expect(performedNotes(mpm(dated, header))).toEqual([
+      '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="360.0" modified="" milliseconds.date="0.0" ' +
+        `${TIMING(360)} />`,
+      '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" velocity="79" date.perf="360.0" duration.perf="360.0" modified="" milliseconds.date="360.0" ' +
+        `${TIMING(720)} />`,
+      '<rest xml:id="r" date="720.0" duration="360.0" velocity="48.5" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720.0" ' +
+        `${TIMING(1080)} />`,
+      '<note xml:id="c" date="720" duration="720" date.end="1440" midi.pitch="64" date.perf="720" duration.perf="720" date.end.perf="1440" modified="" velocity="98.5" milliseconds.date="720" milliseconds.date.end="1440" />',
+      '<note xml:id="f" date="1440.0" duration="720.0" midi.pitch="69.0" date.perf="1440.0" duration.perf="720.0" modified="" velocity="39.625" milliseconds.date="1440.0" ' +
+        `${TIMING(2160)} />`,
+    ]);
+  });
+});
