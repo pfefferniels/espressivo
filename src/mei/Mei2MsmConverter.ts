@@ -21,7 +21,6 @@ import {
 } from '../xml/tree.js';
 import { MissingNodeError } from '../xml/errors.js';
 import { Mei } from './Mei.js';
-import type { KeyValue } from '../supplementary/KeyValue.js';
 import { Goto } from '../msm/Goto.js';
 import { Msm } from '../msm/Msm.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -30,11 +29,12 @@ import {
   foldl,
   head,
   isNonEmpty,
+  last,
   mapPresent,
   normalize,
   orDefault,
 } from '../prelude/index.js';
-import { elementAt, filterMap, find, findLast } from '../prelude/seq.js';
+import { elementAt, filterMap, find, findLast, lowerBoundBy } from '../prelude/seq.js';
 import {
   adoptAccidentals,
   graceSlots,
@@ -334,6 +334,111 @@ function setPartClock(ctx: WalkContext, part: Element, clock: Clock): void {
 /** move the clock of `part` forward by `ticks` */
 function advancePartClock(ctx: WalkContext, part: Element, ticks: number): void {
   setPartClock(ctx, part, clockAt(partClock(ctx, part).ticks + ticks));
+}
+
+/**
+ * Whether a map entry applies to the layer `layerId`: it names no layer, or exactly this one.
+ * Stricter than {@link Mei2MsmConverter.isSameLayer}, which reads `@layer` as a list.
+ */
+function namesNoOtherLayer(entry: Element, layerId: string): boolean {
+  const layer = entry.getAttributeValue('layer');
+  return layer === null || layer === layerId;
+}
+
+/**
+ * The `dur.default` or `oct.default` in force for the layer `layerId`: the last such entry of
+ * the part's `miscMap` that names no other layer, where the part's map holds any entry of that
+ * kind; otherwise the same search over the global `miscMap`. Null when the walk is in no part,
+ * or no entry applies. O(entries of that kind).
+ *
+ * [knowledge] A part with defaults for other layers only hides the global ones from this layer;
+ * that is the reference's lookup.
+ */
+function defaultInForce(
+  ctx: WalkContext,
+  kind: 'dur.default' | 'oct.default',
+  layerId: string,
+): Element | null {
+  if (ctx.part === null) return null;
+  let entries = allChildElements(requirePartDatedMap(ctx, 'miscMap'), kind);
+  if (entries.length === 0) entries = allChildElements(requireGlobalDatedMap(ctx, 'miscMap'), kind);
+  return findLast(entries, (entry) => namesNoOtherLayer(entry, layerId));
+}
+
+/** the last `keySignature` of `map` that names no other layer than `layerId`, or null */
+function keySignatureInForce(map: Element | null, layerId: string): Element | null {
+  if (map === null) return null;
+  return findLast(allChildElements(map, 'keySignature'), (k) => namesNoOtherLayer(k, layerId));
+}
+
+/** whether a dated MSM entry starts after `now`; one without a `date` never does */
+function startsAfter(entry: Element, now: number): boolean {
+  const date = entry.getAttributeValue('date');
+  return date !== null && parseFloat(date) > now;
+}
+
+/** whether a dated MSM entry has ended by `now`; one without a `date.end` never does */
+function hasEnded(entry: Element, now: number): boolean {
+  const end = entry.getAttributeValue('date.end');
+  return end !== null && parseFloat(end) <= now;
+}
+
+/**
+ * `total` plus the `transposition` of `miscMap` in force at `now` for `layerId`: the last one
+ * that has started and applies to the layer. `transposition`s replace one another and carry no
+ * end; {@link Mei2MsmConverter.processScoreDef} and
+ * {@link Mei2MsmConverter.processStaffDef} write them. O(entries).
+ */
+function addTranspositionInForce(
+  total: number,
+  miscMap: Element,
+  now: number,
+  layerId: string,
+): number {
+  const inForce = findLast(
+    allChildElements(miscMap, 'transposition'),
+    (t) => !startsAfter(t, now) && Mei2MsmConverter.isSameLayer(t, layerId),
+  );
+  return inForce === null ? total : total + parseFloat(requireAttributeValue('semi', inForce));
+}
+
+/**
+ * `total` plus every `addTransposition` of `miscMap` in force at `now` for `layerId`: started,
+ * not ended, and applying to the layer. They stack, which is what lets an octave line sound on
+ * top of an instrument's transposition. O(entries).
+ *
+ * [knowledge] Added last entry first: floating-point addition is not associative, and the
+ * reference sums in that order.
+ */
+function addStackedTranspositions(
+  total: number,
+  miscMap: Element,
+  now: number,
+  layerId: string,
+): number {
+  return foldl(allChildElements(miscMap, 'addTransposition').reverse(), total, (sum, t) =>
+    !startsAfter(t, now) && !hasEnded(t, now) && Mei2MsmConverter.isSameLayer(t, layerId)
+      ? sum + parseFloat(requireAttributeValue('semi', t))
+      : sum,
+  );
+}
+
+/**
+ * Remove the entries of an MSM map dated at or after `date`.
+ *
+ * Precondition: the map's entries are in non-decreasing `date` order, as {@link addToMap}
+ * keeps them. O(n).
+ */
+function eraseFrom(map: Element, date: number): void {
+  const entries = allChildElements(map);
+  const from = lowerBoundBy(entries, (e) => parseFloat(requireAttributeValue('date', e)), date);
+  for (const entry of entries.slice(from)) map.removeChild(entry);
+}
+
+/** the last `timeSignature` of an MSM `timeSignatureMap`, or null if it holds none */
+function lastTimeSignature(map: Element): Element | null {
+  const timeSignatures = allChildElements(map, 'timeSignature');
+  return isNonEmpty(timeSignatures) ? last(timeSignatures) : null;
 }
 
 /** element without effect on the sounding result: skipped whole, not descended into */
@@ -1437,92 +1542,37 @@ export class Mei2MsmConverter {
     const metconAtt = measure.getAttribute('metcon');
     const metcon = metconAtt === null || metconAtt.getValue() !== 'false';
 
-    let defaultGlobalMeasureDuration = 0.0;
-    let globalTimeSignature: Element | null = null;
     const globalTsMap = requireGlobalDatedMap(ctx, 'timeSignatureMap');
-    if (globalTsMap.getChildCount() > 0) {
-      const tss = globalTsMap.getChildElements('timeSignature');
-      globalTimeSignature = tss.get(tss.size() - 1);
-      defaultGlobalMeasureDuration = this.computeMeasureLength(
-        parseFloat(requireAttributeValue('numerator', globalTimeSignature)),
-        parseFloat(requireAttributeValue('denominator', globalTimeSignature)),
-      );
-    }
+    const globalTimeSignature = lastTimeSignature(globalTsMap);
+    const defaultGlobalMeasureDuration =
+      globalTimeSignature === null ? 0.0 : this.measureLengthOf(globalTimeSignature);
 
-    let longestDuration = 0.0;
-    const partsDefaultDurations = new Map<Element, number>();
-    const partsTsMapAndTs = new Map<Element, KeyValue<Element, Element>>();
-    const parts = requireMovement(ctx).msm.getChildElements('part');
-    for (let pi = 0; pi < parts.size(); ++pi) {
-      const part = parts.get(pi);
+    // Each part's clock moves to the end of the measure as the part filled it, or as its time
+    // signature fills it where the part fell short of that in a `metcon` measure.
+    const parts = allChildElements(requireMovement(ctx).msm, 'part');
+    const filled = parts.map((part) => {
       const tsMap = requireDatedMap(part, 'timeSignatureMap');
-      let ts: Element | null = null;
-      if (tsMap.getChildCount() > 0) {
-        const tss = tsMap.getChildElements('timeSignature');
-        ts = tss.get(tss.size() - 1);
-        partsTsMapAndTs.set(part, { key: tsMap, value: ts });
-      }
-
-      const defaultLocalMeasureDuration =
-        ts === null
-          ? defaultGlobalMeasureDuration
-          : this.computeMeasureLength(
-              parseFloat(requireAttributeValue('numerator', ts)),
-              parseFloat(requireAttributeValue('denominator', ts)),
-            );
-      partsDefaultDurations.set(part, defaultLocalMeasureDuration);
-      const actualPartMeasureDuration = partClock(ctx, part).ticks - startDate;
-
-      const d =
-        actualPartMeasureDuration === defaultLocalMeasureDuration ||
-        (actualPartMeasureDuration < defaultLocalMeasureDuration && metcon)
-          ? defaultLocalMeasureDuration
-          : actualPartMeasureDuration;
-      setPartClock(ctx, part, clockAt(d + startDate));
-      if (d > longestDuration) longestDuration = d;
-    }
+      const ts = lastTimeSignature(tsMap);
+      const defaultDuration = ts === null ? defaultGlobalMeasureDuration : this.measureLengthOf(ts);
+      const actual = partClock(ctx, part).ticks - startDate;
+      const duration =
+        actual === defaultDuration || (actual < defaultDuration && metcon)
+          ? defaultDuration
+          : actual;
+      setPartClock(ctx, part, clockAt(duration + startDate));
+      return { tsMap, ts, defaultDuration, duration };
+    });
+    const longestDuration = foldl(filled, 0.0, (longest, { duration }) =>
+      duration > longest ? duration : longest,
+    );
     const endDate = startDate + longestDuration;
 
-    if (globalTimeSignature !== null && longestDuration !== defaultGlobalMeasureDuration) {
-      while (globalTsMap.getChildElements().size() > 0) {
-        const last = globalTsMap.getChildElements().get(globalTsMap.getChildCount() - 1);
-        if (parseFloat(requireAttributeValue('date', last)) >= startDate) {
-          globalTsMap.removeChild(last);
-        } else break;
-      }
-      const numerator = parseFloat(requireAttributeValue('numerator', globalTimeSignature));
-      const denominator = parseFloat(requireAttributeValue('denominator', globalTimeSignature));
-      const num = (longestDuration * denominator) / (this.ppq * 4.0);
-      const newTs = Msm.makeTimeSignature(startDate, num, denominator, null);
-      globalTsMap.appendChild(newTs);
-      const switchBackTs = Msm.makeTimeSignature(endDate, numerator, denominator, null);
-      globalTsMap.appendChild(switchBackTs);
-    }
-
-    for (let pi = 0; pi < parts.size(); ++pi) {
-      const part = parts.get(pi);
-      const tsData = partsTsMapAndTs.get(part);
-      if (tsData === undefined || partsDefaultDurations.get(part) === longestDuration) continue;
-      const tsMap = tsData.key;
-      // The entry exists only where a `timeSignature` was actually found (see the loop that
-      // fills `partsTsMapAndTs` above), so the pair's value is an element whenever the
-      // `undefined` test above lets us through.
-      const ts = tsData.value;
-
-      while (tsMap.getChildElements().size() > 0) {
-        const last = tsMap.getChildElements().get(tsMap.getChildCount() - 1);
-        if (parseFloat(requireAttributeValue('date', last)) >= startDate) {
-          tsMap.removeChild(last);
-        } else break;
-      }
-      const numerator2 = parseFloat(requireAttributeValue('numerator', ts));
-      const denominator2 = parseFloat(requireAttributeValue('denominator', ts));
-      const num2 = (longestDuration * denominator2) / (this.ppq * 4.0);
-      const newTs2 = Msm.makeTimeSignature(startDate, num2, denominator2, null);
-      tsMap.appendChild(newTs2);
-      const switchBackTs2 = Msm.makeTimeSignature(endDate, numerator2, denominator2, null);
-      tsMap.appendChild(switchBackTs2);
-    }
+    // A measure longer or shorter than its time signature gets a time signature of its own.
+    if (globalTimeSignature !== null && longestDuration !== defaultGlobalMeasureDuration)
+      this.restateMeasure(globalTsMap, globalTimeSignature, startDate, longestDuration);
+    for (const { tsMap, ts, defaultDuration } of filled)
+      if (ts !== null && defaultDuration !== longestDuration)
+        this.restateMeasure(tsMap, ts, startDate, longestDuration);
 
     // Barlines, left before right: `barline2SequencingCommand` draws UUIDs, so the order the
     // two guards run in is part of the compared output.
@@ -1540,6 +1590,30 @@ export class Mei2MsmConverter {
         endDate,
         requireGlobalDatedMap(ctx, 'sequencingMap'),
       );
+  }
+
+  /** one measure in ticks under the MSM `timeSignature` `ts` */
+  private measureLengthOf(ts: Element): number {
+    return this.computeMeasureLength(
+      parseFloat(requireAttributeValue('numerator', ts)),
+      parseFloat(requireAttributeValue('denominator', ts)),
+    );
+  }
+
+  /**
+   * Make a time signature map state that the measure starting at `start` lasts `duration`
+   * ticks: its entries from `start` on are dropped, `ts`'s meter is stated at `start` with the
+   * numerator that fills `duration`, and `ts` itself again where the measure ends.
+   *
+   * Precondition: `map` is date-ordered. O(n) in its size.
+   */
+  private restateMeasure(map: Element, ts: Element, start: number, duration: number): void {
+    const numerator = parseFloat(requireAttributeValue('numerator', ts));
+    const denominator = parseFloat(requireAttributeValue('denominator', ts));
+    eraseFrom(map, start);
+    const stretched = (duration * denominator) / (this.ppq * 4.0);
+    map.appendChild(Msm.makeTimeSignature(start, stretched, denominator, null));
+    map.appendChild(Msm.makeTimeSignature(start + duration, numerator, denominator, null));
   }
 
   private processMeterSig(meterSig: Element, ctx: WalkContext): void {
@@ -1631,19 +1705,8 @@ export class Mei2MsmConverter {
       if (noteOct !== null) {
         oct = noteOct;
       } else {
-        if (ctx.part === null) return;
-        let octs = requirePartDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-        if (octs.size() === 0) {
-          octs = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-        }
-        for (let i2 = octs.size() - 1; i2 >= 0; --i2) {
-          const octDefault = octs.get(i2);
-          const defaultLayer = octDefault.getAttributeValue('layer');
-          if (defaultLayer === null || defaultLayer === Mei.getLayerId(Mei.getLayer(accid))) {
-            oct = octDefault.getAttributeValue('oct');
-            break;
-          }
-        }
+        const octDefault = defaultInForce(ctx, 'oct.default', Mei.getLayerId(Mei.getLayer(accid)));
+        oct = octDefault === null ? null : octDefault.getAttributeValue('oct');
         if (oct === null) return;
       }
     }
@@ -2964,20 +3027,13 @@ export class Mei2MsmConverter {
           focus = chord;
           sdur = chordDur;
         } else {
-          if (ctx.part === null) return 0.0;
-          const layerId = Mei.getLayerId(Mei.getLayer(ofThis));
-          let durdefaults = requirePartDatedMap(ctx, 'miscMap').getChildElements('dur.default');
-          if (durdefaults.size() === 0) {
-            durdefaults = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('dur.default');
-          }
-          for (let i = durdefaults.size() - 1; i >= 0; --i) {
-            const durdefault = durdefaults.get(i);
-            const defaultLayer = durdefault.getAttributeValue('layer');
-            if (defaultLayer === null || defaultLayer === layerId) {
-              sdur = requireAttributeValue('dur', durdefault);
-              break;
-            }
-          }
+          const durDefault = defaultInForce(
+            ctx,
+            'dur.default',
+            Mei.getLayerId(Mei.getLayer(ofThis)),
+          );
+          if (durDefault === null) return 0.0;
+          sdur = requireAttributeValue('dur', durDefault);
           if (sdur === '') return 0.0;
         }
       }
@@ -3125,12 +3181,9 @@ export class Mei2MsmConverter {
    * ### Transposition
    *
    * Four sources add up: global and part-local `transposition` and `addTransposition`
-   * entries in the `miscMap`s. `transposition` is exclusive — the backwards scan takes the
-   * first applicable entry and `break`s, so later entries override earlier ones — while
-   * `addTransposition` accumulates every applicable entry, which is what lets an `octave`
-   * (8va) line stack on top of an instrument's transposition. Note the asymmetry in the
-   * expiry test: an expired `transposition` `break`s the scan, an expired
-   * `addTransposition` merely `continue`s. Both shapes are Java's.
+   * entries in the `miscMap`s. A `transposition` replaces the one before it
+   * ({@link addTranspositionInForce}), while every `addTransposition` in force stacks
+   * ({@link addStackedTranspositions}).
    *
    * @param pitchdata out-parameter, appended to: `[pitchname, accidental, octave]`
    * @param readOnly compute the pitch and nothing else: the `oct` fallback is not written back
@@ -3174,20 +3227,8 @@ export class Mei2MsmConverter {
       if (octWritten !== null) {
         oct = parseFloat(octWritten);
       } else {
-        if (ctx.part !== null) {
-          let octs = requirePartDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-          if (octs.size() === 0) {
-            octs = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('oct.default');
-          }
-          for (let i = octs.size() - 1; i >= 0; --i) {
-            const octDefault = octs.get(i);
-            const defaultLayer = octDefault.getAttributeValue('layer');
-            if (defaultLayer === null || defaultLayer === layerId) {
-              oct = parseFloat(requireAttributeValue('oct', octDefault));
-              break;
-            }
-          }
-        }
+        const octDefault = defaultInForce(ctx, 'oct.default', layerId);
+        if (octDefault !== null) oct = parseFloat(requireAttributeValue('oct', octDefault));
         if (!readOnly) ofThis.addAttribute(new Attribute('oct', String(oct)));
       }
     }
@@ -3224,33 +3265,8 @@ export class Mei2MsmConverter {
           const keySigMapLocal = ctx.part === null ? null : partDatedMap(ctx, 'keySignatureMap');
           const keySigMapGlobal = globalDatedMap(ctx, 'keySignatureMap');
 
-          let keySigLocal: Element | null = null;
-          if (keySigMapLocal !== null) {
-            const keySigsLocal = keySigMapLocal.getChildElements('keySignature');
-            for (let i = keySigsLocal.size() - 1; i >= 0; --i) {
-              if (
-                keySigsLocal.get(i).getAttribute('layer') === null ||
-                keySigsLocal.get(i).getAttributeValue('layer') === layerId
-              ) {
-                keySigLocal = keySigsLocal.get(i);
-                break;
-              }
-            }
-          }
-
-          let keySigGlobal: Element | null = null;
-          if (keySigMapGlobal !== null) {
-            const keySigsGlobal = keySigMapGlobal.getChildElements('keySignature');
-            for (let i = keySigsGlobal.size() - 1; i >= 0; --i) {
-              if (
-                keySigsGlobal.get(i).getAttribute('layer') === null ||
-                keySigsGlobal.get(i).getAttributeValue('layer') === layerId
-              ) {
-                keySigGlobal = keySigsGlobal.get(i);
-                break;
-              }
-            }
-          }
+          const keySigLocal = keySignatureInForce(keySigMapLocal, layerId);
+          const keySigGlobal = keySignatureInForce(keySigMapGlobal, layerId);
 
           let keySig = keySigLocal;
           if (
@@ -3293,88 +3309,17 @@ export class Mei2MsmConverter {
       }
     }
 
-    // transpositions
+    // A gestural pitch is already transposed. Global before part-local, `transposition` before
+    // `addTransposition`: the order the reference accumulates them in.
     if (ofThis.getAttribute('pname.ges') === null || ofThis.getAttribute('oct.ges') === null) {
-      {
-        const globalTrans = requireGlobalDatedMap(ctx, 'miscMap').getChildElements('transposition');
-        for (let i = globalTrans.size() - 1; i >= 0; --i) {
-          if (
-            globalTrans.get(i).getAttributeValue('date') !== null &&
-            parseFloat(requireAttributeValue('date', globalTrans.get(i))) > this.getMidiTime(ctx)
-          )
-            continue;
-          if (
-            globalTrans.get(i).getAttribute('date.end') !== null &&
-            parseFloat(requireAttributeValue('date.end', globalTrans.get(i))) <=
-              this.getMidiTime(ctx)
-          )
-            break;
-          if (!Mei2MsmConverter.isSameLayer(globalTrans.get(i), layerId)) continue;
-          trans += parseFloat(requireAttributeValue('semi', globalTrans.get(i)));
-          break;
-        }
-      }
-      {
-        const globalAddTrans = requireGlobalDatedMap(ctx, 'miscMap').getChildElements(
-          'addTransposition',
-        );
-        for (let i = globalAddTrans.size() - 1; i >= 0; --i) {
-          if (
-            globalAddTrans.get(i).getAttributeValue('date') !== null &&
-            parseFloat(requireAttributeValue('date', globalAddTrans.get(i))) > this.getMidiTime(ctx)
-          )
-            continue;
-          if (
-            globalAddTrans.get(i).getAttribute('date.end') !== null &&
-            parseFloat(requireAttributeValue('date.end', globalAddTrans.get(i))) <=
-              this.getMidiTime(ctx)
-          )
-            continue;
-          if (!Mei2MsmConverter.isSameLayer(globalAddTrans.get(i), layerId)) continue;
-          trans += parseFloat(requireAttributeValue('semi', globalAddTrans.get(i)));
-        }
-      }
+      const now = this.getMidiTime(ctx);
+      const globalMisc = requireGlobalDatedMap(ctx, 'miscMap');
+      trans = addTranspositionInForce(trans, globalMisc, now, layerId);
+      trans = addStackedTranspositions(trans, globalMisc, now, layerId);
       if (ctx.part !== null) {
-        {
-          const localTrans = requirePartDatedMap(ctx, 'miscMap').getChildElements('transposition');
-          for (let i = localTrans.size() - 1; i >= 0; --i) {
-            if (
-              localTrans.get(i).getAttributeValue('date') !== null &&
-              parseFloat(requireAttributeValue('date', localTrans.get(i))) > this.getMidiTime(ctx)
-            )
-              continue;
-            if (
-              localTrans.get(i).getAttribute('date.end') !== null &&
-              parseFloat(requireAttributeValue('date.end', localTrans.get(i))) <=
-                this.getMidiTime(ctx)
-            )
-              break;
-            if (!Mei2MsmConverter.isSameLayer(localTrans.get(i), layerId)) continue;
-            trans += parseFloat(requireAttributeValue('semi', localTrans.get(i)));
-            break;
-          }
-        }
-        {
-          const localAddTrans = requirePartDatedMap(ctx, 'miscMap').getChildElements(
-            'addTransposition',
-          );
-          for (let i = localAddTrans.size() - 1; i >= 0; --i) {
-            if (
-              localAddTrans.get(i).getAttributeValue('date') !== null &&
-              parseFloat(requireAttributeValue('date', localAddTrans.get(i))) >
-                this.getMidiTime(ctx)
-            )
-              continue;
-            if (
-              localAddTrans.get(i).getAttribute('date.end') !== null &&
-              parseFloat(requireAttributeValue('date.end', localAddTrans.get(i))) <=
-                this.getMidiTime(ctx)
-            )
-              continue;
-            if (!Mei2MsmConverter.isSameLayer(localAddTrans.get(i), layerId)) continue;
-            trans += parseFloat(requireAttributeValue('semi', localAddTrans.get(i)));
-          }
-        }
+        const partMisc = requirePartDatedMap(ctx, 'miscMap');
+        trans = addTranspositionInForce(trans, partMisc, now, layerId);
+        trans = addStackedTranspositions(trans, partMisc, now, layerId);
       }
     }
 
