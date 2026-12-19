@@ -42,13 +42,13 @@ import { Part } from './Part.js';
 import { GenericMap } from './maps/GenericMap.js';
 import type { RenderContext, RenderOptions } from '../RenderOptions.js';
 import type { Msm } from '../../msm/Msm.js';
-import type { TempoMap } from './maps/TempoMap.js';
+import { TempoMap } from './maps/TempoMap.js';
 import type { DynamicsMap } from './maps/DynamicsMap.js';
 import type { RubatoMap } from './maps/RubatoMap.js';
 import type { AsynchronyMap } from './maps/AsynchronyMap.js';
 import type { ImprecisionMap } from './maps/ImprecisionMap.js';
 import type { MetricalAccentuationMap } from './maps/MetricalAccentuationMap.js';
-import type { OrnamentationMap } from './maps/OrnamentationMap.js';
+import { OrnamentationMap } from './maps/OrnamentationMap.js';
 import type { ArticulationMap } from './maps/ArticulationMap.js';
 import type { MovementMap } from './maps/MovementMap.js';
 
@@ -188,15 +188,6 @@ interface GlobalRender {
  * reason to exist is {@link perform}, which reads an MSM and returns an augmented copy
  * carrying millisecond timing, velocities and articulation — see that method's comment for
  * the stage order, which is the load-bearing part of this class.
- *
- * Every map class is imported *for its type only*, so this file cannot call the maps' **static**
- * methods; {@link renderTempoToMap} and {@link renderMillisecondsModifiersToMap} are private
- * re-implementations of `TempoMap.renderTempoToMap` and
- * `OrnamentationMap.renderMillisecondsModifiersToMap` for that reason. Collapsing either copy
- * would need a *value* import here, which changes this module's ESM evaluation order on the
- * byte-compared rendering path. Both bodies are character-identical to their originals
- * (`TempoMap.ts:335-357`, `OrnamentationMap.ts:406-448`) apart from the `private` keyword and
- * the wrapping it forces, so one diff re-checks that they are still in sync.
  */
 export class Performance extends AbstractXmlSubtree {
   /**
@@ -718,7 +709,7 @@ export class Performance extends AbstractXmlSubtree {
   ): At<CollectedMaps, 'milliseconds'> {
     for (const m of collected.maps) {
       if (mpm.rubato !== null) mpm.rubato.renderRubatoToMap(m);
-      Performance.renderTempoToMap(m, this.getPPQ(), mpm.tempo);
+      TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo);
     }
     return collected as CollectedMaps as At<CollectedMaps, 'milliseconds'>;
   }
@@ -1013,7 +1004,7 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * Ornamentation, still in the symbolic domain: it writes the `ornament.*` modifier attributes
-   * that {@link renderMillisecondsModifiersToMap} turns into real `milliseconds.*` values once
+   * that {@link OrnamentationMap.renderMillisecondsModifiersToMap} turns into real `milliseconds.*` values once
    * the tempo pass has run — the same two-half arrangement articulation has.
    *
    * Placed after rubato because Java places it there, and it is not indifferent to that: the
@@ -1037,7 +1028,7 @@ export class Performance extends AbstractXmlSubtree {
     state: At<PartRender, 'displaced'>,
     mpm: MpmMaps,
   ): At<PartRender, 'milliseconds'> {
-    for (const m of state.maps) Performance.renderTempoToMap(m, this.getPPQ(), mpm.tempo);
+    for (const m of state.maps) TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo);
     return state as PartRender as At<PartRender, 'milliseconds'>;
   }
 
@@ -1049,7 +1040,7 @@ export class Performance extends AbstractXmlSubtree {
    *   last two deliberately skip rubato, which would put its high-frequency wobble into the
    *   dynamics and position curves.
    * - *score*: asynchrony, then articulation's millisecond modifiers, then ornamentation's
-   *   ({@link renderMillisecondsModifiersToMap}) — the deferred halves, in that order — and
+   *   ({@link OrnamentationMap.renderMillisecondsModifiersToMap}) — the deferred halves, in that order — and
    *   finally the four imprecision maps.
    *
    * A part with no `<score>` still gets its pedal/volume/position maps rendered; only the
@@ -1064,10 +1055,10 @@ export class Performance extends AbstractXmlSubtree {
     if (mpm.imprecisionTiming !== null)
       mpm.imprecisionTiming.renderImprecisionToMap(rendered.pedalMap, true, ctx);
 
-    Performance.renderTempoToMap(rendered.channelVolumeMap, this.getPPQ(), mpm.tempo);
+    TempoMap.renderTempoToMap(rendered.channelVolumeMap, this.getPPQ(), mpm.tempo);
     if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(rendered.channelVolumeMap);
 
-    Performance.renderTempoToMap(rendered.positionMap, this.getPPQ(), mpm.tempo);
+    TempoMap.renderTempoToMap(rendered.positionMap, this.getPPQ(), mpm.tempo);
     if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(rendered.positionMap);
 
     const { score } = rendered;
@@ -1075,7 +1066,7 @@ export class Performance extends AbstractXmlSubtree {
     if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(score);
     if (mpm.articulation !== null)
       mpm.articulation.renderArticulationToMap_millisecondModifiers(score);
-    Performance.renderMillisecondsModifiersToMap(score, mpm.ornamentation);
+    OrnamentationMap.renderMillisecondsModifiersToMap(score, mpm.ornamentation);
 
     if (mpm.imprecisionTiming !== null)
       mpm.imprecisionTiming.renderImprecisionToMap(score, true, ctx);
@@ -1111,141 +1102,5 @@ export class Performance extends AbstractXmlSubtree {
       }
     }
     return msmPartsWithoutLocalMap;
-  }
-
-  /**
-   * Mirrors `TempoMap.renderTempoToMap(map, ppq, tempoMap)` (TempoMap.java:450-478),
-   * re-implemented here because this file only type-imports the map classes.
-   *
-   * With a tempoMap it just delegates. Without one the fallback is **1 MIDI tick = 1
-   * millisecond**: `date.perf` is copied verbatim into `milliseconds.date`, so the numbers
-   * are the symbolic ones and only the attribute name changes. `milliseconds.date.end`
-   * comes from `date.end.perf` if present; otherwise, and only if both `duration.perf` and
-   * `date.perf` exist, it is computed as their sum — and that sum is written back to
-   * `date.end.perf` as well, so an element that arrived with only a duration leaves with an
-   * end date. Elements with no `date.perf` are left untouched rather than defaulted.
-   */
-  private static renderTempoToMap(
-    map: GenericMap | null,
-    ppq: number,
-    tempoMap: TempoMap | null,
-  ): void {
-    if (tempoMap !== null) {
-      tempoMap.renderTempoToMap(map, ppq);
-      return;
-    }
-    if (map === null) return;
-    for (const entry of map.getAllElements()) {
-      const e = entry.value;
-      const dateAtt = attribute('date.perf', e);
-      if (dateAtt !== null) e.addAttribute(new Attribute('milliseconds.date', dateAtt.getValue()));
-      const endAtt = attribute('date.end.perf', e);
-      if (endAtt !== null)
-        e.addAttribute(new Attribute('milliseconds.date.end', endAtt.getValue()));
-      else {
-        const durAtt = attribute('duration.perf', e);
-        if (durAtt !== null && dateAtt !== null) {
-          const dateEnd = parseFloat(dateAtt.getValue()) + parseFloat(durAtt.getValue());
-          e.addAttribute(new Attribute('date.end.perf', String(dateEnd)));
-          e.addAttribute(new Attribute('milliseconds.date.end', String(dateEnd)));
-        }
-      }
-    }
-  }
-
-  /**
-   * OrnamentationMap milliseconds modifiers — mirrors
-   * `OrnamentationMap.renderMillisecondsModifiersToMap` (OrnamentationMap.java:477-509),
-   * inlined because this file only type-imports the map classes.
-   *
-   * ⚠ PARITY-CRITICAL. Do not restructure, rename or reorder anything inside this method; the
-   * arithmetic below is required to be bit-identical to the reference, and a divergence here
-   * has been found and fixed once already.
-   *
-   * It turns the three `ornament.*` modifier attributes that the ornamentation pass left on
-   * a note into the real `milliseconds.*` performance attributes. Notes without
-   * `milliseconds.date` are skipped — that attribute is the reference point every branch
-   * below is measured from, so there is nothing to transform without it.
-   *
-   * 1. `ornament.milliseconds.date.offset` shifts `milliseconds.date` by the offset.
-   *    `millisecondsDate` keeps the value read *before* that write, and every case below
-   *    uses that pre-shift value plus the offset — never the re-read attribute.
-   * 1b. `ornament.milliseconds.fromend.offset` — the one addition MPM v3 makes to this pass. It
-   *    states the onset relative to the note's millisecond END, which is the only way to express
-   *    a frame aligned `at end` in a domain that does not exist yet when the ornament is
-   *    rendered. It resolves to an ordinary onset shift, so cases 2–4 are untouched by it. The
-   *    branch is character-identical to `OrnamentationMap`'s copy, and a test pins that.
-   * 2. `ornament.milliseconds.duration` sets an **absolute** end:
-   *    `date + offset + duration`, written to `milliseconds.date.end` if it exists and
-   *    *added* to the note if it does not. This is the add-attribute-if-absent case; the
-   *    single `millisecondsDateEnd` local here is the same expression Java evaluates twice,
-   *    in the same operand order, so the sum is bit-identical either way.
-   * 3. Otherwise `ornament.noteoff.shift`, which the ornamentation pass only ever creates
-   *    with the value `"true"`, so its mere presence is the signal: the end date shifts by
-   *    the same offset as the start, leaving the sounding duration unchanged. The end is
-   *    re-read from the attribute here rather than recomputed.
-   * 4. Neither modifier present: `milliseconds.date.end` is left exactly as it was.
-   */
-  private static renderMillisecondsModifiersToMap(
-    map: GenericMap | null,
-    ornamentationMap: OrnamentationMap | null,
-  ): void {
-    if (ornamentationMap === null || map === null) return;
-    for (const e of map.getAllElementsOfType('note')) {
-      const note = e.value;
-      const millisecondsDateAtt = attribute('milliseconds.date', note);
-      if (millisecondsDateAtt === null) continue;
-      const millisecondsDate = parseFloat(millisecondsDateAtt.getValue());
-      const ornamentMillisecondsDateAtt = attribute('ornament.milliseconds.date.offset', note);
-      let ornamentMillisecondsDateOffset = 0.0;
-      if (ornamentMillisecondsDateAtt !== null) {
-        ornamentMillisecondsDateOffset = parseFloat(ornamentMillisecondsDateAtt.getValue());
-        millisecondsDateAtt.setValue(String(millisecondsDate + ornamentMillisecondsDateOffset));
-      }
-
-      // MPM v3: a millisecond frame aligned "at end" is anchored at
-      // this note's millisecond END, which the symbolic phase cannot know, so it writes an
-      // end-anchored marker instead of an onset offset. Resolving it into
-      // ornamentMillisecondsDateOffset keeps the rest of this method v2. The end is read
-      // BEFORE anything writes to it; a note without one cannot be placed from its end at all.
-      const ornamentMillisecondsFromEndAtt = attribute(
-        'ornament.milliseconds.fromend.offset',
-        note,
-      );
-      if (ornamentMillisecondsFromEndAtt !== null) {
-        const millisecondsDateEndBeforeAtt = attribute('milliseconds.date.end', note);
-        if (millisecondsDateEndBeforeAtt !== null) {
-          const millisecondsDateFromEnd =
-            parseFloat(millisecondsDateEndBeforeAtt.getValue()) +
-            parseFloat(ornamentMillisecondsFromEndAtt.getValue());
-          ornamentMillisecondsDateOffset = millisecondsDateFromEnd - millisecondsDate;
-          millisecondsDateAtt.setValue(String(millisecondsDateFromEnd));
-        }
-      }
-
-      const millisecondsDateEndAtt = attribute('milliseconds.date.end', note);
-      const ornamentMillisecondsDurationAtt = attribute('ornament.milliseconds.duration', note);
-      if (ornamentMillisecondsDurationAtt !== null) {
-        const millisecondsDateEnd = String(
-          millisecondsDate +
-            ornamentMillisecondsDateOffset +
-            parseFloat(ornamentMillisecondsDurationAtt.getValue()),
-        );
-        if (millisecondsDateEndAtt !== null) millisecondsDateEndAtt.setValue(millisecondsDateEnd);
-        else note.addAttribute(new Attribute('milliseconds.date.end', millisecondsDateEnd));
-      } else {
-        // The attribute exists only when it is "true": present shifts the end and preserves
-        // the duration, absent leaves the end unaltered so the duration absorbs the shift.
-        const ornamentNoteoffShiftAtt = attribute('ornament.noteoff.shift', note);
-        if (ornamentNoteoffShiftAtt !== null) {
-          if (millisecondsDateEndAtt !== null)
-            millisecondsDateEndAtt.setValue(
-              String(
-                parseFloat(millisecondsDateEndAtt.getValue()) + ornamentMillisecondsDateOffset,
-              ),
-            );
-        }
-      }
-    }
   }
 }

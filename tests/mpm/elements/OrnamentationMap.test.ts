@@ -1,14 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { okValue } from '../../support/result.js';
 import { expectOptionsRoundTrip } from '../../support/optionsRoundTrip.js';
-import { readFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { fileURLToPath } from 'url';
 import {
   OrnamentationMap,
   type AddOrnamentOptions,
 } from '../../../src/mpm/elements/maps/OrnamentationMap.js';
-import { Performance } from '../../../src/mpm/elements/Performance.js';
 import {
   applyOrnament,
   NO_V3_ORNAMENT_FIELDS,
@@ -1994,144 +1990,6 @@ describe('addOrnament — the v3 options form (PARITY.md §6.2 D12)', () => {
       // v3 attribute itself plus scale being present for a default-constructed (0.0) datum.
       expect(m.getElement(0)!.getAttributeValue('scale')).toBe('0');
     }
-  });
-});
-
-describe('OrnamentationMap — the duplicated millisecond pass', () => {
-  /**
-   * `Performance` carries a private static copy of
-   * {@link OrnamentationMap.renderMillisecondsModifiersToMap}, and that copy is the one the
-   * pipeline runs; this class's is Java-parity code no fixture reaches (architecture brief
-   * The duplication stays deliberately, and
-   * nothing else keeps the two bodies in step.
-   *
-   * The guard is two assertions, because either alone can pass while the copies have diverged:
-   * source-text equality would not notice `parseFloat` versus `Number`-shaped semantics if
-   * both were spelled the same way, and behavioural equality on one input would not notice a
-   * branch neither input reaches.
-   */
-  describe('parity between the two copies of renderMillisecondsModifiersToMap', () => {
-    /** A method body, brace to brace, cut out of the TypeScript source. */
-    const methodBody = (relativePath: string, signature: string): string => {
-      const source = readFileSync(
-        join(dirname(fileURLToPath(import.meta.url)), '../../..', relativePath),
-        'utf-8',
-      );
-      const at = source.indexOf(signature);
-      expect(at, `${signature} not found in ${relativePath}`).toBeGreaterThanOrEqual(0);
-      const start = source.indexOf('{', source.indexOf('): void', at));
-      let depth = 0;
-      let end = start;
-      for (; end < source.length; ++end) {
-        if (source[end] === '{') ++depth;
-        else if (source[end] === '}' && --depth === 0) {
-          ++end;
-          break;
-        }
-      }
-      return source.slice(start, end);
-    };
-
-    const performanceCopy = (): string =>
-      methodBody(
-        'src/mpm/elements/Performance.ts',
-        'private static renderMillisecondsModifiersToMap',
-      );
-    const ornamentationCopy = (): string =>
-      methodBody(
-        'src/mpm/elements/maps/OrnamentationMap.ts',
-        'static renderMillisecondsModifiersToMap',
-      );
-
-    it('has the same body in both files, token for token', () => {
-      const collapse = (body: string) => body.replace(/\s+/g, ' ').trim();
-      expect(collapse(performanceCopy())).toBe(collapse(ornamentationCopy()));
-    });
-
-    it('has the v3 fromend branch in both, character for character', () => {
-      const branch = (body: string) => {
-        const at = body.indexOf('const ornamentMillisecondsFromEndAtt');
-        expect(at).toBeGreaterThanOrEqual(0);
-        return body.slice(at, body.indexOf('const millisecondsDateEndAtt', at));
-      };
-      expect(branch(performanceCopy())).toBe(branch(ornamentationCopy()));
-    });
-
-    it('computes the same result from both, on an input that reaches every branch', () => {
-      // One note per branch of the pass: a plain onset offset, an absolute duration, a
-      // note-off shift, the v3 end-anchored offset, and one with no marker at all.
-      const build = (): GenericMap => {
-        const map = okValue(GenericMap.createGenericMap('score'));
-        const note = (id: string, markers: Record<string, string>) => {
-          const n = makeNote(id, 0, 60, {
-            'milliseconds.date': '1000',
-            'milliseconds.date.end': '2000',
-            ...markers,
-          });
-          map.addElement(n);
-          return n;
-        };
-        note('plain', {});
-        note('offset', { 'ornament.milliseconds.date.offset': '-30' });
-        note('absolute', {
-          'ornament.milliseconds.date.offset': '-30',
-          'ornament.milliseconds.duration': '250',
-        });
-        note('shift', {
-          'ornament.milliseconds.date.offset': '-30',
-          'ornament.noteoff.shift': 'true',
-        });
-        note('fromEnd', { 'ornament.milliseconds.fromend.offset': '-90' });
-        note('fromEndShift', {
-          'ornament.milliseconds.fromend.offset': '-90',
-          'ornament.noteoff.shift': 'true',
-        });
-        note('fromEndAbsolute', {
-          'ornament.milliseconds.fromend.offset': '-90',
-          'ornament.milliseconds.duration': '250',
-        });
-        return map;
-      };
-      const read = (map: GenericMap): string[] =>
-        map
-          .getAllElementsOfType('note')
-          .map(
-            (e) =>
-              `${e.value.getAttributeValue('xml:id')}:` +
-              `${e.value.getAttributeValue('milliseconds.date')}/` +
-              `${e.value.getAttributeValue('milliseconds.date.end')}`,
-          );
-
-      const viaOrnamentationMap = build();
-      OrnamentationMap.renderMillisecondsModifiersToMap(
-        viaOrnamentationMap,
-        OrnamentationMap.createOrnamentationMap(),
-      );
-
-      const viaPerformance = build();
-      // `private static`, so the cast is the only way in; it is a member of the emitted class
-      // like any other.
-      (
-        Performance as unknown as {
-          renderMillisecondsModifiersToMap: (
-            map: GenericMap,
-            ornamentationMap: OrnamentationMap | null,
-          ) => void;
-        }
-      ).renderMillisecondsModifiersToMap(viaPerformance, OrnamentationMap.createOrnamentationMap());
-
-      expect(read(viaPerformance)).toEqual(read(viaOrnamentationMap));
-      // and the values are the ones the semantics call for, so this is not two wrongs agreeing
-      expect(read(viaOrnamentationMap)).toEqual([
-        'plain:1000/2000',
-        'offset:970/2000',
-        'absolute:970/1220',
-        'shift:970/1970',
-        'fromEnd:1910/2000',
-        'fromEndShift:1910/2910',
-        'fromEndAbsolute:1910/2160',
-      ]);
-    });
   });
 });
 

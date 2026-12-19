@@ -768,16 +768,6 @@ export class OrnamentationMap extends GenericMap {
    * FROZEN — mirrors OrnamentationMap.java:477-509 statement for statement. Every addition's
    * operand order is load-bearing. Do not refactor, do not extract the repeated
    * sub-expression, do not reorder the attribute lookups.
-   *
-   * ⚠ NO FIXTURE REACHES THIS METHOD, and no test does either. `Performance.perform` calls its
-   * own private copy (`Performance.ts`, `private static renderMillisecondsModifiersToMap`),
-   * which exists because that file type-imports the map classes and so cannot call their
-   * statics. The two bodies are character-identical today and nothing enforces that; the suite
-   * cannot catch a drift between them, because it never runs this one. Kept deliberately by
-   * ARCHITECTURE.md §8.10: it is the Java-parity code path, and deleting it would make a
-   * future comparison against OrnamentationMap.java harder than keeping a second copy is.
-   * Collapsing the two has been declined — do not reopen it without the evidence named in
-   * `Performance.ts`'s class comment.
    */
   static renderMillisecondsModifiersToMap(
     map: GenericMap | null,
