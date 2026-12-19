@@ -1,5 +1,5 @@
 import { err, matchKind, ok, type Result } from '../../prelude/index.js';
-import type { MeicoError } from '../../xml/errors.js';
+import { MeicoError } from '../../xml/errors.js';
 
 /**
  * Why an MPM element could not be read.
@@ -15,12 +15,6 @@ import type { MeicoError } from '../../xml/errors.js';
  * A data union rather than a fourth `MeicoError` hierarchy: nothing throws these, `instanceof`
  * is not how they are consumed, and a class would carry a stack trace allocated once per
  * element of a document. The `kind` discriminant is what makes {@link matchKind} exhaustive.
- *
- * The `'threw'` arm carries a throw the parser does not classify. It exists because narrowing
- * the total `catch` to "only what a document can cause" — which `defs/defName.ts` does, and
- * argues for — would change which inputs produce a skip, and that is the one thing this work
- * may not move. So the catch stays total where it was total, and the arm's name says plainly
- * that nobody has classified it yet.
  */
 export type MpmParseError =
   /** The element handed to the factory was null — reachable only through a cast. */
@@ -49,8 +43,8 @@ export type MpmParseError =
    * whole sentence, so {@link describeMpmParseError} hands it back unwrapped.
    */
   | { readonly kind: 'malformedDef'; readonly what: string; readonly cause: MeicoError }
-  /** Something threw that the parser does not classify. See the module header. */
-  | { readonly kind: 'threw'; readonly what: string; readonly cause: unknown };
+  /** The element's content made the reader raise a library error. */
+  | { readonly kind: 'threw'; readonly what: string; readonly cause: MeicoError };
 
 /**
  * An {@link MpmParseError} as a sentence, for a caller that has decided to report it. Separate
@@ -74,18 +68,14 @@ export function describeMpmParseError(error: MpmParseError): string {
 }
 
 /**
- * Run the body of a factory, keeping an unclassified throw as a value instead of printing it.
- *
- * Every failure a *document* can cause should be an explicit arm returned before this is
- * reached; what lands here is the residue.
- *
- * The `try` is written out rather than composed from `attempt` + `mapErr` so that the whole
- * body — including the `new` — is inside the guarded region.
+ * Runs the body of a factory, answering a {@link MeicoError} it raises as a `'threw'` error.
+ * Any other throw is a defect in the reader, not in the document, and propagates.
  */
 export function attemptParse<T>(what: string, body: () => T): Result<T, MpmParseError> {
   try {
     return ok(body());
   } catch (cause) {
-    return err({ kind: 'threw', what, cause });
+    if (cause instanceof MeicoError) return err({ kind: 'threw', what, cause });
+    throw cause;
   }
 }
