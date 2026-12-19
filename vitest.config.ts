@@ -15,7 +15,7 @@ export default defineConfig({
     exclude: ['**/node_modules/**', '**/dist/**', '.claude/worktrees/**'],
     // On a two-core runner the suite starves the main thread long enough that it misses a
     // worker's `onTaskUpdate` inside birpc's timeout, and the run fails with an unhandled
-    // error AFTER all 6388 tests have passed — a green suite reported as a regression. The
+    // error AFTER every test has passed — a green suite reported as a regression. The
     // timeout is vitest-internal and takes no config, so the lever is the contention: the
     // worker cap is what fixes it (measured — `dot` alone, uncapped, still starves). `dot`
     // stays because 10 000 piped lines are unreadable either way.
@@ -43,8 +43,7 @@ export default defineConfig({
         'src/mei/Mei.ts',
         'src/mei/mpmNoteIds.ts',
         'src/mei/Mei2MsmConverter.ts',
-        'src/mei/MeiOrnamentExpander.ts',
-        'src/mei/ornamentsDict.ts',
+        'src/mei/graceNotes.ts',
         'src/msm/**/*.ts',
         'src/mpm/**/*.ts',
         'src/midi/Midi.ts',
