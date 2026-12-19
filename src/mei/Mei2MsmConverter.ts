@@ -34,7 +34,7 @@ import {
   normalize,
   orDefault,
 } from '../prelude/index.js';
-import { elementAt, filterMap, findLast, removeAt } from '../prelude/seq.js';
+import { elementAt, filterMap, findLast } from '../prelude/seq.js';
 import {
   adoptAccidentals,
   graceSlots,
@@ -85,6 +85,33 @@ const CIRCLE_OF_FIFTHS_FLATWARD = [
 type Traversal = 'done' | 'descend';
 
 /**
+ * Where a control event's span ends, as far as the walk can tell when it meets the event:
+ * - `date`: at this tick;
+ * - `laterMeasure`: at `beat` of the measure `measures` measures on, from a `tstamp2` of the
+ *   form `<measures>m+<beat>` with `measures` other than `0`;
+ * - `element`: after the element `endid` names, written `#<id>`;
+ * - `open`: the event states no end.
+ */
+type SpanEnd =
+  | { readonly kind: 'date'; readonly date: number }
+  | { readonly kind: 'laterMeasure'; readonly measures: number; readonly beat: string }
+  | { readonly kind: 'element'; readonly endid: string }
+  | { readonly kind: 'open' };
+
+/** When a control event starts, in ticks, and where its span ends. */
+interface ControlEventTiming {
+  readonly date: number;
+  readonly end: SpanEnd;
+}
+
+/** An MSM span entry whose end lies `measures` measures on, at `beat`. */
+interface PendingMeasureEnd {
+  readonly entry: Element;
+  readonly measures: number;
+  readonly beat: string;
+}
+
+/**
  * A running clock of the walk: the tick it has reached, and the text an MSM date read from it
  * is written as.
  *
@@ -133,6 +160,11 @@ interface MovementContext {
   readonly clocks: Map<Element, Clock>;
   /** the clock each walked MEI `layer` ended at; see {@link Mei2MsmConverter.processLayer} */
   readonly layerEnds: Map<Element, Clock>;
+  /**
+   * MSM span entries waiting for the element their `endid` names, by that `endid`, in the order
+   * they were met; see {@link Mei2MsmConverter.checkEndid}
+   */
+  readonly pendingElementEnds: Map<string, Element[]>;
 }
 
 /**
@@ -339,12 +371,12 @@ const DESCEND: ElementHandler = () => 'descend';
  *   {@link WalkContext.movement}: built once per `mdiv`, read by everything below it, never
  *   changed.
  * - Genuinely sequential state stays a field, because it is an accumulator and not a
- *   position: the deferred lists (`accid`, `endids`, `tstamp2s`, `lyrics`) and
- *   {@link endingCounter}. They exist because MEI lets an element refer forward: an `accid`
- *   applies to notes that come later in the measure, and an `endid`/`tstamp2` closes a span
- *   whose end has not been walked yet. Each is drained at a defined point — `accid` per
- *   measure, `endids`/`tstamp2s` as the referenced elements are met ({@link checkEndid}).
- *   {@link reset} clears exactly these.
+ *   position: the deferred lists (`accid`, `tstamp2s`, `lyrics`) and {@link endingCounter}.
+ *   They exist because MEI lets an element refer forward: an `accid` applies to notes that
+ *   come later in the measure, and a `tstamp2` closes a span whose end has not been walked
+ *   yet. Each is drained at a defined point — `accid` per measure, `tstamp2s` as the measures
+ *   they name are met. {@link reset} clears exactly these. Spans waiting for an `endid` are
+ *   {@link MovementContext.pendingElementEnds}, drained by {@link checkEndid}.
  * - Each part's running clock is a {@link Clock} in {@link MovementContext.clocks}, advanced
  *   by `processNote`/`processChord`/`processRest` and reconciled per measure and per layer.
  *   {@link currentClock} is the one reader.
@@ -378,10 +410,8 @@ export class Mei2MsmConverter {
   // --- deferred work, drained at the points named in the class comment ---
   /** accidentals seen in this measure, applying to later notes of the same pitch */
   protected accid: Element[] = [];
-  /** MSM entries still waiting for the MEI element their `endid` names */
-  protected endids: Element[] = [];
   /** MSM entries still waiting for the measure their `tstamp2` names */
-  protected tstamp2s: Element[] = [];
+  protected tstamp2s: PendingMeasureEnd[] = [];
   protected lyrics: Element[] = [];
   /** every note and chord of the current mdiv, by id — the target of `startid`/`plist` */
   protected allNotesAndChords = new Map<string, Element>();
@@ -909,6 +939,7 @@ export class Mei2MsmConverter {
       work,
       clocks: new Map(),
       layerEnds: new Map(),
+      pendingElementEnds: new Map(),
     };
 
     // a movement begins with nothing else open
@@ -1320,12 +1351,9 @@ export class Mei2MsmConverter {
   }
 
   private processPhrase(phrase: Element, ctx: WalkContext): void {
-    const timingData = this.computeControlEventTiming(phrase, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(phrase, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = phrase.getAttribute('part');
     if (att === null) att = phrase.getAttribute('staff');
@@ -1336,15 +1364,7 @@ export class Mei2MsmConverter {
       if (phraseLabel !== null) phraseMapEntry.addAttribute(new Attribute('label', phraseLabel));
       copyId(phrase, phraseMapEntry);
 
-      if (endDate !== null) {
-        phraseMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        phraseMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(phraseMapEntry);
-      } else if (endid !== null) {
-        phraseMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-        this.endids.push(phraseMapEntry);
-      }
+      this.closeSpan(phraseMapEntry, timing.end, ctx);
 
       const phraseMap = requireGlobalDatedMap(ctx, 'phraseMap');
       addToMap(phraseMapEntry, phraseMap);
@@ -1364,15 +1384,7 @@ export class Mei2MsmConverter {
           const phId = phraseMapEntry.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (phId !== null) phId.setValue(`meico_copyId_${staff}_${phId.getValue()}`);
 
-          if (endDate !== null) {
-            phraseMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            phraseMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(phraseMapEntry);
-          } else if (endid !== null) {
-            phraseMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-            this.endids.push(phraseMapEntry);
-          }
+          this.closeSpan(phraseMapEntry, timing.end, ctx);
 
           const phraseMap = requireDatedMap(parts.get(p), 'phraseMap');
           addToMap(phraseMapEntry, phraseMap);
@@ -1398,9 +1410,8 @@ export class Mei2MsmConverter {
    * Convert one measure, and then reconcile the parts' clocks.
    *
    * Three things happen around the recursive descent:
-   * - before: parked {@link tstamp2s} are counted down one measure. `tstamp2` is written
-   *   `<measures>m+<beat>`, so each measure boundary decrements the count and only the entry
-   *   that reaches zero resolves to a `date.end` here;
+   * - before: parked {@link tstamp2s} are counted down one measure, and an entry that
+   *   reaches zero resolves to a `date.end` at its beat of this measure;
    * - before: {@link reorderMeasureContent} hoists control events ahead of the staves;
    * - after: {@link accid} is cleared, because MEI accidentals last exactly one measure.
    *
@@ -1417,23 +1428,13 @@ export class Mei2MsmConverter {
     // after the descent runs under `ctx` again.
     const inMeasure: WalkContext = { ...ctx, measureStart: startDate };
 
-    // Both halves of the `m+` split are in range by construction: an entry is only parked when
-    // `computeControlEventTiming` saw at least two parts (a one-part `tstamp2` resolves there
-    // and is never parked), and the rewrite below puts the separator back.
-    this.tstamp2s = this.tstamp2s.filter((e) => {
-      const att = requireAttribute('tstamp2', e);
-      const tstamp2Parts = att.getValue().split('m+');
-      const beat = elementAt(tstamp2Parts, 1, "a parked tstamp2 split on 'm+'");
-      const measures = parseInt(elementAt(tstamp2Parts, 0, "a parked tstamp2 split on 'm+'")) - 1;
-      if (measures > 0) {
-        att.setValue(`${measures}m+${beat}`);
-        return true;
-      }
-      const endDate = this.tstampToTicks(beat, null, inMeasure);
-      e.addAttribute(new Attribute('date.end', String(endDate)));
-      e.removeAttribute(att);
-      return false;
-    });
+    this.tstamp2s = filterMap(this.tstamp2s, (pending) => {
+      const measures = pending.measures - 1;
+      if (measures > 0) return { ...pending, measures };
+      const endDate = this.tstampToTicks(pending.beat, null, inMeasure);
+      pending.entry.addAttribute(new Attribute('date.end', String(endDate)));
+      return null;
+    }).slice();
 
     Mei2MsmConverter.reorderMeasureContent(measure);
 
@@ -2119,26 +2120,16 @@ export class Mei2MsmConverter {
       return;
     }
 
-    const timingData = this.computeControlEventTiming(tupletSpan, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(tupletSpan, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = tupletSpan.getAttribute('part');
     if (att === null) att = tupletSpan.getAttribute('staff');
     if (att === null || att.getValue() === '' || att.getValue() === '%all') {
       const clone = cloneElement(tupletSpan);
       clone.addAttribute(new Attribute('date', String(date)));
-      if (endDate !== null) {
-        clone.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        clone.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(clone);
-      } else if (endid !== null) {
-        this.endids.push(clone);
-      }
+      this.closeSpan(clone, timing.end, ctx);
 
       const tsMap = requireFirstChildElement(
         requireGlobalDatedMap(ctx, 'miscMap'),
@@ -2156,14 +2147,7 @@ export class Mei2MsmConverter {
           clone.addAttribute(new Attribute('date', String(date)));
           const cloneId = clone.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (cloneId !== null) cloneId.setValue(`meico_copyId_${staff}_${cloneId.getValue()}`);
-          if (endDate !== null) {
-            clone.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            clone.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(clone);
-          } else if (endid !== null) {
-            this.endids.push(clone);
-          }
+          this.closeSpan(clone, timing.end, ctx);
 
           const tsMap = requireFirstChildElement(
             requireDatedMap(parts.get(p), 'miscMap'),
@@ -2436,12 +2420,9 @@ export class Mei2MsmConverter {
       return;
     }
 
-    const timingData = this.computeControlEventTiming(octave, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(octave, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = octave.getAttribute('part');
     if (att === null) att = octave.getAttribute('staff');
@@ -2450,15 +2431,7 @@ export class Mei2MsmConverter {
       trans.addAttribute(new Attribute('date', String(date)));
       trans.addAttribute(new Attribute('semi', String(result)));
       copyId(octave, trans);
-      if (endDate !== null) {
-        trans.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        trans.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(trans);
-      } else if (endid !== null) {
-        trans.addAttribute(new Attribute('endid', endid.getValue()));
-        this.endids.push(trans);
-      }
+      this.closeSpan(trans, timing.end, ctx);
       const miscMap = requireGlobalDatedMap(ctx, 'miscMap');
       addToMap(trans, miscMap);
     } else {
@@ -2476,15 +2449,7 @@ export class Mei2MsmConverter {
           const transId = trans.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (transId !== null)
             transId.setValue(transId.getValue() + (multiIDs ? `_meico_${uuidv4()}` : ''));
-          if (endDate !== null) {
-            trans.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            trans.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(trans);
-          } else if (endid !== null) {
-            trans.addAttribute(new Attribute('endid', endid.getValue()));
-            this.endids.push(trans);
-          }
+          this.closeSpan(trans, timing.end, ctx);
           const miscMap = requireDatedMap(parts.get(p), 'miscMap');
           addToMap(trans, miscMap);
           this.addLayerAttribute(trans, ctx);
@@ -2499,12 +2464,9 @@ export class Mei2MsmConverter {
       console.error(`Cannot process MEI element ${pedal.toXML()}. Missing attribute 'dir'.`);
       return;
     }
-    const timingData = this.computeControlEventTiming(pedal, ctx.part, ctx);
-    if (timingData === null) return;
-    const date = timingData[0];
-    const endDate = timingData[1];
-    const tstamp2 = timingData[2];
-    const endid = timingData[3];
+    const timing = this.computeControlEventTiming(pedal, ctx.part, ctx);
+    if (timing === null) return;
+    const date = timing.date;
 
     let att = pedal.getAttribute('part');
     if (att === null) att = pedal.getAttribute('staff');
@@ -2513,15 +2475,7 @@ export class Mei2MsmConverter {
       pedalMapEntry.addAttribute(new Attribute('date', String(date)));
       pedalMapEntry.addAttribute(new Attribute('state', requireAttributeValue('dir', pedal)));
       copyId(pedal, pedalMapEntry);
-      if (endDate !== null) {
-        pedalMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-      } else if (tstamp2 !== null) {
-        pedalMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-        this.tstamp2s.push(pedalMapEntry);
-      } else if (endid !== null) {
-        pedalMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-        this.endids.push(pedalMapEntry);
-      }
+      this.closeSpan(pedalMapEntry, timing.end, ctx);
       const pedalMap = requireGlobalDatedMap(ctx, 'pedalMap');
       addToMap(pedalMapEntry, pedalMap);
     } else {
@@ -2538,15 +2492,7 @@ export class Mei2MsmConverter {
           copyId(pedal, pedalMapEntry);
           const pId = pedalMapEntry.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
           if (pId !== null) pId.setValue(pId.getValue() + (multiIDs ? `_meico_${uuidv4()}` : ''));
-          if (endDate !== null) {
-            pedalMapEntry.addAttribute(new Attribute('date.end', String(endDate)));
-          } else if (tstamp2 !== null) {
-            pedalMapEntry.addAttribute(new Attribute('tstamp2', tstamp2.getValue()));
-            this.tstamp2s.push(pedalMapEntry);
-          } else if (endid !== null) {
-            pedalMapEntry.addAttribute(new Attribute('endid', endid.getValue()));
-            this.endids.push(pedalMapEntry);
-          }
+          this.closeSpan(pedalMapEntry, timing.end, ctx);
           const pedalMap = requireDatedMap(parts.get(p), 'pedalMap');
           addToMap(pedalMapEntry, pedalMap);
           this.addLayerAttribute(pedalMapEntry, ctx);
@@ -2690,7 +2636,6 @@ export class Mei2MsmConverter {
     this.endingCounter = 0;
     this.pendingGraces = [];
     this.accid = [];
-    this.endids = [];
     this.tstamp2s = [];
     this.lyrics = [];
     this.allNotesAndChords.clear();
@@ -2828,50 +2773,45 @@ export class Mei2MsmConverter {
   }
 
   /**
-   * The position of the first parked span whose `endid` is `id`, or `-1` — Java's contract.
-   *
-   * An index walk rather than a `findIndex`: {@link checkEndid} calls this for every element of
-   * the score, so a predicate closure would be one allocation per element on the converter's
-   * hottest path.
+   * Give an MSM span entry its end: `date.end` when `end` is a date; otherwise park it until
+   * the walk reaches the measure or element the end lies in. An open span gets no end.
    */
-  private getEndid(id: string): number {
-    for (let i = 0; i < this.endids.length; ++i) {
-      const parked = elementAt(this.endids, i, 'the parked endid worklist');
-      if (parked.getAttributeValue('endid') === id) return i;
+  private closeSpan(entry: Element, end: SpanEnd, ctx: WalkContext): void {
+    switch (end.kind) {
+      case 'date':
+        entry.addAttribute(new Attribute('date.end', String(end.date)));
+        return;
+      case 'laterMeasure':
+        this.tstamp2s.push({ entry, measures: end.measures, beat: end.beat });
+        return;
+      case 'element': {
+        const pending = requireMovement(ctx).pendingElementEnds;
+        const waiting = pending.get(end.endid);
+        if (waiting === undefined) pending.set(end.endid, [entry]);
+        else waiting.push(entry);
+        return;
+      }
+      case 'open':
+        return;
     }
-    return -1;
   }
 
   /**
-   * Close any parked span whose `endid` names `e`, called for every element the walk meets.
+   * Close every parked span whose `endid` names `e`, in the order they were parked: each ends
+   * when `e` has sounded. Called for every element the walk meets.
    *
-   * The loop re-queries {@link getEndid} rather than iterating, because several parked
-   * entries may name the same element and each is removed from {@link endids} as it is
-   * resolved. Note the asymmetry in the end date: a `slur` ends *at* the onset of the
-   * element it points to, everything else ends after that element has sounded — hence the
-   * `+ computeDuration(e)` for all but slurs. That is what makes a slur's `date.end` line
-   * up with the last note's start, which is what {@link checkSlurs} then compares against.
+   * O(1) when nothing waits for `e`, O(spans waiting for `e`) otherwise.
    */
   protected checkEndid(e: Element, ctx: WalkContext): void {
+    if (ctx.movement === null) return;
     const id = `#${getAttributeValue('id', e)}`;
-    // The `-1` from `getEndid` is safe to pass straight to `removeAt`: a bare
-    // `splice(-1, 1)` would remove the *last* entry, so the bounds test lives inside the
-    // helper, which answers null instead.
-    for (
-      let parked = removeAt(this.endids, this.getEndid(id));
-      parked !== null;
-      parked = removeAt(this.endids, this.getEndid(id))
-    ) {
+    const waiting = ctx.movement.pendingElementEnds.get(id);
+    if (waiting === undefined) return;
+    ctx.movement.pendingElementEnds.delete(id);
+    for (const parked of waiting)
       parked.addAttribute(
-        new Attribute(
-          'date.end',
-          String(
-            this.getMidiTime(ctx) +
-              (parked.getLocalName() === 'slur' ? 0.0 : this.computeDuration(e, ctx)),
-          ),
-        ),
+        new Attribute('date.end', String(this.getMidiTime(ctx) + this.computeDuration(e, ctx))),
       );
-    }
   }
 
   /**
@@ -2899,33 +2839,29 @@ export class Mei2MsmConverter {
   }
 
   /**
-   * Works out when a control event (dynamics, tempo, slur, arpeggio, pedal, …) starts and
-   * ends, in MSM ticks. The one routine every control-event handler funnels through, which is
-   * why they all begin with the same four-line destructuring.
+   * Works out when a control event (phrase, tuplet span, octave line, pedal) starts and
+   * ends, in MSM ticks. The one routine every control-event handler funnels through.
    *
    * The start date comes from `tstamp.ges` if present, else `tstamp`. If neither exists the
    * event has no timing of its own and must borrow it from the note it points at: the event is
    * moved in the MEI tree to sit immediately before that note (`startid`, or the first entry of
    * `plist`), marked `dontRepositionMeAgain`, and null is returned so the caller gives up for
    * now — the walk will reach the event again in its new position, where `getMidiTime()` yields
-   * the right date. That marker attribute stops the move from repeating forever, and
-   * {@link msmCleanupSingle} strips it afterwards.
+   * the right date. That marker attribute stops the move from repeating forever; both the move
+   * and the marker are on the conversion's private copy of the MEI.
    *
-   * The end date is whichever of these exists, in this order: `dur`, `tstamp2.ges`,
-   * `tstamp2`, `endid`. A `tstamp2` of the form `<measures>m+<beat>` only resolves here
-   * when `<measures>` is 0 or absent, i.e. the span ends in the same measure; otherwise the
-   * attribute is handed back unresolved and the caller parks the entry on
-   * {@link tstamp2s} until that later measure is walked. Likewise an unresolved `endid` is
-   * parked on {@link endids} for {@link checkEndid}.
+   * The end is whichever of these exists, in this order: `dur`, `tstamp2.ges`, `tstamp2`,
+   * `endid`; see {@link SpanEnd}. A `tstamp2` of the form `<measures>m+<beat>` resolves to a
+   * date here only when `<measures>` is `0` or absent, i.e. the span ends in the same measure.
    *
-   * @return `[date, endDate, tstamp2, endid]`, or null if the event was repositioned and
-   *   should be processed on the next encounter
+   * @return the timing, or null if the event was repositioned and is to be processed on the next
+   *   encounter
    */
   protected computeControlEventTiming(
     event: Element,
     msmPartContext: Element | null,
     ctx: WalkContext,
-  ): [number, number | null, Attribute | null, Attribute | null] | null {
+  ): ControlEventTiming | null {
     let att = event.getAttribute('tstamp.ges');
     if (att === null) {
       att = event.getAttribute('tstamp');
@@ -2953,33 +2889,30 @@ export class Mei2MsmConverter {
     const tstamp = att === null ? null : att.getValue();
     const date: number = this.tstampToTicks(tstamp, msmPartContext, ctx);
 
-    let tstamp2: Attribute | null = null;
-    let endid: Attribute | null = null;
-    let endDate: number | null = null;
-    if (event.getAttribute('dur') !== null) {
-      endDate = date + this.computeDuration(event, ctx);
-    } else {
-      tstamp2 = event.getAttribute('tstamp2.ges');
-      if (tstamp2 === null) tstamp2 = event.getAttribute('tstamp2');
-      if (tstamp2 !== null) {
-        // `<measures>m+<beat>`. The length tests below are the bounds proof for the two reads:
-        // the one-part form has a part 0, and reaching the `'0'` test means there are at least
-        // two.
-        const ts2 = tstamp2.getValue().split('m+');
-        const what = "a tstamp2 split on 'm+'";
-        if (ts2.length === 0) tstamp2 = null;
-        else if (ts2.length === 1) {
-          endDate = this.tstampToTicks(elementAt(ts2, 0, what), msmPartContext, ctx);
-          tstamp2 = null;
-        } else if (elementAt(ts2, 0, what) === '0') {
-          endDate = this.tstampToTicks(elementAt(ts2, 1, what), msmPartContext, ctx);
-          tstamp2 = null;
-        }
-      }
-      endid = event.getAttribute('endid');
+    if (event.getAttribute('dur') !== null)
+      return { date, end: { kind: 'date', date: date + this.computeDuration(event, ctx) } };
+
+    const tstamp2 = firstPresent(
+      event.getAttributeValue('tstamp2.ges'),
+      event.getAttributeValue('tstamp2'),
+    );
+    if (tstamp2 !== null) {
+      // `<measures>m+<beat>`, or a bare `<beat>`
+      const parts = tstamp2.split('m+');
+      const first = elementAt(parts, 0, "a tstamp2 split on 'm+'");
+      const beat = parts[1];
+      if (beat === undefined)
+        return {
+          date,
+          end: { kind: 'date', date: this.tstampToTicks(first, msmPartContext, ctx) },
+        };
+      if (first === '0')
+        return { date, end: { kind: 'date', date: this.tstampToTicks(beat, msmPartContext, ctx) } };
+      return { date, end: { kind: 'laterMeasure', measures: parseInt(first), beat } };
     }
 
-    return [date, endDate, tstamp2, endid];
+    const endid = event.getAttributeValue('endid');
+    return { date, end: endid === null ? { kind: 'open' } : { kind: 'element', endid } };
   }
 
   /**

@@ -338,7 +338,7 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     expect(messages(elementAt(msm, 1, 'the converted movements'))).toEqual(['ending0']);
   });
 
-  // control: drop `this.endids = []` from reset()
+  // control: share one pendingElementEnds table between movements
   it('drops unresolved endids, so a span cannot be closed by the next movement', () => {
     const { msm } = convertMovements(
       twoMovements(
@@ -347,11 +347,10 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
       ),
     );
 
-    // the parked MSM entry stays in movement 1's global pedalMap, still naming its endid…
+    // the parked MSM entry stays in movement 1's global pedalMap…
     const pedals = descendants(elementAt(msm, 0, 'the converted movements'), 'pedal');
     expect(pedals.length).toBe(1);
     const slur = elementAt(pedals, 0, "movement 1's pedals");
-    expect(slur.getAttributeValue('endid')).toBe('#m2n1');
     // …and never gains a `date.end`, which is what `checkEndid` would write had the parked
     // entry survived into the walk that meets `m2n1`
     expect(slur.getAttributeValue('date.end')).toBeNull();
@@ -709,5 +708,43 @@ describe('Mei2MsmConverter – the part clocks', () => {
       ]),
     );
     expect(Object.fromEntries(dates)).toEqual({ a: '0', b: '0', c: '720', d: '0', e: '1440' });
+  });
+});
+
+describe('Mei2MsmConverter – where a control event span ends', () => {
+  /** the `[date, date.end]` of each MSM pedal, for pedals placed in measure 1 of three */
+  const pedalSpans = (pedals: string): [string | null, string | null][] =>
+    descendants(
+      convertToMsm(
+        score(`<section>
+      <measure n="1"><staff n="1"><layer n="1"><note xml:id="n1" pname="c" oct="4" dur="1"/></layer></staff>${pedals}</measure>
+      <measure n="2"><staff n="1"><layer n="1"><note xml:id="n2" pname="d" oct="4" dur="1"/></layer></staff></measure>
+      <measure n="3"><staff n="1"><layer n="1"><note xml:id="n3" pname="e" oct="4" dur="1"/></layer></staff></measure>
+    </section>`).replace('<scoreDef>', '<scoreDef meter.count="4" meter.unit="4">'),
+      ),
+      'pedal',
+    ).map((p) => [p.getAttributeValue('date'), p.getAttributeValue('date.end')]);
+
+  it('at a beat of the same measure', () => {
+    expect(pedalSpans('<pedal tstamp="2" tstamp2="0m+4" dir="down"/>')).toEqual([['720', '2160']]);
+  });
+
+  it('at a beat of a later measure, counted down measure by measure', () => {
+    expect(pedalSpans('<pedal tstamp="1" tstamp2="2m+3" dir="down"/>')).toEqual([['0', '7200']]);
+  });
+
+  it('after the element its endid names, for every span waiting for it', () => {
+    expect(
+      pedalSpans(
+        '<pedal tstamp="1" endid="#n2" dir="down"/><pedal tstamp="2" endid="#n2" dir="up"/>',
+      ),
+    ).toEqual([
+      ['0', '5760'],
+      ['720', '5760'],
+    ]);
+  });
+
+  it('nowhere, when it names neither', () => {
+    expect(pedalSpans('<pedal tstamp="1" dir="down"/>')).toEqual([['0', null]]);
   });
 });
