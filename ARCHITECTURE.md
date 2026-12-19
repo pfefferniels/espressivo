@@ -337,11 +337,13 @@ and no inheritance or incidental data structures. In order:
    (`src/mpm/read/frame.ts`: v2/v3 detection, the v3 grammar, defaults, clamps and domains), and
    `TemporalSpread`, the expression estimates and the comparison all build on it, as they do on
    `performedTransformer` for which `<ornamentDef>` child is performed. An MSM part finds its MPM
-   part by one rule (`correspondingPart` in `src/mpm/read/parts.ts`) in all three. Remaining:
-   the ornament note pool is still read three times (renderer, expression, comparison), and the
-   copies disagree on crafted input; and the comparison does not yet drop a v3 offset the frame
-   cannot resolve, as the renderer's `resolveFrame` does. Unify each in the read layer with the
-   renderer's reading as the truth, and record every consumer-visible change in `PARITY.md` §11.
+   part by one rule (`correspondingPart` in `src/mpm/read/parts.ts`) in all three, and an
+   ornament's note pool and repeat count are read once (`src/mpm/read/ornamentPool.ts`) by the
+   renderer and the comparison's v3-shape gate. Remaining: the comparison does not yet drop a v3
+   offset the frame cannot resolve, as the renderer's `resolveFrame` does, and its other
+   attribute reads (`@scale`, `@intensity`, gradient endpoints, `@note.order`) still repeat the
+   renderer's by hand. Move each into the read layer with the renderer's reading as the truth,
+   and record every consumer-visible change in `PARITY.md` §11.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
    place of passes that talk through string attributes on the MSM tree. After move 1. A part's
    loudness passes are such passes: dynamics, metrical accentuation and a global map's figure

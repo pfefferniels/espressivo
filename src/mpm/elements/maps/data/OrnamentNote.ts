@@ -1,8 +1,7 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
-import { attribute } from '../../../../xml/tree.js';
-import { parseJavaDouble } from '../../../../supplementary/parseJavaDouble.js';
 import { MPM_NAMESPACE } from '../../../names.js';
-import { discard, elementAt, type Report } from '../../../../prelude/index.js';
+import { discard, type Report } from '../../../../prelude/index.js';
+import { readPoolNote, type OrnamentPitchSpec, type PoolNote } from '../../../read/ornamentPool.js';
 
 /**
  * One `<note>` of an MPM v3 `<ornament>`'s note pool: an auxiliary note the ornament may
@@ -13,7 +12,8 @@ import { discard, elementAt, type Report } from '../../../../prelude/index.js';
  * `<ornament>` is the *score*, naming pool ids in playing order (see `noteOrder.ts` next
  * door). Pool order itself carries no meaning — `ornament.xml:78-79`: "the order of these
  * note elements have no semantic meaning". Turning ids plus pitch specs into real MSM notes
- * is the renderer's job; this class only reads and writes the element.
+ * is the renderer's job; this class only wraps and writes the element. Reading one is
+ * `readPoolNote`'s (`src/mpm/read/ornamentPool.ts`), which the comparison reads through too.
  *
  * A class rather than a plain interface because it wraps a live XML subtree, in the
  * generate-on-demand shape of its sibling transformers (RULE C1a): {@link getXml} lazily
@@ -26,24 +26,6 @@ import { discard, elementAt, type Report } from '../../../../prelude/index.js';
  * pool child is `note`.
  */
 
-/**
- * How a pool note states its pitch — the three mutually exclusive attributes of
- * `note.xml`, as a discriminated union.
- *
- * `midi` is absolute (an MSM `midi.pitch`); `chromatic` and `diatonic` are intervals
- * *relative to the principal note*, in halftone steps and in scale steps respectively.
- * Both intervals are read as doubles although the spec types `interval.diatonic` (and
- * `midi.pitch`) as integers: MSM carries fractional `midi.pitch` for microtonality, and
- * `interval.chromatic` is explicitly a double so that quarter tones are expressible
- * (`note.xml:38-45`). Resolving any of them against a principal note — including what
- * "diatonic" means against a key signature, which the spec leaves at "context-sensitive" —
- * belongs to the renderer.
- */
-export type OrnamentPitchSpec =
-  | { readonly kind: 'midi'; readonly value: number }
-  | { readonly kind: 'chromatic'; readonly value: number }
-  | { readonly kind: 'diatonic'; readonly value: number };
-
 /** The attribute each {@link OrnamentPitchSpec} kind is written as. */
 const PITCH_ATTRIBUTE = {
   midi: 'midi.pitch',
@@ -51,94 +33,7 @@ const PITCH_ATTRIBUTE = {
   diatonic: 'interval.diatonic',
 } as const;
 
-/**
- * What a `<note>` with no pitch attribute at all means. The schematron is
- * `count(@midi.pitch | @interval.chromatic | @interval.diatonic) le 1`, so zero is legal, and
- * the attribute defaults (`interval.chromatic` = `0.0`) then leave the note at the principal
- * note's pitch.
- */
-const DEFAULT_PITCH_SPEC: OrnamentPitchSpec = { kind: 'chromatic', value: 0.0 };
-
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
-
-/**
- * Read one pitch attribute.
- *
- * The parse is `parseJavaDouble`, the rule for new v3 parse code (PARITY.md §6.8).
- * Unlike `TemporalValue`, which is exempt because the spec's own regex admits only the decimal
- * literals every parser agrees on, there is no grammar here at all — `midi.pitch` is an
- * unconstrained attribute value — so the choice of parser is observable at the edges: `""` and
- * `"0x10"` are rejected, where `Number` reads them as `0` (i.e. "at the principal's pitch")
- * and `16`; `"1d"` / `"1f"` are 1, Java's own type suffixes, where `Number` reads `NaN`; and
- * `"NaN"` / `"Infinity"` spelled out are accepted by the parser exactly as Java accepts them,
- * then rejected by the finiteness check below, a pitch having to be a number a note can sound
- * at.
- *
- * The error is caught rather than propagated because there is no factory above this to catch
- * it and D16 forbids throwing on malformed v3 input.
- *
- * @returns null after reporting when the value is not a usable number; the note is then skipped
- *   rather than silently sounding at the principal's pitch, which would invent a note the
- *   document did not ask for.
- */
-function readPitchValue(
-  kind: OrnamentPitchSpec['kind'],
-  att: Attribute,
-  report: Report,
-): OrnamentPitchSpec | null {
-  const value = readJavaDouble(att.getValue());
-  if (value === null || !Number.isFinite(value)) {
-    report(`attribute ${att.toXML()} of an ornament pool note is no number; the note is skipped.`);
-    return null;
-  }
-  return { kind, value };
-}
-
-/**
- * `parseJavaDouble` as a log-free `number | null`, since RULE E1 leaves the reporting to the
- * caller — each of them says something different about what it could not read.
- *
- * Exported for the one sibling with the same problem, `ornament.ts`'s
- * `parseOrnamentRepetitions`:
- * both read a v3 attribute that has no grammar to lean on, both must not throw, and one
- * adapter keeps the two from drifting into different ideas of what a number is.
- *
- * The bare `catch` is the shape the five def factories use for the same call (`TempoDef`
- * and its four siblings, which mirror Java's `catch`), and it is exactly a `NumberFormatError`
- * catch: `parseJavaDouble` is the only thing inside the `try`, and it throws nothing else.
- */
-export function readJavaDouble(text: string): number | null {
-  try {
-    // The label goes into a message this discards; the callers each write their own, naming
-    // the attribute and what they did about it, so it is kept neutral.
-    return parseJavaDouble(text, 'an MPM v3 numeric attribute');
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Apply the schematron's mutual exclusion leniently: more than one pitch
- * attribute is a document error, so it is reported, and the most explicit one wins —
- * `midi.pitch` > `interval.chromatic` > `interval.diatonic`, which is the order
- * `note.xml`'s own remarks rank them in ("most explicit", "more general", "context-sensitive").
- */
-function parsePitchSpec(xml: Element, report: Report): OrnamentPitchSpec | null {
-  const midi = attribute('midi.pitch', xml);
-  const chromatic = attribute('interval.chromatic', xml);
-  const diatonic = attribute('interval.diatonic', xml);
-
-  const present = [midi, chromatic, diatonic].filter((att) => att !== null);
-  if (present.length > 1)
-    report(
-      `ornament pool note ${xml.toXML()} sets more than one of midi.pitch, interval.chromatic and interval.diatonic; only ${elementAt(present, 0, 'pitch attribute').getQualifiedName()} is used.`,
-    );
-
-  if (midi !== null) return readPitchValue('midi', midi, report);
-  if (chromatic !== null) return readPitchValue('chromatic', chromatic, report);
-  if (diatonic !== null) return readPitchValue('diatonic', diatonic, report);
-  return DEFAULT_PITCH_SPEC;
-}
 
 /** One note of an ornament's note pool; see the module documentation above. */
 export class OrnamentNote {
@@ -161,18 +56,14 @@ export class OrnamentNote {
    *   unreadable pitch attribute its pitch is unknown. RULE E1: report and skip, never throw.
    */
   static fromXml(xml: Element, report: Report = discard): OrnamentNote | null {
-    const idAtt = attribute('id', xml);
-    if (idAtt === null) {
-      report(
-        `ornament pool note ${xml.toXML()} has no xml:id and cannot be referenced from note.order; the note is skipped.`,
-      );
-      return null;
-    }
-    const pitchSpec = parsePitchSpec(xml, report);
-    if (pitchSpec === null) return null;
+    const read = readPoolNote(xml, report);
+    return read === null ? null : OrnamentNote.fromPoolNote(read);
+  }
 
-    const note = new OrnamentNote(idAtt.getValue(), pitchSpec);
-    note.xml = xml;
+  /** The note a pool reading describes, bound to the element it was read from. */
+  static fromPoolNote(read: PoolNote): OrnamentNote {
+    const note = new OrnamentNote(read.id, read.pitchSpec);
+    note.xml = read.element;
     return note;
   }
 

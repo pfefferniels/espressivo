@@ -1,64 +1,22 @@
 import type { Element } from '../../../../xml/XomTypes.js';
-import { OrnamentNote, readJavaDouble } from './OrnamentNote.js';
+import { OrnamentNote } from './OrnamentNote.js';
+import { readOrnamentNotePool } from '../../../read/ornamentPool.js';
 import type { OrnamentDef } from '../../styles/defs/OrnamentDef.js';
 import { discard, type Report } from '../../../../prelude/index.js';
 
 /**
- * Read an `<ornament>`'s note pool: its `<note>` children, in document order.
+ * Read an `<ornament>`'s note pool: its usable `<note>` children, in document order, each
+ * unusable one dropped with a log (`readOrnamentNotePool`, the reader the comparison shares).
  *
  * Shared by the two live readers of an ornament — `OrnamentationMap.getOrnamentDataOf` and the
  * inline reader in `OrnamentationMap.apply` — so that a change to the pool grammar cannot land
- * in one of them and miss the other. Children that are not `<note>` are ignored, as elsewhere
- * in this port; a `<note>` that cannot be used is dropped with a log by
- * {@link OrnamentNote.fromXml}.
+ * in one of them and miss the other.
  *
  * PARITY NOTE: v2 `<ornament>` elements are always empty, so this returns `[]` for every v2
  * document and cannot move a v2 byte.
- *
- * PERFORMANCE NOTE — `Element.getChildElements`, deliberately not `allChildElements` from
- * `xml/tree.ts`, which is the house helper everywhere else. That one runs an XPath, and
- * `Element.query` serializes the whole subtree to text, re-parses it, and maps every hit back
- * onto the live tree by position (`XomTypes.ts`, `query`'s own doc). Measured on a built pool:
- * 250 notes 74 ms, 500 190 ms, 1000 795 ms, 2000 3158 ms — quadratic. This function runs once
- * per `<ornament>` on the render path, including for v2 ornaments with no children at all.
- * `getChildElements(name)` is a plain scan of the child array with the same local-name,
- * namespace-agnostic matching.
  */
 export function parseOrnamentNotePool(xml: Element, report: Report = discard): OrnamentNote[] {
-  const pool: OrnamentNote[] = [];
-  for (const child of xml.getChildElements('note')) {
-    const note = OrnamentNote.fromXml(child, report);
-    if (note !== null) pool.push(note);
-  }
-  return pool;
-}
-
-/**
- * Read an `<ornament>`'s `repetitions` (`ornament.xml:39-50`): how many times the `|: … :|`
- * group of `note.order` is repeated *in addition* to being played once, so the number of
- * plays is `repetitions + 1` (the spec's own exemplum spells "repeating … three times … So, it
- * is played four times").
- *
- * Lenient in one direction only: `-1` is accepted, an undocumented meico extension meaning
- * "fill the frame", while any other unusable value is reported and falls back to the
- * schema default `0` rather than propagating a `NaN` into a loop bound. Non-integers are
- * passed through untouched — rounding them would invent a rule no source states, and the
- * expansion engine owns what a fractional repeat count means.
- *
- * The parse is `parseJavaDouble`, for the reason spelled out at `OrnamentNote.readPitchValue`
- * (PARITY.md §6.8): this attribute has no grammar either, so the choice of
- * parser is observable — `repetitions=""` is unusable here and says so, where `Number` read it
- * as `0` and took the default silently.
- */
-export function parseOrnamentRepetitions(raw: string, report: Report = discard): number {
-  const repetitions = readJavaDouble(raw);
-  if (repetitions === null || !Number.isFinite(repetitions) || repetitions < -1) {
-    report(
-      `repetitions="${raw}" of an ornament element is no usable repeat count; 0 is used instead.`,
-    );
-    return 0;
-  }
-  return repetitions;
+  return readOrnamentNotePool(xml, report).map((note) => OrnamentNote.fromPoolNote(note));
 }
 
 /**
@@ -102,7 +60,7 @@ export interface OrnamentGeneration {
  * The two readers are `OrnamentationMap.getOrnamentDataOf`, which returns null unless it can
  * resolve BOTH the style and the `ornamentDef`, and the inline reader in
  * `OrnamentationMap.apply`, which `continue`s past an entry it cannot resolve. The v3 field
- * readers they share ({@link parseOrnamentNotePool}, {@link parseOrnamentRepetitions} and the
+ * readers they share ({@link parseOrnamentNotePool}, `parseOrnamentRepetitions` and the
  * `note.order` split) are module-level functions so that agreement is structural.
  *
  * `xml`, `styleName` and `style` are not here: the readers set all three and nothing read them

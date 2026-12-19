@@ -185,7 +185,8 @@ export { MovementMap, type AddMovementOptions } from './mpm/elements/maps/Moveme
 export { RubatoMap, type AddRubatoOptions } from './mpm/elements/maps/RubatoMap.js';
 export { OrnamentationMap, type AddOrnamentOptions } from './mpm/elements/maps/OrnamentationMap.js';
 // The note pool type of `AddOrnamentOptions.notes`.
-export { OrnamentNote, type OrnamentPitchSpec } from './mpm/elements/maps/data/OrnamentNote.js';
+export { OrnamentNote } from './mpm/elements/maps/data/OrnamentNote.js';
+export type { OrnamentPitchSpec } from './mpm/read/ornamentPool.js';
 export {
   MetricalAccentuationMap,
   type AddAccentuationPatternOptions,

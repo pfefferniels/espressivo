@@ -288,6 +288,37 @@ describe('the v3 SHAPE gate (@repetitions)', () => {
   });
 });
 
+describe('the pool and the repeat count, read by the renderer’s own reader', () => {
+  it.each([
+    ['a pool note with no xml:id', '<note midi.pitch="62"/>'],
+    ['a pool note whose pitch is no number', '<note xml:id="a" midi.pitch="abc"/>'],
+    ['a pool note whose pitch Java does not read', '<note xml:id="a" midi.pitch="0x10"/>'],
+  ])('leaves an ornament whose pool holds only %s v2-shaped', (_label, note) => {
+    const map = `${STYLE0}<ornament date="0.0" name.ref="g" scale="1.0">${note}</ornament>`;
+    expect(chordVelocities(GRAD, map)).toEqual([80, 100, 120]);
+    const read = atomsOf(GRAD, map);
+    expect(read.atoms).toHaveLength(1);
+    expect(ornamentAt(read).shape).toBe('v2');
+    expect(ornamentAt(read).gradient).toEqual({ kind: 'value', value: { from: -20, to: 20 } });
+  });
+
+  const repeated = (repetitions: string): string =>
+    `${STYLE0}<ornament date="0.0" name.ref="g" scale="1.0" noteid="#n1" note.order="|: #a :|" ` +
+    `repetitions="${repetitions}"><note xml:id="a" interval.chromatic="1"/></ornament>`;
+
+  it.each(['2abc', '0x10'])(
+    'reads repetitions=%j as the renderer does: unusable, so 0, and says so',
+    (repetitions) => {
+      const performedNotes = (r: string) => perform(GRAD, repeated(r)).length;
+      expect(performedNotes(repetitions)).toBe(performedNotes('0'));
+      expect(performedNotes('2')).toBeGreaterThan(performedNotes('0'));
+      const read = atomsOf(GRAD, repeated(repetitions));
+      expect(ornamentAt(read).repetitions).toBe(0);
+      expect(read.notes.map((note) => note.kind)).toContain('repetitions-unusable');
+    },
+  );
+});
+
 describe('@note.order', () => {
   it('the two orderings genuinely swap which note gets which step', () => {
     expect(chordVelocities(GRAD, `${STYLE0}${ORN(' note.order="ascending pitch"')}`)).toEqual([

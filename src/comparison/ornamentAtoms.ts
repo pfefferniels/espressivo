@@ -44,10 +44,11 @@
  *
  * ## An `<ornament>` is v2- or v3-SHAPED, and the shape decides which engine runs
  *
- * `generatesNotes` fires on a `<note>` pool, on the mere PRESENCE of `@repetitions` (any value,
- * the schema default `0` included), or on the v3 `note.order` grammar `[ … ]` / `|: … :|`.
- * `@noteid` alone does not fire it. A v3-shaped ornament leaves the v2 transformer path entirely for
- * `ornamentInstantiation`, and one with no `@note.order` at all is SKIPPED — measured, adding
+ * `generatesNotes` fires on a pool with a usable `<note>` (one the renderer's pool reader keeps),
+ * on the mere PRESENCE of `@repetitions` (any value, the schema default `0` included), or on the
+ * v3 `note.order` grammar `[ … ]` / `|: … :|`. `@noteid` alone does not fire it. A v3-shaped
+ * ornament leaves the v2 transformer path entirely for `ornamentInstantiation`, and one with no
+ * `@note.order` at all is SKIPPED — measured, adding
  * `repetitions="0"` takes an ornament from 80/100/120 to 100/100/100. So the shape is carried on
  * the atom, and a skipped ornament yields no atom at all.
  *
@@ -96,6 +97,7 @@ import { ORNAMENTATION_MAP, ORNAMENTATION_STYLE } from '../mpm/names.js';
 import { readAttributeValue } from '../mpm/read/attributes.js';
 import { readPerformedFrame } from '../mpm/read/frame.js';
 import { performedTransformer } from '../mpm/read/ornament.js';
+import { parseOrnamentRepetitions, readOrnamentNotePool } from '../mpm/read/ornamentPool.js';
 import type { TemporalDomain } from '../mpm/read/temporalValue.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
 import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
@@ -209,15 +211,12 @@ function classifyNoteOrder(
 }
 
 /**
- * `generatesNotes`'s gate, minus the one clause this layer cannot reach.
- *
- * The renderer tests `od.notes.length > 0` on the PARSED pool, and `OrnamentNote.fromXml` drops
- * a `<note>` it cannot use, so a pool of only-unusable notes does not fire the gate there while
- * it does here. The comparison zone may not import `OrnamentNote`; the divergence needs a pool
- * whose every note is malformed, which no corpus document has.
+ * `generatesNotes`'s gate. The pool clause asks the renderer's own question of the renderer's own
+ * reading (`readOrnamentNotePool`): whether any USABLE note is left, so a pool of only unusable
+ * notes, which the renderer drops, leaves the ornament v2-shaped.
  */
 function shapeOf(element: Element, noteOrderKind: NoteOrderKind | null): OrnamentShape {
-  if (element.getChildElements('note').size() > 0) return 'v3';
+  if (readOrnamentNotePool(element).length > 0) return 'v3';
   if (readAttributeValue(element, 'repetitions') !== null) return 'v3';
   return noteOrderKind === 'v3-grammar' ? 'v3' : 'v2';
 }
@@ -465,19 +464,19 @@ export function readOrnamentAtoms(
           'date.perf NaN — measured. The condition again, so the frame reads ⊥. A v3 frame ' +
           'value cannot reach this: its reader reports and applies the v3 default.',
       });
+    // The renderer's own reading, whose report becomes this reader's note: anything unusable or
+    // below -1 is reported and read as 0.
     const repetitionsText = readAttributeValue(element, 'repetitions');
-    let repetitions = 0;
-    if (repetitionsText !== null) {
-      const parsed = parseFloat(repetitionsText);
-      // `parseOrnamentRepetitions` reports and falls back to 0 for anything unusable or below -1.
-      if (!Number.isFinite(parsed) || parsed < -1) {
-        notes.push({
-          kind: 'repetitions-unusable',
-          dateTicks,
-          detail: `repetitions="${repetitionsText}" is no usable repeat count; the renderer reports it and uses 0`,
-        });
-      } else repetitions = parsed;
-    }
+    const repetitions =
+      repetitionsText === null
+        ? 0
+        : parseOrnamentRepetitions(repetitionsText, () =>
+            notes.push({
+              kind: 'repetitions-unusable',
+              dateTicks,
+              detail: `repetitions="${repetitionsText}" is no usable repeat count; the renderer reports it and uses 0`,
+            }),
+          );
 
     if (order === null || order.poolBound === null)
       notes.push({

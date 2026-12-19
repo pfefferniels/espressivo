@@ -11,7 +11,6 @@ import { styleOfKind, type OrnamentationStyle } from '../styles/style.js';
 import {
   applyOrnament,
   parseOrnamentNotePool,
-  parseOrnamentRepetitions,
   NO_V3_ORNAMENT_FIELDS,
   type Ornament,
 } from './data/ornament.js';
@@ -24,6 +23,7 @@ import {
   prepareOrnament,
 } from './ornamentInstantiation.js';
 import { listedUnisonChords, unisonChords } from './unisons.js';
+import { parseOrnamentRepetitions } from '../../read/ornamentPool.js';
 import { patchAttribute, readId, readNumber, readString } from '../../../xml/attributes.js';
 import type { OrnamentNote } from './data/OrnamentNote.js';
 import type { PreparedOrnament } from './ornamentInstantiation.js';

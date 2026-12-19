@@ -2020,6 +2020,20 @@ _Pinned:_ `tests/mpm/read/parts.test.ts` against `Performance.getCorrespondingPa
 in the MPM part the renderer performs it with") and `tests/api/expression-facade.test.ts`, over
 the cases of `tests/support/partCorrespondence.ts`.
 
+An `<ornament>`'s note pool and `@repetitions` are read by `readOrnamentNotePool` and
+`parseOrnamentRepetitions` (`src/mpm/read/ornamentPool.ts`), which `OrnamentNote` and
+`OrnamentationMap` are built on. The comparison's v3-shape gate asks whether a usable pool note is
+left, as `generatesNotes` does.
+
+| Input                                                                                 | Reader     | Reading before                               | Reading now (the renderer's)                     |
+| ------------------------------------------------------------------------------------- | ---------- | -------------------------------------------- | ------------------------------------------------ |
+| a pool of only unusable `<note>`s (no `xml:id`, or a pitch `parseJavaDouble` refuses) | comparison | v3-shaped, and skipped without `@note.order` | v2-shaped: the def's gradient and spread perform |
+| `repetitions="2abc"`                                                                  | comparison | 2                                            | 0, with a `repetitions-unusable` note            |
+| `repetitions="0x10"`                                                                  | comparison | 0, without a note                            | 0, with a `repetitions-unusable` note            |
+
+_Pinned:_ `tests/comparison/ornamentation.test.ts` ("the pool and the repeat count, read by the
+renderer's own reader") and `tests/mpm/read/ornamentPool.test.ts`.
+
 Still read differently: a v3 `frame.offset` in a domain the frame cannot resolve it in (`5ms`
 against a `44ticks` length, or `%` against ticks) is dropped to 0 by the renderer's
 `resolveFrame` and kept by the comparison; and the expression transform scales every
