@@ -1,7 +1,14 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, firstChildElement, getAttributeValue } from '../../../xml/tree.js';
 import { addUUID } from '../../../xml/ids.js';
-import { groupBy, head, isNonEmpty, partitionWith, zipWith } from '../../../prelude/index.js';
+import {
+  groupBy,
+  head,
+  isNonEmpty,
+  partitionWith,
+  zipWith,
+  type Report,
+} from '../../../prelude/index.js';
 import { formatNoteOrderPerf, parseNoteOrder } from './data/noteOrder.js';
 import { expandOrnament } from './data/ornamentExpansion.js';
 import { FrameDomain, NoteOffShift, TemporalSpread } from '../styles/defs/TemporalSpread.js';
@@ -206,49 +213,50 @@ export function generatesNotes(xml: Element, od: Ornament): boolean {
  * @param owners which map each note lives in ({@link noteOwners}) — what lets the key
  *   signature be read from the principal's *own* part when a global ornamentation map reaches
  *   across several
- * @returns null when the ornament cannot be rendered; the reason has been logged
+ * @returns null when the ornament cannot be rendered; the reason has been reported
  */
 export function prepareOrnament(
   od: Ornament,
   ornamentXml: Element,
   notes: ReadonlyMap<string, Element>,
   owners: ReadonlyMap<Element, GenericMap>,
+  report: Report,
 ): PreparedOrnament | null {
   const ornamentId = attribute('id', ornamentXml)?.getValue() ?? od.xmlId;
   const label = describeOrnament(ornamentId, od.date);
 
   if (od.noteOrderText === null) {
-    console.error(
-      `Warning: ${label} uses MPM v3 features but has no note.order, so there is no sequence to play; the ornament is skipped.`,
+    report(
+      `${label} uses MPM v3 features but has no note.order, so there is no sequence to play; the ornament is skipped.`,
     );
     return null;
   }
   const order = parseNoteOrder(od.noteOrderText);
   if (order === null || order.kind !== 'list') {
     // a pitch keyword names score notes only; a pool or repetitions has nothing to order
-    console.error(
-      `Warning: ${label} combines MPM v3 features with the v2 note.order keyword "${od.noteOrderText}"; the ornament is skipped.`,
+    report(
+      `${label} combines MPM v3 features with the v2 note.order keyword "${od.noteOrderText}"; the ornament is skipped.`,
     );
     return null;
   }
-  logDiagnostics(label, order.warnings);
+  reportAll(label, order.warnings, report);
 
-  const principal = resolvePrincipal(od, order, notes, label);
+  const principal = resolvePrincipal(od, order, notes, label, report);
   const principalPitch = principal === null ? null : readNumber(principal, 'midi.pitch');
   if (principal !== null && principalPitch === null) {
-    console.error(
-      `Warning: ${label} resolves to a principal note without a readable midi.pitch; the ornament is skipped.`,
+    report(
+      `${label} resolves to a principal note without a readable midi.pitch; the ornament is skipped.`,
     );
     return null;
   }
 
   const values = frameValues(od);
   const anchored = readGeometry(principal, od.date);
-  const frame = resolveFrame(values, anchored, principal !== null, label);
+  const frame = resolveFrame(values, anchored, principal !== null, label, report);
   if (frame === null) return null;
   if (principal === null && frame.domain === 'milliseconds') {
-    console.error(
-      `Warning: ${label} has a millisecond frame but no principal note; a millisecond frame borrows its tick position and length from its principal, so the ornament is skipped.`,
+    report(
+      `${label} has a millisecond frame but no principal note; a millisecond frame borrows its tick position and length from its principal, so the ornament is skipped.`,
     );
     return null;
   }
@@ -276,9 +284,9 @@ export function prepareOrnament(
     },
     frameNoteBudget: frameNoteBudget(od, values),
   });
-  logDiagnostics(label, expansion.warnings);
+  reportAll(label, expansion.warnings, report);
   if (!expansion.ok) {
-    console.error(`Warning: ${label} cannot be rendered: ${expansion.reason}`);
+    report(`${label} cannot be rendered: ${expansion.reason}`);
     return null;
   }
 
@@ -312,6 +320,7 @@ export function instantiateOrnaments(
   prepared: readonly PreparedOrnament[],
   owners: ReadonlyMap<Element, GenericMap>,
   maps: readonly GenericMap[],
+  report: Report,
 ): void {
   if (prepared.length === 0) return;
 
@@ -321,8 +330,8 @@ export function instantiateOrnaments(
   const { yes: orphans, no: parented } = partitionWith(prepared, (o) => o.principal === null);
 
   for (const [principal, group] of groupBy(parented, (o) => o.principal))
-    renderGroup(group, principal, owners, maps);
-  for (const orphan of orphans) renderGroup([orphan], null, owners, maps);
+    renderGroup(group, principal, owners, maps, report);
+  for (const orphan of orphans) renderGroup([orphan], null, owners, maps, report);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -342,13 +351,14 @@ function resolvePrincipal(
   order: NoteOrderList,
   notes: ReadonlyMap<string, Element>,
   label: string,
+  report: Report,
 ): Element | null {
   const noteid = principalNoteId(od);
   if (noteid !== null) {
     const principal = notes.get(noteid);
     if (principal !== undefined) return principal;
-    console.error(
-      `Warning: ${label} names a principal note "${od.noteid ?? ''}" that this score does not have; falling back to note.order.`,
+    report(
+      `${label} names a principal note "${od.noteid ?? ''}" that this score does not have; falling back to note.order.`,
     );
   }
 
@@ -453,17 +463,18 @@ function frameValues(od: Ornament): FrameValues {
  * length, and so is usable only in a tick-domain frame. A zero offset in the wrong domain is
  * the schema default rather than an authoring mistake, so it passes silently.
  *
- * @returns null when the frame cannot be resolved at all, having logged why
+ * @returns null when the frame cannot be resolved at all, having reported why
  */
 function resolveFrame(
   values: FrameValues,
   geometry: PrincipalGeometry,
   hasPrincipal: boolean,
   label: string,
+  report: Report,
 ): FrameSpec | null {
   if (values.length.domain === 'relative' && !hasPrincipal) {
-    console.error(
-      `Warning: ${label} has a frameLength of "${values.length.value}%" but no principal note to measure it against; the ornament is skipped.`,
+    report(
+      `${label} has a frameLength of "${values.length.value}%" but no principal note to measure it against; the ornament is skipped.`,
     );
     return null;
   }
@@ -482,8 +493,8 @@ function resolveFrame(
   let offset = 0.0;
   if (offsetDomain !== domain) {
     if (values.offset.value !== 0.0)
-      console.error(
-        `Warning: ${label} states frame.offset in a domain its frameLength cannot use; the offset is ignored.`,
+      report(
+        `${label} states frame.offset in a domain its frameLength cannot use; the offset is ignored.`,
       );
   } else if (values.offset.domain === 'relative')
     offset = (values.offset.value / 100.0) * geometry.duration;
@@ -491,8 +502,8 @@ function resolveFrame(
 
   const alignment: OrnamentAlignment = hasPrincipal ? values.alignment : 'at start';
   if (alignment !== values.alignment)
-    console.error(
-      `Warning: ${label} is aligned "at end" but has no principal note to end at; it is rendered at its own date instead.`,
+    report(
+      `${label} is aligned "at end" but has no principal note to end at; it is rendered at its own date instead.`,
     );
 
   return {
@@ -513,14 +524,15 @@ export function chordPrincipal(
   od: Ornament,
   notes: ReadonlyMap<string, Element>,
   chords: readonly (readonly Element[])[],
+  report: Report,
 ): Element | null {
   const first = chords[0]?.[0] ?? null;
   const noteid = principalNoteId(od);
   if (noteid === null) return first;
   const named = notes.get(noteid);
   if (named !== undefined) return named;
-  console.error(
-    `Warning: ${describeOrnament(od.xmlId, od.date)} names a principal note "${od.noteid ?? ''}" that this score does not have; the first note it spreads stands in.`,
+  report(
+    `${describeOrnament(od.xmlId, od.date)} names a principal note "${od.noteid ?? ''}" that this score does not have; the first note it spreads stands in.`,
   );
   return first;
 }
@@ -536,6 +548,7 @@ export function chordPrincipal(
 export function chordSpacing(
   od: Ornament,
   principal: Element | null,
+  report: Report,
 ): ((chords: Element[][]) => void) | null {
   const def = od.ornamentDef;
   const spread = def?.getTemporalSpread() ?? null;
@@ -545,7 +558,7 @@ export function chordSpacing(
 
   const geometry = readGeometry(principal, od.date);
   const label = describeOrnament(od.xmlId, od.date);
-  const frame = resolveFrame(frameValues(od), geometry, principal !== null, label);
+  const frame = resolveFrame(frameValues(od), geometry, principal !== null, label, report);
   if (frame === null) return null;
 
   const atEnd = frame.alignment === 'at end';
@@ -656,6 +669,7 @@ function renderGroup(
   principal: Element | null,
   owners: ReadonlyMap<Element, GenericMap>,
   maps: readonly GenericMap[],
+  report: Report,
 ): void {
   // A group is never empty; the guard is what lets the reads below be reads.
   if (!isNonEmpty(group)) return;
@@ -664,21 +678,21 @@ function renderGroup(
   const ticks = group.filter((ornament) => ornament.frame.domain === 'ticks');
   const milliseconds = group.filter((ornament) => ornament.frame.domain === 'milliseconds');
   if (ticks.length > 0 && milliseconds.length > 0)
-    console.error(
-      `Warning: the note decorated by ${describeOrnament(first.ornamentId, first.od.date)} carries both tick-domain and millisecond-domain ornaments; they are laid out independently and may overlap.`,
+    report(
+      `the note decorated by ${describeOrnament(first.ornamentId, first.od.date)} carries both tick-domain and millisecond-domain ornaments; they are laid out independently and may overlap.`,
     );
 
   const planned = [...planDomain(ticks), ...planDomain(milliseconds)];
   if (!isNonEmpty(planned)) return;
   const geometry = first.geometry;
-  const built = planned.map((plan) => createChords(plan, geometry, principal));
+  const built = planned.map((plan) => createChords(plan, geometry, principal, report));
   if (built.every((one) => one.chords.length === 0)) return;
 
   if (principal !== null) {
     // Carving decides who keeps the id, so it runs first: a surviving head leftover keeps its
     // own id, and only when the principal is consumed whole does the id move to a generated
     // note. Never both — two elements sharing an xml:id is not a valid document.
-    if (!carve(principal, planned, built, geometry, owners))
+    if (!carve(principal, planned, built, geometry, owners, report))
       assignPrincipalId(principal, head(planned).ornament.principalPitch, built);
   }
 
@@ -959,6 +973,7 @@ function createChords(
   plan: PlannedOrnament,
   geometry: PrincipalGeometry,
   principal: Element | null,
+  report: Report,
 ): BuiltOrnament {
   const chords: Element[][] = [];
   const notes: BuiltNote[] = [];
@@ -984,8 +999,8 @@ function createChords(
   }
 
   if (nonFinite > 0)
-    console.error(
-      `Warning: ${describeOrnament(plan.ornament.ornamentId, plan.ornament.od.date)} would place ` +
+    report(
+      `${describeOrnament(plan.ornament.ornamentId, plan.ornament.od.date)} would place ` +
         `${nonFinite} of its ${planCount} ornament notes at a date or duration that is not a ` +
         `finite number — a negative or unreadable intensity, or a frame value that is not ` +
         `finite, does that; those notes are dropped.`,
@@ -1140,6 +1155,7 @@ function carve(
   built: readonly BuiltOrnament[],
   geometry: PrincipalGeometry,
   owners: ReadonlyMap<Element, GenericMap>,
+  report: Report,
 ): boolean {
   const leavesHead = planned.some(
     (plan) => plan.ornament.frame.domain === 'ticks' && plan.ornament.frame.alignment === 'at end',
@@ -1171,8 +1187,8 @@ function carve(
     // Clamped: a frame offset past the principal's end puts every onset after the note is
     // over, and "the last −10ms" is not a sentence. Nothing of the principal sounds then.
     const span = Math.max(0.0, -earliest);
-    console.error(
-      `Warning: ${describeOrnament(ornamentId, od.date)} is a millisecond frame aligned "at end", ` +
+    report(
+      `${describeOrnament(ornamentId, od.date)} is a millisecond frame aligned "at end", ` +
         `so the principal note it replaces cannot be carved before the tempo pass has run: only ` +
         `the last ${span}ms of it are rendered and its head is dropped. ` +
         `A tick or % frame keeps the head.`,
@@ -1342,7 +1358,7 @@ function setNumber(element: Element, name: string, value: number): void {
 }
 
 /**
- * How many of one diagnostic array's entries reach the console before the rest are counted.
+ * How many of one diagnostic array's entries are reported before the rest are counted.
  *
  * The two pure modules this reads from *return* their diagnostics rather than logging them
  * (RULE E1), which makes this where "how much of it does a human want" is decided. Both arrays
@@ -1352,20 +1368,19 @@ function setNumber(element: Element, name: string, value: number): void {
  * too; the expansion's array is bounded by the input's length, and this bounds what is said
  * about it. The count that follows the twenty says how much was left out.
  */
-const MAX_LOGGED_DIAGNOSTICS = 20;
+const MAX_REPORTED_DIAGNOSTICS = 20;
 
-/** Report a pure module's returned diagnostics, up to {@link MAX_LOGGED_DIAGNOSTICS} of them. */
-function logDiagnostics(label: string, warnings: readonly string[]): void {
-  for (const warning of warnings.slice(0, MAX_LOGGED_DIAGNOSTICS))
-    console.error(`Warning: ${label}: ${warning}`);
-  if (warnings.length > MAX_LOGGED_DIAGNOSTICS)
-    console.error(
-      `Warning: ${label}: and ${String(warnings.length - MAX_LOGGED_DIAGNOSTICS)} further ` +
+/** Report a pure module's returned diagnostics, up to {@link MAX_REPORTED_DIAGNOSTICS} of them. */
+function reportAll(label: string, warnings: readonly string[], report: Report): void {
+  for (const warning of warnings.slice(0, MAX_REPORTED_DIAGNOSTICS)) report(`${label}: ${warning}`);
+  if (warnings.length > MAX_REPORTED_DIAGNOSTICS)
+    report(
+      `${label}: and ${String(warnings.length - MAX_REPORTED_DIAGNOSTICS)} further ` +
         `diagnostics about the same value, not listed.`,
     );
 }
 
-/** How an ornament is named in a log line: its `xml:id` if it has one, else its date. */
+/** How an ornament is named in a report: its `xml:id` if it has one, else its date. */
 function describeOrnament(id: string | null, date: number): string {
   return id === null || id === ''
     ? `the ornament at date ${date}`

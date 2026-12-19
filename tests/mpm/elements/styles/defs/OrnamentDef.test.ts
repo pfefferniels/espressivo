@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { errOf, okValue } from '../../../../support/result.js';
 import { OrnamentDef } from '../../../../../src/mpm/elements/styles/defs/OrnamentDef.js';
 import { DynamicsGradient } from '../../../../../src/mpm/elements/styles/defs/DynamicsGradient.js';
@@ -9,6 +9,7 @@ import {
 } from '../../../../../src/mpm/elements/styles/defs/TemporalSpread.js';
 import { Element, Attribute, Builder } from '../../../../../src/xml/XomTypes.js';
 import { Mpm } from '../../../../../src/mpm/Mpm.js';
+import { collectInto, discard, type Report } from '../../../../../src/prelude/index.js';
 
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
@@ -952,24 +953,30 @@ function parseElement(xml: string): Element {
   return new Builder().build(xml).getRootElement();
 }
 
+/** Where {@link spread} and `def` report; {@link captureReports} points it at a list. */
+let sink: Report = discard;
+
 /** parse a `<temporalSpread>` given as source text */
 function spread(attributes: string): TemporalSpread {
-  return new TemporalSpread(parseElement(`<temporalSpread xmlns="${MPM_NS}" ${attributes}/>`));
+  return new TemporalSpread(
+    parseElement(`<temporalSpread xmlns="${MPM_NS}" ${attributes}/>`),
+    sink,
+  );
 }
 
 /**
- * Silence and capture console.error for one call. `OrnamentDef.parseData` and
- * `TemporalSpread` warn about out-of-range and unparseable v3 values and then repair them,
- * which is a different species from the factory's "this def is unreadable, skip it" and is
- * still reported through `console.error`.
+ * The reports made during one call. `OrnamentDef.parseData` and `TemporalSpread` report
+ * out-of-range and unparseable v3 values and then repair them, which is a different species
+ * from the factory's "this def is unreadable, skip it".
  */
-function captureErrors(run: () => void): string[] {
-  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+function captureReports(run: () => void): string[] {
+  const messages: string[] = [];
+  sink = collectInto(messages);
   try {
     run();
-    return spy.mock.calls.map((args) => String(args[0]));
+    return messages;
   } finally {
-    spy.mockRestore();
+    sink = discard;
   }
 }
 
@@ -1128,7 +1135,7 @@ describe('TemporalSpread — v3 parsing (PARITY.md §6.2 D3)', () => {
   });
 
   it('should clamp a negative v3 frameLength while keeping its domain', () => {
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       const ts = spread('frame.offset="0ticks" frameLength="-50%"');
       expect(ts.getFrameLengthValue()).toEqual({ value: 0, domain: 'relative' });
     });
@@ -1140,7 +1147,7 @@ describe('TemporalSpread — v3 parsing (PARITY.md §6.2 D3)', () => {
     // NumberFormatException on "80%" drops the whole ornamentDef and with it every
     // ornament referring to it
     let ts: TemporalSpread | null = null;
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       ts = spread('frame.offset="abcticks" frameLength="60%" intensity="2.0"');
     });
     expect(ts!.getFrameOffset()).toEqual({ value: 0, domain: 'ticks' }); // the default
@@ -1156,7 +1163,7 @@ describe('TemporalSpread — v3 parsing (PARITY.md §6.2 D3)', () => {
     // setFrameLength's Math.max(0, NaN) is NaN, and generateXML would write a silent
     // frameLength="NaN" with no diagnostic at all.
     let ts: TemporalSpread | null = null;
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       ts = spread('frameLength="abc%"');
     });
     expect(ts!.getSourceFormat()).toBe('v3');
@@ -1174,7 +1181,7 @@ describe('TemporalSpread — v3 parsing (PARITY.md §6.2 D3)', () => {
     // the twin on the offset side: "xx ticks" carries the suffix, so the element is v3 and
     // the value is reported and dropped, rather than becoming frame.start="NaN"
     let ts: TemporalSpread | null = null;
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       ts = spread('frame.start="xx ticks" frameLength="44.0"');
     });
     expect(ts!.getSourceFormat()).toBe('v3');
@@ -1190,7 +1197,7 @@ describe('TemporalSpread — v3 parsing (PARITY.md §6.2 D3)', () => {
   it('should treat an out-of-range v3 value as absent', () => {
     // 309 legal digits are schema-valid and overflow to Infinity, which would serialize
     // as the unreadable "Infinityticks"; TemporalValue hands that decision here
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       const ts = spread(`frameLength="${'9'.repeat(309)}%"`);
       expect(ts.getFrameLengthValue()).toEqual({ value: 100, domain: 'relative' });
     });
@@ -1215,7 +1222,7 @@ describe('TemporalSpread — v3 parsing (PARITY.md §6.2 D3)', () => {
   });
 
   it('should reject an alignment value outside the closed value list', () => {
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       expect(spread('alignment="at the end"').getParsedAlignment()).toBeNull();
     });
     expect(messages.join('\n')).toContain('no legal alignment');
@@ -1308,7 +1315,7 @@ describe('TemporalSpread — the v3 API (PARITY.md §6.2 D12)', () => {
 
   it('should clamp a negative length set through the v3 API', () => {
     const ts = new TemporalSpread();
-    captureErrors(() => ts.setFrameLengthValue({ value: -20, domain: 'milliseconds' }));
+    captureReports(() => ts.setFrameLengthValue({ value: -20, domain: 'milliseconds' }));
     expect(ts.getFrameLengthValue()).toEqual({ value: 0, domain: 'milliseconds' });
   });
 
@@ -1329,6 +1336,7 @@ describe('OrnamentDef — alignment ()', () => {
     return okValue(
       OrnamentDef.createOrnamentDef(
         parseElement(`<ornamentDef xmlns="${MPM_NS}" name="turn" ${body}</ornamentDef>`),
+        sink,
       ),
     );
   }
@@ -1358,10 +1366,10 @@ describe('OrnamentDef — alignment ()', () => {
   });
 
   it('should fall back to the temporalSpread value when the def attribute is malformed', () => {
-    // a malformed value is not a value: it is logged and treated as absent, which leaves
+    // a malformed value is not a value: it is reported and treated as absent, which leaves
     // the well-formed one on the spread in force rather than silently forcing the default
     let d: OrnamentDef | null = null;
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       d = def('alignment="AT END"><temporalSpread alignment="at end"/>');
     });
     expect(d!.getAlignment()).toBe('at end');
@@ -1370,7 +1378,7 @@ describe('OrnamentDef — alignment ()', () => {
 
   it('should fall back to the default when both attributes are malformed', () => {
     let d: OrnamentDef | null = null;
-    captureErrors(() => {
+    captureReports(() => {
       d = def('alignment="left"><temporalSpread alignment="right"/>');
     });
     expect(d!.getAlignment()).toBe('at start');

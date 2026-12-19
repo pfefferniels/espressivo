@@ -489,6 +489,13 @@ describe('Midi', () => {
 
       expect(midi.getSequence().getTracks()[0].size()).toBe(1);
     });
+
+    it('throws for an SMPTE sequence and leaves the target unchanged', () => {
+      const midi = Midi.empty(480);
+      const before = midi.getSequence().getTracks().length;
+      expect(() => midi.append(new Midi(new Sequence(Sequence.SMPTE_25, 40)))).toThrow(/SMPTE/);
+      expect(midi.getSequence().getTracks().length).toBe(before);
+    });
   });
 
   describe('getMinimalPPQ', () => {

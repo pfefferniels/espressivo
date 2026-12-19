@@ -6,7 +6,7 @@ import { parseJavaDouble } from '../../../../supplementary/parseJavaDouble.js';
 import { AbstractXmlSubtree } from '../../../../xml/AbstractXmlSubtree.js';
 import { MissingNodeError } from '../../../../xml/errors.js';
 import { requireDefName, skipMalformedDef } from './defName.js';
-import { ok, type Result } from '../../../../prelude/index.js';
+import { discard, ok, type Report, type Result } from '../../../../prelude/index.js';
 import { type MpmParseError } from '../../parseError.js';
 
 /**
@@ -68,7 +68,7 @@ export class RubatoDef extends AbstractXmlSubtree {
    * happens in {@link fromXml} before the object exists, so a `rubatoDef` with no `@name` is
    * refused before anything is written to it.
    */
-  protected parseData(xml: Element): void {
+  protected parseData(xml: Element, report: Report = discard): void {
     this.setXml(xml);
     this.id = attribute('id', xml);
 
@@ -83,6 +83,7 @@ export class RubatoDef extends AbstractXmlSubtree {
         String(
           RubatoDef.ensureIntensityBoundaries(
             parseJavaDouble(declaredIntensity.getValue(), 'rubatoDef/@intensity'),
+            report,
           ),
         ),
       );
@@ -99,6 +100,7 @@ export class RubatoDef extends AbstractXmlSubtree {
     const le = RubatoDef.ensureLateStartEarlyEndBoundaries(
       parseJavaDouble(this.lateStartAttr.getValue(), 'rubatoDef/@lateStart'),
       parseJavaDouble(this.earlyEndAttr.getValue(), 'rubatoDef/@earlyEnd'),
+      report,
     );
     this.lateStartAttr.setValue(String(le.key));
     this.earlyEndAttr.setValue(String(le.value));
@@ -132,7 +134,7 @@ export class RubatoDef extends AbstractXmlSubtree {
   }
 
   /** Create a def by parsing an existing `rubatoDef` element. See {@link fromName}. */
-  static fromXml(xml: Element): Result<RubatoDef, MpmParseError> {
+  static fromXml(xml: Element, report: Report = discard): Result<RubatoDef, MpmParseError> {
     try {
       const nameAttr = requireDefName(xml, 'RubatoDef');
       // Read ahead of construction, like the name: it is required and written through by
@@ -144,7 +146,7 @@ export class RubatoDef extends AbstractXmlSubtree {
         );
 
       const rd = new RubatoDef(nameAttr, frameLengthAttr);
-      rd.parseData(xml);
+      rd.parseData(xml, report);
       return ok(rd);
     } catch (e) {
       return skipMalformedDef(e, 'RubatoDef');
@@ -163,7 +165,7 @@ export class RubatoDef extends AbstractXmlSubtree {
     return this.intensity;
   }
   setIntensity(intensity: number): void {
-    this.intensity = RubatoDef.ensureIntensityBoundaries(intensity);
+    this.intensity = RubatoDef.ensureIntensityBoundaries(intensity, discard);
     this.intensityAttr.setValue(String(this.intensity));
   }
 
@@ -172,16 +174,8 @@ export class RubatoDef extends AbstractXmlSubtree {
   }
   /** Rejected outright if it would reach `earlyEnd`; a negative value is clamped to 0. */
   setLateStart(lateStart: number): void {
-    if (lateStart >= this.earlyEnd) {
-      console.error('Setting lateStart >= earlyEnd is not allowed.');
-      return;
-    }
-    let value = lateStart;
-    if (value < 0.0) {
-      console.error('Invalid rubato lateStart < 0.0 is set to 0.0.');
-      value = 0.0;
-    }
-    this.lateStart = value;
+    if (lateStart >= this.earlyEnd) return;
+    this.lateStart = Math.max(lateStart, 0.0);
     this.lateStartAttr.setValue(String(this.lateStart));
   }
 
@@ -190,16 +184,8 @@ export class RubatoDef extends AbstractXmlSubtree {
   }
   /** Rejected outright if it would reach `lateStart`; a value above 1 is clamped to 1. */
   setEarlyEnd(earlyEnd: number): void {
-    if (this.lateStart >= earlyEnd) {
-      console.error('Setting earlyEnd <= lateStart is not allowed.');
-      return;
-    }
-    let value = earlyEnd;
-    if (value > 1.0) {
-      console.error('Invalid rubato earlyEnd > 1.0 is set to 1.0.');
-      value = 1.0;
-    }
-    this.earlyEnd = value;
+    if (this.lateStart >= earlyEnd) return;
+    this.earlyEnd = Math.min(earlyEnd, 1.0);
     this.earlyEndAttr.setValue(String(this.earlyEnd));
   }
 
@@ -208,7 +194,7 @@ export class RubatoDef extends AbstractXmlSubtree {
    * {@link setLateStart} and {@link setEarlyEnd} each refuse to cross the other.
    */
   setLateStartAndEarlyEnd(lateStart: number, earlyEnd: number): void {
-    const le = RubatoDef.ensureLateStartEarlyEndBoundaries(lateStart, earlyEnd);
+    const le = RubatoDef.ensureLateStartEarlyEndBoundaries(lateStart, earlyEnd, discard);
     this.earlyEnd = le.value;
     this.earlyEndAttr.setValue(String(this.earlyEnd));
     this.lateStart = le.key;
@@ -216,13 +202,13 @@ export class RubatoDef extends AbstractXmlSubtree {
   }
 
   /** Intensity must be non-zero and positive: 0 becomes 0.01, negatives are inverted. */
-  private static ensureIntensityBoundaries(intensity: number): number {
+  private static ensureIntensityBoundaries(intensity: number, report: Report): number {
     if (intensity === 0.0) {
-      console.error('Invalid rubato intensity = 0.0 is set to 0.01.');
+      report('Invalid rubato intensity = 0.0 is set to 0.01.');
       return 0.01;
     }
     if (intensity < 0.0) {
-      console.error('Invalid rubato intensity < 0.0 is inverted.');
+      report('Invalid rubato intensity < 0.0 is inverted.');
       return intensity * -1.0;
     }
     return intensity;
@@ -236,18 +222,19 @@ export class RubatoDef extends AbstractXmlSubtree {
   private static ensureLateStartEarlyEndBoundaries(
     lateStart: number,
     earlyEnd: number,
+    report: Report,
   ): KeyValue<number, number> {
     const le = { key: lateStart, value: earlyEnd };
     if (lateStart < 0.0) {
-      console.error('Invalid rubato lateStart < 0.0 is set to 0.0.');
+      report('Invalid rubato lateStart < 0.0 is set to 0.0.');
       le.key = 0.0;
     }
     if (earlyEnd > 1.0) {
-      console.error('Invalid rubato earlyEnd > 1.0 is set to 1.0.');
+      report('Invalid rubato earlyEnd > 1.0 is set to 1.0.');
       le.value = 1.0;
     }
     if (lateStart >= earlyEnd) {
-      console.error('Invalid rubato lateStart >= earlyEnd, setting them to 0.0 and 1.0.');
+      report('Invalid rubato lateStart >= earlyEnd, setting them to 0.0 and 1.0.');
       le.key = 0.0;
       le.value = 1.0;
     }

@@ -11,7 +11,7 @@ import {
   type Dynamics,
 } from './data/dynamics.js';
 import { numericDynamicsValue } from '../styles/style.js';
-import { elementAt, mapPresent, unwrapOr } from '../../../prelude/index.js';
+import { discard, elementAt, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
 import {
   patchAttribute,
   readBoolean,
@@ -97,11 +97,14 @@ export class DynamicsMap extends GenericMap {
       e.addAttribute(new Attribute('transition.to', String(dynamics.transitionTo)));
     if (dynamics.curvature !== undefined)
       e.addAttribute(
-        new Attribute('curvature', String(DynamicsMap.clampCurvature(dynamics.curvature))),
+        new Attribute('curvature', String(DynamicsMap.clampCurvature(dynamics.curvature, discard))),
       );
     if (dynamics.protraction !== undefined)
       e.addAttribute(
-        new Attribute('protraction', String(DynamicsMap.clampProtraction(dynamics.protraction))),
+        new Attribute(
+          'protraction',
+          String(DynamicsMap.clampProtraction(dynamics.protraction, discard)),
+        ),
       );
     if (dynamics.subNoteDynamics === true) e.addAttribute(new Attribute('subNoteDynamics', 'true'));
     if (dynamics.id !== undefined)
@@ -117,28 +120,26 @@ export class DynamicsMap extends GenericMap {
    * {@link DynamicsMap.addDynamicsFromData} on the way out — so an out-of-range value can
    * neither be written to a document nor read back out of one.
    */
-  private static clampCurvature(curvature: number): number {
+  private static clampCurvature(curvature: number, report: Report): number {
     if (curvature < 0.0) {
-      console.error(`Invalid curvature value: ${String(curvature)} < 0.0. Setting it to 0.0.`);
+      report(`Invalid curvature value: ${String(curvature)} < 0.0. Setting it to 0.0.`);
       return 0.0;
     }
     if (curvature > 1.0) {
-      console.error(`Invalid curvature value: ${String(curvature)} > 1.0. Setting it to 1.0.`);
+      report(`Invalid curvature value: ${String(curvature)} > 1.0. Setting it to 1.0.`);
       return 1.0;
     }
     return curvature;
   }
 
   /** Protraction skews the curve towards one end; `[-1, 1]`. See {@link clampCurvature}. */
-  private static clampProtraction(protraction: number): number {
+  private static clampProtraction(protraction: number, report: Report): number {
     if (protraction < -1.0) {
-      console.error(
-        `Invalid protraction value: ${String(protraction)} < -1.0. Setting it to -1.0.`,
-      );
+      report(`Invalid protraction value: ${String(protraction)} < -1.0. Setting it to -1.0.`);
       return -1.0;
     }
     if (protraction > 1.0) {
-      console.error(`Invalid protraction value: ${String(protraction)} > 1.0. Setting it to 1.0.`);
+      report(`Invalid protraction value: ${String(protraction)} > 1.0. Setting it to 1.0.`);
       return 1.0;
     }
     return protraction;
@@ -166,7 +167,7 @@ export class DynamicsMap extends GenericMap {
    * `transition.to` becomes a target equal to `volume`, and absent curve parameters become
    * 0.0.
    */
-  getDynamicsDataOf(index: number): Dynamics | null {
+  getDynamicsDataOf(index: number, report: Report = discard): Dynamics | null {
     const i = this.resolveEntryIndex(index, 'dynamics');
     if (i < 0) return null;
     const entry = this.entryAt(i);
@@ -185,21 +186,23 @@ export class DynamicsMap extends GenericMap {
       startDate: entry.key,
       endDate: this.nextDateOfType(i, 'dynamics'),
       volumeString,
-      volume: numericDynamicsValue(volumeString, style),
+      volume: numericDynamicsValue(volumeString, style, report),
       transitionToString,
       transitionTo:
-        transitionToString === null ? null : numericDynamicsValue(transitionToString, style),
+        transitionToString === null
+          ? null
+          : numericDynamicsValue(transitionToString, style, report),
       curvature:
         transitionToString === null
           ? null
           : mapPresent(attribute('curvature', e), (a) =>
-              DynamicsMap.clampCurvature(parseFloat(a.getValue())),
+              DynamicsMap.clampCurvature(parseFloat(a.getValue()), report),
             ),
       protraction:
         transitionToString === null
           ? null
           : mapPresent(attribute('protraction', e), (a) =>
-              DynamicsMap.clampProtraction(parseFloat(a.getValue())),
+              DynamicsMap.clampProtraction(parseFloat(a.getValue()), report),
             ),
       subNoteDynamics: sndAtt !== null && sndAtt.getValue() === 'true',
     });
@@ -263,9 +266,9 @@ export class DynamicsMap extends GenericMap {
       ...patch,
     };
     if (clamped.curvature !== undefined)
-      clamped.curvature = DynamicsMap.clampCurvature(clamped.curvature);
+      clamped.curvature = DynamicsMap.clampCurvature(clamped.curvature, discard);
     if (clamped.protraction !== undefined)
-      clamped.protraction = DynamicsMap.clampProtraction(clamped.protraction);
+      clamped.protraction = DynamicsMap.clampProtraction(clamped.protraction, discard);
 
     const e = this.entryAt(i).value;
     patchAttribute(e, clamped, 'date');
@@ -299,13 +302,13 @@ export class DynamicsMap extends GenericMap {
    * get a flat 100.0 (nothing has defined their dynamics yet), while a sub-note span
    * skips them instead — its notes are handled by the volume curve, not by velocity.
    */
-  renderDynamicsToMap(map: GenericMap | null): GenericMap | null {
+  renderDynamicsToMap(map: GenericMap | null, report: Report = discard): GenericMap | null {
     if (map === null || this.size() === 0) return null;
     // `'channelVolumeMap'` contains "Map", so this cannot fail.
     const chanVolMap = unwrapOr(GenericMap.createGenericMap('channelVolumeMap'), null);
     let mapIndex = 0;
     for (let dynamicsIndex = 0; dynamicsIndex < this.size(); ++dynamicsIndex) {
-      const dd = this.getDynamicsDataOf(dynamicsIndex);
+      const dd = this.getDynamicsDataOf(dynamicsIndex, report);
       if (dd === null) continue;
 
       if (chanVolMap !== null) {

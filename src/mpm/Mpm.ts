@@ -1,6 +1,7 @@
 import { Element, Document, Builder } from '../xml/XomTypes.js';
 import { allChildElements, firstChildElement } from '../xml/tree.js';
-import { elementAt, filterMap, find, unwrapOr } from '../prelude/index.js';
+import { discard, elementAt, filterMap, find, unwrapOr, type Report } from '../prelude/index.js';
+import { valueOrReport } from './elements/parseError.js';
 import * as names from './names.js';
 import { Performance } from './elements/Performance.js';
 import { Metadata } from './elements/metadata/Metadata.js';
@@ -60,16 +61,17 @@ export class Mpm {
    * An MPM over `source`: a document taken as is (not copied), MPM text parsed, or, with no
    * argument, an `<mpm>` root with no performance yet. `<metadata>` and `<performance>`
    * children that do not parse are left out of {@link getAllPerformances} and
-   * {@link getMetadata}, and stay in the document.
+   * {@link getMetadata}, and stay in the document; `report` hears why.
+   * @param report receives a note for each element left out or repaired while reading
    * @throws {ParsingException} when `source` is text that is not well-formed XML
    */
-  constructor(source?: Document | string) {
+  constructor(source?: Document | string, report: Report = discard) {
     if (source === undefined) {
       this.document = new Document(new Element('mpm', Mpm.MPM_NAMESPACE));
       return;
     }
     this.document = typeof source === 'string' ? new Builder().build(source) : source;
-    this.parseData();
+    this.parseData(report);
   }
 
   /** The document itself, not a copy. */
@@ -93,15 +95,18 @@ export class Mpm {
   }
 
   /** Reads `<metadata>` and the `<performance>` children into their wrappers. */
-  private parseData(): void {
+  private parseData(report: Report): void {
     const root = this.getRootElement();
 
     const metadataElement = firstChildElement('metadata', root);
-    if (metadataElement !== null) this.metadata = unwrapOr(Metadata.fromXml(metadataElement), null);
+    if (metadataElement !== null)
+      this.metadata = valueOrReport(Metadata.fromXml(metadataElement), report);
 
     const perfs: Element[] = allChildElements(root, 'performance');
 
-    this.performances.push(...filterMap(perfs, (p) => unwrapOr(Performance.fromXml(p), null)));
+    this.performances.push(
+      ...filterMap(perfs, (p) => valueOrReport(Performance.fromXml(p, report), report)),
+    );
   }
 
   /**

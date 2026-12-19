@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { silenceConsoleError } from '../../support/console.js';
+import { collectInto } from '../../../src/prelude/index.js';
 import { errOf, okValue } from '../../support/result.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Header } from '../../../src/mpm/elements/Header.js';
@@ -127,15 +127,17 @@ describe('Header', () => {
       expect(style.getName()).toBe('default');
     });
 
-    it('skips styleDef children without a name', () => {
-      const err = silenceConsoleError();
+    it('skips styleDef children without a name, and reports each', () => {
       const h = okValue(Header.createHeader());
+      const reports: string[] = [];
       const map = h.adoptStyleType(
         element(Mpm.TEMPO_STYLE, {}, [element('styleDef'), styleDefElement('default')]),
+        collectInto(reports),
       );
       expect(map.size).toBe(1);
       expect(map.has('default')).toBe(true);
-      err.mockRestore();
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toContain('no name attribute');
     });
 
     it('replaces a style type that is already present', () => {

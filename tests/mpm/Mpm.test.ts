@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { silenceConsoleError } from '../support/console.js';
 import { okValue } from '../support/result.js';
 import { Mpm } from '../../src/mpm/Mpm.js';
 import { Performance } from '../../src/mpm/elements/Performance.js';
@@ -250,9 +249,7 @@ describe('Mpm', () => {
       ['the empty string', ''],
       ['a bare declaration', '<?xml version="1.0" encoding="UTF-8"?>'],
     ])('throws rather than building an empty document from %s', (_what, source) => {
-      const err = silenceConsoleError();
       expect(() => new Mpm(source)).toThrow();
-      err.mockRestore();
     });
   });
 

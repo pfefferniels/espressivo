@@ -3,7 +3,7 @@ import { allChildElements, attribute, firstChildElement } from '../../../../xml/
 import { MPM_NAMESPACE } from '../../../names.js';
 import { AbstractXmlSubtree } from '../../../../xml/AbstractXmlSubtree.js';
 import { requireDefName, skipMalformedDef } from './defName.js';
-import { isErr, ok, type Result } from '../../../../prelude/index.js';
+import { discard, isErr, ok, type Report, type Result } from '../../../../prelude/index.js';
 import { type MpmParseError } from '../../parseError.js';
 import { DynamicsGradient } from './DynamicsGradient.js';
 import {
@@ -52,11 +52,11 @@ export class OrnamentDef extends AbstractXmlSubtree {
    *
    * `alignment` is read from this element (where the spec declares it) **and** from the
    * `temporalSpread` child (where the changelog, the guidelines prose and the reference
-   * implementation put it), with this element winning when both carry one. A value that is neither `"at start"` nor `"at end"` is logged and
+   * implementation put it), with this element winning when both carry one. A value that is neither `"at start"` nor `"at end"` is reported and
    * treated as absent, so a malformed attribute here still lets a well-formed one on the
    * spread through rather than silently forcing the default.
    */
-  protected parseData(xml: Element): void {
+  protected parseData(xml: Element, report: Report = discard): void {
     this.setXml(xml);
     this.id = attribute('id', xml);
 
@@ -66,7 +66,7 @@ export class OrnamentDef extends AbstractXmlSubtree {
           this.dynamicsGradient = new DynamicsGradient(transformer);
           break;
         case 'temporalSpread':
-          this.temporalSpread = new TemporalSpread(transformer);
+          this.temporalSpread = new TemporalSpread(transformer, report);
           break;
       }
     }
@@ -85,8 +85,8 @@ export class OrnamentDef extends AbstractXmlSubtree {
       this.sourceFormat = 'v3'; // the attribute exists in no MPM version before v3
       const alignment = parseOrnamentAlignment(alignmentAtt.getValue());
       if (alignment === null)
-        console.error(
-          `Warning: attribute ${alignmentAtt.toXML()} of an ornamentDef element is no legal alignment ("at start" or "at end"); the attribute is ignored.`,
+        report(
+          `attribute ${alignmentAtt.toXML()} of an ornamentDef element is no legal alignment ("at start" or "at end"); the attribute is ignored.`,
         );
       else this.alignment = alignment;
     }
@@ -96,7 +96,10 @@ export class OrnamentDef extends AbstractXmlSubtree {
    * Create a def either from a name — with no transformers yet — or by parsing an existing
    * element. Returns the reason instead of throwing.
    */
-  static createOrnamentDef(nameOrXml: string | Element): Result<OrnamentDef, MpmParseError> {
+  static createOrnamentDef(
+    nameOrXml: string | Element,
+    report: Report = discard,
+  ): Result<OrnamentDef, MpmParseError> {
     try {
       let xml: Element;
       if (typeof nameOrXml === 'string') {
@@ -106,7 +109,7 @@ export class OrnamentDef extends AbstractXmlSubtree {
         xml = nameOrXml;
       }
       const od = new OrnamentDef(requireDefName(xml, 'OrnamentDef'));
-      od.parseData(xml);
+      od.parseData(xml, report);
       return ok(od);
     } catch (e) {
       return skipMalformedDef(e, 'OrnamentDef');

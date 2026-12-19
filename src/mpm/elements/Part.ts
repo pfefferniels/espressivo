@@ -2,9 +2,9 @@ import { Attribute, Element } from '../../xml/XomTypes.js';
 import { AbstractXmlSubtree } from '../../xml/AbstractXmlSubtree.js';
 import { attribute, firstChildElement, requireAttribute } from '../../xml/tree.js';
 import { MissingNodeError } from '../../xml/errors.js';
-import { err, isErr, ok, unwrapOr, type Result } from '../../prelude/index.js';
+import { discard, err, isErr, ok, type Report, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
-import { type MpmParseError } from './parseError.js';
+import { valueOrReport, type MpmParseError } from './parseError.js';
 import { Header } from './Header.js';
 import { Dated } from './Dated.js';
 import type { Global } from './Global.js';
@@ -62,7 +62,7 @@ export class Part extends AbstractXmlSubtree {
     part.addAttribute(new Attribute('number', String(number)));
     part.addAttribute(new Attribute('midi.channel', String(midiChannel)));
     part.addAttribute(new Attribute('midi.port', String(midiPort)));
-    const parsed = p.readFrom(part);
+    const parsed = p.readFrom(part, discard);
     if (isErr(parsed)) return parsed;
     if (id !== undefined) p.setId(id);
     return parsed;
@@ -75,9 +75,9 @@ export class Part extends AbstractXmlSubtree {
    * three required attributes was missing is now something the caller can read, where before
    * the three `throw`s were flattened onto one `null` and one line on somebody's stderr.
    */
-  static fromXml(xml: Element | null): Result<Part, MpmParseError> {
+  static fromXml(xml: Element | null, report: Report = discard): Result<Part, MpmParseError> {
     if (xml === null) return err({ kind: 'noElement', what: 'Part' });
-    return new Part().readFrom(xml);
+    return new Part().readFrom(xml, report);
   }
 
   /**
@@ -100,7 +100,7 @@ export class Part extends AbstractXmlSubtree {
    * no global one. {@link setGlobal} repeats the call once the part is attached to a
    * {@link Performance}, and that is when the global header arrives.
    */
-  private readFrom(xml: Element): Result<Part, MpmParseError> {
+  private readFrom(xml: Element, report: Report): Result<Part, MpmParseError> {
     const declaredName = attribute('name', xml);
     if (declaredName === null) xml.addAttribute(this.nameAttr);
     else this.nameAttr = declaredName;
@@ -127,11 +127,11 @@ export class Part extends AbstractXmlSubtree {
       this.header = fresh.value;
       this.getXml().appendChild(this.header.getXml());
     } else {
-      this.header = unwrapOr(Header.createHeader(headerElt), null);
+      this.header = valueOrReport(Header.createHeader(headerElt, report), report);
     }
 
     const datedElt = firstChildElement('dated', this.getXml());
-    const dated = Dated.createDated(datedElt ?? undefined);
+    const dated = Dated.createDated(datedElt ?? undefined, report);
     if (isErr(dated)) return err({ kind: 'childFailed', what: 'Part', cause: dated.error });
     this.dated = dated.value;
     if (datedElt === null) this.getXml().appendChild(this.dated.getXml());

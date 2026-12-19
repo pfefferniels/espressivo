@@ -2,7 +2,7 @@ import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
-import { elementAt } from '../../../prelude/index.js';
+import { discard, elementAt, type Report } from '../../../prelude/index.js';
 import { GenericMap } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
@@ -111,7 +111,7 @@ export class TempoMap extends GenericMap {
    * The four attributes are handed to {@link resolveTempo}, which owns the three
    * normalisations and the choice of arm.
    */
-  getTempoDataOf(index: number): Tempo | null {
+  getTempoDataOf(index: number, report: Report = discard): Tempo | null {
     const i = this.resolveEntryIndex(index, 'tempo');
     if (i < 0) return null;
 
@@ -135,6 +135,7 @@ export class TempoMap extends GenericMap {
       transitionToAtt === null ? null : transitionToAtt.getValue(),
       meanTempoAtAtt === null ? null : meanTempoAtAtt.getValue(),
       this.getStyle('tempo', this.findStyleNameAt(i)),
+      report,
     );
   }
 
@@ -250,7 +251,7 @@ export class TempoMap extends GenericMap {
    * later one. Such notes are parked and retried against each subsequent instruction; an end
    * date beyond the current span leaves the entry pending for the next round.
    */
-  renderTempoToMap(map: GenericMap | null, ppq: number): void {
+  renderTempoToMap(map: GenericMap | null, ppq: number, report: Report = discard): void {
     if (map === null) return;
 
     let mapIndex = 0;
@@ -278,7 +279,7 @@ export class TempoMap extends GenericMap {
     const pendingDurations: KeyValue<number, number>[] = [];
 
     for (let tempoIndex = 0; tempoIndex < this.size(); ++tempoIndex) {
-      const td = this.getTempoDataOf(tempoIndex);
+      const td = this.getTempoDataOf(tempoIndex, report);
       if (td === null) continue;
 
       // The `: number` is for the compiler: `previous` is reassigned from this very value one
@@ -339,9 +340,14 @@ export class TempoMap extends GenericMap {
     }
   }
 
-  static renderTempoToMap(map: GenericMap | null, ppq: number, tempoMap: TempoMap | null): void {
+  static renderTempoToMap(
+    map: GenericMap | null,
+    ppq: number,
+    tempoMap: TempoMap | null,
+    report: Report = discard,
+  ): void {
     if (tempoMap !== null) {
-      tempoMap.renderTempoToMap(map, ppq);
+      tempoMap.renderTempoToMap(map, ppq, report);
       return;
     }
     if (map === null) return;

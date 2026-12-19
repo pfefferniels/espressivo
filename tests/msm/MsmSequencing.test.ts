@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Msm } from '../../src/msm/Msm.js';
+import { collectInto } from '../../src/prelude/index.js';
 import { Element, Attribute } from '../../src/xml/XomTypes.js';
 
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
@@ -76,6 +77,14 @@ describe('Msm.applySequencingMapToMap', () => {
     expect(
       Msm.applySequencingMapToMap(new Element('sequencingMap'), fourNoteScore(), new Map()),
     ).toBeNull();
+  });
+
+  it('reports and drops a goto that cannot describe a jump', () => {
+    const seq = mapOf('sequencingMap', [gotoElement({ 'target.date': '0.0' })]);
+    const reports: string[] = [];
+    Msm.applySequencingMapToMap(seq, fourNoteScore(), new Map(), collectInto(reports));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatch(/Missing attribute date/);
   });
 
   // |: n1 n2 :| n3 n4

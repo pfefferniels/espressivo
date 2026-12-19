@@ -3,7 +3,7 @@ import { attribute, firstChildElement, getAttributeValue } from '../../../xml/tr
 import { MPM_NAMESPACE, ORNAMENTATION_STYLE } from '../../names.js';
 import { DEFAULT_EXPAND_ORNAMENTS } from '../../RenderOptions.js';
 import type { RenderContext } from '../../RenderOptions.js';
-import { elementAt, filterMap, unwrapOr } from '../../../prelude/index.js';
+import { discard, elementAt, filterMap, unwrapOr, type Report } from '../../../prelude/index.js';
 import { GenericMap } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
@@ -242,10 +242,7 @@ export class OrnamentationMap extends GenericMap {
    */
   addOrnament(ornament: Ornament): number {
     const nameRef = ornament.ornamentDef?.getName() ?? ornament.ornamentDefName;
-    if (nameRef === null) {
-      console.error('Cannot add ornament.');
-      return -1;
-    }
+    if (nameRef === null) return -1;
     if (ornament.notes.length > 0 || ornament.repetitions !== 0 || ornament.noteid !== null)
       return this.addOrnamentV3({
         date: ornament.date,
@@ -276,7 +273,7 @@ export class OrnamentationMap extends GenericMap {
    * Not what {@link apply} uses: apply reads the same data inline so that it can carry the
    * style forward across entries. This accessor is for callers outside the rendering path.
    */
-  getOrnamentDataOf(index: number): Ornament | null {
+  getOrnamentDataOf(index: number, report: Report = discard): Ornament | null {
     const i = this.resolveEntryIndex(index, 'ornament');
     if (i < 0) return null;
     const entry = this.entryAt(i);
@@ -299,7 +296,7 @@ export class OrnamentationMap extends GenericMap {
       ornamentDefName,
       ornamentDef,
       noteOrder: OrnamentationMap.readNoteOrder(xml),
-      ...OrnamentationMap.readV3OrnamentFields(xml),
+      ...OrnamentationMap.readV3OrnamentFields(xml, report),
     };
   }
 
@@ -326,6 +323,7 @@ export class OrnamentationMap extends GenericMap {
    */
   private static readV3OrnamentFields(
     xml: Element,
+    report: Report,
   ): Pick<Ornament, 'noteOrderText' | 'notes' | 'repetitions' | 'noteid'> {
     // `note.order` as written. The flat `noteOrder` cannot carry the v3 grammar — stripping
     // every `#` makes an id and a repeat mark indistinguishable — so a writer that has to
@@ -339,8 +337,8 @@ export class OrnamentationMap extends GenericMap {
       repetitions:
         repetitionsAtt === null
           ? NO_V3_ORNAMENT_FIELDS.repetitions
-          : parseOrnamentRepetitions(repetitionsAtt.getValue()),
-      notes: parseOrnamentNotePool(xml),
+          : parseOrnamentRepetitions(repetitionsAtt.getValue(), report),
+      notes: parseOrnamentNotePool(xml, report),
     };
   }
 
@@ -519,9 +517,10 @@ export class OrnamentationMap extends GenericMap {
     if (maps.length === 0) return;
 
     const expandOrnaments = ctx?.options.expandOrnaments ?? DEFAULT_EXPAND_ORNAMENTS;
+    const report = ctx?.report ?? discard;
 
     if (this.getLocalHeader() === null && this.getGlobalHeader() === null) {
-      console.error(
+      report(
         'Error processing MPM ornamentationMap: no header defined to look up ornamentationStyle.',
       );
       return;
@@ -588,7 +587,7 @@ export class OrnamentationMap extends GenericMap {
         ornamentDefName,
         ornamentDef,
         noteOrder,
-        ...OrnamentationMap.readV3OrnamentFields(ornamentXml),
+        ...OrnamentationMap.readV3OrnamentFields(ornamentXml, report),
       };
 
       // MPM v3: an ornament that generates notes leaves the v2 path here. It is
@@ -599,7 +598,7 @@ export class OrnamentationMap extends GenericMap {
         // call is what makes "not expanded" mean the document is left as it was found.
         if (!expandOrnaments) continue;
         owners ??= noteOwners(maps);
-        const one = prepareOrnament(od, ornamentXml, notes, owners);
+        const one = prepareOrnament(od, ornamentXml, notes, owners, report);
         if (one !== null) prepared.push(one);
         continue;
       }
@@ -655,7 +654,7 @@ export class OrnamentationMap extends GenericMap {
       // the reference's choice, kept. Reaching here at all means `chordSequence` was not
       // empty, and every way of filling it reads from `maps`, so there is one.
       const primary = elementAt(maps, 0, 'ornamentation target');
-      const spacing = chordSpacing(od, chordPrincipal(od, notes, chordSequence));
+      const spacing = chordSpacing(od, chordPrincipal(od, notes, chordSequence, report), report);
       for (const chord of applyOrnament(od, chordSequence, spacing)) {
         for (const note of chord) {
           primary.addElement(note);
@@ -666,7 +665,7 @@ export class OrnamentationMap extends GenericMap {
     // MPM v3: every note-generating ornament, laid out and instantiated now that the walk has
     // seen all of them; the layout needs a principal's ornaments together. Nothing here
     // runs for a document without a v3 ornament.
-    if (owners !== null) instantiateOrnaments(prepared, owners, maps);
+    if (owners !== null) instantiateOrnaments(prepared, owners, maps, report);
   }
 
   /**

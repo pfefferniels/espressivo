@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { silenceConsoleError } from '../../support/console.js';
+import { collectInto } from '../../../src/prelude/index.js';
 import { okValue } from '../../support/result.js';
 import { expectOptionsRoundTrip } from '../../support/optionsRoundTrip.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
@@ -20,6 +20,7 @@ import {
 import { Element, Attribute } from '../../../src/xml/XomTypes.js';
 import {
   DEFAULT_MOVEMENT_SAMPLE_MAX_STEP,
+  renderContext,
   type RenderContext,
   type RenderOptions,
 } from '../../../src/mpm/RenderOptions.js';
@@ -33,7 +34,7 @@ import type { Normalized } from '../../../src/units.js';
 const norm = (x: number): Normalized => x as Normalized;
 
 /** A throwaway render context, as `Performance.perform` would build it. */
-const ctx = (options: RenderOptions): RenderContext => ({ options, streamOrdinal: 0 });
+const ctx = (options: RenderOptions): RenderContext => renderContext(options);
 
 /**
  * A resolved {@link Movement} built by hand, for the Bézier tests that take one directly.
@@ -1048,16 +1049,6 @@ describe('MovementMap', () => {
       return e;
     }
 
-    /** Runs body with console.error silenced; the skip path logs. */
-    function quiet<T>(body: () => T): T {
-      const err = silenceConsoleError();
-      try {
-        return body();
-      } finally {
-        err.mockRestore();
-      }
-    }
-
     it('inherits the preceding movement transition.to when there is one', () => {
       const map = MovementMap.createMovementMap()!;
       map.addElement(movement({ date: '0.0', position: '0.1', 'transition.to': '0.4' }));
@@ -1075,26 +1066,22 @@ describe('MovementMap', () => {
       map.addElement(movement({ date: '480.0', position: '0.4' }));
       map.addElement(movement({ date: '960.0' }));
 
-      expect(quiet(() => map.getMovementDataOf(2))).toBeNull();
+      expect(map.getMovementDataOf(2)).toBeNull();
       // The neighbours are untouched: this is a skip, not an aborted parse.
       expect(map.getMovementDataOf(0)!.position).toBe(0.1);
       expect(map.getMovementDataOf(1)!.position).toBe(0.4);
     });
 
-    it('logs which movement it skipped', () => {
+    it('reports which movement it skipped', () => {
       const map = MovementMap.createMovementMap()!;
       map.addElement(movement({ date: '0.0', position: '0.1', 'transition.to': '0.4' }));
       map.addElement(movement({ date: '480.0', position: '0.4' }));
       map.addElement(movement({ date: '960.0' }));
 
-      const err = silenceConsoleError();
-      try {
-        map.getMovementDataOf(2);
-        expect(err).toHaveBeenCalledTimes(1);
-        expect(String(err.mock.calls[0][0])).toContain('transition.to');
-      } finally {
-        err.mockRestore();
-      }
+      const messages: string[] = [];
+      map.getMovementDataOf(2, collectInto(messages));
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain('transition.to');
     });
 
     it('renders the rest of the map when one movement is skipped', () => {
@@ -1104,7 +1091,7 @@ describe('MovementMap', () => {
       map.addElement(movement({ date: '960.0' }));
       map.addElement(movement({ date: '1440.0', position: '0.9', 'transition.to': '1.0' }));
 
-      const rendered = quiet(() => map.renderMovementToMap())!;
+      const rendered = map.renderMovementToMap()!;
       expect(rendered).not.toBeNull();
       expect(rendered.size()).toBeGreaterThan(0);
     });
@@ -1125,7 +1112,7 @@ describe('MovementMap', () => {
       map.addElement(movement({ date: '0.0', position: '0.1' }));
       map.addElement(movement({ date: '480.0' }));
 
-      expect(quiet(() => map.getMovementDataOf(1))).toBeNull();
+      expect(map.getMovementDataOf(1)).toBeNull();
     });
 
     // Nothing to inherit from at all, which is the `return 0` at the end of the scan.

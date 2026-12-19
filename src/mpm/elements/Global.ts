@@ -2,9 +2,9 @@ import { Element } from '../../xml/XomTypes.js';
 import { AbstractXmlSubtree } from '../../xml/AbstractXmlSubtree.js';
 import { firstChildElement } from '../../xml/tree.js';
 import { MissingNodeError } from '../../xml/errors.js';
-import { err, isErr, ok, unwrapOr, type Result } from '../../prelude/index.js';
+import { discard, err, isErr, ok, type Report, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
-import { type MpmParseError } from './parseError.js';
+import { valueOrReport, type MpmParseError } from './parseError.js';
 import { Header } from './Header.js';
 import { Dated } from './Dated.js';
 
@@ -31,9 +31,9 @@ export class Global extends AbstractXmlSubtree {
    *
    * Reports the reason rather than printing it — see `elements/parseError.ts`.
    */
-  static createGlobal(xml?: Element): Result<Global, MpmParseError> {
+  static createGlobal(xml?: Element, report: Report = discard): Result<Global, MpmParseError> {
     const source = xml === undefined ? new Element('global', MPM_NAMESPACE) : xml;
-    return new Global().readFrom(source);
+    return new Global().readFrom(source, report);
   }
 
   /**
@@ -49,7 +49,7 @@ export class Global extends AbstractXmlSubtree {
    * `<header>` that will not parse leaves {@link getHeader} null and the global usable, while a
    * `<dated>` that will not parse is fatal.
    */
-  private readFrom(xml: Element): Result<Global, MpmParseError> {
+  private readFrom(xml: Element, report: Report): Result<Global, MpmParseError> {
     this.setXml(xml);
 
     const headerElt = firstChildElement('header', this.getXml());
@@ -59,11 +59,11 @@ export class Global extends AbstractXmlSubtree {
       this.header = fresh.value;
       this.getXml().appendChild(this.header.getXml());
     } else {
-      this.header = unwrapOr(Header.createHeader(headerElt), null);
+      this.header = valueOrReport(Header.createHeader(headerElt, report), report);
     }
 
     const datedElt = firstChildElement('dated', this.getXml());
-    const dated = Dated.createDated(datedElt ?? undefined);
+    const dated = Dated.createDated(datedElt ?? undefined, report);
     if (isErr(dated)) return err({ kind: 'childFailed', what: 'Global', cause: dated.error });
     this.dated = dated.value;
     if (datedElt === null) this.getXml().appendChild(this.dated.getXml());

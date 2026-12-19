@@ -10,8 +10,16 @@ import {
   RUBATO_STYLE,
   TEMPO_STYLE,
 } from '../../names.js';
-import { err, filterMap, matchKind, ok, unwrapOr, type Result } from '../../../prelude/index.js';
-import { type MpmParseError } from '../parseError.js';
+import {
+  discard,
+  err,
+  filterMap,
+  matchKind,
+  ok,
+  type Report,
+  type Result,
+} from '../../../prelude/index.js';
+import { valueOrReport, type MpmParseError } from '../parseError.js';
 import type { Def } from './defs/def.js';
 import { AccentuationPatternDef } from './defs/AccentuationPatternDef.js';
 import { ArticulationDef } from './defs/ArticulationDef.js';
@@ -78,7 +86,7 @@ interface StyleShape<K extends StyleKind> {
   /** The def child element to index, or null where there is nothing to index. */
   readonly defChildName: string | null;
   /** Read one such child, or say why it could not be read. */
-  readonly parseDef: (xml: Element) => Result<DefOfStyleKind[K], MpmParseError>;
+  readonly parseDef: (xml: Element, report: Report) => Result<DefOfStyleKind[K], MpmParseError>;
 }
 
 /**
@@ -113,12 +121,12 @@ const STYLE_SHAPE: { readonly [K in StyleKind]: StyleShape<K> } = {
   rubato: {
     collectionName: RUBATO_STYLE,
     defChildName: 'rubatoDef',
-    parseDef: (xml) => RubatoDef.fromXml(xml),
+    parseDef: (xml, report) => RubatoDef.fromXml(xml, report),
   },
   ornamentation: {
     collectionName: ORNAMENTATION_STYLE,
     defChildName: 'ornamentDef',
-    parseDef: (xml) => OrnamentDef.createOrnamentDef(xml),
+    parseDef: (xml, report) => OrnamentDef.createOrnamentDef(xml, report),
   },
   generic: {
     collectionName: null,
@@ -228,14 +236,11 @@ export class Style<K extends StyleKind = StyleKind> extends AbstractXmlSubtree {
    * Add a def, replacing any def of the same name in both the map and the element.
    *
    * The null guard is unreachable from typed code and is kept anyway: it is Java's
-   * (`GenericStyle.addDef` logs and returns), a unit test pins the logging, and this object
-   * is reachable from the untyped `as`-casts that the MEI converter still performs.
+   * (`GenericStyle.addDef` returns), and this object is reachable from the untyped `as`-casts
+   * that the MEI converter still performs.
    */
   addDef(def: DefOfStyleKind[K]): void {
-    if ((def as DefOfStyleKind[K] | null) === null) {
-      console.error('Cannot add a null object to the styleDef.');
-      return;
-    }
+    if ((def as DefOfStyleKind[K] | null) === null) return;
     this.removeDef(def.getName());
     this.defs.set(def.getName(), def);
     this.getXml().appendChild(def.getXml());
@@ -264,12 +269,12 @@ export class Style<K extends StyleKind = StyleKind> extends AbstractXmlSubtree {
    * lose the whole style; and with two defs of the same name the LAST one wins, because they
    * are inserted in document order.
    */
-  private indexDefs(xml: Element): void {
+  private indexDefs(xml: Element, report: Report): void {
     const { defChildName, parseDef } = STYLE_SHAPE[this.kind];
     if (defChildName === null) return;
-    // the reason is dropped rather than printed: a `Style` has nowhere to keep it and no
-    // caller asking for it.
-    const defs = filterMap(allChildElements(xml, defChildName), (c) => unwrapOr(parseDef(c), null));
+    const defs = filterMap(allChildElements(xml, defChildName), (c) =>
+      valueOrReport(parseDef(c, report), report),
+    );
     for (const def of defs) this.defs.set(def.getName(), def);
   }
 
@@ -281,13 +286,14 @@ export class Style<K extends StyleKind = StyleKind> extends AbstractXmlSubtree {
   static parse<K extends StyleKind>(
     kind: K,
     xml: Element | null,
+    report: Report = discard,
   ): Result<StyleOfKind<K>, StyleError> {
     if (xml === null) return err({ kind: 'noElement' });
     const nameAttr = attribute('name', xml);
     if (nameAttr === null) return err({ kind: 'missingName', element: xml });
 
     const style = new Style(kind, xml, nameAttr);
-    style.indexDefs(xml);
+    style.indexDefs(xml, report);
     return ok(style);
   }
 
@@ -310,9 +316,8 @@ export type StyleError =
   { readonly kind: 'noElement' } | { readonly kind: 'missingName'; readonly element: Element };
 
 /**
- * A {@link StyleError} as a sentence, for a caller that has decided to log it. Separate from
- * the error value because *whether* to print is the caller's call: `Header` prints, a validator
- * would collect the values instead and never come here.
+ * A {@link StyleError} as a sentence, for a caller that reports it. Separate from the error
+ * value because *whether* to describe it is the caller's call.
  */
 export function describeStyleError(error: StyleError): string {
   return matchKind(error, {
@@ -329,8 +334,9 @@ export function describeStyleError(error: StyleError): string {
 export function parseStyle<K extends StyleKind>(
   kind: K,
   xml: Element | null,
+  report: Report = discard,
 ): Result<StyleOfKind<K>, StyleError> {
-  return Style.parse(kind, xml);
+  return Style.parse(kind, xml, report);
 }
 
 /**
@@ -396,15 +402,19 @@ export type OrnamentationStyle = Style<'ornamentation'>;
  * instruction may name no style, or name one the header does not have.
  *
  * The 100.0 fallback is load-bearing, not defensive — `comparison/values.ts` documents it as
- * the reason a `bpm="?"` renders rather than refusing — so it must keep logging and keep
+ * the reason a `bpm="?"` renders rather than refusing — so it must keep reporting and keep
  * returning, not start throwing.
  */
-export function numericBpmValue(tempoString: string, style: TempoStyle | null): number {
+export function numericBpmValue(
+  tempoString: string,
+  style: TempoStyle | null,
+  report: Report = discard,
+): number {
   const tempoDef = style !== null ? style.getDef(tempoString) : undefined;
   if (tempoDef !== undefined) return tempoDef.getValue();
   const val = parseFloat(tempoString);
   if (!isNaN(val)) return val;
-  console.error(
+  report(
     `Failed to convert tempo string "${tempoString}" to double. No tempoDef, no number format.`,
   );
   return 100.0;
@@ -413,13 +423,17 @@ export function numericBpmValue(tempoString: string, style: TempoStyle | null): 
 /**
  * Resolve a dynamics string to a numeric value: a matching `dynamicsDef` wins, otherwise the
  * string is read as a number, otherwise 100.0. See {@link numericBpmValue} on the fallback;
- * the two log different messages, and that difference is Java's.
+ * the two report different messages, and that difference is Java's.
  */
-export function numericDynamicsValue(dynamicsString: string, style: DynamicsStyle | null): number {
+export function numericDynamicsValue(
+  dynamicsString: string,
+  style: DynamicsStyle | null,
+  report: Report = discard,
+): number {
   const dynamicsDef = style !== null ? style.getDef(dynamicsString) : undefined;
   if (dynamicsDef !== undefined) return dynamicsDef.getValue();
   const val = parseFloat(dynamicsString);
   if (!isNaN(val)) return val;
-  console.error(`Failed to convert dynamics string "${dynamicsString}" to double.`);
+  report(`Failed to convert dynamics string "${dynamicsString}" to double.`);
   return 100.0;
 }

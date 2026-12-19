@@ -11,6 +11,7 @@ import { Element, Attribute } from '../../src/xml/XomTypes.js';
 import {
   DEFAULT_MOVEMENT_SAMPLE_MAX_STEP,
   deriveSeed,
+  renderContext,
   type RenderContext,
   type RenderOptions,
 } from '../../src/mpm/RenderOptions.js';
@@ -269,7 +270,7 @@ describe('RenderOptions', () => {
     });
 
     it('advances the stream ordinal per call, so two maps in one render differ', () => {
-      const ctx: RenderContext = { options: { seed: 7 }, streamOrdinal: 0 };
+      const ctx = renderContext({ seed: 7 });
       const render = (c: RenderContext) => {
         const map = okValue(GenericMap.createGenericMap('score'));
         for (let i = 0; i < 6; ++i) {
@@ -289,7 +290,7 @@ describe('RenderOptions', () => {
       expect(ctx.streamOrdinal).toBe(2);
       expect(second).not.toBe(first);
 
-      expect(render({ options: { seed: 7 }, streamOrdinal: 0 })).toBe(first);
+      expect(render(renderContext({ seed: 7 }))).toBe(first);
     });
   });
 

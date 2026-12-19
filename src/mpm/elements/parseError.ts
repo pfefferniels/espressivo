@@ -1,4 +1,4 @@
-import { err, matchKind, ok, type Result } from '../../prelude/index.js';
+import { err, isOk, matchKind, ok, type Report, type Result } from '../../prelude/index.js';
 import { MeicoError } from '../../xml/errors.js';
 
 /**
@@ -78,4 +78,11 @@ export function attemptParse<T>(what: string, body: () => T): Result<T, MpmParse
     if (cause instanceof MeicoError) return err({ kind: 'threw', what, cause });
     throw cause;
   }
+}
+
+/** The value of `result`, or null once the reason there is none has gone to `report`. */
+export function valueOrReport<T>(result: Result<T, MpmParseError>, report: Report): T | null {
+  if (isOk(result)) return result.value;
+  report(describeMpmParseError(result.error));
+  return null;
 }

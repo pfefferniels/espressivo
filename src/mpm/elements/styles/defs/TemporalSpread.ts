@@ -1,7 +1,7 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
-import { isNonEmpty, last } from '../../../../prelude/index.js';
+import { discard, isNonEmpty, last, type Report } from '../../../../prelude/index.js';
 import { formatTemporalValue, parseTemporalValueLenient } from './TemporalValue.js';
 import type { TemporalDomain, TemporalValue } from './TemporalValue.js';
 
@@ -147,16 +147,20 @@ function legacyFallbackDomain(xml: Element): TemporalDomain {
  * Read one v3 frame attribute: strict-then-lenient (that chain is exactly what
  * {@link parseTemporalValueLenient} runs), then the domain fallback for a suffix-less value.
  *
- * @returns null when the value cannot be used, having logged why. The attribute is then
+ * @returns null when the value cannot be used, having reported why. The attribute is then
  *   treated as absent and its default applies — a malformed frame value must never destroy
  *   the whole `ornamentDef` the way the reference implementation's `NumberFormatException`
  *   does.
  */
-function readV3FrameValue(att: Attribute, fallbackDomain: TemporalDomain): TemporalValue | null {
+function readV3FrameValue(
+  att: Attribute,
+  fallbackDomain: TemporalDomain,
+  report: Report,
+): TemporalValue | null {
   const parsed = parseTemporalValueLenient(att.getValue());
   if (parsed === null) {
-    console.error(
-      `Warning: attribute ${att.toXML()} of a temporalSpread element is no MPM v3 temporal value; the attribute is ignored.`,
+    report(
+      `attribute ${att.toXML()} of a temporalSpread element is no MPM v3 temporal value; the attribute is ignored.`,
     );
     return null;
   }
@@ -165,8 +169,8 @@ function readV3FrameValue(att: Attribute, fallbackDomain: TemporalDomain): Tempo
   // to whoever owns the attribute; here it is a value no frame can use, so it takes the same
   // route as a syntax error.
   if (!Number.isFinite(parsed.value)) {
-    console.error(
-      `Warning: attribute ${att.toXML()} of a temporalSpread element is out of range; the attribute is ignored.`,
+    report(
+      `attribute ${att.toXML()} of a temporalSpread element is out of range; the attribute is ignored.`,
     );
     return null;
   }
@@ -179,10 +183,10 @@ function readV3FrameValue(att: Attribute, fallbackDomain: TemporalDomain): Tempo
  * v3 regex admits a leading `-` on `frameLength` (`temporalSpread.xml:34`); the reference
  * implementation clamps too.
  */
-function clampV3FrameLength(length: TemporalValue): TemporalValue {
+function clampV3FrameLength(length: TemporalValue, report: Report): TemporalValue {
   if (length.value >= 0.0) return length;
-  console.error(
-    `Warning: negative frameLength "${formatTemporalValue(length)}" in a temporalSpread element; clamped to 0.`,
+  report(
+    `negative frameLength "${formatTemporalValue(length)}" in a temporalSpread element; clamped to 0.`,
   );
   return { value: 0.0, domain: length.domain };
 }
@@ -241,9 +245,10 @@ export class TemporalSpread {
 
   /**
    * Without an element the spread starts neutral; with one it parses MPM attributes —
-   * v2 or v3 syntax, whichever {@link detectSourceFormat} finds.
+   * v2 or v3 syntax, whichever {@link detectSourceFormat} finds. Values it cannot use are
+   * ignored or clamped, and `report` hears which.
    */
-  constructor(xml?: Element) {
+  constructor(xml?: Element, report: Report = discard) {
     if (xml === undefined) return;
     this.xml = xml;
     this.sourceFormat = detectSourceFormat(xml);
@@ -261,7 +266,7 @@ export class TemporalSpread {
       const length = attribute('frameLength', xml);
       if (length !== null) this.setFrameLength(parseFloat(length.getValue()));
     } else {
-      this.parseV3Frame(xml);
+      this.parseV3Frame(xml, report);
     }
 
     const intensityAtt = attribute('intensity', xml);
@@ -284,8 +289,8 @@ export class TemporalSpread {
     if (alignmentAtt !== null) {
       const alignment = parseOrnamentAlignment(alignmentAtt.getValue());
       if (alignment === null)
-        console.error(
-          `Warning: attribute ${alignmentAtt.toXML()} of a temporalSpread element is no legal alignment ("at start" or "at end"); the attribute is ignored.`,
+        report(
+          `attribute ${alignmentAtt.toXML()} of a temporalSpread element is no legal alignment ("at start" or "at end"); the attribute is ignored.`,
         );
       else this.parsedAlignment = alignment;
     }
@@ -299,16 +304,17 @@ export class TemporalSpread {
    * keeps the fallback too — which is what carries the mixed spelling of {@link detectSourceFormat}'s ruling across into
    * the canonical output.
    */
-  private parseV3Frame(xml: Element): void {
+  private parseV3Frame(xml: Element, report: Report): void {
     const fallbackDomain = legacyFallbackDomain(xml);
 
     const offsetAtt = attribute('frame.offset', xml) ?? attribute('frame.start', xml);
-    const offset = offsetAtt === null ? null : readV3FrameValue(offsetAtt, fallbackDomain);
+    const offset = offsetAtt === null ? null : readV3FrameValue(offsetAtt, fallbackDomain, report);
     this.frameOffset = offset ?? DEFAULT_V3_FRAME_OFFSET;
 
     const lengthAtt = attribute('frameLength', xml);
-    const length = lengthAtt === null ? null : readV3FrameValue(lengthAtt, fallbackDomain);
-    this.frameLengthValue = length === null ? DEFAULT_V3_FRAME_LENGTH : clampV3FrameLength(length);
+    const length = lengthAtt === null ? null : readV3FrameValue(lengthAtt, fallbackDomain, report);
+    this.frameLengthValue =
+      length === null ? DEFAULT_V3_FRAME_LENGTH : clampV3FrameLength(length, report);
   }
 
   /** Negative frame lengths are clamped to 0, which is why this is not a plain field. */
@@ -368,7 +374,7 @@ export class TemporalSpread {
    * v3-sourced and so v3-serializing.
    */
   setFrameLengthValue(length: TemporalValue): void {
-    this.frameLengthValue = clampV3FrameLength(length);
+    this.frameLengthValue = clampV3FrameLength(length, discard);
     this.frameOffset ??= DEFAULT_V3_FRAME_OFFSET;
     this.sourceFormat = 'v3';
   }

@@ -358,15 +358,11 @@ export class Midi {
    * safe because a message is a value.
    *
    * @param midi the Midi whose sequence should be appended
+   * @throws when either sequence uses SMPTE timing; neither is changed then
    */
   append(midi: Midi): void {
     const clone = new Midi(Midi.cloneSequence(midi.getSequence())); // in case we have to apply changes we do so with a clone and not the original
-    try {
-      clone.convertPPQ(this.getPPQ()); // adapt the PPQ timing basis if necessary
-    } catch (e) {
-      console.error(e);
-      return;
-    }
+    clone.convertPPQ(this.getPPQ()); // adapt the PPQ timing basis if necessary
 
     while (this.getSequence().getTracks().length < clone.getSequence().getTracks().length) {
       this.getSequence().createTrack();

@@ -1,8 +1,8 @@
 import { Element } from '../../xml/XomTypes.js';
 import { AbstractXmlSubtree } from '../../xml/AbstractXmlSubtree.js';
 import { descendantElements } from '../../xml/tree.js';
-import { err, isErr, unwrapOr, type Result } from '../../prelude/index.js';
-import { attemptParse, type MpmParseError } from './parseError.js';
+import { discard, err, isErr, unwrapOr, type Report, type Result } from '../../prelude/index.js';
+import { attemptParse, valueOrReport, type MpmParseError } from './parseError.js';
 import { isMapName, MPM_NAMESPACE } from '../names.js';
 import { GenericMap } from './maps/GenericMap.js';
 import { mapOfKind, parseTypedMap, type MapKind, type MapOfKind } from './maps/map.js';
@@ -38,12 +38,12 @@ export class Dated extends AbstractXmlSubtree {
    * Create an empty `dated`, or one parsed from an existing `<dated>` element. Reports the
    * reason rather than printing it — see `elements/parseError.ts`.
    */
-  static createDated(xml?: Element | null): Result<Dated, MpmParseError> {
+  static createDated(xml?: Element | null, report: Report = discard): Result<Dated, MpmParseError> {
     const source = xml === undefined ? new Element('dated', MPM_NAMESPACE) : xml;
     if (source === null) return err({ kind: 'noElement', what: 'Dated' });
     return attemptParse('Dated', () => {
       const d = new Dated();
-      d.parseData(source);
+      d.parseData(source, report);
       return d;
     });
   }
@@ -57,23 +57,22 @@ export class Dated extends AbstractXmlSubtree {
    * known types and falls back to a plain {@link GenericMap} otherwise, so an unrecognised
    * `…Map` is preserved rather than dropped.
    */
-  protected parseData(xml: Element): void {
+  protected parseData(xml: Element, report: Report = discard): void {
     this.setXml(xml);
 
     const maps = descendantElements(this.getXml(), (e) => isMapName(e.getLocalName()));
-    for (const map of maps) this.addMapFromXml(map);
+    for (const map of maps) this.addMapFromXml(map, report);
   }
 
   /**
    * The two adders answer a mutator's question — "is it in?" — so they keep
    * `GenericMap | null` where `parseTypedMap` below them returns a `Result`. The reason an
-   * element was unreadable is dropped here: `parseData` ignores these return values entirely,
-   * and `Dated` has no diagnostics channel to put it on.
+   * element was unreadable goes to `report`.
    */
   /** Null is accepted and refused, as `Dated.java:97-98` does. */
-  addMapFromXml(xml: Element | null): GenericMap | null {
+  addMapFromXml(xml: Element | null, report: Report = discard): GenericMap | null {
     if (xml === null) return null;
-    return this.addMap(unwrapOr(parseTypedMap(xml), null));
+    return this.addMap(valueOrReport(parseTypedMap(xml), report));
   }
 
   addMapByType(type: string): GenericMap | null {

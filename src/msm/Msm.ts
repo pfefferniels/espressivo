@@ -2,7 +2,7 @@ import { Element, Attribute, Nodes, Elements, Document, Builder } from '../xml/X
 import { Goto } from './Goto.js';
 import type { KeyValue } from '../supplementary/KeyValue.js';
 import { v4 as uuidv4 } from 'uuid';
-import { filterMap } from '../prelude/index.js';
+import { discard, filterMap, type Report } from '../prelude/index.js';
 import {
   allChildElements,
   attribute,
@@ -673,7 +673,7 @@ export class Msm {
    *
    * @returns xml:id mappings for the elements that were copied and needed an updated id
    */
-  resolveSequencingMaps(): Map<string, string> {
+  resolveSequencingMaps(report: Report = discard): Map<string, string> {
     const repetitionIDs = new Map<string, string>();
     const root = this.getRootElement();
 
@@ -693,7 +693,7 @@ export class Msm {
         )
           continue;
 
-        const newMap = Msm.applySequencingMapToMap(globalSequencingMap, map, repetitionIDs);
+        const newMap = Msm.applySequencingMapToMap(globalSequencingMap, map, repetitionIDs, report);
         if (newMap !== null) globalDated.replaceChild(map, newMap);
       }
     }
@@ -718,7 +718,7 @@ export class Msm {
         )
           continue;
 
-        const newMap = Msm.applySequencingMapToMap(sequencingMap, map, repetitionIDs);
+        const newMap = Msm.applySequencingMapToMap(sequencingMap, map, repetitionIDs, report);
         if (newMap !== null) requireParentElement(map).replaceChild(map, newMap);
       }
 
@@ -777,6 +777,7 @@ export class Msm {
     sequencingMap: Element,
     map: Element,
     repetitionIDs: Map<string, string>,
+    report: Report = discard,
   ): Element | null {
     const gs = sequencingMap.getChildElements('goto');
     if (gs.size() === 0) return null; // nothing to expand
@@ -786,7 +787,8 @@ export class Msm {
       try {
         return Goto.fromElement(g);
       } catch (e) {
-        console.error(e);
+        if (!(e instanceof MeicoError)) throw e;
+        report(e.message);
         return null;
       }
     });
@@ -937,8 +939,8 @@ export class Msm {
    * @returns the Midi object, or null if the MSM being rendered is empty
    *
    * Without the performance attributes (`milliseconds.date`, `milliseconds.date.end`,
-   * `velocity`) the render silently falls back to the symbolic `date`/`duration` and
-   * logs; the output is then MIDI in name only. That fallback is per element, not per
+   * `velocity`) the render falls back to the symbolic `date`/`duration` and reports it
+   * through `options.onDiagnostic`; the output is then MIDI in name only. That fallback is per element, not per
    * document — see {@link readMillisecondsDateFromElement}.
    */
   exportExpressiveMidi(
@@ -948,9 +950,11 @@ export class Msm {
   ): Midi {
     const genPC = generateProgramChanges !== undefined ? generateProgramChanges : true;
     if (performance !== undefined) {
-      return performance.perform(this, options).renderMidi(83.33, genPC, true);
+      return performance
+        .perform(this, options)
+        .renderMidi(83.33, genPC, true, options?.onDiagnostic ?? discard);
     }
-    return this.renderMidi(83.33, true, true);
+    return this.renderMidi(83.33, true, true, options?.onDiagnostic ?? discard);
   }
 
   /**
@@ -986,6 +990,7 @@ export class Msm {
     bpm: number,
     generateProgramChanges: boolean,
     exportExpressive: boolean,
+    report: Report = discard,
   ): Midi {
     const file = this.getFile();
     const root = this.getRootElement();
@@ -1003,9 +1008,9 @@ export class Msm {
     }
 
     const global = requireFirstChildElement(root, 'global');
-    this.parseMarkerMap(global, track, exportExpressive);
-    this.parseTimeSignatureMap(global, track, exportExpressive);
-    this.parseKeySignatureMap(global, track, exportExpressive);
+    this.parseMarkerMap(global, track, exportExpressive, report);
+    this.parseTimeSignatureMap(global, track, exportExpressive, report);
+    this.parseKeySignatureMap(global, track, exportExpressive, report);
 
     for (
       let part = root.getFirstChildElement('part');
@@ -1031,18 +1036,19 @@ export class Msm {
           track,
           chan,
           exportExpressive,
+          report,
         );
       }
       this.processPartName(part, track, chan, reallyGenerateProgramChanges);
 
-      this.parseKeySignatureMap(part, track, exportExpressive);
-      this.parseTimeSignatureMap(part, track, exportExpressive);
-      this.parseMarkerMap(part, track, exportExpressive);
+      this.parseKeySignatureMap(part, track, exportExpressive, report);
+      this.parseTimeSignatureMap(part, track, exportExpressive, report);
+      this.parseMarkerMap(part, track, exportExpressive, report);
 
-      this.parseChannelVolumeMap(part, track, exportExpressive);
-      this.parsePositionMap(part, track, exportExpressive);
+      this.parseChannelVolumeMap(part, track, exportExpressive, report);
+      this.parsePositionMap(part, track, exportExpressive, report);
 
-      this.processScore(part, track, exportExpressive);
+      this.processScore(part, track, exportExpressive, report);
     }
 
     if (file !== null) {
@@ -1135,6 +1141,7 @@ export class Msm {
     track: Track,
     channel: number,
     exportExpressive: boolean,
+    report: Report,
   ): boolean {
     const dated = part.getFirstChildElement('dated');
     if (dated === null) return false;
@@ -1149,7 +1156,7 @@ export class Msm {
       n = getNextSiblingElement('programChange', n)
     ) {
       const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(n)
+        ? Msm.readMillisecondsDateFromElement(n, report)
         : Math.round(parseFloat(getAttributeValue('date', n)));
       if (date === 0) weHaveAnInitialPrgCh = true;
       // A `<programChange>` with no `value` yields NaN, which `channelMessage` masks to 0,
@@ -1177,7 +1184,12 @@ export class Msm {
    * Velocity defaults to 100 where the attribute is absent — the same constant the symbolic
    * branch uses unconditionally.
    */
-  private processScore(part: Element, track: Track, exportExpressive: boolean): void {
+  private processScore(
+    part: Element,
+    track: Track,
+    exportExpressive: boolean,
+    report: Report,
+  ): void {
     const dated = part.getFirstChildElement('dated');
     if (dated === null) return;
     const score = dated.getFirstChildElement('score');
@@ -1195,7 +1207,7 @@ export class Msm {
       const pitch = Math.round(parseFloat(getAttributeValue('midi.pitch', n)));
 
       if (exportExpressive) {
-        const date = Msm.readMillisecondsDateFromElement(n);
+        const date = Msm.readMillisecondsDateFromElement(n, report);
 
         const velocityAtt = attribute('velocity', n);
         const velocity =
@@ -1208,7 +1220,7 @@ export class Msm {
         let dateEnd: number;
         const endAtt = attribute('milliseconds.date.end', n);
         if (endAtt === null) {
-          console.error(
+          report(
             `Missing attribute "milliseconds.date.end" in element ${n.toXML()}. Using attribute "duration" instead.`,
           );
           const dur = Math.round(parseFloat(getAttributeValue('duration', n)));
@@ -1248,7 +1260,12 @@ export class Msm {
    * earliest surviving entry is after date 0 (`prevDate > 0`, which an empty map also satisfies
    * since `prevDate` is still its initial sentinel).
    */
-  private parseChannelVolumeMap(part: Element, track: Track, exportExpressive: boolean): void {
+  private parseChannelVolumeMap(
+    part: Element,
+    track: Track,
+    exportExpressive: boolean,
+    report: Report,
+  ): void {
     if (!exportExpressive) return;
     const dated = part.getFirstChildElement('dated');
     if (dated === null) return;
@@ -1268,7 +1285,7 @@ export class Msm {
     for (let i = es.size() - 1; i >= 0; --i) {
       const e = es.get(i);
 
-      const date = Msm.readMillisecondsDateFromElement(e);
+      const date = Msm.readMillisecondsDateFromElement(e, report);
 
       const mandatory = attribute('mandatory', e) !== null;
       if (!mandatory && date >= prevDate - Msm.CONTROL_CHANGE_DENSITY) continue;
@@ -1294,7 +1311,12 @@ export class Msm {
    * rather than being skipped. Java does the same (`Msm.java:1092`); only `sustain` and `soft`
    * are mapped.
    */
-  private parsePositionMap(part: Element, track: Track, exportExpressive: boolean): void {
+  private parsePositionMap(
+    part: Element,
+    track: Track,
+    exportExpressive: boolean,
+    report: Report,
+  ): void {
     if (!exportExpressive) return;
     const dated = part.getFirstChildElement('dated');
     if (dated === null) return;
@@ -1310,7 +1332,7 @@ export class Msm {
     for (let i = es.size() - 1; i >= 0; --i) {
       const e = es.get(i);
 
-      const date = Msm.readMillisecondsDateFromElement(e);
+      const date = Msm.readMillisecondsDateFromElement(e, report);
 
       const value = Math.round(parseFloat(getAttributeValue('value', e)));
       const controller = getAttributeValue('controller', e);
@@ -1347,7 +1369,12 @@ export class Msm {
    * `composite_advanced` and `tuplets`, each an `sf` byte of `0` becoming the sharp count.
    * Recorded in PARITY.md §3.
    */
-  private parseKeySignatureMap(part: Element, track: Track, exportExpressive: boolean): void {
+  private parseKeySignatureMap(
+    part: Element,
+    track: Track,
+    exportExpressive: boolean,
+    report: Report,
+  ): void {
     const dated = part.getFirstChildElement('dated');
     if (dated === null) return;
     const map = dated.getFirstChildElement('keySignatureMap');
@@ -1360,7 +1387,7 @@ export class Msm {
     ) {
       // an undated entry produces an event at tick NaN, as in Java
       const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(e)
+        ? Msm.readMillisecondsDateFromElement(e, report)
         : Math.round(parseFloat(getAttributeValue('date', e)));
 
       let accids = 0;
@@ -1385,7 +1412,12 @@ export class Msm {
     }
   }
 
-  private parseTimeSignatureMap(part: Element, track: Track, exportExpressive: boolean): void {
+  private parseTimeSignatureMap(
+    part: Element,
+    track: Track,
+    exportExpressive: boolean,
+    report: Report,
+  ): void {
     const dated = part.getFirstChildElement('dated');
     if (dated === null) return;
     const map = dated.getFirstChildElement('timeSignatureMap');
@@ -1397,7 +1429,7 @@ export class Msm {
       e = getNextSiblingElement('timeSignature', e)
     ) {
       const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(e)
+        ? Msm.readMillisecondsDateFromElement(e, report)
         : Math.round(parseFloat(getAttributeValue('date', e)));
 
       // absent is 4; present but unparsable stays NaN
@@ -1419,7 +1451,12 @@ export class Msm {
    * A marker with no `message` becomes the literal `'marker'`; one carrying an empty `message`
    * keeps the empty string, which is a different event.
    */
-  private parseMarkerMap(part: Element, track: Track, exportExpressive: boolean): void {
+  private parseMarkerMap(
+    part: Element,
+    track: Track,
+    exportExpressive: boolean,
+    report: Report,
+  ): void {
     const dated = part.getFirstChildElement('dated');
     if (dated === null) return;
     const map = dated.getFirstChildElement('markerMap');
@@ -1434,7 +1471,7 @@ export class Msm {
       const message = messageValue === null ? 'marker' : messageValue;
 
       const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(e)
+        ? Msm.readMillisecondsDateFromElement(e, report)
         : Math.round(parseFloat(getAttributeValue('date', e)));
       track.add(EventMaker.createMarker(date, message));
     }
@@ -1617,11 +1654,11 @@ export class Msm {
    * where milliseconds are expected. An element with neither attribute throws, here and in Java
    * (`Msm.java:1424` dereferences the null `Attribute` for an NPE).
    */
-  private static readMillisecondsDateFromElement(e: Element): number {
+  private static readMillisecondsDateFromElement(e: Element, report: Report): number {
     const millisecondsDate = attribute('milliseconds.date', e);
     if (millisecondsDate !== null) return Math.round(parseFloat(millisecondsDate.getValue()));
 
-    console.error(
+    report(
       `Missing attribute "milliseconds.date" in element ${e.toXML()}. Using attribute "date" instead.`,
     );
     const symbolicDate = attribute('date', e);

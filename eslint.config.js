@@ -322,16 +322,22 @@ export default tseslint.config(
   // SUCCESS path too; ARCHITECTURE.md's direction (diagnostics as values) is where that
   // happens.
   {
+    files: ['src/mei/**/*.ts', 'src/xml/**/*.ts', 'src/expression/**/*.ts'],
+    rules: {
+      'no-console': ['error', { allow: ['error'] }],
+    },
+  },
+  {
+    // RULE E5: these never print; a repair or skip goes to a `Report` sink.
     files: [
       'src/mpm/**/*.ts',
-      'src/mei/**/*.ts',
-      'src/xml/**/*.ts',
+      'src/msm/**/*.ts',
+      'src/midi/**/*.ts',
       'src/music/**/*.ts',
-      'src/expression/**/*.ts',
       'src/prelude/**/*.ts',
     ],
     rules: {
-      'no-console': ['error', { allow: ['error'] }],
+      'no-console': 'error',
     },
   },
 

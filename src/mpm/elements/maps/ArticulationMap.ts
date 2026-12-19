@@ -2,7 +2,7 @@ import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
-import { elementAt } from '../../../prelude/index.js';
+import { discard, elementAt, type Report } from '../../../prelude/index.js';
 import { GenericMap } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
@@ -338,7 +338,10 @@ export class ArticulationMap extends GenericMap {
    * `articulateNote` must be called for its side effects on every note, so it has to come
    * first and cannot be short-circuited away.
    */
-  renderArticulationToMap_noMillisecondModifiers(map: GenericMap | null): void {
+  renderArticulationToMap_noMillisecondModifiers(
+    map: GenericMap | null,
+    report: Report = discard,
+  ): void {
     if (map === null) return;
 
     // Notes with an explicit (i.e. non-default) articulation, and the data targeting each.
@@ -360,8 +363,8 @@ export class ArticulationMap extends GenericMap {
         const referee = entriesById.get(ad.noteid);
         if (referee === undefined) continue;
         if (referee.key !== ad.date)
-          console.error(
-            `Warning: articulation date and referee date do not match!\n    ${this.entryAt(articIndex).value.toXML()}\n    ${referee.value.toXML()}`,
+          report(
+            `articulation date and referee date do not match!\n    ${this.entryAt(articIndex).value.toXML()}\n    ${referee.value.toXML()}`,
           );
         fileUnder(referee.value, ad);
         continue;
@@ -390,8 +393,8 @@ export class ArticulationMap extends GenericMap {
 
       const aDef = aStyle.getDef(defaultArticulationAtt.getValue()) ?? null;
       if (aDef === null)
-        console.error(
-          `Warning: attribute ${defaultArticulationAtt.toXML()} in style element refers to an unknown articulationDef.`,
+        report(
+          `attribute ${defaultArticulationAtt.toXML()} in style element refers to an unknown articulationDef.`,
         );
       defaultArticulations.push({ key: styleEntry.key, value: aDef });
     }
@@ -432,8 +435,9 @@ export class ArticulationMap extends GenericMap {
   static renderArticulationToMap_noMillisecondModifiers(
     map: GenericMap,
     articulationMap: ArticulationMap,
+    report: Report = discard,
   ): void {
-    articulationMap.renderArticulationToMap_noMillisecondModifiers(map);
+    articulationMap.renderArticulationToMap_noMillisecondModifiers(map, report);
   }
 
   /**

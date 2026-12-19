@@ -1,6 +1,7 @@
 import { Attribute, Element } from '../../xml/XomTypes.js';
 import { AbstractXmlSubtree } from '../../xml/AbstractXmlSubtree.js';
 import {
+  discard,
   elementAt,
   err,
   filterMap,
@@ -10,9 +11,10 @@ import {
   ok,
   pipe,
   unwrapOr,
+  type Report,
   type Result,
 } from '../../prelude/index.js';
-import { type MpmParseError } from './parseError.js';
+import { valueOrReport, type MpmParseError } from './parseError.js';
 import {
   allChildElements,
   attribute,
@@ -40,7 +42,7 @@ import {
 import { Global } from './Global.js';
 import { Part } from './Part.js';
 import { GenericMap } from './maps/GenericMap.js';
-import type { RenderContext, RenderOptions } from '../RenderOptions.js';
+import { renderContext, type RenderContext, type RenderOptions } from '../RenderOptions.js';
 import type { Msm } from '../../msm/Msm.js';
 import { TempoMap } from './maps/TempoMap.js';
 import type { DynamicsMap } from './maps/DynamicsMap.js';
@@ -224,7 +226,7 @@ export class Performance extends AbstractXmlSubtree {
     const p = new Performance();
     const performance = new Element('performance', MPM_NAMESPACE);
     performance.addAttribute(new Attribute('name', name));
-    const parsed = p.readFrom(performance);
+    const parsed = p.readFrom(performance, discard);
     if (isErr(parsed)) return parsed;
     if (pulsesPerQuarter !== undefined) p.setPulsesPerQuarter(pulsesPerQuarter);
     if (id !== undefined) p.setId(id);
@@ -238,9 +240,12 @@ export class Performance extends AbstractXmlSubtree {
    * `Result` (see `elements/parseError.ts`) is what distinguishes "this MPM has no performances"
    * from "it has one that could not be read".
    */
-  static fromXml(xml: Element | null): Result<Performance, MpmParseError> {
+  static fromXml(
+    xml: Element | null,
+    report: Report = discard,
+  ): Result<Performance, MpmParseError> {
     if (xml === null) return err({ kind: 'noElement', what: 'Performance' });
-    return new Performance().readFrom(xml);
+    return new Performance().readFrom(xml, report);
   }
 
   /**
@@ -252,9 +257,9 @@ export class Performance extends AbstractXmlSubtree {
    * Parsing is not read-only: a `<performance>` without `pulsesPerQuarter` gets one added
    * (defaulting to 720) and one without a `<global>` child gets an empty one appended, so
    * that every performance is renderable afterwards. `<part>` children that fail to parse
-   * are skipped, and the reason `Part.fromXml` gives is dropped with them.
+   * are skipped, and the reason `Part.fromXml` gives goes to `report`.
    */
-  private readFrom(xml: Element): Result<Performance, MpmParseError> {
+  private readFrom(xml: Element, report: Report): Result<Performance, MpmParseError> {
     const name = attribute('name', xml);
     if (name === null || name.getValue() === '')
       return err({ kind: 'missingAttribute', what: 'Performance', attribute: 'name' });
@@ -281,11 +286,11 @@ export class Performance extends AbstractXmlSubtree {
     } else {
       // A `<global>` that will not parse leaves this null and the performance usable; see
       // {@link requireGlobalDated}.
-      this.global = unwrapOr(Global.createGlobal(globalElt), null);
+      this.global = valueOrReport(Global.createGlobal(globalElt, report), report);
     }
 
     const parts = allChildElements(this.getXml(), 'part');
-    for (const part of filterMap(parts, (e) => unwrapOr(Part.fromXml(e), null))) {
+    for (const part of filterMap(parts, (e) => valueOrReport(Part.fromXml(e, report), report))) {
       part.setGlobal(this.global);
       this.parts.push(part);
     }
@@ -541,7 +546,7 @@ export class Performance extends AbstractXmlSubtree {
   perform(msm: Msm, options?: RenderOptions): Msm {
     // One context per call, local to it, passed by reference down the render chain. It is
     // never stored anywhere that outlives this method (RULE I1, boundary 6).
-    const ctx: RenderContext = { options: options ?? {}, streamOrdinal: 0 };
+    const ctx = renderContext(options);
 
     const rendered = pipe(
       { ctx, msm },
@@ -622,7 +627,7 @@ export class Performance extends AbstractXmlSubtree {
     const rendered = pipe(
       Performance.collectGlobalMaps(globalDated),
       (collected) => this.distributeGlobalOrnamentation(collected, clone, mpm.ornamentation, ctx),
-      (collected) => this.renderGlobalTiming(collected, mpm),
+      (collected) => this.renderGlobalTiming(collected, mpm, ctx),
       (collected) => Performance.renderGlobalMilliseconds(collected, mpm, ctx),
     );
 
@@ -706,10 +711,11 @@ export class Performance extends AbstractXmlSubtree {
   private renderGlobalTiming(
     collected: At<CollectedMaps, 'symbolic'>,
     mpm: MpmMaps,
+    ctx: RenderContext,
   ): At<CollectedMaps, 'milliseconds'> {
     for (const m of collected.maps) {
       if (mpm.rubato !== null) mpm.rubato.renderRubatoToMap(m);
-      TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo);
+      TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo, ctx.report);
     }
     return collected as CollectedMaps as At<CollectedMaps, 'milliseconds'>;
   }
@@ -735,7 +741,7 @@ export class Performance extends AbstractXmlSubtree {
     for (const msmPart of state.clone.getParts()) {
       const mpmPart = this.getCorrespondingPart(msmPart);
       if (mpmPart === null)
-        console.error(
+        state.ctx.report(
           `No MPM part found that corresponds to MSM part ${getAttributeValue('number', msmPart)} "${getAttributeValue('name', msmPart)}"`,
         );
 
@@ -765,11 +771,12 @@ export class Performance extends AbstractXmlSubtree {
           this.renderPartAccentuation(part, mpm, global),
           mpm,
           global,
+          ctx,
         ),
-      (part) => Performance.renderPartArticulation(part, mpm),
+      (part) => Performance.renderPartArticulation(part, mpm, ctx),
       (part) => Performance.renderPartRubato(part, mpm),
       (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
-      (part) => this.renderPartTiming(part, mpm),
+      (part) => this.renderPartTiming(part, mpm, ctx),
       (part) => this.renderPartMilliseconds(part, mpm, ctx),
     );
   }
@@ -853,7 +860,7 @@ export class Performance extends AbstractXmlSubtree {
 
     let channelVolumeMap: GenericMap | null;
     if (mpm.dynamics !== null) {
-      channelVolumeMap = mpm.dynamics.renderDynamicsToMap(score);
+      channelVolumeMap = mpm.dynamics.renderDynamicsToMap(score, ctx.report);
     } else {
       if (score !== null) {
         // `getAllElements()` returns the live entry index by reference; the body only adds an
@@ -930,6 +937,7 @@ export class Performance extends AbstractXmlSubtree {
     state: At<PartRender, P>,
     mpm: MpmMaps,
     global: GlobalRender,
+    ctx: RenderContext,
   ): At<PartRender, P> {
     const { score } = state;
     if (score === null) return state;
@@ -948,7 +956,7 @@ export class Performance extends AbstractXmlSubtree {
       return { note, standIn };
     });
     // as `renderPartVoices` and `renderPartAccentuation` do it, the stand-ins in the notes' place
-    if (mpm.dynamics !== null) mpm.dynamics.renderDynamicsToMap(standIns);
+    if (mpm.dynamics !== null) mpm.dynamics.renderDynamicsToMap(standIns, ctx.report);
     else for (const { standIn } of pairs) standIn.addAttribute(new Attribute('velocity', '100.0'));
     if (mpm.metricalAccentuation !== null)
       mpm.metricalAccentuation.renderMetricalAccentuationToMap(
@@ -984,9 +992,10 @@ export class Performance extends AbstractXmlSubtree {
   private static renderPartArticulation(
     state: At<PartRender, 'symbolic'>,
     mpm: MpmMaps,
+    ctx: RenderContext,
   ): At<PartRender, 'symbolic'> {
     if (mpm.articulation !== null)
-      mpm.articulation.renderArticulationToMap_noMillisecondModifiers(state.score);
+      mpm.articulation.renderArticulationToMap_noMillisecondModifiers(state.score, ctx.report);
     return state;
   }
 
@@ -1027,8 +1036,9 @@ export class Performance extends AbstractXmlSubtree {
   private renderPartTiming(
     state: At<PartRender, 'displaced'>,
     mpm: MpmMaps,
+    ctx: RenderContext,
   ): At<PartRender, 'milliseconds'> {
-    for (const m of state.maps) TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo);
+    for (const m of state.maps) TempoMap.renderTempoToMap(m, this.getPPQ(), mpm.tempo, ctx.report);
     return state as PartRender as At<PartRender, 'milliseconds'>;
   }
 
@@ -1055,10 +1065,10 @@ export class Performance extends AbstractXmlSubtree {
     if (mpm.imprecisionTiming !== null)
       mpm.imprecisionTiming.renderImprecisionToMap(rendered.pedalMap, true, ctx);
 
-    TempoMap.renderTempoToMap(rendered.channelVolumeMap, this.getPPQ(), mpm.tempo);
+    TempoMap.renderTempoToMap(rendered.channelVolumeMap, this.getPPQ(), mpm.tempo, ctx.report);
     if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(rendered.channelVolumeMap);
 
-    TempoMap.renderTempoToMap(rendered.positionMap, this.getPPQ(), mpm.tempo);
+    TempoMap.renderTempoToMap(rendered.positionMap, this.getPPQ(), mpm.tempo, ctx.report);
     if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(rendered.positionMap);
 
     const { score } = rendered;

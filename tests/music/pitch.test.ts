@@ -1,11 +1,9 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
   accidDecimal2String,
   accidDecimal2unicodeString,
   accidString2decimal,
   accidString2word,
-  midi2PnameAccidOct,
-  midi2PnameAndAccid,
   midi2pname,
   pname2midi,
 } from '../../src/music/pitch.js';
@@ -245,121 +243,5 @@ describe('midi2pname', () => {
     // rounding 11.5 gives 12, which no case covers
     expect(midi2pname(11.5)).toBe('');
     expect(midi2pname(-1)).toBe('');
-  });
-});
-
-describe('midi2PnameAndAccid', () => {
-  it('should give the naturals no accidental', () => {
-    for (const [pitch, name] of [
-      [60, 'C'],
-      [62, 'D'],
-      [64, 'E'],
-      [65, 'F'],
-      [67, 'G'],
-      [69, 'A'],
-      [71, 'B'],
-    ] as [number, string][]) {
-      const out = ['', ''];
-      midi2PnameAndAccid(true, pitch, out);
-      expect(out).toEqual([name, '0.0']);
-    }
-  });
-
-  it('should spell the black keys as sharps when asked to', () => {
-    const results = [61, 63, 66, 68, 70].map((pitch) => {
-      const out = ['', ''];
-      midi2PnameAndAccid(true, pitch, out);
-      return out;
-    });
-    expect(results).toEqual([
-      ['C', '1.0'],
-      ['D', '1.0'],
-      ['F', '1.0'],
-      ['G', '1.0'],
-      ['A', '1.0'],
-    ]);
-  });
-
-  it('should spell the black keys as flats otherwise', () => {
-    const results = [61, 63, 66, 68, 70].map((pitch) => {
-      const out = ['', ''];
-      midi2PnameAndAccid(false, pitch, out);
-      return out;
-    });
-    expect(results).toEqual([
-      ['D', '-1.0'],
-      ['E', '-1.0'],
-      ['G', '-1.0'],
-      ['A', '-1.0'],
-      ['B', '-1.0'],
-    ]);
-  });
-
-  it('should blank both entries when the pitch class falls outside 0..11', () => {
-    const out = ['x', 'y'];
-    midi2PnameAndAccid(true, -1, out);
-    expect(out).toEqual(['', '']);
-  });
-
-  it('should complain and leave the array alone when it is too short', () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const out = ['x'];
-    midi2PnameAndAccid(true, 60, out);
-
-    expect(out).toEqual(['x']);
-    expect(errSpy).toHaveBeenCalled();
-    errSpy.mockRestore();
-  });
-});
-
-describe('midi2PnameAccidOct', () => {
-  it('should add the octave to pitch name and accidental', () => {
-    const out = ['', '', ''];
-    midi2PnameAccidOct(false, 60, out);
-    expect(out[0]).toBe('C');
-    expect(out[1]).toBe('0.0');
-    expect(out[2]).toBe('4');
-  });
-
-  it('should map the octave boundaries the way the MIDI octave table does', () => {
-    const octaveOf = (pitch: number) => {
-      const out = ['', '', ''];
-      midi2PnameAccidOct(true, pitch, out);
-      return out[2];
-    };
-
-    expect(octaveOf(21)).toBe('0');
-    expect(octaveOf(23)).toBe('0');
-    expect(octaveOf(24)).toBe('1');
-    expect(octaveOf(36)).toBe('2');
-    expect(octaveOf(48)).toBe('3');
-    expect(octaveOf(60)).toBe('4');
-    expect(octaveOf(72)).toBe('5');
-    expect(octaveOf(84)).toBe('6');
-    expect(octaveOf(96)).toBe('7');
-    expect(octaveOf(108)).toBe('8');
-    expect(octaveOf(127)).toBe('8');
-  });
-
-  it('should report octave -1 below the table', () => {
-    const out = ['', '', ''];
-    midi2PnameAccidOct(true, 20, out);
-    expect(out[2]).toBe('-1');
-  });
-
-  it('should leave the octave untouched when the pitch class is out of range', () => {
-    const out = ['', '', 'untouched'];
-    midi2PnameAccidOct(true, -1, out);
-    expect(out[2]).toBe('untouched');
-  });
-
-  it('should complain and leave the array alone when it is too short', () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const out = ['x', 'y'];
-    midi2PnameAccidOct(true, 60, out);
-
-    expect(out).toEqual(['x', 'y']);
-    expect(errSpy).toHaveBeenCalled();
-    errSpy.mockRestore();
   });
 });

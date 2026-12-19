@@ -2,7 +2,7 @@ import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { parseJavaDouble } from '../../../../supplementary/parseJavaDouble.js';
 import { MPM_NAMESPACE } from '../../../names.js';
-import { elementAt } from '../../../../prelude/index.js';
+import { discard, elementAt, type Report } from '../../../../prelude/index.js';
 
 /**
  * One `<note>` of an MPM v3 `<ornament>`'s note pool: an auxiliary note the ornament may
@@ -77,16 +77,18 @@ const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
  * The error is caught rather than propagated because there is no factory above this to catch
  * it and D16 forbids throwing on malformed v3 input.
  *
- * @returns null after logging when the value is not a usable number; the note is then skipped
+ * @returns null after reporting when the value is not a usable number; the note is then skipped
  *   rather than silently sounding at the principal's pitch, which would invent a note the
  *   document did not ask for.
  */
-function readPitchValue(kind: OrnamentPitchSpec['kind'], att: Attribute): OrnamentPitchSpec | null {
+function readPitchValue(
+  kind: OrnamentPitchSpec['kind'],
+  att: Attribute,
+  report: Report,
+): OrnamentPitchSpec | null {
   const value = readJavaDouble(att.getValue());
   if (value === null || !Number.isFinite(value)) {
-    console.error(
-      `Warning: attribute ${att.toXML()} of an ornament pool note is no number; the note is skipped.`,
-    );
+    report(`attribute ${att.toXML()} of an ornament pool note is no number; the note is skipped.`);
     return null;
   }
   return { kind, value };
@@ -117,24 +119,24 @@ export function readJavaDouble(text: string): number | null {
 
 /**
  * Apply the schematron's mutual exclusion leniently: more than one pitch
- * attribute is a document error, so it is logged, and the most explicit one wins —
+ * attribute is a document error, so it is reported, and the most explicit one wins —
  * `midi.pitch` > `interval.chromatic` > `interval.diatonic`, which is the order
  * `note.xml`'s own remarks rank them in ("most explicit", "more general", "context-sensitive").
  */
-function parsePitchSpec(xml: Element): OrnamentPitchSpec | null {
+function parsePitchSpec(xml: Element, report: Report): OrnamentPitchSpec | null {
   const midi = attribute('midi.pitch', xml);
   const chromatic = attribute('interval.chromatic', xml);
   const diatonic = attribute('interval.diatonic', xml);
 
   const present = [midi, chromatic, diatonic].filter((att) => att !== null);
   if (present.length > 1)
-    console.error(
-      `Warning: ornament pool note ${xml.toXML()} sets more than one of midi.pitch, interval.chromatic and interval.diatonic; only ${elementAt(present, 0, 'pitch attribute').getQualifiedName()} is used.`,
+    report(
+      `ornament pool note ${xml.toXML()} sets more than one of midi.pitch, interval.chromatic and interval.diatonic; only ${elementAt(present, 0, 'pitch attribute').getQualifiedName()} is used.`,
     );
 
-  if (midi !== null) return readPitchValue('midi', midi);
-  if (chromatic !== null) return readPitchValue('chromatic', chromatic);
-  if (diatonic !== null) return readPitchValue('diatonic', diatonic);
+  if (midi !== null) return readPitchValue('midi', midi, report);
+  if (chromatic !== null) return readPitchValue('chromatic', chromatic, report);
+  if (diatonic !== null) return readPitchValue('diatonic', diatonic, report);
   return DEFAULT_PITCH_SPEC;
 }
 
@@ -153,20 +155,20 @@ export class OrnamentNote {
   /**
    * Parse a pool `<note>` element.
    *
-   * @returns null after logging when the note cannot be used: with no `xml:id` nothing can
+   * @returns null after reporting when the note cannot be used: with no `xml:id` nothing can
    *   reference it (`note.order` is a list of ID references, so an anonymous pool note is
    *   unreachable by construction and its presence is an encoding error), and with an
-   *   unreadable pitch attribute its pitch is unknown. RULE E1: log and skip, never throw.
+   *   unreadable pitch attribute its pitch is unknown. RULE E1: report and skip, never throw.
    */
-  static fromXml(xml: Element): OrnamentNote | null {
+  static fromXml(xml: Element, report: Report = discard): OrnamentNote | null {
     const idAtt = attribute('id', xml);
     if (idAtt === null) {
-      console.error(
-        `Warning: ornament pool note ${xml.toXML()} has no xml:id and cannot be referenced from note.order; the note is skipped.`,
+      report(
+        `ornament pool note ${xml.toXML()} has no xml:id and cannot be referenced from note.order; the note is skipped.`,
       );
       return null;
     }
-    const pitchSpec = parsePitchSpec(xml);
+    const pitchSpec = parsePitchSpec(xml, report);
     if (pitchSpec === null) return null;
 
     const note = new OrnamentNote(idAtt.getValue(), pitchSpec);

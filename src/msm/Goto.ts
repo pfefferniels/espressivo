@@ -1,4 +1,5 @@
 import { Element, Attribute, Nodes } from '../xml/XomTypes.js';
+import { MissingNodeError, NumberFormatError } from '../xml/errors.js';
 
 /**
  * One jump in a `<sequencingMap>`: "on reaching {@link date}, continue at {@link targetDate}".
@@ -102,9 +103,11 @@ export class Goto {
    */
   private initFromElement(gt: Element): void {
     const dateAttribute = gt.getAttribute('date');
-    if (dateAttribute === null) throw new Error(`Missing attribute date in ${gt.toXML()}`);
+    if (dateAttribute === null)
+      throw new MissingNodeError(`Missing attribute date in ${gt.toXML()}`);
     this.date = parseFloat(dateAttribute.getValue());
-    if (Number.isNaN(this.date)) throw new Error(`Invalid attribute date in ${gt.toXML()}`);
+    if (Number.isNaN(this.date))
+      throw new NumberFormatError(`Invalid attribute date in ${gt.toXML()}`);
 
     const targetIdAttribute = gt.getAttribute('target.id');
     if (targetIdAttribute !== null && targetIdAttribute.getValue().length > 0) {
@@ -130,7 +133,9 @@ export class Goto {
     const targetDateAttribute = gt.getAttribute('target.date');
     if (targetDateAttribute === null) {
       if (this.target === null)
-        throw new Error(`Missing attribute target.date or a valid target.id in ${gt.toXML()}`);
+        throw new MissingNodeError(
+          `Missing attribute target.date or a valid target.id in ${gt.toXML()}`,
+        );
 
       // A target with no `date` becomes NaN rather than an error of its own, so it takes the
       // same route and raises the same message as a target with an unparsable one. Both
@@ -138,11 +143,11 @@ export class Goto {
       const targetOwnDate = this.target.getAttribute('date');
       this.targetDate = targetOwnDate === null ? NaN : parseFloat(targetOwnDate.getValue());
       if (Number.isNaN(this.targetDate))
-        throw new Error(`The target of ${gt.toXML()} has no valid attribute date.`);
+        throw new NumberFormatError(`The target of ${gt.toXML()} has no valid attribute date.`);
     } else {
       this.targetDate = parseFloat(targetDateAttribute.getValue());
       if (Number.isNaN(this.targetDate))
-        throw new Error(`Invalid attribute target.date in ${gt.toXML()}`);
+        throw new NumberFormatError(`Invalid attribute target.date in ${gt.toXML()}`);
     }
 
     const activityAttribute = gt.getAttribute('activity');

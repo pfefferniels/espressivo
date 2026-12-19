@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Msm } from '../../src/msm/Msm.js';
+import { collectInto } from '../../src/prelude/index.js';
 import { Element, Attribute } from '../../src/xml/XomTypes.js';
 import {
   Sequence,
@@ -1050,12 +1051,16 @@ describe('Msm', () => {
       const part = Msm.makePart('Piano', 1, 0, 0);
       const score = part.getFirstChildElement('dated')!.getFirstChildElement('score')!;
       // `date` in MSM ticks, read where milliseconds are expected — the documented last
-      // resort, and the reason it logs.
+      // resort, and the reason it reports.
       addNote(score, 480, 720, 60, { 'milliseconds.date.end': '1000' });
       msm.addPart(part);
 
-      const seq = msm.exportExpressiveMidi()!.getSequence();
+      const reports: string[] = [];
+      const seq = msm
+        .exportExpressiveMidi(undefined, undefined, { onDiagnostic: collectInto(reports) })
+        .getSequence();
       expect(shortMessages(seq, NOTE_ON).map((e) => e.getTick())).toEqual([480]);
+      expect(reports.some((r) => r.includes('Missing attribute "milliseconds.date"'))).toBe(true);
     });
 
     it('throws when an element carries neither milliseconds.date nor date', () => {

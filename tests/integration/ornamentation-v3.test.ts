@@ -47,7 +47,7 @@
  * RULE T2), and an integration case drives the expansion engine's repeat loops through the
  * whole pipeline.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -60,6 +60,7 @@ import type { Element } from '../../src/xml/XomTypes.js';
 import type { Midi } from '../../src/midi/Midi.js';
 import { messageStatus } from '../../src/midi/MidiTypes.js';
 import type { Performance } from '../../src/mpm/elements/Performance.js';
+import { collectInto } from '../../src/prelude/index.js';
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures-v3');
 const TIMEOUT = 10000;
@@ -186,15 +187,7 @@ function render(name: string): {
 } {
   const { msm, performance } = load(name);
   const warnings: string[] = [];
-  const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    warnings.push(args.map(String).join(' '));
-  });
-  let augmented: Msm;
-  try {
-    augmented = performance.perform(msm);
-  } finally {
-    spy.mockRestore();
-  }
+  const augmented = performance.perform(msm, { onDiagnostic: collectInto(warnings) });
   const notes = scoreNotes(augmented);
   return {
     notes,
@@ -1323,15 +1316,7 @@ describe('a negative intensity reaches neither the augmented MSM nor the MIDI ex
     () => {
       const { msm, performance } = loadDegenerate();
       const warnings: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        warnings.push(args.map(String).join(' '));
-      });
-      let augmented: Msm;
-      try {
-        augmented = performance.perform(msm);
-      } finally {
-        spy.mockRestore();
-      }
+      const augmented = performance.perform(msm, { onDiagnostic: collectInto(warnings) });
 
       const notes = scoreNotes(augmented);
       expect(notes).toHaveLength(3);
@@ -1369,13 +1354,7 @@ describe('a negative intensity reaches neither the augmented MSM nor the MIDI ex
     'exports to MIDI with three note-ons, three note-offs and no event at an unreal tick',
     () => {
       const { msm, performance } = loadDegenerate();
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      let midi: Midi | null;
-      try {
-        midi = msm.exportExpressiveMidi(performance);
-      } finally {
-        spy.mockRestore();
-      }
+      const midi: Midi | null = msm.exportExpressiveMidi(performance);
       expect(midi).not.toBeNull();
 
       const events = noteEvents(midi!);

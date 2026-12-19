@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { silenceConsoleError } from '../../../support/console.js';
 import { okValue } from '../../../support/result.js';
 import { Mpm } from '../../../../src/mpm/Mpm.js';
 import { Header } from '../../../../src/mpm/elements/Header.js';
@@ -64,16 +63,6 @@ function element(
 
 function styleDefElement(name: string, children: Element[] = []): Element {
   return element('styleDef', { name }, children);
-}
-
-/** Runs body with console.error silenced. */
-function quiet<T>(body: () => T): T {
-  const err = silenceConsoleError();
-  try {
-    return body();
-  } finally {
-    err.mockRestore();
-  }
 }
 
 /**
@@ -289,13 +278,10 @@ describe('Style, whatever the kind', () => {
       expect(gs.getDef('nope')).toBeUndefined();
     });
 
-    it('logs and does nothing when asked to add null', () => {
-      const err = silenceConsoleError();
+    it('does nothing when asked to add null', () => {
       const gs = createStyle('tempo', 'myStyle');
       gs.addDef(null as never);
       expect(gs.size()).toBe(0);
-      expect(err).toHaveBeenCalled();
-      err.mockRestore();
     });
 
     it('removes a def from the map and the xml', () => {
@@ -345,14 +331,12 @@ describe("Style<'tempo'>", () => {
   });
 
   it('skips malformed tempoDef children', () => {
-    const ts = quiet(() =>
-      parsed(
-        'tempo',
-        styleDefElement('default', [
-          element('tempoDef', { name: 'Broken' }),
-          element('tempoDef', { name: 'Allegro', value: '147.0' }),
-        ]),
-      ),
+    const ts = parsed(
+      'tempo',
+      styleDefElement('default', [
+        element('tempoDef', { name: 'Broken' }),
+        element('tempoDef', { name: 'Allegro', value: '147.0' }),
+      ]),
     );
     expect(ts.size()).toBe(1);
     expect(ts.getDef('Allegro')).toBeDefined();
@@ -386,7 +370,7 @@ describe("Style<'tempo'>", () => {
     });
 
     it('falls back to 100 bpm for an unresolvable string', () => {
-      expect(quiet(() => numericBpmValue('schnell', style()))).toBe(100.0);
+      expect(numericBpmValue('schnell', style())).toBe(100.0);
     });
 
     it('prefers the def over a numeric reading of the same string', () => {
@@ -400,11 +384,11 @@ describe("Style<'tempo'>", () => {
     });
 
     it('falls back to 100 bpm when the style is null and the string is not numeric', () => {
-      expect(quiet(() => numericBpmValue('Allegro', null))).toBe(100.0);
+      expect(numericBpmValue('Allegro', null)).toBe(100.0);
     });
 
     it('falls back to 100 bpm when the style has no matching def', () => {
-      expect(quiet(() => numericBpmValue('Allegro', createStyle('tempo', 'default')))).toBe(100.0);
+      expect(numericBpmValue('Allegro', createStyle('tempo', 'default'))).toBe(100.0);
     });
   });
 });
@@ -433,14 +417,12 @@ describe("Style<'dynamics'>", () => {
   });
 
   it('skips malformed dynamicsDef children', () => {
-    const ds = quiet(() =>
-      parsed(
-        'dynamics',
-        styleDefElement('default', [
-          element('dynamicsDef', { name: 'broken' }),
-          element('dynamicsDef', { name: 'pp', value: '36.0' }),
-        ]),
-      ),
+    const ds = parsed(
+      'dynamics',
+      styleDefElement('default', [
+        element('dynamicsDef', { name: 'broken' }),
+        element('dynamicsDef', { name: 'pp', value: '36.0' }),
+      ]),
     );
     expect(ds.size()).toBe(1);
   });
@@ -465,7 +447,7 @@ describe("Style<'dynamics'>", () => {
     });
 
     it('falls back to 100 for an unresolvable string', () => {
-      expect(quiet(() => numericDynamicsValue('laut', style()))).toBe(100.0);
+      expect(numericDynamicsValue('laut', style())).toBe(100.0);
     });
 
     it('still parses numbers when the style is null', () => {
@@ -473,13 +455,11 @@ describe("Style<'dynamics'>", () => {
     });
 
     it('falls back to 100 when the style is null and the string is not numeric', () => {
-      expect(quiet(() => numericDynamicsValue('ff', null))).toBe(100.0);
+      expect(numericDynamicsValue('ff', null)).toBe(100.0);
     });
 
     it('falls back to 100 when the style has no matching def', () => {
-      expect(quiet(() => numericDynamicsValue('ff', createStyle('dynamics', 'default')))).toBe(
-        100.0,
-      );
+      expect(numericDynamicsValue('ff', createStyle('dynamics', 'default'))).toBe(100.0);
     });
   });
 });
@@ -509,14 +489,12 @@ describe("Style<'articulation'>", () => {
   });
 
   it('skips articulationDef children without a name', () => {
-    const as = quiet(() =>
-      parsed(
-        'articulation',
-        styleDefElement('default', [
-          element('articulationDef', { relativeDuration: '0.9' }),
-          element('articulationDef', { name: 'tenuto', relativeDuration: '0.9' }),
-        ]),
-      ),
+    const as = parsed(
+      'articulation',
+      styleDefElement('default', [
+        element('articulationDef', { relativeDuration: '0.9' }),
+        element('articulationDef', { name: 'tenuto', relativeDuration: '0.9' }),
+      ]),
     );
     expect(as.size()).toBe(1);
   });
@@ -567,14 +545,12 @@ describe("Style<'rubato'>", () => {
   });
 
   it('skips rubatoDef children without a frameLength', () => {
-    const rs = quiet(() =>
-      parsed(
-        'rubato',
-        styleDefElement('default', [
-          element('rubatoDef', { name: 'broken' }),
-          element('rubatoDef', { name: 'plain', frameLength: '360.0' }),
-        ]),
-      ),
+    const rs = parsed(
+      'rubato',
+      styleDefElement('default', [
+        element('rubatoDef', { name: 'broken' }),
+        element('rubatoDef', { name: 'plain', frameLength: '360.0' }),
+      ]),
     );
     expect(rs.size()).toBe(1);
     expect(rs.getDef('plain')).toBeDefined();
@@ -636,14 +612,12 @@ describe("Style<'metricalAccentuation'>", () => {
   });
 
   it('skips accentuationPatternDef children without a name', () => {
-    const mas = quiet(() =>
-      parsed(
-        'metricalAccentuation',
-        styleDefElement('default', [
-          element('accentuationPatternDef', { length: '4.0' }),
-          element('accentuationPatternDef', { name: '3/4', length: '3.0' }),
-        ]),
-      ),
+    const mas = parsed(
+      'metricalAccentuation',
+      styleDefElement('default', [
+        element('accentuationPatternDef', { length: '4.0' }),
+        element('accentuationPatternDef', { name: '3/4', length: '3.0' }),
+      ]),
     );
     expect(mas.size()).toBe(1);
     expect(mas.getDef('3/4')).toBeDefined();

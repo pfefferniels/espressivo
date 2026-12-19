@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { okValue } from '../../support/result.js';
 import { expectOptionsRoundTrip } from '../../support/optionsRoundTrip.js';
 import {
@@ -20,7 +20,8 @@ import { Header } from '../../../src/mpm/elements/Header.js';
 import { createStyle } from '../../../src/mpm/elements/styles/style.js';
 import { OrnamentDef } from '../../../src/mpm/elements/styles/defs/OrnamentDef.js';
 import { FrameDomain, NoteOffShift } from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
-import type { RenderContext } from '../../../src/mpm/RenderOptions.js';
+import { renderContext, type RenderContext } from '../../../src/mpm/RenderOptions.js';
+import { collectInto, discard, type Report } from '../../../src/prelude/index.js';
 
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
@@ -1297,7 +1298,7 @@ describe('OrnamentationMap', () => {
 
   describe('applyOrnament', () => {
     const apply = (od: Ornament, chords: Element[][]) =>
-      applyOrnament(od, chords, chordSpacing(od, chords[0]?.[0] ?? null));
+      applyOrnament(od, chords, chordSpacing(od, chords[0]?.[0] ?? null, discard));
 
     it('should return an empty list and change nothing without an ornamentDef', () => {
       const od = orn();
@@ -1385,6 +1386,9 @@ function ornamentElement(body: string): Element {
  * The five defs are every `name.ref` this file uses. They carry no transformers, because these
  * cases assert what was read off the element and not what it renders to.
  */
+/** Where the readers below report; {@link captureReports} points it at a list. */
+let sink: Report = discard;
+
 function readOrnament(element: Element): Ornament {
   const map = OrnamentationMap.createOrnamentationMap();
   map.setHeaders(
@@ -1400,7 +1404,7 @@ function readOrnament(element: Element): Ornament {
   // The `<style>` switch shares position 0 with a `date="0.0"` ornament, so scan rather than
   // assume an index — and throw rather than return null, so a refusal is loud.
   for (let i = 0; i < map.size(); ++i) {
-    const od = map.getOrnamentDataOf(i);
+    const od = map.getOrnamentDataOf(i, sink);
     if (od !== null) return od;
   }
   throw new Error('getOrnamentDataOf refused the ornament');
@@ -1411,14 +1415,15 @@ function ornamentDataOf(body: string): Ornament {
   return readOrnament(ornamentElement(body));
 }
 
-/** silence and capture console.error for one call */
-function captureErrors(run: () => void): string[] {
-  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+/** the reports made during one call: `readOrnament` and `ctx` send theirs to {@link sink} */
+function captureReports(run: () => void): string[] {
+  const messages: string[] = [];
+  sink = collectInto(messages);
   try {
     run();
-    return spy.mock.calls.map((args) => String(args[0]));
+    return messages;
   } finally {
-    spy.mockRestore();
+    sink = discard;
   }
 }
 
@@ -1545,11 +1550,11 @@ describe('OrnamentData — v3 fields', () => {
 
   it('should fall back to 0 for an unusable repeat count, and say so every time', () => {
     // D16 ruling, PARITY.md §6.8: `parseJavaDouble` rejects `''` as Java does, so an empty
-    // attribute logs and takes the default rather than parsing as 0 through `Number`. Every
-    // row here therefore logs.
+    // attribute reports and takes the default rather than parsing as 0 through `Number`. Every
+    // row here therefore reports.
     for (const value of ['many', '', '-2', 'NaN', '0x10']) {
       let od: Ornament | null = null;
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         od = ornamentDataOf(`date="0.0" name.ref="trill" repetitions="${value}"/>`);
       });
       expect(od!.repetitions).toBe(0);
@@ -1564,9 +1569,9 @@ describe('OrnamentData — v3 fields', () => {
     expect(od.repetitions).toBe(3);
   });
 
-  it('should skip a pool note without an xml:id and log it', () => {
+  it('should skip a pool note without an xml:id and report it', () => {
     let od: Ornament | null = null;
-    const messages = captureErrors(() => {
+    const messages = captureReports(() => {
       od = ornamentDataOf(
         'date="0.0" name.ref="turn" note.order="#n2">' +
           '<note xml:id="n2" interval.chromatic="1.0"/>' +
@@ -1774,10 +1779,12 @@ describe('OrnamentationMap — expandOrnaments (D15)', () => {
     return { score, map };
   }
 
-  const ctx = (expandOrnaments?: boolean): RenderContext => ({
-    options: expandOrnaments === undefined ? {} : { expandOrnaments },
-    streamOrdinal: 0,
-  });
+  const ctx = (expandOrnaments?: boolean): RenderContext =>
+    renderContext(
+      expandOrnaments === undefined
+        ? { onDiagnostic: sink }
+        : { expandOrnaments, onDiagnostic: sink },
+    );
 
   it('should expand with no context, which is what every existing call site passes', () => {
     const { score, map } = v3Case();
@@ -1799,7 +1806,7 @@ describe('OrnamentationMap — expandOrnaments (D15)', () => {
 
   it('should leave the score untouched for expandOrnaments: false', () => {
     const { score, map } = v3Case();
-    const warnings = captureErrors(() => map.renderOrnamentationToMap(score, ctx(false)));
+    const warnings = captureReports(() => map.renderOrnamentationToMap(score, ctx(false)));
 
     // The two score notes and nothing else, with the principal still carrying its own id and
     // pitch: the ornament did not run at all rather than running and being undone.

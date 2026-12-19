@@ -1,6 +1,7 @@
 import type { Element } from '../../../../xml/XomTypes.js';
 import { OrnamentNote, readJavaDouble } from './OrnamentNote.js';
 import type { OrnamentDef } from '../../styles/defs/OrnamentDef.js';
+import { discard, type Report } from '../../../../prelude/index.js';
 
 /**
  * Read an `<ornament>`'s note pool: its `<note>` children, in document order.
@@ -23,10 +24,10 @@ import type { OrnamentDef } from '../../styles/defs/OrnamentDef.js';
  * `getChildElements(name)` is a plain scan of the child array with the same local-name,
  * namespace-agnostic matching.
  */
-export function parseOrnamentNotePool(xml: Element): OrnamentNote[] {
+export function parseOrnamentNotePool(xml: Element, report: Report = discard): OrnamentNote[] {
   const pool: OrnamentNote[] = [];
   for (const child of xml.getChildElements('note')) {
-    const note = OrnamentNote.fromXml(child);
+    const note = OrnamentNote.fromXml(child, report);
     if (note !== null) pool.push(note);
   }
   return pool;
@@ -39,7 +40,7 @@ export function parseOrnamentNotePool(xml: Element): OrnamentNote[] {
  * is played four times").
  *
  * Lenient in one direction only: `-1` is accepted, an undocumented meico extension meaning
- * "fill the frame", while any other unusable value is logged and falls back to the
+ * "fill the frame", while any other unusable value is reported and falls back to the
  * schema default `0` rather than propagating a `NaN` into a loop bound. Non-integers are
  * passed through untouched — rounding them would invent a rule no source states, and the
  * expansion engine owns what a fractional repeat count means.
@@ -49,11 +50,11 @@ export function parseOrnamentNotePool(xml: Element): OrnamentNote[] {
  * parser is observable — `repetitions=""` is unusable here and says so, where `Number` read it
  * as `0` and took the default silently.
  */
-export function parseOrnamentRepetitions(raw: string): number {
+export function parseOrnamentRepetitions(raw: string, report: Report = discard): number {
   const repetitions = readJavaDouble(raw);
   if (repetitions === null || !Number.isFinite(repetitions) || repetitions < -1) {
-    console.error(
-      `Warning: repetitions="${raw}" of an ornament element is no usable repeat count; 0 is used instead.`,
+    report(
+      `repetitions="${raw}" of an ornament element is no usable repeat count; 0 is used instead.`,
     );
     return 0;
   }

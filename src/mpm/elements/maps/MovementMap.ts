@@ -10,7 +10,7 @@ import {
   resolveMovement,
   type Movement,
 } from './data/movement.js';
-import { mapPresent, unwrapOr } from '../../../prelude/index.js';
+import { discard, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
 import { DEFAULT_MOVEMENT_SAMPLE_MAX_STEP } from '../../RenderOptions.js';
 import type { RenderContext } from '../../RenderOptions.js';
 import type { Normalized } from '../../../units.js';
@@ -118,14 +118,14 @@ export class MovementMap extends GenericMap {
    *
    * A `<movement>` without a `position` inherits where the previous one ended, so that a
    * chain of movements is continuous by default; where there is nothing to inherit, the
-   * instruction is logged and skipped (see {@link getPreviousPosition}).
+   * instruction is reported and skipped (see {@link getPreviousPosition}).
    *
    * Everything else is handed to {@link resolveMovement}, which picks the arm and applies
    * the defaults. Note that it branches on the *absence* of `@transition.to`, not on the
    * usability of its value: `parseFloat('x')` is `NaN`, which is not null, so a malformed
    * target still builds the transitioning arm and the span travels towards `NaN`.
    */
-  getMovementDataOf(index: number): Movement | null {
+  getMovementDataOf(index: number, report: Report = discard): Movement | null {
     const i = this.resolveEntryIndex(index, 'movement');
     if (i < 0) return null;
     const entry = this.entryAt(i);
@@ -136,7 +136,7 @@ export class MovementMap extends GenericMap {
     if (posAtt === null) {
       const inherited = this.getPreviousPosition(i);
       if (inherited === null) {
-        console.error(
+        report(
           `Cannot read movement at index ${String(i)}: it has no position attribute and the preceding movement has no transition.to to inherit one from. Skipping it.`,
         );
         return null;
@@ -256,7 +256,7 @@ export class MovementMap extends GenericMap {
     // `'positionMap'` contains "Map", so this cannot fail.
     const movementMap = unwrapOr(GenericMap.createGenericMap('positionMap'), null);
     for (let movementIndex = 0; movementIndex < this.size(); ++movementIndex) {
-      const md = this.getMovementDataOf(movementIndex);
+      const md = this.getMovementDataOf(movementIndex, ctx?.report ?? discard);
       if (md === null) continue;
       if (movementMap !== null && movementIndex < this.size() - 1 && md.startDate >= 0) {
         MovementMap.generateMovement(md, movementMap, ctx);

@@ -1,4 +1,5 @@
 import { numericBpmValue, type TempoStyle } from '../../styles/style.js';
+import { discard, type Report } from '../../../../prelude/index.js';
 
 /**
  * One `<tempo>` instruction as the renderer sees it: the two-armed sum an MPM tempo
@@ -140,11 +141,12 @@ export function resolveTempo(
   transitionToString: string | null,
   meanTempoAtString: string | null,
   style: TempoStyle | null,
+  report: Report = discard,
 ): Tempo {
-  const bpm = numericBpmValue(bpmString, style);
+  const bpm = numericBpmValue(bpmString, style, report);
   if (transitionToString === null) return constantTempo(span, bpmString, bpm);
 
-  const transitionTo = numericBpmValue(transitionToString, style);
+  const transitionTo = numericBpmValue(transitionToString, style, report);
   if (transitionTo === bpm) return constantTempo(span, bpmString, bpm);
 
   const transition = { transitionToString, transitionTo };

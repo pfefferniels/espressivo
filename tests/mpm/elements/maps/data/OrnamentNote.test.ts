@@ -1,6 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { OrnamentNote } from '../../../../../src/mpm/elements/maps/data/OrnamentNote.js';
 import { Builder, Element } from '../../../../../src/xml/XomTypes.js';
+import { collectInto, discard, type Report } from '../../../../../src/prelude/index.js';
 
 const MPM_NS = 'http://www.cemfi.de/mpm/ns/1.0';
 
@@ -9,19 +10,23 @@ function parseElement(xml: string): Element {
   return new Builder().build(xml).getRootElement();
 }
 
+/** Where {@link note} reports; {@link captureReports} points it at a list for one call. */
+let sink: Report = discard;
+
 /** parse a pool `<note>` given as source text */
 function note(attributes: string): OrnamentNote | null {
-  return OrnamentNote.fromXml(parseElement(`<note xmlns="${MPM_NS}" ${attributes}/>`));
+  return OrnamentNote.fromXml(parseElement(`<note xmlns="${MPM_NS}" ${attributes}/>`), sink);
 }
 
-/** silence and capture console.error for one call */
-function captureErrors(run: () => void): string[] {
-  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+/** the reports the parser made during one call */
+function captureReports(run: () => void): string[] {
+  const messages: string[] = [];
+  sink = collectInto(messages);
   try {
     run();
-    return spy.mock.calls.map((args) => String(args[0]));
+    return messages;
   } finally {
-    spy.mockRestore();
+    sink = discard;
   }
 }
 
@@ -70,7 +75,7 @@ describe('OrnamentNote', () => {
   describe('mutual exclusion (schematron note-pitch-mutual-exclusion)', () => {
     it('should let midi.pitch win over both intervals, with a warning', () => {
       let n: OrnamentNote | null = null;
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         n = note('xml:id="x" midi.pitch="60" interval.chromatic="2.0" interval.diatonic="1"');
       });
       expect(n!.pitchSpec).toEqual({ kind: 'midi', value: 60 });
@@ -80,7 +85,7 @@ describe('OrnamentNote', () => {
 
     it('should let interval.chromatic win over interval.diatonic, with a warning', () => {
       let n: OrnamentNote | null = null;
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         n = note('xml:id="x" interval.chromatic="2.0" interval.diatonic="1"');
       });
       expect(n!.pitchSpec).toEqual({ kind: 'chromatic', value: 2.0 });
@@ -88,18 +93,18 @@ describe('OrnamentNote', () => {
     });
 
     it('should not warn for a single pitch attribute', () => {
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         expect(note('xml:id="x" interval.diatonic="2"')).not.toBeNull();
       });
       expect(messages).toEqual([]);
     });
   });
 
-  describe('rejected notes (RULE E1 — log and skip, never throw)', () => {
+  describe('rejected notes (RULE E1 — report and skip, never throw)', () => {
     it('should skip a note without an xml:id', () => {
       // note.order addresses pool notes by id, so an anonymous pool note is unreachable
       let n: OrnamentNote | null = null;
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         n = note('interval.chromatic="1.0"');
       });
       expect(n).toBeNull();
@@ -108,7 +113,7 @@ describe('OrnamentNote', () => {
 
     it('should skip a note whose pitch value is not a number', () => {
       let n: OrnamentNote | null = null;
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         n = note('xml:id="bad" midi.pitch="sixty-four"');
       });
       expect(n).toBeNull();
@@ -121,7 +126,7 @@ describe('OrnamentNote', () => {
       // string exactly as `Double.parseDouble` does, so the note takes the same route as
       // every other unreadable pitch: logged and skipped.
       let n: OrnamentNote | null = null;
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         n = note('xml:id="empty" interval.chromatic=""');
       });
       expect(n).toBeNull();
@@ -129,7 +134,7 @@ describe('OrnamentNote', () => {
     });
 
     it('should never throw on malformed input', () => {
-      captureErrors(() => {
+      captureReports(() => {
         expect(() => note('midi.pitch="NaN"')).not.toThrow();
         expect(() => note('xml:id="a" midi.pitch="Infinity"')).not.toThrow();
         expect(() => note('xml:id="b" interval.diatonic="1 2 3"')).not.toThrow();
@@ -154,7 +159,7 @@ describe('OrnamentNote', () => {
       let suffixed: OrnamentNote | null = null;
       let nan: OrnamentNote | null = null;
       let infinite: OrnamentNote | null = null;
-      const messages = captureErrors(() => {
+      const messages = captureReports(() => {
         hex = note('xml:id="hex" midi.pitch="0x10"');
         suffixed = note('xml:id="suffixed" interval.chromatic="1d"');
         nan = note('xml:id="nan" midi.pitch="NaN"');
@@ -209,7 +214,7 @@ describe('OrnamentNote', () => {
 
     it('should normalise a mutually exclusive note to the winning attribute', () => {
       let n: OrnamentNote | null = null;
-      captureErrors(() => {
+      captureReports(() => {
         n = note('xml:id="x" midi.pitch="60" interval.diatonic="1"');
       });
       expect(n!.generateXML().toXML()).toBe(

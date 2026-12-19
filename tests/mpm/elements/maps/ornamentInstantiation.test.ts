@@ -1,4 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { collectInto, discard, type Report } from '../../../../src/prelude/index.js';
+import { renderContext, type RenderContext } from '../../../../src/mpm/RenderOptions.js';
 import { okValue } from '../../../support/result.js';
 import { OrnamentationMap } from '../../../../src/mpm/elements/maps/OrnamentationMap.js';
 import { GenericMap } from '../../../../src/mpm/elements/maps/GenericMap.js';
@@ -26,6 +28,12 @@ import {
 } from '../../../../src/mpm/elements/styles/defs/TemporalSpread.js';
 import type { OrnamentPitchSpec } from '../../../../src/mpm/elements/maps/data/OrnamentNote.js';
 import type { TemporalValue } from '../../../../src/mpm/elements/styles/defs/TemporalValue.js';
+
+/** Where a render reports; a test that checks the reports points it at a list for one render. */
+let sink: Report = discard;
+
+/** A render context that reports to {@link sink}. */
+const reporting = (): RenderContext => renderContext({ onDiagnostic: sink });
 
 /**
  * The MPM v3 discrete-note renderer, driven end to end through
@@ -197,7 +205,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n2', chromatic(1)), new OrnamentNote('n3', chromatic(-1))],
         id: 'orn1',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -255,7 +263,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n2 #P #n3 #P',
         notes: [new OrnamentNote('n2', chromatic(1)), new OrnamentNote('n3', chromatic(-1))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const ornament = map.getElement(1)!;
       expect(ornament.getAttributeValue('note.order.perf')).toBe('n2 P n3 P');
     });
@@ -297,7 +305,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n2', chromatic(1)), new OrnamentNote('n3', chromatic(-1))],
         id: 'orn2',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -410,7 +418,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n1', chromatic(1))],
         id: 'orn3',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -526,7 +534,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n1', chromatic(-2)), new OrnamentNote('n2', chromatic(2))],
         id: 'ornMs',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -560,7 +568,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1 #P',
         notes: [new OrnamentNote('n1', chromatic(-2))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       for (const entry of score.getAllElementsOfType('note'))
         expect(entry.value.getAttributeValue('ornament.date.offset')).toBeNull();
     });
@@ -594,7 +602,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n1', chromatic(-2)), new OrnamentNote('n2', chromatic(2))],
         id: 'ornMsEnd',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -619,13 +627,11 @@ describe('MPM v3 ornament instantiation', () => {
       // frameLength − frame.offset = 60 − (−30) = 90; the intensity-0 case below is where the
       // two part company.
       const logged: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        logged.push(args.map(String).join(' '));
-      });
+      sink = collectInto(logged);
       try {
         render();
       } finally {
-        spy.mockRestore();
+        sink = discard;
       }
       const warning = logged.find((line) => line.includes('head is dropped'));
       expect(warning).toBeDefined();
@@ -646,9 +652,7 @@ describe('MPM v3 ornament instantiation', () => {
        * by exactly one frameLength.
        */
       const logged: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        logged.push(args.map(String).join(' '));
-      });
+      sink = collectInto(logged);
       let notes: ReturnType<typeof notesOf> = [];
       try {
         const score = makeScore([makeNote('P', 0, 64)]);
@@ -668,10 +672,10 @@ describe('MPM v3 ornament instantiation', () => {
           notes: [new OrnamentNote('n1', chromatic(-2)), new OrnamentNote('n2', chromatic(2))],
           id: 'ornMsFlat',
         });
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
         notes = notesOf(score);
       } finally {
-        spy.mockRestore();
+        sink = discard;
       }
 
       expect(notes.map((note) => note.msFromEnd)).toEqual([-30, -30, -30]);
@@ -682,9 +686,7 @@ describe('MPM v3 ornament instantiation', () => {
 
     it('stays quiet for the same frame aligned at start', () => {
       const logged: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        logged.push(args.map(String).join(' '));
-      });
+      sink = collectInto(logged);
       try {
         const score = makeScore([makeNote('P', 0, 64)]);
         const map = makeMap([
@@ -700,9 +702,9 @@ describe('MPM v3 ornament instantiation', () => {
           noteOrder: '#n1 #P',
           notes: [new OrnamentNote('n1', chromatic(1))],
         });
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
       } finally {
-        spy.mockRestore();
+        sink = discard;
       }
       expect(logged.filter((line) => line.includes('head is dropped'))).toEqual([]);
     });
@@ -796,7 +798,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1 #P #n2',
         notes: [new OrnamentNote('n1', chromatic(1)), new OrnamentNote('n2', chromatic(-1))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -835,7 +837,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1 #P #n2',
         notes: [new OrnamentNote('n1', chromatic(1)), new OrnamentNote('n2', chromatic(-1))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
       expect(notes.map((note) => note.dynamics)).toEqual([-2, 0, 2]);
       expect(notes.map((note) => note.velocity)).toEqual([98, 100, 102]);
@@ -863,7 +865,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#g #P',
         notes: [new OrnamentNote('g', chromatic(2))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
       expect(notes.map((note) => [note.pitch, note.source, note.dynamics, note.velocity])).toEqual([
         [60, null, -4, 96],
@@ -888,7 +890,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: options.noteOrder,
         notes: options.notes ?? [new OrnamentNote('n1', chromatic(1))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -930,7 +932,7 @@ describe('MPM v3 ornament instantiation', () => {
           new OrnamentNote('n2', { kind: 'midi', value: 74 }),
         ],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
       // the principal-less frame anchors at the ornament's own date 0 and lasts as long as it
       // is: offset 0 + length 480 ⇒ onsets 0 and 480, the existing note untouched
@@ -953,7 +955,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1',
         notes: [new OrnamentNote('n1', chromatic(1))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       expect(notesOf(score)).toHaveLength(1);
     });
 
@@ -993,7 +995,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n2', chromatic(1))],
         id: 'ornParented',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
 
       const refs = notesOf(score).map((note) => note.ref);
       const parented = refs.indexOf('ornParented');
@@ -1025,7 +1027,7 @@ describe('MPM v3 ornament instantiation', () => {
             notes: [new OrnamentNote('n1', chromatic(1))],
             id,
           });
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
         const notes = notesOf(score);
         expect(notes.map((note) => note.date)).toEqual([0, 360, 360, 720]);
         expect(notes.map((note) => note.ref)).toEqual(['o1', 'o1', 'o2', 'o2']);
@@ -1050,7 +1052,7 @@ describe('MPM v3 ornament instantiation', () => {
             notes: [new OrnamentNote('n1', chromatic(1))],
             id,
           });
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
         expect(notesOf(score).map((note) => note.date)).toEqual([0, 720, 720, 1440]);
       },
       TIMEOUT,
@@ -1076,7 +1078,7 @@ describe('MPM v3 ornament instantiation', () => {
             notes: [new OrnamentNote('n1', chromatic(1))],
             id: nameRef,
           });
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
         // no head leftover: an "at start" ornament already begins at the principal's date
         expect(notesOf(score).map((note) => note.date)).toEqual([0, 360, 1080, 1440]);
       },
@@ -1103,7 +1105,7 @@ describe('MPM v3 ornament instantiation', () => {
             notes: [new OrnamentNote('n1', chromatic(1))],
             id: nameRef,
           });
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
         const notes = notesOf(score);
         // the tick ornament spans [0, 720] on its own cursor; the millisecond one is not scaled
         // against it and stays on the principal's date with its own markers
@@ -1134,7 +1136,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1 #P',
         notes: [new OrnamentNote('n1', chromatic(1))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       // the principal is left alone: nothing replaced it
       const notes = notesOf(score);
       expect(notes).toHaveLength(1);
@@ -1159,7 +1161,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1 #P',
         notes: [new OrnamentNote('n1', chromatic(1))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
       expect(notes.map((note) => note.date)).toEqual([0, 240]);
       expect(notes.map((note) => note.duration)).toEqual([240, 480]);
@@ -1219,7 +1221,7 @@ describe('MPM v3 ornament instantiation', () => {
         ],
         id: 'ornDrop',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
 
       const notes = notesOf(score);
       expect(notes).toHaveLength(2);
@@ -1279,7 +1281,7 @@ describe('MPM v3 ornament instantiation', () => {
         ],
         id: 'ornInf',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -1303,13 +1305,11 @@ describe('MPM v3 ornament instantiation', () => {
 
     it('says how many notes it dropped and why', () => {
       const logged: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        logged.push(args.map(String).join(' '));
-      });
+      sink = collectInto(logged);
       try {
         render();
       } finally {
-        spy.mockRestore();
+        sink = discard;
       }
       const warning = logged.find((line) => line.includes('not a finite number'));
       expect(warning).toBeDefined();
@@ -1349,13 +1349,11 @@ describe('MPM v3 ornament instantiation', () => {
       });
 
       const logged: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        logged.push(args.map(String).join(' '));
-      });
+      sink = collectInto(logged);
       try {
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
       } finally {
-        spy.mockRestore();
+        sink = discard;
       }
 
       const notes = notesOf(score);
@@ -1392,13 +1390,11 @@ describe('MPM v3 ornament instantiation', () => {
       });
 
       const logged: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        logged.push(args.map(String).join(' '));
-      });
+      sink = collectInto(logged);
       try {
-        map.renderOrnamentationToMap(score);
+        map.renderOrnamentationToMap(score, reporting());
       } finally {
-        spy.mockRestore();
+        sink = discard;
       }
       return { notes: notesOf(score), logged };
     };
@@ -1436,7 +1432,7 @@ describe('MPM v3 ornament instantiation', () => {
     });
   });
 
-  describe('a malformed note.order does not flood the console (W9)', () => {
+  describe('a malformed note.order does not flood the reports (W9)', () => {
     it(
       'reports the first diagnostics and counts the rest',
       () => {
@@ -1459,13 +1455,11 @@ describe('MPM v3 ornament instantiation', () => {
         });
 
         const logged: string[] = [];
-        const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-          logged.push(args.map(String).join(' '));
-        });
+        sink = collectInto(logged);
         try {
-          map.renderOrnamentationToMap(score);
+          map.renderOrnamentationToMap(score, reporting());
         } finally {
-          spy.mockRestore();
+          sink = discard;
         }
 
         // 2001 diagnostics in the array: one per unresolvable reference, plus the one saying
@@ -1524,7 +1518,7 @@ describe('MPM v3 ornament instantiation', () => {
       const score = makeScore([makeNote('a', 0, 60), makeNote('b', 0, 64), makeNote('c', 0, 67)]);
       const map = makeMap([makeDef('arpeggio', { v2FrameStart: -22, v2FrameLength: 44 })]);
       map.addOrnamentV2(0, 'arpeggio', 1.0, ['a', 'b', 'c'], 'orn1');
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const notes = score.getAllElementsOfType('note').map((entry) => entry.value);
       expect(notes).toHaveLength(3);
       expect(notes.map((note) => note.getAttributeValue('ornament.date.offset'))).toEqual([
@@ -1550,7 +1544,7 @@ describe('MPM v3 ornament instantiation', () => {
       const score = triad();
       const map = makeMap([def]);
       map.addOrnamentV3({ date: 0, nameRef: def.getName(), ...ornament });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return (name: string) =>
         score.getAllElementsOfType('note').map((entry) => entry.value.getAttributeValue(name));
     };
@@ -1651,7 +1645,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1 #P',
         notes: [new OrnamentNote('n1', { kind: 'diatonic', value: 1 })],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       expect(notesOf(score).map((note) => note.pitch)).toEqual([67, 66]);
     });
   });
@@ -1791,7 +1785,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n1', chromatic(1))],
         id: 'ornT',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
     };
 
@@ -1824,7 +1818,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n1 #n2',
         notes: [new OrnamentNote('n1', chromatic(1)), new OrnamentNote('n2', chromatic(2))],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
       expect(notes.map((note) => note.pitch)).toEqual([65, 66]);
       expect(notes.map((note) => note.anchor)).toEqual(['P', 'P']);
@@ -1847,7 +1841,7 @@ describe('MPM v3 ornament instantiation', () => {
           new OrnamentNote('n2', { kind: 'midi', value: 74 }),
         ],
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const generated = notesOf(score).filter((note) => note.generated === 'true');
       expect(generated).toHaveLength(2);
       expect(generated.map((note) => note.anchor)).toEqual([null, null]);
@@ -1883,7 +1877,7 @@ describe('MPM v3 ornament instantiation', () => {
         notes: [new OrnamentNote('n1', chromatic(1))],
         id: 'fresh',
       });
-      map.renderOrnamentationToMap(score);
+      map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
       expect(notes.map((note) => note.ref)).toEqual(['fresh', 'fresh']);
       expect(notes.map((note) => note.anchor)).toEqual(['P', 'P']);
@@ -1903,7 +1897,7 @@ describe('MPM v3 ornament instantiation', () => {
     it('still returns nothing on the v2 path, and still writes the v2 marker', () => {
       const data = orn({ ornamentDef: makeDef('fig', { v2FrameStart: -22, v2FrameLength: 44 }) });
       const one = new Element('note');
-      expect(applyOrnament(data, [[one]], chordSpacing(data, one))).toEqual([]);
+      expect(applyOrnament(data, [[one]], chordSpacing(data, one, discard))).toEqual([]);
       // a single chord goes to the *end* of the frame, −22 + 44 = 22: v2's out-of-loop
       // placement of the last chord, which for n = 1 is the only one
       expect(one.getAttributeValue('ornament.date.offset')).toBe('22');

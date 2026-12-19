@@ -253,6 +253,14 @@ they reject wrong types on their own; a check that reads a field first establish
 read (`readable`, `checkNested`, `requireOptionBag` in `src/api/validate.ts`). Two type tests stay:
 `requireXmlText`, and boolean flags where a truthy string would select the wrong branch.
 
+RULE E5 (the library never prints). A reader or render pass that repairs or skips input says so
+through a `Report` sink (`src/prelude/report.ts`): `RenderOptions.onDiagnostic` for a render or a
+MIDI export, the trailing `report` argument of `new Mpm(...)` and of the readers and factories it
+calls for a parse. The default sink is `discard`, and a report never changes what is produced.
+A dropped `Result` error goes to the sink through `valueOrReport` (`src/mpm/elements/parseError.ts`),
+not through `unwrapOr(..., null)`. `no-console` enforces it in `src/mpm`, `src/msm`, `src/midi`,
+`src/music` and `src/prelude`.
+
 ### 3.7 Units
 
 RULE U1 (compile-time brands). `src/units.ts` declares the brands `Ticks`, `Milliseconds`,
@@ -321,9 +329,9 @@ and no inheritance or incidental data structures. In order:
    `integrateDifference` that walks both partitions), replacing the per-dimension curve and distance
    near-copies; `prepare(doc)` once per corpus item; one alignment algorithm shared by
    `editScript` and `alignEvents`. The risk is summation order moving distances in the last bits.
-6. Diagnostics as values: a diagnostics channel on parse results and `RenderContext` replaces
-   `console.*` and `unwrapOr(..., null)`, and the library never prints. Bytes are safe as long as
-   the same elements are skipped (RULE E1); tests that spy on the console change.
+6. Diagnostics as values: RULE E5 holds in `src/mpm`, `src/msm`, `src/midi` and `src/music`;
+   `src/mei`, `src/xml` and `src/expression` still print. Bytes are safe as long as the same
+   elements are skipped (RULE E1).
 7. MEI to MSM conversion as a pure function: preprocess a copy and keep walk state (clocks, pending
    `endid` spans) in typed values rather than `currentDate` attributes on the input. The risk is
    `cross-validation`'s strict text comparison and the multi-`mdiv` blind spot (RULE T4).

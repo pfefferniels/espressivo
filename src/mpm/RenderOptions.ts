@@ -1,4 +1,4 @@
-import { foldl } from '../prelude/index.js';
+import { discard, foldl, type Report } from '../prelude/index.js';
 import type { Normalized } from '../units.js';
 
 /**
@@ -43,6 +43,12 @@ export interface RenderOptions {
    * never claimed.
    */
   readonly expandOrnaments?: boolean;
+
+  /**
+   * Receives a note for each element the render repairs or skips (an unresolvable reference,
+   * an unknown def, a clamped value). Defaults to {@link discard}: the library never prints.
+   */
+  readonly onDiagnostic?: Report;
 }
 
 /**
@@ -74,8 +80,15 @@ export const DEFAULT_EXPAND_ORNAMENTS = true;
  */
 export interface RenderContext {
   readonly options: RenderOptions;
+  /** {@link RenderOptions.onDiagnostic}, or {@link discard}. */
+  readonly report: Report;
   /** Monotonic ordinal of imprecision streams within this render. Mutable by design. */
   streamOrdinal: number;
+}
+
+/** A fresh context for one render. */
+export function renderContext(options: RenderOptions = {}): RenderContext {
+  return { options, report: options.onDiagnostic ?? discard, streamOrdinal: 0 };
 }
 
 /**

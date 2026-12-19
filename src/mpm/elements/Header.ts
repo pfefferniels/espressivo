@@ -3,7 +3,7 @@ import { AbstractXmlSubtree } from '../../xml/AbstractXmlSubtree.js';
 import { allChildElements, descendantElements } from '../../xml/tree.js';
 import { MissingNodeError } from '../../xml/errors.js';
 import { isStyleCollectionName, MPM_NAMESPACE } from '../names.js';
-import { err, isErr, type Result } from '../../prelude/index.js';
+import { discard, err, isErr, type Report, type Result } from '../../prelude/index.js';
 import { attemptParse, type MpmParseError } from './parseError.js';
 import {
   createStyle,
@@ -48,12 +48,15 @@ export class Header extends AbstractXmlSubtree {
    *
    * Reports the reason rather than printing it — see `elements/parseError.ts`.
    */
-  static createHeader(xml?: Element | null): Result<Header, MpmParseError> {
+  static createHeader(
+    xml?: Element | null,
+    report: Report = discard,
+  ): Result<Header, MpmParseError> {
     const source = xml === undefined ? new Element('header', MPM_NAMESPACE) : xml;
     if (source === null) return err({ kind: 'noElement', what: 'Header' });
     return attemptParse('Header', () => {
       const h = new Header();
-      h.parseData(source);
+      h.parseData(source, report);
       return h;
     });
   }
@@ -68,13 +71,13 @@ export class Header extends AbstractXmlSubtree {
    * is why {@link styleKindOfCollection} answers `'generic'` for unknown types rather than
    * rejecting them.
    */
-  protected parseData(xml: Element): void {
+  protected parseData(xml: Element, report: Report = discard): void {
     this.setXml(xml);
 
     const styles = descendantElements(this.getXml(), (e) =>
       isStyleCollectionName(e.getLocalName()),
     );
-    for (const style of styles) this.adoptStyleType(style);
+    for (const style of styles) this.adoptStyleType(style, report);
   }
 
   /**
@@ -96,7 +99,7 @@ export class Header extends AbstractXmlSubtree {
    * children that fail to parse are skipped, and duplicates of a name silently keep the
    * last one — the map is keyed by name.
    */
-  adoptStyleType(xml: Element): Map<string, AnyStyle> {
+  adoptStyleType(xml: Element, report: Report = discard): Map<string, AnyStyle> {
     const type = xml.getLocalName();
     if (this.styleDefs.get(type) !== undefined) this.removeStyleType(type);
 
@@ -105,11 +108,10 @@ export class Header extends AbstractXmlSubtree {
 
     for (const styleDef of allChildElements(xml, 'styleDef')) {
       // A `styleDef` that will not parse is skipped, not fatal — one malformed collection
-      // member must not lose the rest. This is the layer that prints, because it is the one
-      // that knows it is converting somebody's document.
-      const parsed = parseStyle(kind, styleDef);
+      // member must not lose the rest.
+      const parsed = parseStyle(kind, styleDef, report);
       if (isErr(parsed)) {
-        console.error(describeStyleError(parsed.error));
+        report(describeStyleError(parsed.error));
         continue;
       }
       styleDefsMap.set(parsed.value.getName(), parsed.value);

@@ -82,3 +82,6 @@ export { assertNever, matchKind, matchOn } from './match.js';
 export { pipe, flow, identity } from './fn.js';
 export type { Brand, Unbrand } from './newtype.js';
 export { refiner, unsafeBrand } from './newtype.js';
+
+export type { Report } from './report.js';
+export { discard, collectInto } from './report.js';

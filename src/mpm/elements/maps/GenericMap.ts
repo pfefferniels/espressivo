@@ -280,19 +280,6 @@ export class GenericMap extends AbstractXmlSubtree {
   getType(): string {
     return this.getXml().getLocalName();
   }
-  /**
-   * PARITY NOTE — a stub. Java's `GenericMap.setType` calls `Element.setLocalName()`, which
-   * the XomTypes layer does not implement (xmldom nodes cannot be renamed in place), so the
-   * validation still runs and still logs but the rename does not happen. A map's type is
-   * therefore fixed at construction; nothing in the MEI/MSM ⇒ MIDI pipeline calls this.
-   */
-  protected setType(type: string): void {
-    if (!type.includes('Map')) {
-      console.error(`Cannot set the specified map type. "${type}" must contain "Map".`);
-      return;
-    }
-  }
-
   setHeaders(globalHeader: Header | null, localHeader: Header | null): void {
     this.globalHeader = globalHeader;
     this.localHeader = localHeader;
@@ -417,17 +404,16 @@ export class GenericMap extends AbstractXmlSubtree {
     return this.elements.findIndex((e) => e.value === element);
   }
 
-  /** An element without a `date` is refused with a reason on stderr, and `-1` says so. */
+  /**
+   * Insert `xml` at its `@date`.
+   *
+   * @returns the new index, or -1 (nothing inserted) for an element without `date`, or a
+   *   `<style>` without `name.ref`
+   */
   addElement(xml: Element): number {
     const dateAtt = xml.getAttribute('date');
-    if (dateAtt === null) {
-      console.error("Cannot add the Element to GenericMap. Missing attribute 'date'.");
-      return -1;
-    }
-    if (xml.getLocalName() === 'style' && xml.getAttribute('name.ref') === null) {
-      console.error('Cannot add style Element without name.ref.');
-      return -1;
-    }
+    if (dateAtt === null) return -1;
+    if (xml.getLocalName() === 'style' && xml.getAttribute('name.ref') === null) return -1;
     const date = parseFloat(dateAtt.getValue());
     return this.insertElement({ key: date, value: xml }, false);
   }
