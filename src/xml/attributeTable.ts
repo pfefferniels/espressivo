@@ -31,8 +31,11 @@ import { fromEntriesExact, identity, mapValues } from '../prelude/index.js';
  * come back spelled differently.
  */
 export interface AttributeCodec<V> {
-  /** The attribute text `value` is written as. */
-  readonly encode: (value: V) => string;
+  /**
+   * The attribute text `value` is written as, or undefined for a value spelled by the
+   * attribute's absence: nothing is written, and a patch removes the attribute.
+   */
+  readonly encode: (value: V) => string | undefined;
   /** The value `text` stands for. Total: a malformed number decodes to `NaN`. */
   readonly decode: (text: string) => V;
 }
@@ -46,6 +49,15 @@ export const STRING_CODEC: AttributeCodec<string> = { encode: identity, decode: 
 /** A flag, written `true` or `false`; any text other than `true` decodes to false. */
 export const BOOLEAN_CODEC: AttributeCodec<boolean> = {
   encode: String,
+  decode: (text) => text === 'true',
+};
+
+/**
+ * A flag whose absence means false: `true` is written `true`, and `false` as no attribute. Read
+ * back, `true` is true, any other text false, and no attribute `undefined`.
+ */
+export const TRUE_OR_ABSENT_CODEC: AttributeCodec<boolean> = {
+  encode: (value) => (value ? 'true' : undefined),
   decode: (text) => text === 'true',
 };
 
@@ -105,7 +117,8 @@ function fieldsOf<O>(table: AttributeTable<O>): readonly (keyof O & string)[] {
 
 /**
  * Append the attributes `options` spells to `element`, in `table` order. A field `options`
- * leaves undefined is written as its row's `writeDefault`, or not at all where the row has none.
+ * leaves undefined is written as its row's `writeDefault`, or not at all where the row has none;
+ * a value its codec spells by absence is not written either.
  *
  * Precondition: `element` carries none of the table's attributes; a fresh element does not.
  * Postcondition: `element` gains one attribute per field written, after any it already had.
@@ -116,7 +129,8 @@ export function writeAttributes<O>(element: Element, table: AttributeTable<O>, o
     const field = table[key];
     const value = options[key] ?? field.writeDefault;
     if (value == null) continue;
-    element.addAttribute(newAttribute(field.name, field.codec.encode(value)));
+    const text = field.codec.encode(value);
+    if (text !== undefined) element.addAttribute(newAttribute(field.name, text));
   }
 }
 
@@ -142,7 +156,8 @@ export function readAttributes<O>(element: Element, table: AttributeTable<O>): O
 
 /**
  * Patch `element` in place: a field the patch does not carry leaves its attribute alone, one it
- * carries as `undefined` removes the attribute, and any other value is encoded and written.
+ * carries as `undefined` removes the attribute, and any other value is encoded and written, or
+ * removes the attribute where its codec spells the value by absence.
  *
  * An existing attribute keeps its position and a new one is appended, in `table` order
  * ({@link setAttributeText}); attributes the table does not name are untouched.

@@ -9,6 +9,7 @@ import {
   NUMBER_CODEC,
   NUMBER_OR_STRING_CODEC,
   STRING_CODEC,
+  TRUE_OR_ABSENT_CODEC,
   patchAttributes,
   readAttributes,
   writeAttributes,
@@ -128,6 +129,22 @@ describe('the codecs', () => {
   it('spell a number as String does: no trailing .0', () => {
     expect(NUMBER_CODEC.encode(720)).toBe('720');
     expect(NUMBER_CODEC.encode(0.25)).toBe('0.25');
+  });
+
+  it('spell a false flag by absence where the codec says so, on write and on patch', () => {
+    interface Flag {
+      readonly on?: boolean;
+    }
+    const FLAG: AttributeTable<Flag> = {
+      on: { name: 'on', codec: TRUE_OR_ABSENT_CODEC, required: false },
+    };
+    const e = new Element('flag');
+    writeAttributes(e, FLAG, { on: false });
+    expect(e.toXML()).toBe('<flag />');
+    patchAttributes(e, FLAG, { on: true });
+    expect(e.toXML()).toBe('<flag on="true" />');
+    patchAttributes(e, FLAG, { on: false });
+    expect(e.toXML()).toBe('<flag />');
   });
 
   it('read a number-or-name as a number only where that number spells the text', () => {
