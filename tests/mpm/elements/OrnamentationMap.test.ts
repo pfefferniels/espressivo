@@ -1468,6 +1468,15 @@ describe('addOrnament — v2 byte stability ()', () => {
       `<ornament xmlns="${MPM_NS}" date="2160" name.ref="trill" scale="0" note.order="descending pitch" />`,
     ],
     [
+      'an empty id list omitted, a scale beside 1.0 written',
+      () => {
+        const m = OrnamentationMap.createOrnamentationMap();
+        m.addOrnamentV2(360.0, 'trill', 0.5, [], 'orn4');
+        return m.getElement(0)!;
+      },
+      `<ornament xmlns="${MPM_NS}" date="360" name.ref="trill" scale="0.5" xml:id="orn4" />`,
+    ],
+    [
       'ids normalised on write',
       () => {
         const m = OrnamentationMap.createOrnamentationMap();
@@ -1890,6 +1899,41 @@ describe('addOrnament — the v3 options form (PARITY.md §6.2 D12)', () => {
     );
   });
 
+  it('should write every attribute in its order, the pool after them', () => {
+    const e = firstElement((m) =>
+      m.addOrnamentV3({
+        date: 720,
+        nameRef: 'turn',
+        noteid: '#p',
+        scale: 0.5,
+        noteOrder: ['n1', 'p'],
+        repetitions: 2,
+        id: 'orn6',
+        notes: [new OrnamentNote('n1', { kind: 'midi', value: 62 })],
+      }),
+    );
+    expect(e.toXML()).toBe(
+      `<ornament xmlns="${MPM_NS}" date="720" name.ref="turn" noteid="#p" scale="0.5" note.order="#n1 #p" repetitions="2" xml:id="orn6">` +
+        `<note xml:id="n1" midi.pitch="62" />` +
+        `</ornament>`,
+    );
+  });
+
+  it('should spell an empty noteid, note.order and id and a zero repetitions by absence', () => {
+    const e = firstElement((m) =>
+      m.addOrnamentV3({
+        date: 0,
+        nameRef: 'turn',
+        noteid: '',
+        noteOrder: '',
+        repetitions: 0,
+        id: '',
+        notes: [],
+      }),
+    );
+    expect(e.toXML()).toBe(`<ornament xmlns="${MPM_NS}" date="0" name.ref="turn" scale="0" />`);
+  });
+
   it('should always write scale, defaulting to the spec value 0.0', () => {
     // ≠ the v2 writer, which omits scale="1.0" while every reader defaults a missing
     // scale to 0.0 — writing 1.0 and reading it back would silently mute the gradient
@@ -2118,6 +2162,33 @@ describe('getOrnamentOptionsOf / updateOrnamentAt', () => {
     map.updateOrnamentAt(0, { scale: undefined });
     expect(map.getElement(0)?.getAttributeValue('scale')).toBe('0');
     expect(map.getOrnamentOptionsOf(0)?.scale).toBe(0);
+  });
+
+  it('appends the attributes a patch adds in the writer’s order, and removes what it omits', () => {
+    const map = makeMap();
+    map.addOrnamentV3({ date: 0, nameRef: 'trill' });
+
+    map.updateOrnamentAt(0, { id: 'orn1', repetitions: 2, noteOrder: ['n1'], noteid: '#p' });
+    expect(map.getElement(0)?.toXML()).toBe(
+      `<ornament xmlns="${MPM_NS}" date="0" name.ref="trill" scale="0" noteid="#p" note.order="#n1" repetitions="2" xml:id="orn1" />`,
+    );
+
+    map.updateOrnamentAt(0, { scale: 0.25, noteid: '', noteOrder: '', repetitions: 0, id: '' });
+    expect(map.getElement(0)?.toXML()).toBe(
+      `<ornament xmlns="${MPM_NS}" date="0" name.ref="trill" scale="0.25" />`,
+    );
+  });
+
+  it('restores an absent scale at the default, appended after what the element carries', () => {
+    const map = makeMap();
+    map.addOrnamentV3({ date: 0, nameRef: 'trill', id: 'orn1' });
+    const e = map.getElement(0)!;
+    e.removeAttribute(e.getAttribute('scale')!);
+
+    map.updateOrnamentAt(0, { scale: undefined });
+    expect(e.toXML()).toBe(
+      `<ornament xmlns="${MPM_NS}" date="0" name.ref="trill" xml:id="orn1" scale="0" />`,
+    );
   });
 
   it('writes through an existing attribute rather than moving it to the end', () => {

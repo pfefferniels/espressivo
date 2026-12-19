@@ -288,6 +288,78 @@ describe('ImprecisionMap', () => {
     });
   });
 
+  describe('the written bytes', () => {
+    // Whole-element assertions: the order of the attributes is byte-visible and no fixture
+    // writes a distribution (RULE T4), so these are what pin it.
+    const NS = Mpm.MPM_NAMESPACE;
+    const written = (add: (map: ImprecisionMap) => number): string => {
+      const map = ImprecisionMap.createImprecisionMap('timing');
+      return map.getElement(add(map))!.toXML();
+    };
+
+    it('uniform: date, the limits, the seed', () => {
+      expect(written((m) => m.addDistributionUniform(10, -20, 30, 42))).toBe(
+        `<distribution.uniform xmlns="${NS}" date="10" limit.lower="-20" limit.upper="30" seed="42" />`,
+      );
+      expect(written((m) => m.addDistributionUniform(0, -1.5, 1.5))).toBe(
+        `<distribution.uniform xmlns="${NS}" date="0" limit.lower="-1.5" limit.upper="1.5" />`,
+      );
+    });
+
+    it('gaussian: date, the deviation, the limits, the seed', () => {
+      expect(written((m) => m.addDistributionGaussian(10, 3.5, -15, 15, 99))).toBe(
+        `<distribution.gaussian xmlns="${NS}" date="10" deviation.standard="3.5" limit.lower="-15" limit.upper="15" seed="99" />`,
+      );
+      expect(written((m) => m.addDistributionGaussian(0, 2, -4, 4, null))).toBe(
+        `<distribution.gaussian xmlns="${NS}" date="0" deviation.standard="2" limit.lower="-4" limit.upper="4" />`,
+      );
+    });
+
+    it('triangular: date, the limits, the mode, the clips, the seed', () => {
+      expect(written((m) => m.addDistributionTriangular(50, -20, 20, 5, -15, 15, 123))).toBe(
+        `<distribution.triangular xmlns="${NS}" date="50" limit.lower="-20" limit.upper="20" mode="5" clip.lower="-15" clip.upper="15" seed="123" />`,
+      );
+      expect(written((m) => m.addDistributionTriangular(0, -2, 2, 0, -1, 1))).toBe(
+        `<distribution.triangular xmlns="${NS}" date="0" limit.lower="-2" limit.upper="2" mode="0" clip.lower="-1" clip.upper="1" />`,
+      );
+    });
+
+    it('brownian noise: date, the step width, the limits, the timing basis, the seed', () => {
+      expect(written((m) => m.addDistributionBrownianNoise(0, 3.5, -20, 20, 500, 77))).toBe(
+        `<distribution.correlated.brownianNoise xmlns="${NS}" date="0" stepWidth.max="3.5" limit.lower="-20" limit.upper="20" milliseconds.timingBasis="500" seed="77" />`,
+      );
+      expect(written((m) => m.addDistributionBrownianNoise(0, 1, -2, 2, 100))).toBe(
+        `<distribution.correlated.brownianNoise xmlns="${NS}" date="0" stepWidth.max="1" limit.lower="-2" limit.upper="2" milliseconds.timingBasis="100" />`,
+      );
+    });
+
+    it('compensating triangle: date, the correlation clamped at 0, limits, clips, basis, seed', () => {
+      expect(
+        written((m) => m.addDistributionCompensatingTriangle(0, 0.75, -15, 15, -10, 10, 300, 5)),
+      ).toBe(
+        `<distribution.correlated.compensatingTriangle xmlns="${NS}" date="0" degreeOfCorrelation="0.75" limit.lower="-15" limit.upper="15" clip.lower="-10" clip.upper="10" milliseconds.timingBasis="300" seed="5" />`,
+      );
+      expect(
+        written((m) => m.addDistributionCompensatingTriangle(0, -0.5, -1, 1, -1, 1, 200)),
+      ).toBe(
+        `<distribution.correlated.compensatingTriangle xmlns="${NS}" date="0" degreeOfCorrelation="0" limit.lower="-1" limit.upper="1" clip.lower="-1" clip.upper="1" milliseconds.timingBasis="200" />`,
+      );
+    });
+
+    it('list: the given element, its own attributes first, then date and the timing basis', () => {
+      const list = new Element(DISTRIBUTION_LIST, NS);
+      list.addAttribute(new Attribute('corresp', 'arg1'));
+      const measurement = new Element('measurement', NS);
+      measurement.addAttribute(new Attribute('value', '1.0'));
+      list.appendChild(measurement);
+      expect(written((m) => m.addDistributionList(100, list, 750))).toBe(
+        `<distribution.list xmlns="${NS}" corresp="arg1" date="100" milliseconds.timingBasis="750">` +
+          `<measurement value="1.0" />` +
+          `</distribution.list>`,
+      );
+    });
+  });
+
   describe('distributionAt', () => {
     it('should fail with `noEntry` for an empty map', () => {
       const map = ImprecisionMap.createImprecisionMap('timing');
