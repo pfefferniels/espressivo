@@ -16,9 +16,9 @@
  * ## The renderer's fabricated 100.0
  *
  * `styleScope.readLevel` answers `def | literal | unresolvable` and refuses to invent a value
- * for the third (`styleScope.ts:26-30`). That refusal is right for the *write* transform it
- * was built for: exaggerating around a level the author never wrote would move every other
- * level. It is wrong here.
+ * for the third (`LevelReading`'s `unresolvable`). That refusal is right for the *write*
+ * transform it was built for: exaggerating around a level the author never wrote would move
+ * every other level. It is wrong here.
  *
  * The renderer does not refuse: `numericBpmValue` and `numericDynamicsValue`
  * (`mpm/elements/styles/style.ts`) report and return 100.0, so `volume="?"` and
@@ -102,7 +102,7 @@ export interface ResolvedComparisonLevel {
  * Style lookup must be delegated to `styleScope` (the second shadowing rule): a part header
  * declaring `styleDef name="A"` hides the global `"A"` entirely while leaving `"B"` visible, and
  * a direct header scan gets that wrong in a way that changes a rendered velocity rather than
- * merely a lookup path (`styleScope.ts:8-15`, `levels.ts:38-46`).
+ * merely a lookup path (the header of `styleScope.ts`).
  *
  * A `def` whose own `@value` is non-finite is left as it is rather than promoted to the default:
  * the renderer found a def and used its number, and `NaN` is what it used. Inventing 100.0 here

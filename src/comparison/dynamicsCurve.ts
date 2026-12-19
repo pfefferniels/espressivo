@@ -5,7 +5,7 @@
  *
  * Rule 3 is the reason this module does not call `bezier.ts`'s `tForDate`. That
  * function inverts the curve's x-component by bisection and stops at a ONE-TICK tolerance in the
- * date domain (`bezier.ts:57-78`), so the renderer's `date ↦ volume` is a staircase with
+ * date domain, so the renderer's `date ↦ volume` is a staircase with
  * thousands of treads across a long transition and no smooth quadrature rule can converge
  * against it. The DEFINED comparison object is the smooth ideal Bézier; `tForDate` is the
  * renderer's approximation of it and belongs to the replay, where the divergence is bounded
@@ -16,16 +16,18 @@
  *
  * ## What the renderer does that a reader would not guess
  *
- * - Trailing transitions are inert, exactly as in tempo: `DynamicsMap.getEndDate:187-193`
- *   has the same `MAX_VALUE` shape, so a trailing `volume=40 transition.to=100` performs a flat
- *   40. `all_maps.mpm` ends with `volume="80" transition.to="110"` and its reference rendering
- *   shows velocities around 80, not a crescendo.
- * - `@curvature` and `@protraction` are read only in the transition branch
- *   (`DynamicsMap.ts:170-181`), default 0.0, and are clamped to `[0,1]` and `[−1,1]` on the way
- *   in. `<movement>` defaults to 0.4 instead, which is why the shared Bézier
+ * - Trailing transitions are inert, exactly as in tempo: `GenericMap.nextDateOfType`, which
+ *   ends a `<dynamics>` span, has the same `MAX_VALUE` shape, so a trailing
+ *   `volume=40 transition.to=100` performs a flat 40. `all_maps.mpm` ends with
+ *   `volume="80" transition.to="110"` and its reference rendering shows velocities around 80,
+ *   not a crescendo.
+ * - `@curvature` and `@protraction` are read only in the transition branch of
+ *   `DynamicsMap.getDynamicsDataOf`, default 0.0, and are clamped to `[0,1]` and `[−1,1]` on
+ *   the way in. `<movement>` defaults to 0.4 instead, which is why the shared Bézier
  *   machinery must not share a default.
  * - The neutral is velocity 100, before the first instruction and for a wholly absent map
- *   (`DynamicsMap.ts:251-253`) — not a left extension of the first instruction.
+ *   (`dynamicsVelocities`, `defaultVelocities`) — not a left extension of the first
+ *   instruction.
  * - `@subNoteDynamics` switches the rendering MECHANISM and is a structural finding, never a
  *   curve difference: on a sub-note span every note is pinned to velocity 100 and the shape
  *   becomes a CC 7 channel-volume curve. Two documents identical but for the flag are distance 0
@@ -45,7 +47,7 @@ import { resolutionAt, type OrderedMapView } from './document.js';
 import { heldSegmentAt, type TickSpan } from './segments.js';
 import { comparisonRowFor } from './registry.js';
 
-/** `DynamicsMap.renderDynamicsToMap`'s pin for notes with no dynamics in force. */
+/** `DEFAULT_VELOCITY` (`render/velocity.ts`): the pin for notes with no dynamics in force. */
 export const NEUTRAL_VELOCITY = 100;
 
 export type DynamicsSegment =
@@ -106,8 +108,8 @@ export function neutralDynamicsCurve(): DynamicsCurve {
 }
 
 /**
- * `DynamicsMap.clampCurvature` / `clampProtraction`, applied on the way in — including what they
- * do to a value that is not a number.
+ * The curvature and protraction clamps `DynamicsMap.getDynamicsDataOf` applies when it reads an
+ * instruction, including what they do to a value that is not a number.
  *
  * The clamps are two comparisons, `value < 0` and `value > 1`, and `NaN` fails both — so an
  * unusable `@curvature` reaches the curve as `NaN` rather than as the 0.0 an absent one gets.
@@ -178,15 +180,15 @@ interface RawDynamics {
 /**
  * Build the performed dynamics curve of one scope.
  *
- * Span ends follow the same-local-name rule (`DynamicsMap.getEndDate:187-193` scans for the
- * next `<dynamics>`), so a `<style>` between two instructions is transparent — unlike
+ * Span ends follow the same-local-name rule (`GenericMap.nextDateOfType` scans for the next
+ * `<dynamics>`), so a `<style>` between two instructions is transparent — unlike
  * `asynchronyMap`, where it is not.
  *
  * A `<dynamics>` with no `@volume` is a SKIP, not a no-op. `getDynamicsDataOf` rejects
- * it (`DynamicsMap.ts:162-163`), but `getEndDate:187-193` scans for the next element NAMED
+ * it, but `nextDateOfType` scans for the next element NAMED
  * `dynamics` regardless of whether it parses, so the volume-less element still ends the previous
- * span; `renderDynamicsToMap` then `continue`s past it and the next valid instruction's inner
- * loop pins every note in the gap to `velocity="100.0"` (`DynamicsMap.ts:251-253`). Same shape as
+ * span; `DynamicsMap.getDynamicsSpans` drops it, and `dynamicsVelocities` pins every note in the
+ * gap, up to the next valid instruction, to `velocity="100.0"`. Same shape as
  * tempo's skip rule, same constant, a different mechanism. Reading it as "the previous span
  * continues" costs `|ln 60 − ln 100| = 0.511` nepers — 5.36 JND — held across the whole gap.
  *
@@ -307,7 +309,7 @@ export function readDynamicsSegments(
         detail:
           'no @volume: the renderer skips the instruction but still ends the previous span ' +
           'with it, and pins every note up to the next valid <dynamics> to velocity 100 ' +
-          '(DynamicsMap.ts:251-253)',
+          '(dynamicsVelocities)',
       });
       const nextValid = elementAtOrNull(
         valid,
@@ -374,7 +376,7 @@ export function readDynamicsSegments(
           kind: 'inert-transition',
           dateTicks: raw.dateTicks,
           detail:
-            'last <dynamics> of the map: getEndDate is MAX_VALUE, so @transition.to is ' +
+            'last <dynamics> of the map: nextDateOfType is MAX_VALUE, so @transition.to is ' +
             'inert and the span performs flat at @volume',
         });
     }
@@ -387,7 +389,7 @@ export function readDynamicsSegments(
       });
 
     // Structural, never a curve difference — and inert on the last instruction, by the same
-    // size()-1 guard the trailing rule uses (`DynamicsMap.ts:223`).
+    // size()-1 guard the trailing rule uses (`DynamicsMap.getDynamicsSpans`).
     if (raw.subNoteDynamics && !isTrailing)
       notes.push({
         kind: 'sub-note-mechanism',

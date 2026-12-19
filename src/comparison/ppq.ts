@@ -21,8 +21,8 @@ import { attribute } from '../xml/tree.js';
 
 /**
  * MPM's documented default, and the value `Performance` assumes when a document declares none
- * (`Performance.ts:134`, written back into the document at `:196-200` — one of the parse-time
- * mutations this module exists to avoid provoking).
+ * (`Performance`'s `pulsesPerQuarter` initialiser, written back into the document by its parse,
+ * `readFrom` — one of the parse-time mutations this module exists to avoid provoking).
  */
 export const DEFAULT_PPQ = 720;
 
@@ -48,7 +48,7 @@ export interface PpqReading {
  * Read one `<performance>`'s tick grid without constructing `Performance`.
  *
  * `parseInt` rather than `parseFloat`, because that is what the renderer uses
- * (`Performance.ts:202`) and it is lenient in a way that shows up in real documents:
+ * (`Performance`'s `readFrom`) and it is lenient in a way that shows up in real documents:
  * `parseInt("720.5")` is 720. A non-positive or unparseable value cannot index a grid, so
  * the default stands in and the raw text is carried for the report.
  */
@@ -117,7 +117,7 @@ export function normalizePpq(a: PpqReading, b: PpqReading): PpqNormalization {
  * A date in one document's own ticks, on the common grid.
  *
  * `NaN` in, `NaN` out: `datedView` keeps unparseable dates as `NaN` on purpose
- * (`datedView.ts:17-27`), and silently repairing one here would move an instruction the
+ * (`orderedEntries`, `datedView.ts`), and silently repairing one here would move an instruction the
  * renderer puts at the front of the map.
  */
 export function toCommonTicks(date: number, factor: number): number {

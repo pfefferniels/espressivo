@@ -9,7 +9,7 @@
  * ## The timeline is emitted events, and an emitted event HOLDS
  *
  * `renderMovementToMap` does not annotate notes; it builds a `positionMap` of `<position>`
- * elements and `Msm.parsePositionMap:1422-1454` turns every one into a MIDI control change — no
+ * elements and `Msm.parsePositionMap` turns every one into a MIDI control change — no
  * thinning, no reset. A control change persists until the next one on the same controller, so
  * the performed position at `t` is the value of the last event at or before `t`. Three
  * consequences:
@@ -20,7 +20,7 @@
  * - After the last rendered span the last emitted value HOLDS to the end of the window — its
  *   `@transition.to`, or its `@position` on a constant movement. Modelling the tail as 0 would
  *   claim a pedal lift the performance never makes.
- * - A skipped movement leaves a hold, not a gap. `getEndDate:153-159` scans for the next element
+ * - A skipped movement leaves a hold, not a gap. `nextDateOfType` scans for the next element
  *   named `movement` whether or not that movement parses, so the previous span still ends there
  *   while nothing new is emitted. Executed: a constant `position="1.0"` at 0, an unreadable
  *   movement at 360 and a transition at 720 emit events at 0 and then not again until 720.
@@ -32,7 +32,7 @@
  * ## The exclusion is by ENTRY INDEX, and a trailing `<style>` resurrects a movement
  *
  * ```ts
- * // MovementMap.renderMovementToMap:173-183
+ * // MovementMap.renderMovementToMap
  * for (let movementIndex = 0; movementIndex < this.size(); ++movementIndex) {
  *   const md = this.getMovementDataOf(movementIndex);
  *   if (md === null) continue;
@@ -41,7 +41,7 @@
  *
  * `size()` counts every entry, `<style>` switches included, so the guard excludes the last ENTRY
  * and not the last movement. Put any entry after the last `<movement>` — a trailing `<style>` —
- * and the last movement is inside the guard and renders, with `getEndDate` returning
+ * and the last movement is inside the guard and renders, with `nextDateOfType` returning
  * `Number.MAX_VALUE` because there is no next movement to find. Measured on two movements
  * `1.0 → 0.0` at 0 and `0.5 → 0.0` at 720: 17 events over [0, 720] without the trailing style,
  * 26 events over [0, 1.798·10³⁰⁸] with it. A LEADING `<style>`, or one between the two
@@ -57,14 +57,14 @@
  * ## `⊥` here is the non-monotone date component
  *
  * `<movement>` has no clamps — `resolveMovement` takes `@curvature`/`@protraction` and uses
- * them, where `DynamicsMap.ts:170-181` clamps to `[0,1]` and `[−1,1]`. Out of those ranges the
- * inner control points leave the unit square, `x(t)` stops being monotone, and the sampler emits
- * events whose dates go backwards: there is no `date ↦ position` function to compare, so the
- * rule takes the span with it. A floor on the damage rather than an exact account — a
- * non-monotone `x` can also place events outside the span entirely, which the ⊥ span does not
- * model.
+ * them, where `DynamicsMap.getDynamicsDataOf` clamps to `[0,1]` and `[−1,1]`. Out of those
+ * ranges the inner control points leave the unit square, `x(t)` stops being monotone, and the
+ * sampler emits events whose dates go backwards: there is no `date ↦ position` function to
+ * compare, so the rule takes the span with it. A floor on the damage rather than an exact
+ * account — a non-monotone `x` can also place events outside the span entirely, which the ⊥
+ * span does not model.
  *
- * Position values are a different case: `EventMaker.createControlChange:530-544` clamps the
+ * Position values are a different case: `EventMaker.createControlChange` clamps the
  * controller value into 0..127, so a `@position` outside [0,1] is performed at the bound and
  * compares as what is performed (the "resolved" — the renderer's repair happens before the
  * domain test). The smoothstep's value fraction stays in [0,1], so clamping the two endpoints
@@ -98,13 +98,13 @@ export const DEFAULT_MOVEMENT_CURVATURE = 0.4;
 /** `data/movement.ts`. */
 export const DEFAULT_MOVEMENT_PROTRACTION = 0;
 
-/** The renderer's own `getEndDate` sentinel for "no next movement" (`MovementMap.ts:158`). */
+/** The renderer's own sentinel for "no next movement" (`GenericMap.nextDateOfType`). */
 export const UNBOUNDED_END_TICKS = Number.MAX_VALUE;
 
 /** `'sustain'` — `data/movement.ts`, and the only value the MIDI export maps to CC 64. */
 export const DEFAULT_CONTROLLER = 'sustain';
 
-/** The two controller names `Msm.parsePositionMap:1445-1449` knows; everything else is CC 0. */
+/** The two controller names `Msm.parsePositionMap` knows; everything else is CC 0. */
 export const MAPPED_CONTROLLERS: readonly string[] = ['sustain', 'soft'];
 
 /** What a span performs, once the reader has resolved it. */
@@ -200,7 +200,7 @@ interface RawMovement {
 }
 
 /**
- * `MovementMap.getPreviousPosition:163-172`, transliterated.
+ * `MovementMap.getPreviousPosition`, transliterated.
  *
  * The scan is over ENTRY indices and takes the nearest entry named `movement`, so a `<style>`
  * sitting between two movements is stepped over rather than inherited from — which is why the
@@ -221,7 +221,7 @@ function inheritedPosition(entries: OrderedMapView['entries'], index: number): n
 }
 
 /**
- * The positions of the entries named `movement`, ascending — `getEndDate:153-159`'s look-ahead
+ * The positions of the entries named `movement`, ascending — `nextDateOfType`'s look-ahead
  * for the whole map, computed once.
  *
  * The scan runs once per movement, unconditionally, so a per-movement `entries.slice(index +
@@ -235,7 +235,7 @@ function movementPositions(entries: OrderedMapView['entries']): readonly number[
   );
 }
 
-/** `MovementMap.getEndDate:153-159` — the next entry named `movement`, else `MAX_VALUE`. */
+/** `GenericMap.nextDateOfType` — the next entry named `movement`, else `MAX_VALUE`. */
 function endTicksOf(
   view: OrderedMapView,
   movements: readonly number[],
@@ -253,7 +253,7 @@ function endTicksOf(
 /**
  * Build the performed pedal curve of one scope.
  *
- * Span ends follow the same-local-name rule (`getEndDate:153-159` tests for `movement`), so a
+ * Span ends follow the same-local-name rule (`nextDateOfType` tests for `movement`), so a
  * `<style>` between two movements is transparent to the span — while a `<style>` after the last
  * movement is not transparent to the render guard, which is the whole subject.
  *
@@ -286,7 +286,7 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
         kind: 'trailing-movement',
         dateTicks,
         detail:
-          'last ENTRY of the map: renderMovementToMap:173-183 never enters the render for it, ' +
+          'last ENTRY of the map: renderMovementToMap never enters the render for it, ' +
           'so it contributes no span at all and its own position is never performed. ' +
           'A movementMap with a single <movement> renders zero controller events.',
       });
@@ -314,8 +314,8 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
           dateTicks,
           detail:
             'no @position and the preceding movement has no @transition.to to inherit one ' +
-            'from: getMovementDataOf logs and returns null, and the movement is dropped ' +
-            '(MovementMap.ts:124-133). Java throws a NullPointerException here instead and ' +
+            'from: MovementMap.getMovementDataOf reports it and returns null, and the ' +
+            'movement is dropped. Java throws a NullPointerException here instead and ' +
             'aborts the whole render — see PARITY.md P2.',
         });
         continue;
@@ -326,7 +326,7 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
         dateTicks,
         detail:
           `no @position: inherited ${String(fallback)} from the nearest preceding <movement>, ` +
-          'the scan stepping over any entry that is not one (MovementMap.ts:163-172)',
+          'the scan stepping over any entry that is not one (MovementMap.getPreviousPosition)',
       });
     } else {
       position = parseFloat(positionText);
@@ -347,7 +347,8 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
         dateTicks,
         detail:
           'a position outside [0,1]: the MIDI export clamps the controller value into 0..127 ' +
-          '(EventMaker.ts:536), so the span performs at the bound and compares as performed',
+          '(EventMaker.createControlChange), so the span performs at the bound and compares as ' +
+          'performed',
       });
 
     if (!controllers.includes(controller)) controllers.push(controller);
@@ -357,7 +358,7 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
         kind: 'foreign-controller',
         dateTicks,
         detail:
-          `@controller="${controller}": Msm.parsePositionMap:1445-1449 maps only "sustain" and ` +
+          `@controller="${controller}": Msm.parsePositionMap maps only "sustain" and ` +
           '"soft", and every other name falls through to controller number 0 — BANK SELECT, ' +
           'not a pedal. A structural finding, never a curve difference.',
       });
@@ -435,7 +436,7 @@ function assembleTimeline(
         detail:
           'an entry after the last <movement> — a trailing <style>, typically — moves the ' +
           '`movementIndex < size() - 1` guard past this movement, so it renders with ' +
-          'getEndDate = Number.MAX_VALUE: a real performed transition, bounded by ' +
+          'nextDateOfType = Number.MAX_VALUE: a real performed transition, bounded by ' +
           'the comparison window; over any real window it sits at u ~ 1e-305, i.e. flat at ' +
           '@position, which is the same outcome by a different route.',
       });
@@ -509,9 +510,10 @@ function shapeOf(raw: RawMovement, notes: PedalCurveNote[]): Valued<PedalShape> 
       dateTicks: raw.dateTicks,
       detail:
         `@curvature=${String(raw.curvature)} / @protraction=${String(raw.protraction)} outside ` +
-        '[0,1] × [−1,1], which <movement> does not clamp (contrast DynamicsMap.ts:170-181): ' +
-        'the inner control points leave the unit square, x(t) is no longer monotone and the ' +
-        'sampler emits events whose dates go backwards, so the span reads ⊥',
+        '[0,1] × [−1,1], which <movement> does not clamp (contrast ' +
+        'DynamicsMap.getDynamicsDataOf): the inner control points leave the unit square, ' +
+        'x(t) is no longer monotone and the sampler emits events whose dates go backwards, ' +
+        'so the span reads ⊥',
     });
     return bottom('renderer-error');
   }

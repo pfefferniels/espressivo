@@ -10,7 +10,7 @@
  * 1. Spans end on any entry, and a foreign entry opens a `⊥` span.
  *    `renderAsynchronyToMap` takes `this.elements[asynIndex + 1].key` with no
  *    local-name test, and `GenericMap` indexes every dated child including `<style>`. Contrast
- *    `TempoMap.getEndDate`, which does test the local name.
+ *    `GenericMap.nextDateOfType`, which does test the local name.
  *
  *    The missing test does more than end the span. `asynIndex` iterates over every entry,
  *    including the `<style>`, and reads

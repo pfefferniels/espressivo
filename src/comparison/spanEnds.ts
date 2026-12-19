@@ -18,11 +18,11 @@
  * under the any-entry rule it ends the span and opens a lawless gap, changing which curve is
  * integrated over which interval.
  *
- * The rules are stated against the renderer's own `getEndDate` helpers — `TempoMap.ts:166-175`,
- * `DynamicsMap.ts:187-193`, `RubatoMap.ts:145-150` all scan for their own local name; the
- * imprecision reader clamps by entry index instead (`ImprecisionMap.ts`, and see
- * `GenericMap.clampEntryIndex:458-461`, whose name-test sibling `resolveEntryIndex:469-473`
- * is what the six use).
+ * The rules are stated against the renderer's own end-date lookup: `TempoMap`, `DynamicsMap`
+ * and `RubatoMap` end a span with `GenericMap.nextDateOfType`, which scans for their own local
+ * name; the imprecision reader clamps by entry index instead (`ImprecisionMap.ts`, and see
+ * `GenericMap.clampEntryIndex`, whose name-test sibling `resolveEntryIndex` is what the six
+ * use).
  */
 import {
   ARTICULATION_MAP,
@@ -74,14 +74,14 @@ const RULES: ReadonlyMap<string, SpanEndRule> = new Map<string, SpanEndRule>([
    * Number.MAX_VALUE;
    * ```
    *
-   * No name test — and `GenericMap.parseData:145-146` indexes every dated child including
+   * No name test — and `GenericMap.indexElements` indexes every dated child including
    * `<style>`, dropping only a `<style>` that carries no `@name.ref`. Contrast
-   * `TempoMap.getEndDate:166-175`, which does test `getLocalName() === 'tempo'`.
+   * `GenericMap.nextDateOfType`, which `TempoMap` calls to test `getLocalName() === 'tempo'`.
    */
   [ASYNCHRONY_MAP, 'any-entry'],
 
   // The exception, in all five spellings the model admits. The bare `imprecisionMap` is
-  // included because `Dated` parses and indexes it (`ImprecisionMap.ts:794`) even though it
+  // included because `Dated` parses and indexes it (`parseTypedMap`) even though it
   // renders nothing — its `getDomain()` is `''` and the domain switch falls through. It still
   // has entries, and anything that walks them needs the rule its four siblings use.
   [IMPRECISION_MAP, 'any-entry'],

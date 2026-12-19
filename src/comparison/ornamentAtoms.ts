@@ -19,10 +19,11 @@
  *
  * ## `@transition.to` defaults to `@transition.from`, NOT to 0
  *
- * `DynamicsGradient.ts:25`: `if (att2 === null) this.transitionTo = this.transitionFrom`. A def
- * carrying only `transition.from="-20"` performs a FLAT ramp — measured 80/80/80 on three notes
- * at velocity 100, where a `-20 → 0` reading predicts 80/90/100. The common encoding rather than
- * a corner: `generateXML:86` omits `transition.to` whenever it equals `transition.from`.
+ * The `DynamicsGradient` constructor reads
+ * `if (att2 === null) this.transitionTo = this.transitionFrom`. A def carrying only
+ * `transition.from="-20"` performs a FLAT ramp — measured 80/80/80 on three notes at velocity
+ * 100, where a `-20 → 0` reading predicts 80/90/100. The common encoding rather than a corner:
+ * `DynamicsGradient.generateXML` omits `transition.to` whenever it equals `transition.from`.
  *
  * ## The ramp distributes over the POOL, not over score time
  *
@@ -31,8 +32,8 @@
  * list, while the note sharing the ornament's date is left alone unless the list names it (or
  * a note in unison with it: notes of one pitch at one date share one slot of the pool,
  * PARITY.md §1, "A doubled note is struck once"). A single-slot pool performs `transition.to`
- * (`DynamicsGradient.ts:47-49`'s `else if`), measured at 120 from a −20 → +20 gradient on
- * velocity 100.
+ * (the single-chord branch of `DynamicsGradient.apply`), measured at 120 from a −20 → +20
+ * gradient on velocity 100.
  *
  * {@link OrnamentAtom.poolBound} is therefore an UPPER BOUND and not a size: an id naming no
  * note contributes nothing (measured), so a list of length L gives a performed pool of size ≤ L.
@@ -72,7 +73,7 @@
  * `OrnamentationMap.apply` assigns `style = localHeader.getStyleDef(…)` UNCONDITIONALLY when a
  * local header exists, so a failed lookup overwrites the carried style with null; with no local
  * header that assignment never runs and the guarded global lookup fires only while `style` is
- * still null. `Part.parseData:113-118` creates a header for every part and `Dated.addMap:94-97`
+ * still null. `Part.readFrom` creates a header for every part and `Dated.addMap`
  * binds the local slot to it, so part-local maps always take the first branch and maps in
  * `<global>` always take the second — the hazard class in a fifth shape. Two measured
  * consequences, both reproduced here:
@@ -474,7 +475,7 @@ export function readOrnamentAtoms(
     const shape = shapeOf(element, order?.kind ?? null);
 
     // A v3-shaped ornament with no @note.order has no sequence to play and is skipped whole
-    // (`prepareOrnament:240-245`), so it contributes no atom — it performs nothing at all.
+    // (`prepareOrnament`), so it contributes no atom — it performs nothing at all.
     if (shape === 'v3' && noteOrder === null) {
       notes.push({
         kind: 'v3-shape-skipped',

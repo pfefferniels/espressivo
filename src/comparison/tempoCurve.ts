@@ -12,13 +12,13 @@
  *
  * ## Four renderer behaviours, each of which changes the curve
  *
- * 1. Trailing transitions are inert. `TempoMap.getEndDate:166-175` returns
+ * 1. Trailing transitions are inert. `GenericMap.nextDateOfType` returns
  *    `Number.MAX_VALUE` when no later `<tempo>` exists, so `u ≈ 0` for every real date and the
  *    tempo stays pinned at `bpm₀`: an instruction with no successor performs as a constant at
  *    its own bpm. The repo's own `all_maps.mpm` ends with `transition.to="90"` from 120, and
  *    reading it as a ritardando would invent the most audible gesture in the file.
  * 2. A skipped instruction still ends the previous span, and opens a 100-qbpm gap.
- *    `getTempoDataOf` returns null iff `@bpm` or `@beatLength` is absent, but `getEndDate`
+ *    `getTempoDataOf` returns null iff `@bpm` or `@beatLength` is absent, but `nextDateOfType`
  *    scans for the next element *named* `tempo` regardless of whether it parses. The render
  *    then `continue`s past it and times the intervening notes at the no-tempo default —
  *    `computeDiffTiming(date, ppq, null)`, i.e. 100 quarter-bpm.
@@ -129,7 +129,7 @@ interface RawTempo {
  * end-date scan.
  *
  * The skip test is exactly the renderer's: `@bpm` or `@beatLength` absent ⇒ null
- * (`TempoMap.ts:118-121`). An unresolvable *level* is not a skip — the design makes it the
+ * (`TempoMap.getTempoDataOf`). An unresolvable *level* is not a skip — the design makes it the
  * renderer's fabricated 100.0 — while a missing attribute is.
  */
 function readRawTempo(
@@ -181,7 +181,7 @@ function readRawTempo(
  * | case | performed |
  * |---|---|
  * | `@transition.to` equals `@bpm` | constant at `bpm` |
- * | `meanTempoAt ≤ 0` | constant at `transition.to` — `TempoMap.ts:144-151` reassigns `bpm := transitionTo` |
+ * | `meanTempoAt ≤ 0` | constant at `transition.to`: `resolveTempo` sets `bpm := transitionTo` |
  * | `meanTempoAt ≥ 1` | constant at `bpm` |
  * | `@meanTempoAt` absent, `@transition.to` present and differing | linear ramp, `e = 1` |
  *
@@ -294,8 +294,8 @@ export function readTempoSegments(
     });
 
   // Each instruction with its successor — the next element named `tempo`, valid or not, since
-  // getEndDate ignores validity — and `null` for the last. `pairwise` cannot serve: it drops the
-  // last entry, and the last instruction is a span too. "There is no next one" is then a value
+  // nextDateOfType ignores validity — and `null` for the last. `pairwise` cannot serve: it drops
+  // the last entry, and the last instruction is a span too. "There is no next one" is then a value
   // rather than an out-of-range read.
   const paired = withNext(raws);
   // The index is a BOUND in the look-ahead below, never a read.
@@ -339,7 +339,7 @@ export function readTempoSegments(
         kind: 'inert-transition',
         dateTicks: raw.dateTicks,
         detail:
-          'last <tempo> of the map: getEndDate is MAX_VALUE, so @transition.to and ' +
+          'last <tempo> of the map: nextDateOfType is MAX_VALUE, so @transition.to and ' +
           '@meanTempoAt are inert and the span performs as a constant',
       });
     if (raw.parsed.rendererDefault)

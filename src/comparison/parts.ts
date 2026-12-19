@@ -6,11 +6,11 @@
  *
  * the design keeps these apart; conflating them is a bug with audible consequences:
  *
- * - Maps. `Performance.resolvePartMaps:603-632` is `dated.getMap(TYPE) ?? global`, per type. A
+ * - Maps. `Performance.resolvePartMaps` is `dated.getMap(TYPE) ?? global`, per type. A
  *   part-local `tempoMap` replaces the global one entirely, including for dates it does not
  *   cover, and an empty `<dynamicsMap/>` is non-null and therefore shadows too. A part with no
  *   MPM counterpart inherits the global set wholesale.
- * - Style defs. `GenericMap.getStyle:506-514` falls back local → global per style name, so a
+ * - Style defs. `GenericMap.getStyle` falls back local → global per style name, so a
  *   part header declaring `styleDef name="A"` hides the global `"A"` entirely, defs and all,
  *   with no per-def merge, while leaving the global `"B"` visible.
  *
@@ -20,13 +20,13 @@
  *
  * ## Which parts exist at all
  *
- * `Part.parseData:90-105` throws when `@number`, `@midi.channel` or `@midi.port` is missing or
- * empty, `Part.fromXml` turns that into a failure, and `Performance.parseData:213-219` `continue`s
- * past it. Such a `<part>` is never performed, and charging a document for material the renderer
- * discards is what the design rules out in the neighbouring case: a global-vs-part-local encoding
- * difference with identical resolved curves "is distance 0 plus a structural note — which is
- * correct: it is not performed". A non-renderable part is therefore excluded from matching and
- * flagged, not compared against neutral.
+ * `Part.readFrom` refuses a `<part>` whose `@number`, `@midi.channel` or `@midi.port` is missing
+ * or empty, `Part.fromXml` returns that refusal, and `Performance.readFrom` reports it and skips
+ * past the part. Such a `<part>` is never performed, and charging a document for material the
+ * renderer discards is what the design rules out in the neighbouring case: a
+ * global-vs-part-local encoding difference with identical resolved curves "is distance 0 plus a
+ * structural note — which is correct: it is not performed". A non-renderable part is therefore
+ * excluded from matching and flagged, not compared against neutral.
  */
 import { filterMap, partitionWith } from '../prelude/index.js';
 import type { Element } from '../xml/XomTypes.js';
@@ -70,7 +70,7 @@ function readPartNumber(element: Element): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** True when `Part.parseData:90-105` would not have thrown on this element. */
+/** True when `Part.readFrom` would not refuse this element. */
 function isRenderablePart(element: Element): boolean {
   for (const name of ['number', 'midi.channel', 'midi.port']) {
     const raw = attribute(name, element);

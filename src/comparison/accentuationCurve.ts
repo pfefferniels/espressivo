@@ -14,7 +14,7 @@
  * otherwise:                       beat = 1 + ((t − tsDate) mod patternLength)  / ticksPerBeat
  * ```
  *
- * Both branches of `MetricalAccentuationMap.ts:162-165` subtract `tsDate`, the date of the
+ * Both branches of `accentuate`'s beat (`render/velocity.ts`) subtract `tsDate`, the date of the
  * time-signature entry in force, never `md.startDate`. Executed with no `timeSignatureMap`,
  * moving the instruction from date 0 to date 360 leaves the velocities identical — two
  * documents whose patterns agree but whose instructions sit at different dates perform
@@ -24,7 +24,7 @@
  *
  * With no time-signature information the initialisers give `tsDate = 0`, 4/4,
  * `ticksPerBeat = ppq`, `measureTicks = 4·ppq` and
- * `patternLengthTicks = length·4·ppq/denominator` (`MetricalAccentuationMap.ts:124-134`), so
+ * `patternLengthTicks = length·4·ppq/denominator` (`accentuate`), so
  * the contribution is an exact piecewise-linear function of score time, reported as
  * `timeSignatureSource: 'renderer-default'`. With an MSM the real map is walked with the same
  * forward-only rule and reported as `'msm'`.
@@ -33,21 +33,22 @@
  *
  * `getMetricalAccentuationDataOf` returns a non-null datum with
  * `accentuationPatternDef = null` when the style resolves but the def name does not, and the
- * render refuses it: `renderMetricalAccentuationToMap` throws a `MissingNodeError` ("the style in
- * scope has no `<accentuationPatternDef name=…>`"), as Java's dereference of the null def dies,
- * and the whole performance render fails. There is no performed function to compare, so the span
- * reads `⊥`. Contrast tempo and dynamics, whose unresolvable levels do
- * have a performed value (the fabricated 100.0).
+ * render refuses it: `accentuate`, which `renderMetricalAccentuationToMap` runs, throws a
+ * `MissingNodeError` ("the style in scope has no `<accentuationPatternDef name=…>`"), as Java's
+ * dereference of the null def dies, and the whole performance render fails. There is no
+ * performed function to compare, so the span reads `⊥`. Contrast tempo and dynamics, whose
+ * unresolvable levels do have a performed value (the fabricated 100.0).
  *
  * An `<accentuationPattern>` before the map's first `<style>` switch is silently skipped even
- * with a valid `@name.ref` (`:88-90` returns null when no style is in scope) — a renderer
+ * with a valid `@name.ref` (`getMetricalAccentuationDataOf` returns null when no style is in
+ * scope) — a renderer
  * skip, reported as one, not a `⊥`.
  *
  * ## Reading discipline
  *
  * The `accentuationPatternDef` is read raw. Constructing `AccentuationPatternDef` would add
  * `length="4"` to the document and reorder its `<accentuation>` children by beat
- * (`AccentuationPatternDef.ts:36-40`, `:67` → `:192-199`), which the design forbids.
+ * (`AccentuationPatternDef.parseData`), which the design forbids.
  */
 import { filterMap, head, isNonEmpty, last, withNext } from '../prelude/index.js';
 import { elementAt, optionAt } from '../prelude/seq.js';
@@ -114,7 +115,7 @@ export interface BeatGrid {
   readonly source: TimeSignatureSource;
 }
 
-/** `MetricalAccentuationMap.ts:124-129`'s initialisers — 4/4 anchored at 0. */
+/** `accentuate`'s initialisers — 4/4 anchored at 0. */
 export function rendererDefaultBeatGrid(): BeatGrid {
   return { tsDate: 0, numerator: 4, denominator: 4, source: 'renderer-default' };
 }
@@ -275,7 +276,7 @@ export function beatAt(
 /**
  * Build the performed accentuation curve of one scope.
  *
- * Span ends follow the same-local-name rule (`getEndDate:91-99` scans for the next
+ * Span ends follow the same-local-name rule (`nextDateOfType` scans for the next
  * `<accentuationPattern>`), so a `<style>` between two instructions is transparent to the
  * span — though a `<style>` *before* the first instruction is what makes that instruction
  * resolvable at all.
@@ -341,7 +342,7 @@ export function readAccentuationSegments(
         dateTicks: raw.dateTicks,
         detail:
           'no metricalAccentuationStyle in scope: the instruction is silently skipped even ' +
-          'with a valid @name.ref (MetricalAccentuationMap.ts:88-90)',
+          'with a valid @name.ref (MetricalAccentuationMap.getMetricalAccentuationDataOf)',
       });
       continue;
     }
@@ -401,7 +402,7 @@ export function accentuationSegmentAt(
  * The velocity contribution at `ticks` — `scale · getAccentuationAt(beat)`, or `⊥`.
  *
  * Zero outside every segment, and zero past the first pattern when `@loop` is off: the
- * renderer breaks out of the span at `startDate + patternLengthTicks` (`:157-161`), the same
+ * renderer breaks out of the span at `startDate + patternLengthTicks`, the same
  * one-frame-then-identity shape as rubato's `@loop`.
  */
 export function accentuationContributionAt(

@@ -53,7 +53,7 @@
  *
  * ## Spans end on ANY entry — and the entry list is already filtered
  *
- * the rule is in `spanEnds.ts` and is asserted at entry. `GenericMap.parseData:143-146`
+ * the rule is in `spanEnds.ts` and is asserted at entry. `GenericMap.indexElements`
  * skips a child with no `@date`, and skips a `<style>` with no `@name.ref`, BEFORE any index is
  * taken, so "any entry" means any entry the parser kept. Measured: a
  * `<style name.ref="…">` at 720 leaves every later note exactly unperturbed — the δ₀ gap the model
@@ -127,7 +127,7 @@ const SEED_POISONED_FAMILIES: readonly string[] = [BROWNIAN, COMPENSATING, LIST]
 
 /**
  * The renderer's fallback timing basis, and the value every non-timing domain uses
- * (`ImprecisionMap.ts:235`, `resolveTimingBasis`).
+ * (`resolveTimingBasis`, `ImprecisionMap.ts`).
  */
 export const DEFAULT_TIMING_BASIS_MS = 100.0;
 
@@ -355,12 +355,12 @@ function coerced(reading: NumericReading): number {
  * `@seed` destroys the span for THREE of the six families, which the exclusion list does not
  * say for any of them.
  *
- * One mechanism, two consequences. `RandomNumberProvider.setSeed:186-190` pins the sequence and
+ * One mechanism, two consequences. `RandomNumberProvider.setSeed` pins the sequence and
  * CLEARS `series` — and `series` is not a cache:
  *
  * - For the two CORRELATED families it holds the walk's current value.
- *   `ImprecisionMap.ts:123-145` calls `applyHandover` (which seeds it) and only THEN calls
- *   `setSeed`, so the next draw reads `series[series.length − 1]` on an empty array.
+ *   `renderImprecisionToMap` calls `providerFor`, whose `applyHandover` seeds it, and only
+ *   THEN calls `setSeed`, so the next draw reads `series[series.length − 1]` on an empty array.
  * - For `distribution.list` it holds the LIST ITSELF
  *   (`createRandomNumberProvider_distributionList` assigns `series = [...list]`), so clearing
  *   it leaves `series[i % 0]` = `series[NaN]` = `undefined`.
@@ -585,7 +585,7 @@ function listValues(element: Element): readonly number[] {
 }
 
 /**
- * the timing-basis derivation — `ImprecisionMap.ts:218-236` (`resolveTimingBasis`) verbatim.
+ * the timing-basis derivation — `resolveTimingBasis` in `ImprecisionMap.ts` — verbatim.
  *
  * Derived ONLY in the timing domain and only when the attribute is absent: `upper − lower` for
  * uniform / gaussian / brownian, `upperClip − lowerClip` for both triangles, the list's range.

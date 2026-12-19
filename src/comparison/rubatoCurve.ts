@@ -7,7 +7,7 @@
  * edges.
  *
  * Within one frame of length `L` starting at the instruction's date `t₀`, with
- * `τ = (t − t₀) mod L` (`RubatoMap.computeRubatoTransformation:166-173`):
+ * `τ = (t − t₀) mod L` (`rubatoAt`, `data/rubato.ts`):
  *
  *     δ = L·((τ/L)^intensity·(earlyEnd − lateStart) + lateStart) − τ
  *
@@ -16,17 +16,17 @@
  * 1. `@loop` gates the cycle. `@loop` defaults to false
  *    (`resolveRubato`, `data/rubato.ts`) and `renderRubatoToMap` breaks out of the span at the
  *    first frame
- *    boundary when it is off (`RubatoMap.ts:199-203`). The `mod` in the formula *is* the
+ *    boundary when it is off. The `mod` in the formula *is* the
  *    repetition `@loop` controls, so with the flag off the warp applies on `[t₀, t₀ + L)` and
  *    `δ ≡ 0` across the rest of the span. The repo's own fixtures carry
  *    `<rubato frameLength="720.0" lateStart="0.25" earlyEnd="0.75"/>` with no `@loop`, which a
  *    cyclic reading would warp across its whole span.
  * 2. A skipped instruction leaves a neutral gap that still has a breakpoint.
  *    `getRubatoDataOf` returns null when neither the element nor a referenced `rubatoDef`
- *    supplies `@frameLength` — "without a frame there is nothing to warp" — but `getEndDate`
+ *    supplies `@frameLength` — "without a frame there is nothing to warp" — but `nextDateOfType`
  *    scans for the next `<rubato>` regardless of validity, so the skipped element still ends
  *    the preceding span and opens an unwarped gap.
- * 3. Clamps run before evaluation (`RubatoMap.ts:136-141`): `lateStart` floored at 0,
+ * 3. Clamps run before evaluation (`resolveRubato`): `lateStart` floored at 0,
  *    `earlyEnd` capped at 1, and an inverted or empty window reset to the full frame `(0, 1)`.
  *    Applying them afterwards would compare inverted warps the renderer never performs.
  * 4. The neutral parametrization is special-cased. When
@@ -60,7 +60,8 @@ import { coveringSegmentAt } from './segments.js';
  * declaring `styleDef name="A"` hides the global `"A"` entirely, defs and all, and a direct
  * header scan gets that wrong in a way that changes a rendered warp. The def element is then
  * read RAW — constructing `RubatoDef` would add `intensity`/`lateStart`/`earlyEnd` to the
- * document and respell present values (`"1.0"` → `"1"`, `RubatoDef.ts:41-73`), which the design forbids.
+ * document and respell present values (`"1.0"` → `"1"`, the `RubatoDef` constructor), which
+ * the design forbids.
  */
 function findRubatoDef(
   nameRef: string | null,
@@ -137,7 +138,7 @@ export function neutralRubatoCurve(): RubatoCurve {
 }
 
 /**
- * `RubatoMap.ts:136-141`'s boundary handling, applied before the curve is evaluated.
+ * `resolveRubato`'s boundary handling, applied before the curve is evaluated.
  *
  * The last rule matters most: an inverted or empty window is reset to the full frame, not to
  * something near it, so `earlyEnd < lateStart` performs as no warp at all rather than as a
@@ -147,7 +148,7 @@ function clampWindow(lateStart: number, earlyEnd: number): { lateStart: number; 
   let low = lateStart;
   let high = earlyEnd;
   // `NaN` fails all three comparisons and SURVIVES, exactly as in the renderer
-  // (`RubatoMap.ts:136-141`), which carries it into `computeRubatoTransformation`, writes
+  // (`resolveRubato`), which carries it into `rubatoAt`, writes
   // `date.perf="NaN"` and drops the note from the MIDI export. Repairing it to
   // 0/1 here would be a divergence.
   if (low < 0) low = 0;
@@ -276,7 +277,7 @@ export function readRubatoSegments(
   const notes: RubatoCurveNote[] = [];
   const breakpoints = new Set<number>([0]);
 
-  // getEndDate scans for the next <rubato> regardless of whether it parses, so a skipped
+  // nextDateOfType scans for the next <rubato> regardless of whether it parses, so a skipped
   // instruction still ends this span. `withNext` pairs each entry with its successor, or `null`
   // for the last, whose span then runs to `Infinity` at the point of use.
   for (const [raw, next] of withNext(raws)) {

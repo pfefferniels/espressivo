@@ -115,7 +115,7 @@ export function accentuationBreakpointsTicks(
     const cycle = segment.stickToMeasures ? ticksPerBeat * grid.numerator : patternLengthTicks;
 
     // @loop off: the renderer breaks out of the span one pattern length in, and the
-    // contribution is 0 from there on (MetricalAccentuationMap.ts:157-161).
+    // contribution is 0 from there on (`accentuate`).
     const spanEnd = segment.loop
       ? segment.endTicks
       : Math.min(segment.endTicks, segment.startTicks + patternLengthTicks);

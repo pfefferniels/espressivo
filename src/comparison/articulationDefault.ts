@@ -9,7 +9,7 @@
  * ## The step function is retroactive
  *
  * ```ts
- * // ArticulationMap.renderArticulationToMap_noMillisecondModifiers:255-283
+ * // ArticulationMap.renderArticulationToMap_noMillisecondModifiers
  * let defaultArticulationIndex = 0;
  * for (...) {
  *   ...
@@ -223,15 +223,15 @@ export function readDefaultArticulation(
  * above takes every `<style>` entry whose style resolves, `dateTicks = entry.date * scaleFactor`
  * and all, so a `<style>` with an unparseable `@date` reaches `raw` with a `NaN` date.
  *
- * One such entry is harmless: `datedView` sorts it to the front (`datedView.ts:19-27`) and
+ * One such entry is harmless: `datedView` sorts it to the front (`orderedEntries`) and
  * The first step's start is forced to 0 regardless. Two are not — both sort to the front,
  * so `steps[1].startTicks` is `NaN` and the non-monotonicity sits in the middle of the array,
  * out of reach of the leading-`NaN` argument that the bound can only examine index 0 when no
  * later index satisfies the predicate.
  *
- * `editState.ts:82-84` states the opposite as settled — "`datedView` sorts such entries to the
- * front and every reader skips them". Every reader but this one. Adding the guard changes what
- * a malformed document reads as, so it needs a ruling.
+ * `editInstructionsOf` in `editState.ts` states the opposite as settled — "`datedView` sorts
+ * such entries to the front and every reader skips them". Every reader but this one. Adding the
+ * guard changes what a malformed document reads as, so it needs a ruling.
  */
 
 /** The default in force at `ticks` — the `<articulationDef>`, or null where none is. */
