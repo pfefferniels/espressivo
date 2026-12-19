@@ -2000,6 +2000,26 @@ frame, read as the renderer reads them"), `tests/api/expression-facade.test.ts` 
 frame the renderer performs"), and against `TemporalSpread` and `OrnamentDef` on separate parses
 in `tests/mpm/read/frame.test.ts`.
 
+An MSM part finds the MPM part that performs it through `correspondingPart`, on both sides'
+identities as `partIdentity` reads them (`parseInt` of `@number`, `@name` with absent read as
+`''`), among the parts `isRenderableMpmPart` admits. Each row below is an MSM part whose map
+governs differently under the reading before.
+
+| Input                                                             | Reader                 | Reading before                              | Reading now (the renderer's)                |
+| ----------------------------------------------------------------- | ---------------------- | ------------------------------------------- | ------------------------------------------- |
+| MSM `number="1.5"` against MPM part 1                             | comparison, expression | 1.5 matches no part: the global maps govern | 1, MPM part 1                               |
+| MSM `number="1e2"` against MPM parts 1 and 100                    | comparison, expression | 100, MPM part 100                           | 1, MPM part 1                               |
+| MSM `number="0x10"` against MPM parts 0 and 16                    | comparison, expression | 0, MPM part 0                               | 16, MPM part 16                             |
+| MPM `number="2.9"` against MSM part 2                             | expression             | 2.9 matches no part                         | 2, a match                                  |
+| MPM `number="0x10"` against MSM part 16                           | expression             | 0 matches no part                           | 16, a match                                 |
+| an MPM part without `@midi.channel`, before a renderable one      | expression             | the refused part is matched                 | the renderable part                         |
+| an MSM part with no `@name` and no usable `@number`, or `name=""` | comparison, expression | no match: the global maps govern            | the first MPM part with no or empty `@name` |
+
+_Pinned:_ `tests/mpm/read/parts.test.ts` against `Performance.getCorrespondingPart` and
+`Part.fromXml`, and per consumer in `tests/comparison/compare.test.ts` ("a score part is compared
+in the MPM part the renderer performs it with") and `tests/api/expression-facade.test.ts`, over
+the cases of `tests/support/partCorrespondence.ts`.
+
 Still read differently: a v3 `frame.offset` in a domain the frame cannot resolve it in (`5ms`
 against a `44ticks` length, or `%` against ticks) is dropped to 0 by the renderer's
 `resolveFrame` and kept by the comparison; and the expression transform scales every

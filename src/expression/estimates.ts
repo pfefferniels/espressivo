@@ -37,6 +37,7 @@ import { filterMap, head, isNonEmpty, last } from '../prelude/index.js';
 import { readParsed, type AttributeReader } from '../mpm/read/attributes.js';
 import { FRAME_LENGTH_ATTRIBUTE, readFrame, type FrameBound } from '../mpm/read/frame.js';
 import { performedTransformer } from '../mpm/read/ornament.js';
+import { correspondingPart, isRenderableMpmPart, partIdentity } from '../mpm/read/parts.js';
 import {
   NOTEOFF_SHIFT_ATTRIBUTE,
   ORNAMENT_DEF_ELEMENT,
@@ -160,7 +161,7 @@ function unreachableLevels(
   return facts.parts
     .map((part) => {
       const dated = part.notes.filter((note) => Number.isFinite(note.date));
-      const map = governingDynamicsMap(read, performance, part);
+      const map = governingDynamicsMap(performance, part);
       const instructions =
         map === null
           ? []
@@ -188,37 +189,25 @@ function unreachableLevels(
  * — `Performance.resolvePartMaps` hands the global map only to
  * the parts that have none.
  */
-function governingDynamicsMap(
-  read: AttributeReader,
-  performance: PerformanceView,
-  part: MsmPart,
-): Element | null {
-  const local = correspondingEnvironment(read, performance, part)?.maps.get(DYNAMICS_MAP);
+function governingDynamicsMap(performance: PerformanceView, part: MsmPart): Element | null {
+  const local = correspondingEnvironment(performance, part)?.maps.get(DYNAMICS_MAP);
   return local ?? performance.global.maps.get(DYNAMICS_MAP) ?? null;
 }
 
 /**
- * The MPM part corresponding to an MSM part: by `@number` first, then by `@name` —
- * `Performance.getCorrespondingPart`, in that order.
+ * The MPM part corresponding to an MSM part: `Performance.getCorrespondingPart`'s rule
+ * (`correspondingPart`) over the parts the renderer parses. The identities are read from the
+ * parsed tree: the transform never writes `@number` or `@name`.
  */
 function correspondingEnvironment(
-  read: AttributeReader,
   performance: PerformanceView,
   part: MsmPart,
 ): MpmEnvironment | null {
-  if (part.number !== null) {
-    const byNumber = performance.parts.find(
-      (environment) => numberOrNull(read, environment.element, 'number') === part.number,
-    );
-    if (byNumber !== undefined) return byNumber;
-  }
-  if (part.name !== null) {
-    const byName = performance.parts.find(
-      (environment) => read(environment.element, 'name') === part.name,
-    );
-    if (byName !== undefined) return byName;
-  }
-  return null;
+  return correspondingPart(
+    part.identity,
+    performance.parts.filter((environment) => isRenderableMpmPart(environment.element)),
+    (environment) => partIdentity(environment.element),
+  );
 }
 
 // ---------------------------------------------------------------------------

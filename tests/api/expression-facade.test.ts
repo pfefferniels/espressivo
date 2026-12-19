@@ -31,6 +31,12 @@ import {
 } from '../../src/api/index.js';
 
 import { elementAt } from '../../src/prelude/index.js';
+import {
+  PART_CASES,
+  partCaseMpm,
+  partCaseMsm,
+  unreachableCountFor,
+} from '../support/partCorrespondence.js';
 
 /**
  * The sole performance sub-report of a run, checked. A run that produced none fails here,
@@ -657,6 +663,19 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
     const { estimates } = soleReportOf(exaggerateMpm(mpm, { factors, msm: msm as XmlText }));
     expect(estimates.unreachableLevels).toBe(2);
   });
+
+  it.each(PART_CASES)(
+    'reads the dynamics map of the MPM part the renderer performs the score part with: $name',
+    (c) => {
+      const { estimates } = soleReportOf(
+        exaggerateMpm(partCaseMpm(c) as XmlText, {
+          factors: { dynamics: 2 },
+          msm: partCaseMsm(c) as XmlText,
+        }),
+      );
+      expect(estimates.unreachableLevels).toBe(unreachableCountFor(c.renderer));
+    },
+  );
 
   it('counts every note when no dynamics map governs the part at all', () => {
     // `tempo.mpm` has a tempoMap and nothing else, so every note gets the renderer's hardcoded

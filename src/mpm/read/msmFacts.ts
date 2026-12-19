@@ -27,7 +27,8 @@
  * renderer's cliffs are measured against — for the millisecond ones.
  */
 import { Builder, type Element } from '../../xml/XomTypes.js';
-import { readAttributeValue, readNumericAttributeValue } from './attributes.js';
+import { readNumericAttributeValue } from './attributes.js';
+import { partIdentity, type PartIdentity } from './parts.js';
 
 /** The MSM's own default tick grid, used when the root declares none. */
 const DEFAULT_PPQ = 720;
@@ -47,13 +48,11 @@ export interface MsmNote {
   readonly milliseconds: { readonly date: number; readonly end: number } | null;
 }
 
-/** One `<part>`, with the two identities `Performance.getCorrespondingPart` matches on. */
+/** One `<part>`, with the identity `Performance.getCorrespondingPart` matches it by. */
 export interface MsmPart {
   /** Position among the MSM's `<part>` children. */
   readonly index: number;
-  /** `@number` as an integer, or null when absent or unparseable. */
-  readonly number: number | null;
-  readonly name: string | null;
+  readonly identity: PartIdentity;
   readonly notes: readonly MsmNote[];
 }
 
@@ -89,13 +88,7 @@ export function readMsmFacts(root: Element): MsmFacts {
 }
 
 function readPart(part: Element, index: number): MsmPart {
-  const number = readNumericAttributeValue(part, 'number');
-  return {
-    index,
-    number: Number.isFinite(number) ? number : null,
-    name: readAttributeValue(part, 'name'),
-    notes: noteElements(part).map(readNote),
-  };
+  return { index, identity: partIdentity(part), notes: noteElements(part).map(readNote) };
 }
 
 /** `<part><dated><score><note>`, navigated with child walkers that scan one child list. */

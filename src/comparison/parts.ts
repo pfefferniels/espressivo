@@ -32,6 +32,7 @@ import { filterMap, partitionWith } from '../prelude/index.js';
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
 import type { MpmEnvironment, PerformanceView } from '../mpm/read/mpmTree.js';
+import { isRenderableMpmPart } from '../mpm/read/parts.js';
 
 /**
  * One evaluation scope: the global environment, or one `<part>` with the global one behind
@@ -68,15 +69,6 @@ function readPartNumber(element: Element): number | null {
   if (raw === null || raw.getValue() === '') return null;
   const parsed = parseInt(raw.getValue());
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-/** True when `Part.readFrom` would not refuse this element. */
-function isRenderablePart(element: Element): boolean {
-  for (const name of ['number', 'midi.channel', 'midi.port']) {
-    const raw = attribute(name, element);
-    if (raw === null || raw.getValue() === '') return false;
-  }
-  return true;
 }
 
 /**
@@ -127,7 +119,7 @@ export function readScopes(performance: PerformanceView): readonly ComparisonSco
       partIndex,
       number: readPartNumber(element),
       name: attribute('name', element)?.getValue() ?? null,
-      renderable: isRenderablePart(element),
+      renderable: isRenderableMpmPart(element),
       environment,
       maps: resolveScopeMaps(environment, performance.global),
     };

@@ -26,6 +26,7 @@
  */
 import { filterMap, head, isNonEmpty, withNext } from '../prelude/index.js';
 import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
+import type { PartIdentity } from '../mpm/read/parts.js';
 import { readNumericAttributeValue } from '../mpm/read/attributes.js';
 import type { Element } from '../xml/XomTypes.js';
 import type { BeatGrid } from './accentuationCurve.js';
@@ -63,8 +64,8 @@ export interface MeasurePosition {
 export interface MsmPartScope {
   /** Position among the MSM's `<part>` children. */
   readonly index: number;
-  readonly number: number | null;
-  readonly name: string | null;
+  /** What `Performance.getCorrespondingPart` matches this part by. */
+  readonly identity: PartIdentity;
   /**
    * False where the part has no `<dated>`: `renderParts` `continue`s past it, so it performs
    * nothing at all and is not a scope.
@@ -118,8 +119,7 @@ export function readComparisonMsm(root: Element): ComparisonMsm {
   const elements = root.getChildElements('part').toArray();
   const parts = facts.parts.map((part): MsmPartScope => ({
     index: part.index,
-    number: part.number,
-    name: part.name,
+    identity: part.identity,
     rendered: elements[part.index]?.getFirstChildElement('dated') != null,
   }));
 

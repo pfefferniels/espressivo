@@ -41,6 +41,7 @@ import {
 } from '../names.js';
 import { Global } from './Global.js';
 import { Part } from './Part.js';
+import { correspondingPart, partIdentity } from '../read/parts.js';
 import { GenericMap } from './maps/GenericMap.js';
 import { renderContext, type RenderContext, type RenderOptions } from '../RenderOptions.js';
 import type { Msm } from '../../msm/Msm.js';
@@ -438,13 +439,17 @@ export class Performance extends AbstractXmlSubtree {
     this.setPulsesPerQuarter(ppq);
   }
 
+  /**
+   * The part that performs `msmPart`: by `@number`, then by `@name`, under the one matching rule
+   * the expression estimates and the comparison share (`correspondingPart` in
+   * `src/mpm/read/parts.ts`). Null for a null part or when nothing matches.
+   */
   getCorrespondingPart(msmPart: Element | null): Part | null {
     if (msmPart === null) return null;
-    let mpmPart = this.getPart(parseInt(getAttributeValue('number', msmPart)));
-    if (mpmPart === null) {
-      mpmPart = this.getPartByName(getAttributeValue('name', msmPart));
-    }
-    return mpmPart;
+    return correspondingPart(partIdentity(msmPart), this.parts, (part) => ({
+      number: part.getNumber(),
+      name: part.getName(),
+    }));
   }
 
   /**

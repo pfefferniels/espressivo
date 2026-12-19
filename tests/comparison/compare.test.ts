@@ -15,13 +15,16 @@ import { fileURLToPath } from 'url';
 import { performMsm } from '../../src/api/pipeline.js';
 import {
   compareInterior,
+  scopeSides,
   SUSPECT_LENGTH_RATIO,
   type InteriorCompareOptions,
 } from '../../src/comparison/compare.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
+import { PART_CASES, partCaseMpm, partCaseMsm } from '../support/partCorrespondence.js';
 import { defaultWeights } from '../../src/comparison/aggregate.js';
 import { COMPARISON_DIMENSIONS, type ComparisonDimension } from '../../src/comparison/registry.js';
 import { DEFAULT_LAMBDA_DATE } from '../../src/comparison/eventAlignment.js';
-import { parseMsmRoot } from '../../src/comparison/msm.js';
+import { parseMsmRoot, readComparisonMsm } from '../../src/comparison/msm.js';
 import type { InvarianceMode } from '../../src/comparison/decomposition.js';
 import { elementAt, numberAt, pairwise } from '../../src/prelude/index.js';
 
@@ -438,6 +441,16 @@ describe('scopes: what a part with no counterpart is compared against', () => {
         6,
       );
     });
+  });
+});
+
+describe('a score part is compared in the MPM part the renderer performs it with', () => {
+  it.each(PART_CASES)('$name', (c) => {
+    const pair = readComparisonPair({ a: partCaseMpm(c), b: partCaseMpm(c) });
+    const { rule, sides } = scopeSides(pair, readComparisonMsm(parseMsmRoot(partCaseMsm(c))));
+    expect(rule).toBe('msm');
+    const scope = elementAt(sides, 0, 'the scored parts')[0].scope;
+    expect(scope.scope === 'global' ? null : scope.partIndex).toBe(c.renderer);
   });
 });
 

@@ -72,6 +72,7 @@ import {
   type MsmPartScope,
 } from './msm.js';
 import type { ComparisonScope } from './parts.js';
+import { correspondingPart, partIdentity } from '../mpm/read/parts.js';
 import { plausibilityFindings, type PlausibleRanges } from './plausibility.js';
 import { scapeOf } from './scape.js';
 import { CompensatedSum, gaussLegendre10 } from './quadrature.js';
@@ -641,26 +642,21 @@ export function scopeSides(
 }
 
 /**
- * `Performance.getCorrespondingPart`, on the comparison's scopes: `@number`, then `@name`.
+ * `Performance.getCorrespondingPart`, on the comparison's scopes: `@number`, then `@name`, by the
+ * renderer's own rule (`correspondingPart`). Only renderable part scopes are candidates, which is
+ * `Part.fromXml` failing for the rest.
  *
  * The name fallback is the renderer's second lookup and it is why a score whose parts carry no
- * `@number` still performs against an MPM that names its parts. Non-renderable `<part>`s are
- * already absent from the scope list (`parts.ts`), which is `Part.fromXml` failing.
+ * `@number` still performs against an MPM that names its parts.
  */
 function correspondingScope(
   document: ComparisonPair['a'],
   part: MsmPartScope,
 ): ComparisonScope | null {
   const parts = document.scopes.filter((scope) => scope.scope === 'part' && scope.renderable);
-  if (part.number !== null) {
-    const byNumber = parts.find((scope) => scope.number === part.number);
-    if (byNumber !== undefined) return byNumber;
-  }
-  if (part.name !== null) {
-    const byName = parts.find((scope) => scope.name === part.name);
-    if (byName !== undefined) return byName;
-  }
-  return null;
+  return correspondingPart(part.identity, parts, (scope) =>
+    partIdentity(scope.environment.element),
+  );
 }
 
 // ---------------------------------------------------------------------------
