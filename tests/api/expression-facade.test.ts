@@ -418,36 +418,41 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
     });
   });
 
-  describe('EngineInvariantError', () => {
+  describe('the rubato window guard', () => {
     /**
-     * the `lateStart < earlyEnd` assertion, reached the only way it can be.
-     *
-     * The guard clamps the joint trim to `1 − minRubatoWindow`, so the split is ordered by
-     * construction for a `minRubatoWindow` big enough to survive the subtraction. Below about
-     * 2⁻⁵³ it is not: `1 − 1e-17` rounds to exactly 1.0, the clamp stops clamping, and a
-     * saturating trim collapses the window onto a point. The failure is the engine reporting on
-     * itself, not a condition of the document.
+     * The guard clamps the joint trim to `1 − minRubatoWindow`, and the two bounds are rounded
+     * independently off it, so the window that survives is `minRubatoWindow` to within a few
+     * units of 2⁻⁵³. A guard that small can round to a crossed pair, which the renderer resets
+     * to (0,1) — so it is refused as an option, before any document is read, rather than
+     * discovered by the engine mid-run.
      */
-    const crossing: ExaggerateOptions = {
-      factors: { rubato: 2000 },
-      minRubatoWindow: 1e-17,
-    };
     const rubato = document(
       performance(
         'P',
         '<rubatoMap><rubato date="0.0" frameLength="720.0" lateStart="0.25" earlyEnd="0.75"/></rubatoMap>',
       ),
     );
+    const bound = (mpm: string, name: string): number =>
+      Number(new RegExp(`${name}="([^"]+)"`).exec(mpm)?.[1]);
 
-    it('wraps an interior invariant failure, keeping the interior message', () => {
-      expect(() => exaggerateMpm(rubato, crossing)).toThrow(EngineInvariantError);
-      expect(() => exaggerateMpm(rubato, crossing)).toThrow(
-        /failed an internal invariant — rubato window \(0.25, 0.75\).*crossed pair at s = 2000/,
-      );
+    it('refuses a minRubatoWindow too small to be honoured, naming the bound', () => {
+      const call = () =>
+        exaggerateMpm(rubato, { factors: { rubato: 2000 }, minRubatoWindow: 1e-17 });
+      expect(call).toThrow(InvalidOptionError);
+      expect(call).toThrow(/minRubatoWindow must be at least 2\^-50 .*got 1e-17/);
     });
 
-    it('does not fire at the documented default, which is what the default is for', () => {
-      expect(() => exaggerateMpm(rubato, { factors: { rubato: 2000 } })).not.toThrow();
+    it('keeps the window ordered at the smallest admissible guard and a saturating factor', () => {
+      const { mpm } = exaggerateMpm(rubato, {
+        factors: { rubato: 2000 },
+        minRubatoWindow: 2 ** -50,
+      });
+      expect(bound(mpm, 'lateStart')).toBeLessThan(bound(mpm, 'earlyEnd'));
+    });
+
+    it('keeps the window ordered at the documented default', () => {
+      const { mpm } = exaggerateMpm(rubato, { factors: { rubato: 2000 } });
+      expect(bound(mpm, 'lateStart')).toBeLessThan(bound(mpm, 'earlyEnd'));
     });
   });
 
@@ -458,6 +463,8 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
       () => exaggerateMpm(SPANS, { factors, performance: 'nope' }),
     ])
       expect(thrower).toThrow(MeicoError);
+    // No document or validated option reaches it, so it is pinned by class alone.
+    expect(new EngineInvariantError('engine defect')).toBeInstanceOf(MeicoError);
   });
 });
 

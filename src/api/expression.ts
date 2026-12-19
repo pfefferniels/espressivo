@@ -246,13 +246,13 @@ function checkPerformanceIndex(selector: string | number | undefined): Checked {
  * @throws {InvalidOptionError} an `options` value that is not an object, a `factors` that is
  *   not a record, an unknown dimension key, a non-finite factor, a factor outside its
  *   dimension's admissible domain, an unknown `scope`, an inverted or non-positive
- *   `velocityRange`, a `minRubatoWindow` outside (0,1), a `center` that is not a positive
- *   finite number, or a `performance` index that is not a non-negative integer
+ *   `velocityRange`, a `minRubatoWindow` outside `[2⁻⁵⁰, 1)`, a `center` that is not a
+ *   positive finite number, or a `performance` index that is not a non-negative integer
  * @throws {ParseError} the MPM — or the optional MSM — is not XML text, is not well-formed, or
  *   has the wrong root element
  * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
- * @throws {EngineInvariantError} the engine broke one of its own invariants; see the class for
- *   the one option value that can provoke it
+ * @throws {EngineInvariantError} the engine broke one of its own invariants, which no document
+ *   and no validated option can provoke
  */
 export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): ExaggerationResult {
   const run = orInvalidOption(resolveExaggerateOptions(options));
