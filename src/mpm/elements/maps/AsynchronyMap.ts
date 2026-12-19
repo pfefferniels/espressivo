@@ -1,12 +1,16 @@
 import { withNext } from '../../../prelude/index.js';
 import type { Element } from '../../../xml/XomTypes.js';
-import { addToListAttribute } from '../../../xml/ids.js';
-import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import type { KeyValue } from '../../../supplementary/KeyValue.js';
+import { getAttributeValue } from '../../../xml/tree.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
+import {
+  readPerformedNotes,
+  writePerformedNotes,
+  type PerformedNotes,
+} from '../../render/performedNotes.js';
+import { asynchronyNotes, type AsynchronySpan } from '../../render/asynchrony.js';
 
 /**
  * Everything an `<asynchrony>` element can say, for {@link AsynchronyMap.addAsynchrony}
@@ -125,78 +129,48 @@ export class AsynchronyMap extends GenericMap {
   }
 
   /**
-   * Shift every `milliseconds.date` (and, where the note ends inside the same
-   * asynchrony, `milliseconds.date.end`) of `map` by the offset in force at that date.
-   *
-   * `mapEntries` is a working copy that shrinks as entries are finished: each pass collects
-   * the entries it has dealt with in `done` and removes them afterwards, because splicing
-   * mid-iteration would skip entries.
-   *
-   * That removal is a pure optimisation, which is why no fixture can guard it. An entry only
-   * reaches `done` once its note ends before the next asynchrony starts, and both guards then
-   * fail for it on every later pass, so neither the shift nor the `modified` bookkeeping runs
-   * again. Measured: disabling the removal leaves 300 randomly generated multi-asynchrony
-   * renders byte-identical.
-   *
-   * Two clamps are deliberate. A shifted start is floored at 0 — a negative asynchrony
-   * on the very first note must not produce a negative timestamp. A shifted end is
-   * floored at `startDateMs + 1`, guaranteeing every note keeps a duration of at least
-   * one millisecond, since zero-length notes vanish from the MIDI output.
+   * Every entry as the render applies it, in map order: each in force from its date to the next
+   * entry's, the last to the end of time. Read as meico reads them, whatever an entry's local name.
+   * O(entries).
    */
-  renderAsynchronyToMap(map: GenericMap | null): void {
-    if (map === null || this.size() === 0) return;
-    let mapEntries = [...map.getAllElements()];
-    const done: KeyValue<number, Element>[] = [];
-    // Every asynchrony with the one that ends its span, and `null` for the last, whose span
-    // runs to the end of time. `getAllElements()` hands back the live index by reference, and
-    // the body writes to `map` rather than to `this`, so walking it is safe here.
-    for (const [asynEntry, next] of withNext(this.getAllElements())) {
-      const asynElement = asynEntry.value;
-      const asynStartDate = asynEntry.key;
+  getAsynchronySpans(): readonly AsynchronySpan[] {
+    return withNext(this.getAllElements()).map(([entry, next]) => ({
+      startDate: entry.key,
+      endDate: next === null ? Number.MAX_VALUE : next.key,
       // `'id'`, not `'xml:id'` — see `Msm.exportMidi`'s note. `@modified` records which
       // performance elements modified a note; the misspelled lookup recorded an empty string
       // for every one of them, fixed in the fork at `meico@68ccd3b8`. No reference fixture
       // shows the difference — `GenerateAllMapsReference` builds its asynchrony instructions
       // with no id at all — so a unit test pins it instead.
-      const xmlId = getAttributeValue('id', asynElement);
-      const asynEndDate = next?.key ?? Number.MAX_VALUE;
-      const offset = parseFloat(
-        getAttributeValue(ASYNCHRONY.attributes.millisecondsOffset.name, asynElement),
-      );
-      for (const mapEntry of mapEntries) {
-        if (mapEntry.key >= asynEndDate) break;
-        let startDateMs = 0.0;
-        if (mapEntry.key >= asynStartDate) {
-          const att = attribute('milliseconds.date', mapEntry.value);
-          if (att !== null) {
-            startDateMs = Math.max(0.0, parseFloat(att.getValue()) + offset);
-            att.setValue(String(startDateMs));
-            addToListAttribute(mapEntry.value, 'modified', xmlId);
-          }
-        }
-        const dur = attribute('duration', mapEntry.value);
-        if (dur === null) {
-          done.push(mapEntry);
-          continue;
-        }
-        const end = parseFloat(dur.getValue()) + mapEntry.key;
-        if (end >= asynEndDate) continue;
-        if (end >= asynStartDate) {
-          const att = attribute('milliseconds.date.end', mapEntry.value);
-          if (att !== null) {
-            const ms = parseFloat(att.getValue()) + offset;
-            att.setValue(String(Math.max(ms, startDateMs + 1)));
-            addToListAttribute(mapEntry.value, 'modified', xmlId);
-          }
-        }
-        done.push(mapEntry);
-      }
-      if (done.length > 0) {
-        const removals = new Set(done);
-        mapEntries = mapEntries.filter((entry) => !removals.has(entry));
-        done.length = 0;
-      }
-    }
+      id: getAttributeValue('id', entry.value),
+      offset: parseFloat(
+        getAttributeValue(ASYNCHRONY.attributes.millisecondsOffset.name, entry.value),
+      ),
+    }));
+  }
+
+  /**
+   * Shift the millisecond dates of every row of `notes` by the offset in force at its date
+   * ({@link asynchronyNotes}). Two clamps are deliberate. A shifted start is floored at 0 — a
+   * negative asynchrony on the very first note must not produce a negative timestamp. A shifted
+   * end is floored at `startDateMs + 1`, guaranteeing every note keeps a duration of at least one
+   * millisecond, since zero-length notes vanish from the MIDI output.
+   *
+   * Postcondition: as {@link asynchronyNotes}'s; `notes` itself for an empty map.
+   * O(entries × rows).
+   */
+  renderAsynchrony(notes: PerformedNotes): PerformedNotes {
+    if (this.size() === 0) return notes;
+    return asynchronyNotes(notes, this.getAsynchronySpans());
+  }
+
+  /**
+   * {@link renderAsynchrony} on the tree: `map` read into a table, shifted and written back, for a
+   * map that is not a part render's table. Nothing for a null map.
+   */
+  renderAsynchronyToMap(map: GenericMap | null): void {
+    if (map === null || this.size() === 0) return;
+    writePerformedNotes(this.renderAsynchrony(readPerformedNotes(map)));
   }
 
   static renderAsynchronyToMap(map: GenericMap | null, asynchronyMap: AsynchronyMap | null): void {

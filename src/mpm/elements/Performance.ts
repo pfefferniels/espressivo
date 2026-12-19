@@ -824,8 +824,9 @@ export class Performance extends AbstractXmlSubtree {
       (part) => Performance.renderPartRubato(part, mpm),
       (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
       (part) => this.renderPartTiming(part, mpm, ctx),
-      (part) => Performance.writePart(part),
       (part) => this.renderPartMilliseconds(part, mpm, ctx),
+      (part) => Performance.writePart(part),
+      (part) => Performance.renderPartScoreMilliseconds(part, mpm, ctx),
     );
   }
 
@@ -1143,34 +1144,47 @@ export class Performance extends AbstractXmlSubtree {
    * The part's millisecond-domain passes. Every one of them reads `milliseconds.date`, so
    * none may run before {@link renderPartTiming} — hence the phase in the parameter type.
    *
-   * - *pedal, channelVolume and position maps* get their own tempo/asynchrony treatment. The
-   *   last two deliberately skip rubato, which would put its high-frequency wobble into the
-   *   dynamics and position curves.
-   * - *score*: asynchrony, then articulation's millisecond modifiers, then ornamentation's
-   *   ({@link OrnamentationMap.renderMillisecondsModifiersToMap}) — the deferred halves, in that order — and
-   *   finally the four imprecision maps.
+   * - *pedal, channelVolume and position maps* get their own tempo/asynchrony treatment, on the
+   *   tree. The last two deliberately skip rubato, which would put its high-frequency wobble into
+   *   the dynamics and position curves.
+   * - *score*: asynchrony, in the table; then, after the write-back, the stages of
+   *   {@link renderPartScoreMilliseconds}.
    *
-   * A part with no `<score>` still gets its pedal/volume/position maps rendered; only the
-   * score block is skipped.
+   * A part with no `<score>` still gets its pedal/volume/position maps rendered.
    */
   private renderPartMilliseconds(
+    state: At<VoicedPartTable, 'milliseconds'>,
+    mpm: MpmMaps,
+    ctx: RenderContext,
+  ): At<VoicedPartTable, 'milliseconds'> {
+    const { pedalMap } = state.collected;
+    const { channelVolumeMap, positionMap } = state;
+    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(pedalMap);
+    if (mpm.imprecisionTiming !== null)
+      mpm.imprecisionTiming.renderImprecisionToMap(pedalMap, true, ctx);
+
+    TempoMap.renderTempoToMap(channelVolumeMap, this.getPPQ(), mpm.tempo, ctx.report);
+    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(channelVolumeMap);
+
+    TempoMap.renderTempoToMap(positionMap, this.getPPQ(), mpm.tempo, ctx.report);
+    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(positionMap);
+
+    if (mpm.asynchrony === null) return state;
+    return { ...state, notes: mpm.asynchrony.renderAsynchrony(state.notes) };
+  }
+
+  /**
+   * The score's millisecond passes after asynchrony, on the tree: articulation's millisecond
+   * modifiers, then ornamentation's ({@link OrnamentationMap.renderMillisecondsModifiersToMap}) —
+   * the deferred halves, in that order — and finally the four imprecision maps.
+   */
+  private static renderPartScoreMilliseconds(
     rendered: At<PartRender, 'milliseconds'>,
     mpm: MpmMaps,
     ctx: RenderContext,
   ): void {
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(rendered.pedalMap);
-    if (mpm.imprecisionTiming !== null)
-      mpm.imprecisionTiming.renderImprecisionToMap(rendered.pedalMap, true, ctx);
-
-    TempoMap.renderTempoToMap(rendered.channelVolumeMap, this.getPPQ(), mpm.tempo, ctx.report);
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(rendered.channelVolumeMap);
-
-    TempoMap.renderTempoToMap(rendered.positionMap, this.getPPQ(), mpm.tempo, ctx.report);
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(rendered.positionMap);
-
     const { score } = rendered;
     if (score === null) return;
-    if (mpm.asynchrony !== null) mpm.asynchrony.renderAsynchronyToMap(score);
     if (mpm.articulation !== null)
       mpm.articulation.renderArticulationToMap_millisecondModifiers(score);
     OrnamentationMap.renderMillisecondsModifiersToMap(score, mpm.ornamentation);

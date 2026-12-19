@@ -362,11 +362,12 @@ and no inheritance or incidental data structures. In order:
    symbolic passes are such passes: dynamics, metrical accentuation and a global map's figure
    loudness (`src/mpm/render/velocity.ts`), articulation (`src/mpm/render/articulation.ts`),
    rubato (`src/mpm/render/rubato.ts`), ornamentation's tick-domain markers
-   (`src/mpm/render/ornamentation.ts`) and tempo (`TempoMap.renderTempo`) map the table of
-   `src/mpm/render/performedNotes.ts`, which the part render reads once from its score and writes
-   back once, before the millisecond passes. A part's own ornaments still run their first pass on
-   the tree, bracketed by a write-back and a re-read. The millisecond passes, the part's other
-   maps and the global maps' passes still write the tree. The highest gate risk: attribute order on a performed note records which pass first
+   (`src/mpm/render/ornamentation.ts`), tempo (`TempoMap.renderTempo`) and asynchrony
+   (`src/mpm/render/asynchrony.ts`) map the table of `src/mpm/render/performedNotes.ts`, which the
+   part render reads once from its score and writes back once, after asynchrony. A part's own
+   ornaments still run their first pass on the tree, bracketed by a write-back and a re-read. The
+   deferred millisecond halves, imprecision, the part's other maps and the global maps' passes
+   still write the tree. The highest gate risk: attribute order on a performed note records which pass first
    introduced each attribute. A row reads every attribute a pass writes as the element
    carries it and records the passes' appends in order (`appended`, kept by `withAppended` as
    `Element.addAttribute` keeps an element); the write-back writes the rest in place and replays

@@ -705,19 +705,32 @@ describe('Performance', () => {
         imprecision.addDistributionUniform(0, -30, 30);
         p.getGlobal()!.getDated()!.addMap(imprecision);
 
-        const asynchronySpy = vi.spyOn(asynchrony, 'renderAsynchronyToMap');
-        const imprecisionSpy = vi.spyOn(imprecision, 'renderImprecisionToMap');
+        // One entry per run of a pass: a call of its tree adapter, which takes a map, or a call of
+        // its table pass that the adapter did not make, which is the score's.
+        const order: string[] = [];
+        let inAdapter = false;
+        const asynchronyToMap = asynchrony.renderAsynchronyToMap.bind(asynchrony);
+        vi.spyOn(asynchrony, 'renderAsynchronyToMap').mockImplementation((map) => {
+          order.push('asynchrony');
+          inAdapter = true;
+          try {
+            asynchronyToMap(map);
+          } finally {
+            inAdapter = false;
+          }
+        });
+        const asynchronyOnTable = asynchrony.renderAsynchrony.bind(asynchrony);
+        vi.spyOn(asynchrony, 'renderAsynchrony').mockImplementation((notes) => {
+          if (!inAdapter) order.push('asynchrony');
+          return asynchronyOnTable(notes);
+        });
+        const imprecisionToMap = imprecision.renderImprecisionToMap.bind(imprecision);
+        vi.spyOn(imprecision, 'renderImprecisionToMap').mockImplementation((map, ...rest) => {
+          order.push('imprecision');
+          imprecisionToMap(map, ...rest);
+        });
 
         p.perform(msm, { seed: 7 });
-
-        const named = (spy: { mock: { invocationCallOrder: readonly number[] } }, name: string) =>
-          spy.mock.invocationCallOrder.map((order) => ({ order, name }));
-        const order = [
-          ...named(asynchronySpy, 'asynchrony'),
-          ...named(imprecisionSpy, 'imprecision'),
-        ]
-          .sort((a, b) => a.order - b.order)
-          .map((call) => call.name);
 
         expect(order).toEqual([
           'asynchrony', // the global pedalMap
