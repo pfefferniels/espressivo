@@ -2,9 +2,9 @@
  * The selection layer: MPM `xml:id`s in, the dimensions those elements govern out.
  *
  * This is the half of `spotlight` that reads the document; once the spared set is known,
- * spotlight is `exaggerate` with a factor vector and `gesture` scope, and nothing in
- * `applier.ts` needs to know a selection happened. This module never writes, and the applier
- * never resolves.
+ * spotlight is `exaggerate` with a factor vector and `gesture` scope, and nothing in the
+ * planner needs to know a selection happened. This module never writes, and the planner never
+ * resolves.
  *
  * The table is transcribed rather than derived because the type → dimension table is a
  * selection vocabulary and the registry is a write vocabulary. They agree on eight of the nine
@@ -128,45 +128,53 @@ interface Located {
 /**
  * Resolve every id against the raw tree and map what it found onto dimensions.
  *
- * The walk is document-wide, not per performance: the spared set parameterizes a factor
- * *vector*, a property of the run rather than of a site, so an id naming a `<tempo>` in one
- * performance spares `tempo` in all of them. Narrowing the run to one performance is
- * `options.performance`'s job and stays orthogonal.
+ * `performances`, when given, is the run's selected `<performance>` elements, and an id is
+ * looked for only inside them: an id naming a `<tempo>` in a performance the run does not
+ * touch is `unresolved`, because sparing a dimension on its account would let an element the
+ * run never reads decide the factor vector. Without it the whole document is searched, and an
+ * id naming a `<tempo>` in one performance spares `tempo` in all of them: the spared set
+ * parameterizes a factor vector, a property of the run rather than of a site.
  *
  * Duplicate ids in the input collapse to one entry, in first-mention order. A duplicate id in
- * the *document* — which MPM forbids and no schema here enforces — resolves to the first
+ * the searched subtrees — which MPM forbids and no schema here enforces — resolves to the first
  * element in document order, the same choice the prototype's `node.get(0)` made.
  *
  * Failure is never partial: offenders are collected, never thrown, so the caller can report
  * every one of them at once. A run that has any offender must not happen at all.
+ * Complexity: one walk of the searched subtrees.
  */
-export function resolveSelection(root: Element, ids: readonly string[]): Selection {
+export function resolveSelection(
+  root: Element,
+  ids: readonly string[],
+  performances: readonly Element[] | null = null,
+): Selection {
   const wanted = [...new Set(ids)];
-  const found = locateIds(root, new Set(wanted));
+  const found = locateIds(performances ?? root.getChildElements().toArray(), new Set(wanted));
+  const searched = performances === null ? 'the document' : 'the selected performance';
 
-  const resolved: ResolvedSelection[] = [];
-  const offenders: SelectionOffender[] = [];
-  for (const id of wanted) {
+  const outcomes = wanted.map((id): ResolvedSelection | SelectionOffender => {
     const located = found.get(id);
     if (located === undefined) {
-      offenders.push({
+      return {
         id,
         kind: 'unresolved',
         element: null,
-        detail: `no element in the document carries xml:id ${JSON.stringify(id)}`,
-      });
-      continue;
+        detail: `no element in ${searched} carries xml:id ${JSON.stringify(id)}`,
+      };
     }
     const element = located.element.getLocalName();
     const dimensions = dimensionsOf(located);
-    if (dimensions.length === 0) {
-      offenders.push({ id, kind: 'unmappable', element, detail: unmappableDetail(id, located) });
-      continue;
-    }
-    resolved.push({ id, element, dimensions });
-  }
-
+    return dimensions.length === 0
+      ? { id, kind: 'unmappable', element, detail: unmappableDetail(id, located) }
+      : { id, element, dimensions };
+  });
+  const resolved = outcomes.filter((outcome): outcome is ResolvedSelection => !isOffender(outcome));
+  const offenders = outcomes.filter(isOffender);
   return { resolved, offenders, spared: unionOfDimensions(resolved) };
+}
+
+function isOffender(outcome: ResolvedSelection | SelectionOffender): outcome is SelectionOffender {
+  return 'kind' in outcome;
 }
 
 /** the table applied to one located element; empty when the type governs nothing. */
@@ -200,26 +208,27 @@ function unionOfDimensions(resolved: readonly ResolvedSelection[]): readonly Exp
 }
 
 /**
- * One pre-order walk for all the ids at once, carrying the enclosing imprecision map down.
+ * One pre-order walk over `subtrees` for all the ids at once, carrying the enclosing
+ * imprecision map down. Each subtree's root is a candidate itself.
  *
- * `getChildElements` rather than `Element.query`, for the reason the design bans the latter outright:
- * `query` serializes the subtree with `toXML()`, re-parses it with DOMParser and maps hits back
- * by child-index path, so the prototype's per-id `//*[@xml:id='…']` is O(document) *per
- * selected instruction*.
- *
- * First-in-document-order wins, so the recursion never overwrites an entry.
+ * `getChildElements` rather than `Element.query`, which serializes the subtree with `toXML()`,
+ * re-parses it and maps hits back by child-index path, so the prototype's per-id
+ * `//*[@xml:id='…']` is O(document) per selected instruction. First in document order wins, so
+ * the walk never overwrites an entry. Complexity: O(elements in `subtrees`).
  */
-function locateIds(root: Element, wanted: ReadonlySet<string>): ReadonlyMap<string, Located> {
+function locateIds(
+  subtrees: readonly Element[],
+  wanted: ReadonlySet<string>,
+): ReadonlyMap<string, Located> {
   const found = new Map<string, Located>();
-  const visit = (parent: Element, imprecisionMap: string | null): void => {
-    for (const child of parent.getChildElements()) {
-      const localName = child.getLocalName();
-      const id = attribute('id', child)?.getValue() ?? null;
-      if (id !== null && wanted.has(id) && !found.has(id))
-        found.set(id, { element: child, imprecisionMap });
-      visit(child, localName.startsWith(`${IMPRECISION_MAP}.`) ? localName : imprecisionMap);
-    }
+  const visit = (element: Element, enclosingMap: string | null): void => {
+    const id = attribute('id', element)?.getValue() ?? null;
+    if (id !== null && wanted.has(id) && !found.has(id))
+      found.set(id, { element, imprecisionMap: enclosingMap });
+    const localName = element.getLocalName();
+    const imprecisionMap = localName.startsWith(`${IMPRECISION_MAP}.`) ? localName : enclosingMap;
+    for (const child of element.getChildElements()) visit(child, imprecisionMap);
   };
-  visit(root, null);
+  for (const subtree of subtrees) visit(subtree, null);
   return found;
 }

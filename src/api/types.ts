@@ -225,7 +225,10 @@ export interface ExaggerateOptions {
   readonly center?: CenterOverrides;
   /** the musical bound on dynamics *level* attributes. Default `{min: 1, max: 127}`. */
   readonly velocityRange?: VelocityRange;
-  /** the IEEE saturation guard on the rubato window, in (0,1). Default `1e-6`. */
+  /**
+   * The IEEE saturation guard on the rubato window, in `[2⁻⁵⁰, 1)`. Default `1e-6`. Below `2⁻⁵⁰`
+   * the guarded window can round to a crossed pair, so such a value is refused.
+   */
   readonly minRubatoWindow?: number;
   /**
    * A score, read **only** to fill in the report's `estimates`.
@@ -257,6 +260,8 @@ export interface SpotlightOptions {
    * `asynchrony`, `movement`, and a `distribution.*` under a timing, dynamics or toneduration
    * imprecision map). Anything else — a `<style>` switch, a def, a score id, a distribution in
    * the inert tuning domain — is a {@link SelectionNotFoundError} naming every offender.
+   * With {@link SpotlightOptions.performance} given, an id is looked up only inside the
+   * selected performance, so an id from another performance is an offender too.
    */
   readonly ids: readonly string[];
   /**

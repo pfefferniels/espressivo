@@ -1,49 +1,56 @@
 /**
- * The two level dimensions, `tempo` and `dynamics`.1's center algorithm,
- * the rows, and the two scopes.
+ * The two level dimensions, `tempo` and `dynamics`: the center, the rows, and the two scopes.
  *
- * One module because they are one algorithm with two vocabularies. What separates them from
- * every other dimension is that a level is not a number in the document: it is a *string* that
- * may be a number, a `<tempoDef>`/`<dynamicsDef>` name, or an MEI placeholder, and which of
- * those it is decides WHERE the transform writes (never rewrite a name as a number — that
- * severs the style linkage the def-side transform depends on).
+ * One module because they are one algorithm with two vocabularies. A level is not a number in
+ * the document: it is a string that may be a number, a `<tempoDef>`/`<dynamicsDef>` name, or an
+ * MEI placeholder, and which of those it is decides where the transform writes. A name is never
+ * rewritten as a number, because that severs the style linkage the def-side write depends on.
  *
- * ## The order is the specification
+ * ## The stages
  *
- * 1. Classify every site and build the skip set: string levels that resolve to nothing, def
- *    values that are not finite, defs reached from instructions with different `@beatLength`,
- *    values failing their row's domain predicate.
- * 2. Compute the center over exactly what survived. Population = every numeric level
- *    attribute on its own element, counted once, plus every def `@value` that a surviving
- *    *prevailing-level* string references, counted once per def element. `@transition.to` is
- *    excluded — it is a target, not a prevailing level.
- * 3. Transform, validate, write.
+ * {@link planLevelDimension} is a pipeline of pure stages, and their order is the specification.
  *
- * Doing 2 before 1 breaks P2 by 26% on a heterogeneous-`@beatLength` document, because the
- * population then contains values at sites the run skips and the center is no longer invariant
- * under the transform. Doing 2 without the dedupe makes the "unweighted" mean silently
- * reference-count-weighted, so a name↔literal refactoring of the same performance changes every
- * number written.
+ * 1. Classify every instruction ({@link classifyInstructions}) and every def it reaches
+ *    ({@link classifyDefs}), setting aside: strings that resolve to nothing, def values that are
+ *    not finite, defs reached from instructions with different `@beatLength`, values failing
+ *    their row's domain predicate.
+ * 2. Compute the center over exactly what survived ({@link levelPopulation}): every admitted
+ *    numeric prevailing level once per element, plus every admitted def `@value` that a
+ *    prevailing level references, once per def element. `@transition.to` is excluded — it is a
+ *    target, not a prevailing level.
+ * 3. Plan every def and every literal endpoint around the center.
+ * 4. Close the pair-collapse refusals over shared defs ({@link refusalClosure}).
+ * 5. Emit the edits that survived, and report merged levels.
  *
- * Excluding `@transition.to` stops a later ritardando target from pulling the center down and
- * thereby speeding up the opening constant tempo, and costs nothing expressively: the
- * log-difference of a pair scales by exactly `s` whatever the center is. The exclusion extends
- * to a def that only a `@transition.to` names — the design says "at least one in-scope level string
- * references" — which is still transformed, just not averaged.
+ * Computing the center before the set-aside step puts values the run will not transform into
+ * the population, so the center is no longer invariant under the transform and P2 fails.
+ * Counting a def once per reference instead of once per element makes the unweighted mean
+ * reference-count-weighted, so a name↔literal refactoring of one performance would change every
+ * number written. Excluding `@transition.to` keeps a later ritardando target from pulling the
+ * center down; it costs nothing expressively, since a pair's log-difference scales by exactly `s`
+ * whatever the center is.
  *
- * `styleScope.findStyleDef` resolves a part's header first and the global one second, as a
- * WHOLE `styleDef` (never a per-def merge). So a part that redeclares `<styleDef name="MEI
- * export">` with a single `<dynamicsDef name="p"/>` shadows the global collection wholesale,
- * and the global `f` — not referenced on that part's account — must not enter the population on
- * it either. That rule is not implemented here; it falls out of asking `resolveLevel` instead
- * of scanning headers.
+ * Style resolution goes through `styleScope.resolveLevel`, which shadows a whole `styleDef`
+ * rather than merging defs, so a part that redeclares a `styleDef` keeps the global defs out of
+ * the population on its account.
  */
-import { filterMap, groupBy } from '../prelude/index.js';
 import type { Element } from '../xml/XomTypes.js';
-import { readAttributeValue, readNumericAttributeValue } from './attributes.js';
-import { orderedEntries, styleNameAt, type DatedEntry } from './datedView.js';
-import { clampIntoRange, gateAndTransform, writeNumber } from './gate.js';
-import { environmentsOf, type MpmEnvironment, type PerformanceView } from './mpmTree.js';
+import { filterMap, groupBy, head, mapErr, type Result } from '../prelude/index.js';
+import { readAttributeValue } from './attributes.js';
+import { editTo, readNumber, type AttributeReader } from './edits.js';
+import {
+  CLAMPED,
+  NO_FINDINGS,
+  PRESENT,
+  combine,
+  combineAll,
+  counted,
+  edited,
+  noted,
+  type Findings,
+} from './findings.js';
+import { clampIntoRange, gateAndTransform } from './gate.js';
+import type { PerformanceView } from './mpmTree.js';
 import type { ResolvedOptions } from './options.js';
 import {
   LEVEL_ATTRIBUTES,
@@ -53,906 +60,1101 @@ import {
   LEVEL_STYLE_COLLECTIONS,
   TEMPO_BEAT_LENGTH_ATTRIBUTE,
   TRANSITION_TO_ATTRIBUTE,
-  rowFor,
   type ExpressionDimension,
   type RegistryRow,
 } from './registry.js';
-import type { DimensionAccumulator, ReportSink } from './report.js';
 import { defSiteRef, instructionSiteRef, type SiteRef } from './siteRef.js';
 import { resolveLevel, type LevelDomain, type LevelReading } from './styleScope.js';
 import { geometricMean } from './transforms.js';
+import { instructionsOf, requireRow, type InstructionSite } from './walk.js';
 
 /**
  * The quarter-note normalization of a `<tempo>`: raw `bpm` values with different `@beatLength`
  * are not comparable, so the center is computed on `bpm · beatLength · 4` and each value mapped
- * back through its own factor. Four because `@beatLength` is a fraction of a whole note,
- * so a quarter note is 0.25 and a quarter-note bpm normalizes to 1 — which is what makes
- * `options.center.tempo` readable as quarter-note bpm.
+ * back through its own factor. `@beatLength` is a fraction of a whole note, so a quarter note
+ * normalizes to 1, which makes `options.center.tempo` read as quarter-note bpm.
  */
 const QUARTER_NOTES_PER_WHOLE = 4;
 
 /** Dynamics values are already commensurable: velocity units, one scale, no normalization. */
 const NO_NORMALIZATION = 1;
 
-/** What the level pass computed, for the performance report's `centers` and `bounds`. */
-export interface LevelOutcome {
+/** What planning one level dimension in one performance produced. */
+export interface LevelPlan {
+  readonly findings: Findings;
+  /** `inert` when the center population came out empty; null otherwise. */
+  readonly verdict: 'inert' | null;
+  /** The center the run transformed around (computed or overridden); null without one. */
   readonly center: number | null;
-  /** the `r`: the largest `max(x/c, c/x)` over the population. Null without a center. */
+  /** The `r`: the largest `max(x/c, c/x)` over the population. Null without a center. */
   readonly deviationRatio: number | null;
+  /** Pairs of def names in one `styleDef` whose planned values became equal. */
+  readonly mergedLevels: readonly (readonly [string, string])[];
 }
 
-/** One (attribute, resolution) pair on one instruction. */
+/**
+ * Plan one level dimension over one performance, reading the document through `read`.
+ *
+ * The returned center is echoed in the report so a caller can pass it back through
+ * `options.center` and recover exact composition under clamping, which is P2's only remedy
+ * there. Complexity: O(instructions + defs) beyond style resolution, which is
+ * O(defs in the resolved `styleDef`) per level string.
+ */
+export function planLevelDimension(
+  domain: LevelDomain,
+  performance: PerformanceView,
+  factor: number,
+  options: ResolvedOptions,
+  read: AttributeReader,
+): LevelPlan {
+  const vocabulary = levelVocabulary(domain);
+  const context: LevelContext = { vocabulary, performance, factor, options, read };
+  const classified = classifyInstructions(context);
+  const defs = classifyDefs(context, classified.instructions);
+  const found = combine(classified.findings, defs.findings);
+
+  // A document with no map of this kind has nothing to say about the dimension, and asking for
+  // a center would produce a `no-center` note about a dimension that is simply `absent`.
+  if (classified.instructions.length === 0 && defs.defs.length === 0)
+    return unwalkedPlan(found, null);
+
+  if (options.scope === 'gesture') {
+    const gesture = planGestureScope(context, classified.instructions, defs.defs);
+    return unwalkedPlan(combine(found, gesture), null);
+  }
+  return planGlobalScope(context, classified.instructions, defs.defs, found);
+}
+
+/** A plan with no center: gesture scope, or a dimension with nothing to center. */
+function unwalkedPlan(findings: Findings, verdict: 'inert' | null): LevelPlan {
+  return { findings, verdict, center: null, deviationRatio: null, mergedLevels: [] };
+}
+
+// ---------------------------------------------------------------------------
+// The vocabulary and the stage values
+// ---------------------------------------------------------------------------
+
+/** One domain's names and rows. */
+interface LevelVocabulary {
+  readonly domain: LevelDomain;
+  readonly dimension: ExpressionDimension;
+  readonly mapName: string;
+  readonly elementName: string;
+  readonly levelAttribute: string;
+  readonly levelRow: RegistryRow;
+  readonly targetRow: RegistryRow;
+  readonly defRow: RegistryRow;
+}
+
+function levelVocabulary(domain: LevelDomain): LevelVocabulary {
+  const elementName = LEVEL_ELEMENTS[domain];
+  const levelAttribute = LEVEL_ATTRIBUTES[domain];
+  return {
+    domain,
+    dimension: LEVEL_DIMENSIONS[domain],
+    mapName: LEVEL_MAPS[domain],
+    elementName,
+    levelAttribute,
+    levelRow: requireRow(elementName, levelAttribute),
+    targetRow: requireRow(elementName, TRANSITION_TO_ATTRIBUTE),
+    defRow: requireRow(`${domain}Def`, 'value'),
+  };
+}
+
+/** Everything every stage reads. */
+interface LevelContext {
+  readonly vocabulary: LevelVocabulary;
+  readonly performance: PerformanceView;
+  readonly factor: number;
+  readonly options: ResolvedOptions;
+  readonly read: AttributeReader;
+}
+
+/** One level attribute of one instruction, classified. */
 interface Endpoint {
   readonly row: RegistryRow;
   readonly attribute: string;
   readonly reading: LevelReading;
   readonly site: SiteRef;
-  /** The renderer-space value after the run — the transformed one, or the original. */
-  after: number;
-  /** The number to write at this *instruction attribute*, or null when the site is a def. */
-  write: number | null;
-  skipped: boolean;
+  /** Whether classification admitted it: false for an unresolvable string or an out-of-domain literal. */
+  readonly admitted: boolean;
 }
 
-/** One `<tempo>` or `<dynamics>` element, classified. */
+/** One `<tempo>` or `<dynamics>` carrying at least one level attribute. */
 interface Instruction {
-  readonly environment: MpmEnvironment;
-  readonly entry: DatedEntry;
-  readonly element: Element;
+  readonly site: InstructionSite;
   /** `beatLength · 4` for tempo, 1 for dynamics. */
   readonly normalization: number;
   readonly level: Endpoint | null;
   readonly target: Endpoint | null;
-  /** Set when this instruction is the MEI end-marker duplicate of a preceding transition. */
-  duplicateOf: Endpoint | null;
 }
 
-/** One `<tempoDef>`/`<dynamicsDef>` reached from at least one in-scope level string. */
-interface DefRecord {
+/** One `<tempoDef>`/`<dynamicsDef>` reached from at least one level string. */
+interface LevelDef {
   readonly def: Element;
   readonly styleDef: Element;
   readonly value: number;
   readonly site: SiteRef;
-  /** Every normalization factor a referencing instruction imposes. More than one ⇒ skip. */
-  readonly normalizations: Set<number>;
-  /** True once a prevailing-level string (not a `@transition.to`) names it. */
-  referencedByLevel: boolean;
-  skipped: boolean;
-  /**
-   * The transformed value, computed but NOT yet written — see `transformAndWrite` for why
-   * def writes wait until every pair has been checked.
-   */
-  pending: number | null;
-  /** Set when a refused pair resolves through this def, so the pending write is dropped. */
-  refused: boolean;
-  /** The renderer-space value after the run. */
-  after: number;
+  /** The normalization of the first referencing instruction — the only one when admitted. */
+  readonly normalization: number;
+  /** Whether a prevailing level (not only a `@transition.to`) names it. */
+  readonly referencedByLevel: boolean;
+  /** Whether the def gate admitted it: one normalization, and a value in the row's domain. */
+  readonly admitted: boolean;
 }
 
-/**
- * Apply one level dimension to one performance.
- *
- * The returned center is echoed in the report so a caller can pass it back through
- * `options.center` and recover exact composition under clamping, which is P2's only
- * remedy there.
- */
-export function applyLevelDimension(
-  domain: LevelDomain,
-  performance: PerformanceView,
-  factor: number,
-  options: ResolvedOptions,
-  sink: ReportSink,
-): LevelOutcome {
-  return new LevelPass(domain, performance, factor, options, sink).run();
+function endpointsOf(instruction: {
+  readonly level: Endpoint | null;
+  readonly target: Endpoint | null;
+}): readonly Endpoint[] {
+  return filterMap([instruction.level, instruction.target], (endpoint) => endpoint);
 }
 
-/**
- * One (performance, level dimension) pass.
- *
- * A class rather than a chain of functions because the three phases share eight pieces of
- * state — the rows, the def records keyed by element identity, the accumulator, the
- * normalization rule.
- */
-class LevelPass {
-  private readonly dimension: ExpressionDimension;
-  private readonly accumulator: DimensionAccumulator;
-  private readonly mapName: string;
-  private readonly elementName: string;
-  private readonly levelAttribute: string;
-  private readonly levelRow: RegistryRow;
-  private readonly targetRow: RegistryRow;
-  private readonly defRow: RegistryRow;
-  private readonly defs = new Map<Element, DefRecord>();
-  private readonly instructions: Instruction[] = [];
+// ---------------------------------------------------------------------------
+// Stage 1: classification
+// ---------------------------------------------------------------------------
 
-  constructor(
-    private readonly domain: LevelDomain,
-    private readonly performance: PerformanceView,
-    private readonly factor: number,
-    private readonly options: ResolvedOptions,
-    private readonly sink: ReportSink,
-  ) {
-    this.dimension = LEVEL_DIMENSIONS[domain];
-    this.accumulator = sink.dimensions[this.dimension];
-    this.mapName = LEVEL_MAPS[domain];
-    this.elementName = LEVEL_ELEMENTS[domain];
-    this.levelAttribute = LEVEL_ATTRIBUTES[domain];
+/** Every instruction of the domain's map, classified, with what classification reported. */
+function classifyInstructions(context: LevelContext): {
+  readonly instructions: readonly Instruction[];
+  readonly findings: Findings;
+} {
+  const { vocabulary, performance } = context;
+  const classified = instructionsOf(performance, vocabulary.mapName, vocabulary.elementName).map(
+    (site) => classifyInstruction(context, site),
+  );
+  return {
+    instructions: filterMap(classified, (each) => each.instruction),
+    findings: combineAll(classified.map((each) => each.findings)),
+  };
+}
 
-    const levelRow = rowFor(this.elementName, this.levelAttribute);
-    const targetRow = rowFor(this.elementName, TRANSITION_TO_ATTRIBUTE);
-    const defRow = rowFor(`${domain}Def`, 'value');
-    // A registry missing these is a programmer error, not a document condition.
-    if (levelRow === null || targetRow === null || defRow === null) {
-      throw new Error(`the registry has no ${domain} level rows`);
-    }
-    this.levelRow = levelRow;
-    this.targetRow = targetRow;
-    this.defRow = defRow;
-  }
+function classifyInstruction(
+  context: LevelContext,
+  site: InstructionSite,
+): { readonly instruction: Instruction | null; readonly findings: Findings } {
+  const { vocabulary, read } = context;
+  const { environment, mapName, entry } = site;
+  const beatLengthSite = (): SiteRef =>
+    instructionSiteRef(environment, mapName, entry, TEMPO_BEAT_LENGTH_ATTRIBUTE);
 
-  run(): LevelOutcome {
-    this.classify();
-    this.gateDefs();
-
-    // A document with no map of this kind has nothing to say about the dimension, and asking
-    // for a center would produce a `no-center` note about a dimension that is simply `absent`.
-    if (this.instructions.length === 0 && this.defs.size === 0) {
-      return { center: null, deviationRatio: null };
-    }
-
-    if (this.options.scope === 'gesture') {
-      // gesture scope has no performance-wide center at all — each pair is scaled around
-      // its own geometric mean, and constants and def values are untouched.
-      this.applyGestureScope();
-      return { center: null, deviationRatio: null };
-    }
-
-    const population = this.buildPopulation();
-    const center = this.options.center[this.domain] ?? this.centerOf(population);
-    if (center === null) {
-      // R-W2-5/#10: an empty population is a REFUSAL from `geometricMean`, and the dimension's
-      // verdict for this performance is `inert` — the levels resolved to nothing a center could
-      // be built from, so no `s` could have moved them. Not a per-site failure, even though the
-      // unresolvable levels that emptied the population were counted as skips.
-      this.accumulator.declareNoCenter();
-      this.inertEveryEndpoint();
-      return { center: null, deviationRatio: null };
-    }
-
-    this.transformAndWrite(center);
-    this.reportMergedLevels();
-    return { center, deviationRatio: deviationRatioOf(population, center) };
-  }
-
-  // --- Phase 1: classify every site, building the skip set ------------------------
-
-  private classify(): void {
-    for (const environment of environmentsOf(this.performance)) {
-      const map = environment.maps.get(this.mapName);
-      if (map === undefined) continue;
-      const entries = orderedEntries(map);
-      for (const [viewIndex, entry] of entries.entries()) {
-        if (entry.element.getLocalName() !== this.elementName) continue;
-        this.accumulator.markPresent();
-        this.classifyInstruction(environment, entries, viewIndex, entry);
-      }
-    }
-  }
-
-  private classifyInstruction(
-    environment: MpmEnvironment,
-    entries: readonly DatedEntry[],
-    viewIndex: number,
-    entry: DatedEntry,
-  ): void {
-    const normalization = this.normalizationOf(entry.element);
-    if (normalization === null) {
-      // the renderer skips a `<tempo>` without `@beatLength` entirely, so every
-      // attribute on it is inert — including its transition target.
-      this.accumulator.countInert();
-      this.sink.note(
-        'missing-beat-length',
-        this.dimension,
-        instructionSiteRef(environment, this.mapName, entry, TEMPO_BEAT_LENGTH_ATTRIBUTE),
-        'the renderer skips a <tempo> without @beatLength entirely',
-      );
-      return;
-    }
-    if (!Number.isFinite(normalization) || normalization <= 0) {
-      this.accumulator.countSkipped();
-      this.sink.note(
-        'out-of-domain-input',
-        this.dimension,
-        instructionSiteRef(environment, this.mapName, entry, TEMPO_BEAT_LENGTH_ATTRIBUTE),
-        `@beatLength must be positive and finite; its normalizer came out as ${normalization}`,
-      );
-      return;
-    }
-
-    const styleName = styleNameAt(entries, viewIndex);
-    const level = this.classifyEndpoint(
-      this.levelRow,
-      this.levelAttribute,
-      environment,
-      entry,
-      styleName,
-      normalization,
-      true,
-    );
-    const target = this.classifyEndpoint(
-      this.targetRow,
-      TRANSITION_TO_ATTRIBUTE,
-      environment,
-      entry,
-      styleName,
-      normalization,
-      false,
-    );
-    if (level === null && target === null) return;
-    this.instructions.push({
-      environment,
-      entry,
-      element: entry.element,
-      normalization,
-      level,
-      target,
-      duplicateOf: null,
-    });
-  }
-
-  /** `isPrevailingLevel` separates the population member from the transition target. */
-  private classifyEndpoint(
-    row: RegistryRow,
-    attribute: string,
-    environment: MpmEnvironment,
-    entry: DatedEntry,
-    styleName: string | null,
-    normalization: number,
-    isPrevailingLevel: boolean,
-  ): Endpoint | null {
-    const raw = readAttributeValue(entry.element, attribute);
-    if (raw === null) return null;
-
-    const site = instructionSiteRef(environment, this.mapName, entry, attribute);
-    const reading = resolveLevel(raw, this.domain, styleName, environment, this.performance.global);
-    const endpoint: Endpoint = {
-      row,
-      attribute,
-      reading,
-      site,
-      after: reading.value,
-      write: null,
-      skipped: false,
+  const normalization = instructionNormalization(vocabulary.domain, entry.element, read);
+  if (normalization === null) {
+    // The renderer skips a `<tempo>` without `@beatLength` entirely, so every attribute on it
+    // is inert, its transition target included.
+    return {
+      instruction: null,
+      findings: combine(
+        counted('inert'),
+        noted(
+          'missing-beat-length',
+          vocabulary.dimension,
+          beatLengthSite(),
+          'the renderer skips a <tempo> without @beatLength entirely',
+        ),
+      ),
     };
+  }
+  if (!Number.isFinite(normalization) || normalization <= 0) {
+    return {
+      instruction: null,
+      findings: combine(
+        counted('skipped'),
+        noted(
+          'out-of-domain-input',
+          vocabulary.dimension,
+          beatLengthSite(),
+          `@beatLength must be positive and finite; its normalizer came out as ${normalization}`,
+        ),
+      ),
+    };
+  }
 
-    if (reading.kind === 'unresolvable') {
-      // MEI's '+', '-' and '?' placeholders and every unresolvable name land here. The
-      // renderer's 100.0 fallback is deliberately NOT reproduced — it is a rendering default,
-      // not a reading of the document, and it must never become a center member.
-      endpoint.skipped = true;
-      this.accumulator.countSkipped();
-      this.sink.note(
-        'unresolvable-level',
-        this.dimension,
-        site,
-        `${JSON.stringify(raw)} is neither a number nor a def name in scope`,
-      );
-      return endpoint;
-    }
+  const level = classifyEndpoint(
+    context,
+    site,
+    vocabulary.levelRow,
+    vocabulary.levelAttribute,
+    normalization,
+  );
+  const target = classifyEndpoint(
+    context,
+    site,
+    vocabulary.targetRow,
+    TRANSITION_TO_ATTRIBUTE,
+    normalization,
+  );
+  const findings = combine(
+    PRESENT,
+    level?.findings ?? NO_FINDINGS,
+    target?.findings ?? NO_FINDINGS,
+  );
+  if (level === null && target === null) return { instruction: null, findings };
+  return {
+    instruction: {
+      site,
+      normalization,
+      level: level?.endpoint ?? null,
+      target: target?.endpoint ?? null,
+    },
+    findings,
+  };
+}
 
-    if (reading.kind === 'def') {
-      const record = this.defs.get(reading.def) ?? this.newDefRecord(reading);
-      this.defs.set(reading.def, record);
-      record.normalizations.add(normalization);
-      if (isPrevailingLevel) record.referencedByLevel = true;
-      return endpoint;
-    }
+/** One level attribute, resolved and admitted or set aside; null when it is absent. */
+function classifyEndpoint(
+  context: LevelContext,
+  site: InstructionSite,
+  row: RegistryRow,
+  attribute: string,
+  normalization: number,
+): { readonly endpoint: Endpoint; readonly findings: Findings } | null {
+  const { vocabulary, performance, read } = context;
+  const raw = read(site.entry.element, attribute);
+  if (raw === null) return null;
 
-    // the gate is applied to the value the transform will actually see — the NORMALIZED one
-    //. Gating the raw value instead lets a `<tempo>` whose bpm and beatLength are each
-    // finite and positive but whose product underflows enter the population un-gated, where
-    // `geometricMean` refuses it and the whole dimension goes inert without the offending site
-    // ever being named. The invariant is that the population IS the transform set.
-    const gated = reading.value * normalization;
-    if (!row.valueDomain(gated)) {
-      endpoint.skipped = true;
-      this.accumulator.countSkipped();
-      this.sink.note(
+  const siteRef = instructionSiteRef(site.environment, site.mapName, site.entry, attribute);
+  const reading = resolveLevel(
+    raw,
+    vocabulary.domain,
+    site.styleName,
+    site.environment,
+    performance.global,
+    read,
+  );
+  const endpoint = (admitted: boolean): Endpoint => ({
+    row,
+    attribute,
+    reading,
+    site: siteRef,
+    admitted,
+  });
+
+  if (reading.kind === 'unresolvable') {
+    // [knowledge] The renderer's 100.0 fallback for an unresolvable level ('+', '-', '?', an
+    // unknown name) is a rendering default, not a reading of the document; it must never enter
+    // the center population, where it would move every level the author did write.
+    return {
+      endpoint: endpoint(false),
+      findings: combine(
+        counted('skipped'),
+        noted(
+          'unresolvable-level',
+          vocabulary.dimension,
+          siteRef,
+          `${JSON.stringify(raw)} is neither a number nor a def name in scope`,
+        ),
+      ),
+    };
+  }
+  if (reading.kind === 'def') return { endpoint: endpoint(true), findings: NO_FINDINGS };
+
+  // [knowledge] The gate sees the NORMALIZED value, the one the transform will see. Gating the
+  // raw value lets a `<tempo>` whose bpm and beatLength are each finite but whose product
+  // underflows enter the population, where `geometricMean` refuses it and the whole dimension
+  // goes inert without the offending site being named.
+  const gated = reading.value * normalization;
+  if (row.valueDomain(gated)) return { endpoint: endpoint(true), findings: NO_FINDINGS };
+  return {
+    endpoint: endpoint(false),
+    findings: combine(
+      counted('skipped'),
+      noted(
         'out-of-domain-input',
-        this.dimension,
-        site,
+        vocabulary.dimension,
+        siteRef,
         `@${attribute} = ${reading.value}${
           normalization === NO_NORMALIZATION ? '' : ` (normalized: ${gated})`
         } is outside the domain the design gives it`,
-      );
-    }
-    return endpoint;
-  }
+      ),
+    ),
+  };
+}
 
-  private newDefRecord(reading: Extract<LevelReading, { kind: 'def' }>): DefRecord {
-    return {
-      def: reading.def,
-      styleDef: reading.styleDef,
-      value: reading.value,
-      site: defSiteRef(
+/** `beatLength · 4` for tempo, 1 for dynamics; null when a `<tempo>` has no `@beatLength`. */
+function instructionNormalization(
+  domain: LevelDomain,
+  element: Element,
+  read: AttributeReader,
+): number | null {
+  if (domain === 'dynamics') return NO_NORMALIZATION;
+  if (read(element, TEMPO_BEAT_LENGTH_ATTRIBUTE) === null) return null;
+  return readNumber(read, element, TEMPO_BEAT_LENGTH_ATTRIBUTE) * QUARTER_NOTES_PER_WHOLE;
+}
+
+/**
+ * Every def the instructions reach, in first-reference order, admitted or set aside.
+ *
+ * Two set-asides. A def with more than one normalization: a `tempoDef` borrows the referencing
+ * instruction's `@beatLength`, so a def named from a half-note tempo and a quarter-note one has
+ * no single quarter-note value to transform. And a value outside the row's domain:
+ * `parseJavaDouble` accepts Java's `NaN` and `Infinity`, so a def reading is not necessarily
+ * finite.
+ */
+function classifyDefs(
+  context: LevelContext,
+  instructions: readonly Instruction[],
+): { readonly defs: readonly LevelDef[]; readonly findings: Findings } {
+  const { vocabulary } = context;
+  const references = instructions.flatMap((instruction) =>
+    filterMap(
+      [
+        { endpoint: instruction.level, prevailing: true },
+        { endpoint: instruction.target, prevailing: false },
+      ],
+      ({ endpoint, prevailing }) =>
+        endpoint?.reading.kind === 'def'
+          ? { reading: endpoint.reading, prevailing, normalization: instruction.normalization }
+          : null,
+    ),
+  );
+  const classified = [...groupBy(references, (reference) => reference.reading.def).values()].map(
+    (group) => {
+      const { reading } = head(group);
+      const normalizations = [...new Set(group.map((reference) => reference.normalization))];
+      const site = defSiteRef(
         reading.environment,
-        LEVEL_STYLE_COLLECTIONS[this.domain],
+        LEVEL_STYLE_COLLECTIONS[vocabulary.domain],
         reading.styleDef,
         reading.def,
         'value',
-      ),
-      normalizations: new Set<number>(),
-      referencedByLevel: false,
-      skipped: false,
-      pending: null,
-      refused: false,
-      after: reading.value,
-    };
-  }
+      );
+      const normalization = head(group).normalization;
+      const def = (admitted: boolean): LevelDef => ({
+        def: reading.def,
+        styleDef: reading.styleDef,
+        value: reading.value,
+        site,
+        normalization,
+        referencedByLevel: group.some((reference) => reference.prevailing),
+        admitted,
+      });
+      if (normalizations.length > 1) {
+        return {
+          def: def(false),
+          findings: combine(
+            counted('skipped'),
+            noted(
+              'heterogeneous-beat-length',
+              vocabulary.dimension,
+              site,
+              'referenced from instructions whose @beatLength normalizers are ' +
+                `${normalizations.join(', ')} — no single quarter-note value exists`,
+            ),
+          ),
+        };
+      }
+      const gated = reading.value * normalization;
+      if (vocabulary.defRow.valueDomain(gated)) return { def: def(true), findings: PRESENT };
+      return {
+        def: def(false),
+        findings: combine(
+          counted('skipped'),
+          noted(
+            'out-of-domain-input',
+            vocabulary.dimension,
+            site,
+            `@value = ${reading.value}${
+              normalization === NO_NORMALIZATION ? '' : ` (normalized: ${gated})`
+            } is outside the domain the design gives it`,
+          ),
+        ),
+      };
+    },
+  );
+  return {
+    defs: classified.map((each) => each.def),
+    findings: combineAll(classified.map((each) => each.findings)),
+  };
+}
 
-  /** `beatLength · 4` for tempo, 1 for dynamics; null when a `<tempo>` has no `@beatLength`. */
-  private normalizationOf(element: Element): number | null {
-    if (this.domain === 'dynamics') return NO_NORMALIZATION;
-    if (readAttributeValue(element, TEMPO_BEAT_LENGTH_ATTRIBUTE) === null) return null;
-    return (
-      readNumericAttributeValue(element, TEMPO_BEAT_LENGTH_ATTRIBUTE) * QUARTER_NOTES_PER_WHOLE
+// ---------------------------------------------------------------------------
+// Global scope: center, plan, refusal closure, edits
+// ---------------------------------------------------------------------------
+
+/** A def planned around the center: the value to write, or null when it is not written. */
+interface PlannedDef {
+  readonly def: LevelDef;
+  /** The clamped value; null when the def was set aside or the gate refused it. */
+  readonly planned: number | null;
+}
+
+/** One endpoint planned around the center. */
+interface PlannedEndpoint {
+  readonly endpoint: Endpoint;
+  /** Whether the endpoint is still to move: admitted, and its def or its gate let it. */
+  readonly live: boolean;
+  /** The renderer-space value after the run, were it applied. */
+  readonly after: number;
+  /** The number to write at this instruction attribute; null for a def-named endpoint. */
+  readonly write: number | null;
+}
+
+interface PlannedInstruction {
+  readonly instruction: Instruction;
+  readonly level: PlannedEndpoint | null;
+  readonly target: PlannedEndpoint | null;
+}
+
+function planGlobalScope(
+  context: LevelContext,
+  instructions: readonly Instruction[],
+  defs: readonly LevelDef[],
+  classified: Findings,
+): LevelPlan {
+  const { vocabulary, options, read } = context;
+  const population = levelPopulation(instructions, defs);
+  const override = options.center[vocabulary.domain];
+  const computed = override === undefined ? centerOf(vocabulary.dimension, population) : null;
+  const center = override ?? (computed?.ok === true ? computed.value : null);
+  const noCenterNote = computed?.ok === false ? computed.error : NO_FINDINGS;
+
+  if (center === null) {
+    // An empty or degenerate population makes the dimension `inert` for this performance: the
+    // levels resolved to nothing a center could be built from, so no `s` could move them.
+    const inert = instructions.flatMap((instruction) =>
+      endpointsOf(instruction)
+        .filter((endpoint) => endpoint.admitted)
+        .map(() => counted('inert')),
     );
+    return unwalkedPlan(combine(classified, noCenterNote, ...inert), 'inert');
   }
 
-  /**
-   * The def half of the skip set: a value the gate rejects, and a def with no single
-   * normalization factor.
-   *
-   * The second is the heterogeneous-`@beatLength` rule: a `tempoDef` borrows the
-   * referencing instruction's `@beatLength`, so a def named from a half-note tempo and from a
-   * quarter-note one has two different quarter-note values and no single one to transform. The
-   * first is needed because `parseJavaDouble` accepts Java's `NaN` and `Infinity` literals, so
-   * a `LevelReading` of kind `def` does NOT imply a finite value.
-   */
-  private gateDefs(): void {
-    for (const record of this.defs.values()) {
-      this.accumulator.markPresent();
-      if (record.normalizations.size > 1) {
-        record.skipped = true;
-        this.accumulator.countSkipped();
-        this.sink.note(
-          'heterogeneous-beat-length',
-          this.dimension,
-          record.site,
-          'referenced from instructions whose @beatLength normalizers are ' +
-            `${[...record.normalizations].join(', ')} — no single quarter-note value exists`,
-        );
-        continue;
-      }
-      const normalization = onlyNormalization(record);
-      const gated = record.value * normalization;
-      if (!this.defRow.valueDomain(gated)) {
-        record.skipped = true;
-        this.accumulator.countSkipped();
-        this.sink.note(
-          'out-of-domain-input',
-          this.dimension,
-          record.site,
-          `@value = ${record.value}${
-            normalization === NO_NORMALIZATION ? '' : ` (normalized: ${gated})`
-          } is outside the domain the design gives it`,
-        );
-      }
-    }
-  }
+  const defPlans = defs.map((def) => planDef(context, def, center));
+  const plannedDefs = new Map(defPlans.map(({ plan }) => [plan.def.def, plan]));
+  const instructionPlans = instructions.map((instruction) =>
+    planInstruction(context, instruction, plannedDefs, center),
+  );
+  const planned = instructionPlans.map(({ plan }) => plan);
+  const closure = refusalClosure(vocabulary.dimension, planned);
 
-  // --- Phase 2: the center, over exactly the surviving population ------------------
-
-  private buildPopulation(): readonly number[] {
-    const population: number[] = [];
-    for (const instruction of this.instructions) {
-      const level = instruction.level;
-      if (level === null || level.skipped) continue;
-      if (!level.row.inCenterPopulation) continue;
-      if (level.reading.kind !== 'literal') continue;
-      population.push(level.reading.value * instruction.normalization);
+  const defEdits = defPlans.map(({ plan }) => {
+    if (plan.planned === null) return NO_FINDINGS;
+    if (closure.refusedDefs.has(plan.def.def)) {
+      return combine(
+        counted('skipped'),
+        noted(
+          'pair-collapse-refused',
+          vocabulary.dimension,
+          plan.def.site,
+          'not written: a transition pair resolving through this def was refused, and moving ' +
+            'the def alone would leave that gesture half applied',
+        ),
+      );
     }
-    for (const record of this.defs.values()) {
-      if (record.skipped || !record.referencedByLevel) continue;
-      population.push(record.value * onlyNormalization(record));
-    }
-    return population;
-  }
+    return combine(
+      counted('transformed'),
+      edited(editTo(read, plan.def.def, 'value', plan.planned)),
+    );
+  });
+  const instructionEdits = planned.map((plan, index) =>
+    closure.refusedPairs.has(index)
+      ? NO_FINDINGS
+      : combineAll(
+          filterMap([plan.level, plan.target], (endpoint) =>
+            endpoint === null || !endpoint.live || endpoint.write === null
+              ? null
+              : combine(
+                  counted('transformed'),
+                  edited(
+                    editTo(
+                      read,
+                      plan.instruction.site.entry.element,
+                      endpoint.endpoint.attribute,
+                      endpoint.write,
+                    ),
+                  ),
+                ),
+          ),
+        ),
+  );
 
-  private centerOf(population: readonly number[]): number | null {
-    const mean = geometricMean(population);
-    if (mean.ok) return mean.value;
-    this.sink.note(
+  const merged = mergedLevels(
+    vocabulary.dimension,
+    filterMap(defPlans, ({ plan }) =>
+      plan.planned === null
+        ? null
+        : {
+            def: plan.def,
+            // The document keeps a refused def's authored value, so its level did not move.
+            after: closure.refusedDefs.has(plan.def.def) ? plan.def.value : plan.planned,
+          },
+    ),
+  );
+
+  return {
+    findings: combine(
+      classified,
+      noCenterNote,
+      ...defPlans.map(({ findings }) => findings),
+      ...instructionPlans.map(({ findings }) => findings),
+      closure.findings,
+      ...defEdits,
+      ...instructionEdits,
+      merged.findings,
+    ),
+    verdict: null,
+    center,
+    deviationRatio: deviationRatioOf(population, center),
+    mergedLevels: merged.pairs,
+  };
+}
+
+/**
+ * The center population: every admitted literal prevailing level, normalized, in instruction
+ * order; then every admitted def a prevailing level names, normalized, in first-reference order.
+ */
+function levelPopulation(
+  instructions: readonly Instruction[],
+  defs: readonly LevelDef[],
+): readonly number[] {
+  return [
+    ...filterMap(instructions, ({ level, normalization }) =>
+      level !== null &&
+      level.admitted &&
+      level.row.inCenterPopulation &&
+      level.reading.kind === 'literal'
+        ? level.reading.value * normalization
+        : null,
+    ),
+    ...filterMap(defs, (def) =>
+      def.admitted && def.referencedByLevel ? def.value * def.normalization : null,
+    ),
+  ];
+}
+
+/** The geometric mean of the population, or the `no-center` note saying why there is none. */
+function centerOf(
+  dimension: ExpressionDimension,
+  population: readonly number[],
+): Result<number, Findings> {
+  return mapErr(geometricMean(population), (reason) =>
+    noted(
       'no-center',
-      this.dimension,
+      dimension,
       null,
       population.length === 0
         ? 'the surviving level population is empty, so this dimension has no center'
-        : `the level population has no geometric mean (${mean.error})`,
-    );
-    return null;
-  }
+        : `the level population has no geometric mean (${reason})`,
+    ),
+  );
+}
 
-  /**
-   * Mark the endpoints that survived classification as inert, because the dimension has no
-   * center to transform them around.
-   *
-   * `inert` rather than `skipped`: nothing is wrong with a `@transition.to` of 90 whose map's
-   * prevailing levels are all placeholders — it is unreachable, which is the distinction
-   * between "does not use curvature" and "uses curvature where it does nothing".
-   */
-  private inertEveryEndpoint(): void {
-    for (const instruction of this.instructions) {
-      for (const endpoint of endpointsOf(instruction)) {
-        if (endpoint.skipped) continue;
-        endpoint.skipped = true;
-        this.accumulator.countInert();
-      }
-    }
-  }
-
-  // --- Phase 3: transform, validate, write -------------------------------------------------
-
-  /**
-   * Plan every write, settle the refusals, and only then touch the document.
-   *
-   * A def `@value` is ONE site shared by every instruction that names it, so a def write
-   * flushed before the pair-collapse guard has run cannot be taken back — and the guard would
-   * then suppress only the instruction-attribute half of a collapsing pair, writing exactly
-   * the half-applied gesture it exists to prevent. Measured on the reference fixture: at
-   * `s = 1.766`, just above the dynamics sampling ceiling, an authored `f → 115`
-   * crescendo became a `127 → 115` diminuendo while the report claimed the pair was refused.
-   */
-  private transformAndWrite(center: number): void {
-    this.planDefs(center);
-    this.planInstructions(center);
-    this.settleRefusals();
-    this.flushDefs();
-    this.flushInstructions();
-  }
-
-  private planDefs(center: number): void {
-    for (const record of this.defs.values()) {
-      if (record.skipped) continue;
-      const normalization = onlyNormalization(record);
-      const transformed = gateAndTransform(
-        this.defRow,
-        { kind: 'log-around-center', center },
-        record.value * normalization,
-        this.factor,
-      );
-      if (!transformed.ok) {
-        record.skipped = true;
-        this.accumulator.countSkipped();
-        this.sink.note(
-          transformed.error.kind,
-          this.dimension,
-          record.site,
-          transformed.error.detail,
-        );
-        continue;
-      }
-      const clamped = this.clamp(transformed.value / normalization, record.site);
-      record.after = clamped;
-      record.pending = clamped;
-    }
-  }
-
-  private planInstructions(center: number): void {
-    const space = { kind: 'log-around-center', center } as const;
-    for (const instruction of this.instructions) {
-      for (const endpoint of endpointsOf(instruction)) {
-        if (endpoint.skipped) continue;
-        if (endpoint.reading.kind === 'def') {
-          // the def's `@value` is the site; the instruction attribute holds a NAME, and
-          // rewriting it as a number would sever the linkage the def-side write depends on.
-          const record = this.defs.get(endpoint.reading.def);
-          endpoint.after = record?.after ?? endpoint.reading.value;
-          if (record === undefined || record.skipped) endpoint.skipped = true;
-          continue;
-        }
-        const normalized = endpoint.reading.value * instruction.normalization;
-        const transformed = gateAndTransform(endpoint.row, space, normalized, this.factor);
-        if (!transformed.ok) {
-          endpoint.skipped = true;
-          this.accumulator.countSkipped();
-          this.sink.note(
-            transformed.error.kind,
-            this.dimension,
-            endpoint.site,
-            transformed.error.detail,
-          );
-          continue;
-        }
-        const clamped = this.clamp(transformed.value / instruction.normalization, endpoint.site);
-        endpoint.after = clamped;
-        endpoint.write = clamped;
-      }
-    }
-  }
-
-  /**
-   * The pair-collapse guard, and the closure that makes it enforceable.
-   *
-   * `transitionTo === bpm` is the renderer's own exact-float test for "this instruction is a
-   * constant", so a transformed pair whose endpoints land on one value does not become a
-   * subtle gesture — it becomes no gesture at all. The refusal therefore covers BOTH endpoints
-   * whichever site holds them, which for a named endpoint means dropping the def's pending
-   * write.
-   *
-   * Dropping a def write has a consequence the guard has to carry: every OTHER pair resolving
-   * through that def would now move one endpoint against a level that stands still. So the
-   * refusal propagates to those pairs, and to any further def they name, until nothing changes.
-   * The set only ever grows and is bounded by the def count, so the loop terminates.
-   */
-  private settleRefusals(): void {
-    const refusedDefs = new Set<Element>();
-    const refusedPairs = new Set<Instruction>();
-
-    const refuse = (instruction: Instruction, site: SiteRef, detail: string): void => {
-      refusedPairs.add(instruction);
-      for (const endpoint of endpointsOf(instruction)) endpoint.skipped = true;
-      this.accumulator.countSkipped();
-      this.sink.note('pair-collapse-refused', this.dimension, site, detail);
-      for (const def of defsNamedBy(instruction)) refusedDefs.add(def);
+/** One def transformed around the center and clamped. */
+function planDef(
+  context: LevelContext,
+  def: LevelDef,
+  center: number,
+): { readonly plan: PlannedDef; readonly findings: Findings } {
+  const { vocabulary, factor } = context;
+  if (!def.admitted) return { plan: { def, planned: null }, findings: NO_FINDINGS };
+  const { normalization } = def;
+  const transformed = gateAndTransform(
+    vocabulary.defRow,
+    { kind: 'log-around-center', center },
+    def.value * normalization,
+    factor,
+  );
+  if (!transformed.ok) {
+    return {
+      plan: { def, planned: null },
+      findings: combine(
+        counted('skipped'),
+        noted(transformed.error.kind, vocabulary.dimension, def.site, transformed.error.detail),
+      ),
     };
+  }
+  const clamped = clampLevel(context, transformed.value / normalization, def.site);
+  return { plan: { def, planned: clamped.value }, findings: clamped.findings };
+}
 
-    for (const instruction of this.instructions) {
-      const { level, target } = instruction;
-      if (level === null || target === null || level.skipped || target.skipped) continue;
-      // A pair that was ALREADY constant on input is not a collapse: its endpoints move
-      // together and stay equal, which is what a constant should do.
-      if (level.reading.value === target.reading.value) continue;
-      if (level.after !== target.after) continue;
-      refuse(
-        instruction,
-        target.site,
+/** Both endpoints of one instruction planned around the center. */
+function planInstruction(
+  context: LevelContext,
+  instruction: Instruction,
+  plannedDefs: ReadonlyMap<Element, PlannedDef>,
+  center: number,
+): { readonly plan: PlannedInstruction; readonly findings: Findings } {
+  const plan = (endpoint: Endpoint | null) =>
+    endpoint === null ? null : planEndpoint(context, instruction, endpoint, plannedDefs, center);
+  const level = plan(instruction.level);
+  const target = plan(instruction.target);
+  return {
+    plan: { instruction, level: level?.plan ?? null, target: target?.plan ?? null },
+    findings: combine(level?.findings ?? NO_FINDINGS, target?.findings ?? NO_FINDINGS),
+  };
+}
+
+/**
+ * One endpoint planned around the center. A def-named endpoint moves with its def and writes
+ * nothing here: the def's `@value` is the site.
+ */
+function planEndpoint(
+  context: LevelContext,
+  instruction: Instruction,
+  endpoint: Endpoint,
+  plannedDefs: ReadonlyMap<Element, PlannedDef>,
+  center: number,
+): { readonly plan: PlannedEndpoint; readonly findings: Findings } {
+  const unmoved = { endpoint, live: false, after: endpoint.reading.value, write: null };
+  if (!endpoint.admitted) return { plan: unmoved, findings: NO_FINDINGS };
+  if (endpoint.reading.kind === 'def') {
+    const planned = plannedDefs.get(endpoint.reading.def)?.planned ?? null;
+    return {
+      plan: planned === null ? unmoved : { endpoint, live: true, after: planned, write: null },
+      findings: NO_FINDINGS,
+    };
+  }
+  const { vocabulary, factor } = context;
+  const transformed = gateAndTransform(
+    endpoint.row,
+    { kind: 'log-around-center', center },
+    endpoint.reading.value * instruction.normalization,
+    factor,
+  );
+  if (!transformed.ok) {
+    return {
+      plan: unmoved,
+      findings: combine(
+        counted('skipped'),
+        noted(
+          transformed.error.kind,
+          vocabulary.dimension,
+          endpoint.site,
+          transformed.error.detail,
+        ),
+      ),
+    };
+  }
+  const clamped = clampLevel(context, transformed.value / instruction.normalization, endpoint.site);
+  return {
+    plan: { endpoint, live: true, after: clamped.value, write: clamped.value },
+    findings: clamped.findings,
+  };
+}
+
+/**
+ * The pairs and defs that must stay unwritten: every pair the collapse guard refuses, and every
+ * pair reachable from one through a shared def.
+ *
+ * `transitionTo === level` is the renderer's exact-float test for a constant instruction, so a
+ * planned pair whose endpoints land on one value would delete the gesture rather than scale it;
+ * the guard refuses both endpoints whichever site holds them. Refusing a def-named endpoint
+ * leaves its def unwritten, and every other pair resolving through that def would then move one
+ * endpoint against a level that stands still — so the refusal spreads to those pairs, and to the
+ * further defs they name. A pair already constant on input is not a collapse: its endpoints move
+ * together, as a constant should.
+ *
+ * Breadth-first over a def → pair index built once. Complexity: O(pairs + defs). Notes are in
+ * instruction order: the collapse refusals first, then the pairs the closure reached.
+ */
+function refusalClosure(
+  dimension: ExpressionDimension,
+  instructions: readonly PlannedInstruction[],
+): {
+  readonly refusedPairs: ReadonlySet<number>;
+  readonly refusedDefs: ReadonlySet<Element>;
+  readonly findings: Findings;
+} {
+  const livePairs = filterMap(instructions, ({ level, target }, index) =>
+    level !== null && target !== null && level.live && target.live
+      ? { index, level, target, defs: defsNamedBy(level, target) }
+      : null,
+  );
+  const collapsed = livePairs.filter(
+    ({ level, target }) =>
+      level.endpoint.reading.value !== target.endpoint.reading.value &&
+      level.after === target.after,
+  );
+
+  const pairsByDef = groupBy(
+    livePairs.flatMap((pair) => pair.defs.map((def) => ({ def, pair }))),
+    ({ def }) => def,
+  );
+  const refusedPairs = new Set(collapsed.map(({ index }) => index));
+  const queue = [...new Set(collapsed.flatMap(({ defs }) => defs))];
+  const refusedDefs = new Set(queue);
+  // The array iterator reads `queue.length` at every step, so the loop visits the defs pushed
+  // during it. The queue only grows by defs not yet refused, so each def is visited once and
+  // each pair examined once per def it names.
+  for (const refusedDef of queue) {
+    for (const { pair } of pairsByDef.get(refusedDef) ?? []) {
+      if (refusedPairs.has(pair.index)) continue;
+      refusedPairs.add(pair.index);
+      for (const def of pair.defs) {
+        if (refusedDefs.has(def)) continue;
+        refusedDefs.add(def);
+        queue.push(def);
+      }
+    }
+  }
+
+  const collapseNotes = collapsed.map(({ target }) =>
+    combine(
+      counted('skipped'),
+      noted(
+        'pair-collapse-refused',
+        dimension,
+        target.endpoint.site,
         `the transformed pair lands on ${target.after} at both endpoints, which is the ` +
           "renderer's exact-float test for a constant instruction — the gesture would be " +
           'deleted rather than scaled',
-      );
-    }
-
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const instruction of this.instructions) {
-        if (refusedPairs.has(instruction)) continue;
-        const { level, target } = instruction;
-        if (level === null || target === null || level.skipped || target.skipped) continue;
-        if (!defsNamedBy(instruction).some((def) => refusedDefs.has(def))) continue;
-        refuse(
-          instruction,
-          level.site,
+      ),
+    ),
+  );
+  const collapsedIndices = new Set(collapsed.map(({ index }) => index));
+  const reachedNotes = livePairs
+    .filter(({ index }) => refusedPairs.has(index) && !collapsedIndices.has(index))
+    .map(({ level }) =>
+      combine(
+        counted('skipped'),
+        noted(
+          'pair-collapse-refused',
+          dimension,
+          level.endpoint.site,
           'a def this pair resolves through will not be written, because another pair ' +
             'resolving through it was refused — moving this endpoint alone would leave this ' +
             'gesture half applied too',
-        );
-        changed = true;
-      }
-    }
+        ),
+      ),
+    );
+  return {
+    refusedPairs,
+    refusedDefs,
+    findings: combineAll([...collapseNotes, ...reachedNotes]),
+  };
+}
 
-    for (const record of this.defs.values()) {
-      if (refusedDefs.has(record.def)) record.refused = true;
-    }
+/** The `<tempoDef>`/`<dynamicsDef>` elements a pair's endpoints resolve through. */
+function defsNamedBy(level: PlannedEndpoint, target: PlannedEndpoint): readonly Element[] {
+  return filterMap([level, target], ({ endpoint }) =>
+    endpoint.reading.kind === 'def' ? endpoint.reading.def : null,
+  );
+}
+
+/**
+ * The clamp covers the dynamics level attributes and nothing else: tempo has no musical ceiling
+ * the MPM can name.
+ */
+function clampLevel(
+  context: LevelContext,
+  value: number,
+  site: SiteRef,
+): { readonly value: number; readonly findings: Findings } {
+  const { vocabulary, options } = context;
+  if (vocabulary.domain !== 'dynamics') return { value, findings: NO_FINDINGS };
+  const { value: clamped, clamped: bit } = clampIntoRange(value, options.velocityRange);
+  if (!bit) return { value, findings: NO_FINDINGS };
+  return {
+    value: clamped,
+    findings: combine(
+      CLAMPED,
+      noted(
+        'clamped',
+        vocabulary.dimension,
+        site,
+        `${value} clamped into [${options.velocityRange.min}, ${options.velocityRange.max}]`,
+      ),
+    ),
+  };
+}
+
+/**
+ * Pairs of def names in one `styleDef` that held different values and were planned onto one.
+ *
+ * The clamp bites only at the top, so two adjacent named levels converge: on the reference
+ * fixture `f` and `ff` both reach the ceiling at `s ≈ 4`, after which every note marked either
+ * renders at one velocity. The exaggeration would destroy a dynamic distinction rather than
+ * widen it, so the report names the pair and a caller can reject the sample. Every unordered
+ * pair once, in first-reference order; quadratic in the defs of one `styleDef`, which are a
+ * handful.
+ */
+function mergedLevels(
+  dimension: ExpressionDimension,
+  defs: readonly { readonly def: LevelDef; readonly after: number }[],
+): { readonly pairs: readonly (readonly [string, string])[]; readonly findings: Findings } {
+  const merged = [...groupBy(defs, ({ def }) => def.styleDef).values()].flatMap((siblings) =>
+    unorderedPairs(siblings).filter(
+      ([first, second]) => first.def.value !== second.def.value && first.after === second.after,
+    ),
+  );
+  const named = merged.map(([first, second]) => ({
+    names: [defName(first.def), defName(second.def)] as const,
+    second,
+  }));
+  return {
+    pairs: named.map(({ names }) => names),
+    findings: combineAll(
+      named.map(({ names: [firstName, secondName], second }) =>
+        noted(
+          'merged-levels',
+          dimension,
+          second.def.site,
+          `${JSON.stringify(firstName)} and ${JSON.stringify(secondName)} both became ` +
+            `${second.after}: the transform destroyed a dynamic distinction rather than ` +
+            'widening it',
+        ),
+      ),
+    ),
+  };
+}
+
+function defName(def: LevelDef): string {
+  return readAttributeValue(def.def, 'name') ?? '';
+}
+
+/** Every unordered pair `[xs[i], xs[j]]` with `i < j`, in that order. O(n²). */
+function unorderedPairs<A>(xs: readonly A[]): readonly (readonly [A, A])[] {
+  return xs.flatMap((first, i) => xs.slice(i + 1).map((second) => [first, second] as const));
+}
+
+/** The `r`, the document-side input a caller completes the tempo bound formula with. */
+function deviationRatioOf(population: readonly number[], center: number): number | null {
+  const deviations = population
+    .map((value) => Math.max(value / center, center / value))
+    .filter((deviation) => Number.isFinite(deviation));
+  return deviations.length === 0 ? null : Math.max(...deviations);
+}
+
+// ---------------------------------------------------------------------------
+// Gesture scope
+// ---------------------------------------------------------------------------
+
+/**
+ * `gesture` scope: each transition pair is scaled around its own geometric mean; constants and
+ * def values are untouched.
+ *
+ * The scope spotlight needs: under `global` an attenuation pulls every level toward the
+ * performance-wide center, so quiet background material is re-levelled louder (a `p` at 48 in a
+ * {48,48,97} map renders at 59.3 under attenuation 0.1). A pair with a def-named endpoint has no
+ * writable site here, so it is refused and reported rather than half applied. Every write is an
+ * instruction attribute, so the collapse guard is enforceable pair by pair, with no closure.
+ */
+function planGestureScope(
+  context: LevelContext,
+  instructions: readonly Instruction[],
+  defs: readonly LevelDef[],
+): Findings {
+  const untouched = defs
+    .filter((def) => def.admitted)
+    .map((def) =>
+      combine(
+        counted('inert'),
+        noted(
+          'untouched-in-gesture',
+          context.vocabulary.dimension,
+          def.site,
+          'gesture scope scales transition pairs around their own geomean; def values do not move',
+        ),
+      ),
+    );
+  const duplicates = endMarkerDuplicates(instructions);
+  const pairs = instructions.map((instruction, index) => {
+    if (duplicates[index] === true) return NO_FINDINGS;
+    const pair = planGesturePair(context, instruction);
+    const duplicate = duplicates[index + 1] === true ? instructions[index + 1] : undefined;
+    if (pair.committedTarget === null || duplicate === undefined) return pair.findings;
+    return combine(
+      pair.findings,
+      moveEndMarkerDuplicate(context, instruction, pair.committedTarget, duplicate),
+    );
+  });
+  return combineAll([...untouched, ...pairs]);
+}
+
+/**
+ * One transition pair scaled around its own geometric mean.
+ *
+ * @returns the planned target value when the pair was written, for its end-marker duplicate to
+ *   follow; null when it was not.
+ */
+function planGesturePair(
+  context: LevelContext,
+  instruction: Instruction,
+): { readonly findings: Findings; readonly committedTarget: number | null } {
+  const { vocabulary, factor, read } = context;
+  const { dimension } = vocabulary;
+  const { level, target, normalization } = instruction;
+  const notWritten = (findings: Findings) => ({ findings, committedTarget: null });
+  if (level === null || !level.admitted) return notWritten(NO_FINDINGS);
+
+  if (target === null || !target.admitted || level.reading.value === target.reading.value) {
+    return notWritten(
+      combine(
+        counted('inert'),
+        noted(
+          'constant-instruction',
+          dimension,
+          level.site,
+          target === null || !target.admitted
+            ? 'a piecewise-constant instruction has no gesture for gesture scope to scale'
+            : `both endpoints resolve to ${level.reading.value}, which the renderer reads as a ` +
+                'constant instruction',
+        ),
+      ),
+    );
+  }
+  if (level.reading.kind === 'def' || target.reading.kind === 'def') {
+    return notWritten(
+      combine(
+        counted('skipped'),
+        noted(
+          'unwritable-level-site',
+          dimension,
+          level.reading.kind === 'def' ? level.site : target.site,
+          'a named endpoint has no writable site under gesture scope: defs are untouched, and ' +
+            'rewriting a name as a number would sever the style linkage',
+        ),
+      ),
+    );
   }
 
-  private flushDefs(): void {
-    for (const record of this.defs.values()) {
-      if (record.skipped) continue;
-      if (record.refused) {
-        // The document keeps the authored value, so the report must say the level did not move.
-        record.after = record.value;
-        this.accumulator.countSkipped();
-        this.sink.note(
+  const pairCenter = geometricMean([
+    level.reading.value * normalization,
+    target.reading.value * normalization,
+  ]);
+  if (!pairCenter.ok) {
+    return notWritten(
+      combine(
+        counted('skipped'),
+        noted(
+          'out-of-domain-input',
+          dimension,
+          level.site,
+          `the pair has no geometric mean (${pairCenter.error})`,
+        ),
+      ),
+    );
+  }
+
+  const space = { kind: 'log-around-center', center: pairCenter.value } as const;
+  const planOne = (endpoint: Endpoint) => {
+    const transformed = gateAndTransform(
+      endpoint.row,
+      space,
+      endpoint.reading.value * normalization,
+      factor,
+    );
+    if (!transformed.ok)
+      return {
+        value: null,
+        findings: combine(
+          counted('skipped'),
+          noted(transformed.error.kind, dimension, endpoint.site, transformed.error.detail),
+        ),
+      };
+    return clampLevel(context, transformed.value / normalization, endpoint.site);
+  };
+  const levelPlan = planOne(level);
+  if (levelPlan.value === null) return notWritten(levelPlan.findings);
+  const targetPlan = planOne(target);
+  if (targetPlan.value === null)
+    return notWritten(combine(levelPlan.findings, targetPlan.findings));
+  const planned = combine(levelPlan.findings, targetPlan.findings);
+
+  if (levelPlan.value === targetPlan.value) {
+    return notWritten(
+      combine(
+        planned,
+        counted('skipped'),
+        noted(
           'pair-collapse-refused',
-          this.dimension,
-          record.site,
-          'not written: a transition pair resolving through this def was refused, and moving ' +
-            'the def alone would leave that gesture half applied',
-        );
-        continue;
-      }
-      if (record.pending === null) continue;
-      const outcome = writeNumber(record.def, 'value', record.pending);
-      this.accumulator.countTransformed(outcome === 'written' ? 1 : 0);
-    }
-  }
-
-  private flushInstructions(): void {
-    for (const instruction of this.instructions) {
-      for (const endpoint of endpointsOf(instruction)) {
-        if (endpoint.skipped || endpoint.write === null) continue;
-        const outcome = writeNumber(instruction.element, endpoint.attribute, endpoint.write);
-        this.accumulator.countTransformed(outcome === 'written' ? 1 : 0);
-      }
-    }
-  }
-
-  /**
-   * The gesture-scope commit: the same guard, but nothing is deferred.
-   *
-   * Under gesture scope def values are untouched by construction, so both endpoints of
-   * every pair the engine writes are instruction attributes and the refusal is enforceable
-   * immediately — the deferral the design requires under global scope has nothing to defer here.
-   *
-   * @returns false when the guard refused the pair — the caller's cue that nothing downstream
-   *   of this transition endpoint (the end-marker duplicate) may move either.
-   */
-  private commitGesturePair(instruction: Instruction): boolean {
-    const { level, target } = instruction;
-    let refused = false;
-    if (level !== null && target !== null && !level.skipped && !target.skipped) {
-      const wasGesture = level.reading.value !== target.reading.value;
-      if (wasGesture && level.after === target.after) {
-        refused = true;
-        level.skipped = true;
-        target.skipped = true;
-        this.accumulator.countSkipped();
-        this.sink.note(
-          'pair-collapse-refused',
-          this.dimension,
+          dimension,
           target.site,
-          `the transformed pair lands on ${target.after} at both endpoints, which is the ` +
+          `the transformed pair lands on ${targetPlan.value} at both endpoints, which is the ` +
             "renderer's exact-float test for a constant instruction — the gesture would be " +
             'deleted rather than scaled',
-        );
-      }
-    }
-    for (const endpoint of endpointsOf(instruction)) {
-      if (endpoint.skipped || endpoint.write === null) continue;
-      const outcome = writeNumber(instruction.element, endpoint.attribute, endpoint.write);
-      this.accumulator.countTransformed(outcome === 'written' ? 1 : 0);
-    }
-    return !refused;
-  }
-
-  /**
-   * The clamp covers the dynamics LEVEL attributes and nothing else: tempo has no musical ceiling
-   * the MPM can name, and inventing one would be the magic constant the design forbids.
-   */
-  private clamp(value: number, site: SiteRef): number {
-    if (this.domain !== 'dynamics') return value;
-    const { value: clamped, clamped: bit } = clampIntoRange(value, this.options.velocityRange);
-    if (bit) {
-      this.accumulator.countClamp();
-      this.sink.note(
-        'clamped',
-        this.dimension,
-        site,
-        `${value} clamped into ` +
-          `[${this.options.velocityRange.min}, ${this.options.velocityRange.max}]`,
-      );
-    }
-    return clamped;
-  }
-
-  /**
-   * the clamp bites only at the top, so two adjacent named levels converge and can
-   * become identical: on the reference fixture both `f` and `ff` reach the ceiling at
-   * `s ≈ 4`, after which every note marked `f` and every note marked `ff` renders at one
-   * velocity. The exaggeration would DESTROY a dynamic distinction rather than widen it, so
-   * the report names the collapsed pair and a caller can reject the sample.
-   */
-  private reportMergedLevels(): void {
-    // `groupBy` preserves encounter order inside each bucket, which is what makes the pair
-    // walk below "every unordered pair, once, in encounter order".
-    const byStyleDef = groupBy(
-      filterMap(this.defs.values(), (record) => (record.skipped ? null : record)),
-      (record) => record.styleDef,
+        ),
+      ),
     );
-    for (const siblings of byStyleDef.values()) {
-      // A sibling group is one style def's worth of level names, so the slice per outer step
-      // is bounded by a handful of elements.
-      for (const [i, first] of siblings.entries()) {
-        for (const second of siblings.slice(i + 1)) {
-          if (first.value === second.value || first.after !== second.after) continue;
-          const firstName = readAttributeValue(first.def, 'name') ?? '';
-          const secondName = readAttributeValue(second.def, 'name') ?? '';
-          this.sink.mergeLevels(firstName, secondName);
-          this.sink.note(
-            'merged-levels',
-            this.dimension,
-            second.site,
-            `${JSON.stringify(firstName)} and ${JSON.stringify(secondName)} both became ` +
-              `${second.after}: the transform destroyed a dynamic distinction rather than ` +
-              'widening it',
-          );
-        }
-      }
-    }
   }
+  const element = instruction.site.entry.element;
+  return {
+    findings: combine(
+      planned,
+      counted('transformed'),
+      edited(editTo(read, element, level.attribute, levelPlan.value)),
+      counted('transformed'),
+      edited(editTo(read, element, target.attribute, targetPlan.value)),
+    ),
+    committedTarget: targetPlan.value,
+  };
+}
 
-  // --- Gesture scope -------------------------------------------------------
+/**
+ * Which instructions are the MEI end-marker duplicate of the transition before them.
+ *
+ * MEI exports a transition and then repeats its `@transition.to` as the level of the next
+ * instruction, so one musical value is written at two sites; they are not independent levers,
+ * and the duplicate moves with its transition. An instruction is a duplicate exactly when it is
+ * the next classified instruction, in the same environment, at a strictly later date, constant,
+ * and resolving to the transition's target value in the same normalized space.
+ *
+ * [knowledge] "Next classified" steps over an instruction that classified away. For `tempo` that
+ * is right: the renderer skips a `<tempo>` without `@beatLength`, so it opens no span. For
+ * `dynamics` it is looser than the renderer: a `<dynamics>` with neither `@volume` nor
+ * `@transition.to` classifies away here, yet the renderer ends the previous span at it and
+ * renders 100.0 after it, so the constant behind it is not the transition's endpoint repeated.
+ * `applierLevels.test.ts` characterizes the current rule; changing it needs a per-dimension
+ * notion of "ignored entirely" versus "ends a span".
+ */
+function endMarkerDuplicates(instructions: readonly Instruction[]): readonly boolean[] {
+  return instructions.map((next, index) => {
+    const previous = index === 0 ? undefined : instructions[index - 1];
+    return previous !== undefined && isEndMarkerDuplicate(previous, next);
+  });
+}
 
-  /**
-   * `gesture` scope: each transition pair is scaled around its OWN geometric mean, constants
-   * and def values are untouched.
-   *
-   * The scope `spotlight` needs: under `global` an attenuation pulls every level toward the
-   * performance-wide center, so unselected *quiet* material is re-levelled LOUDER — a `p` at
-   * 48 in a {48,48,97} map renders at 59.3 under attenuation 0.1, the inverse of "damp the
-   * background".
-   *
-   * A pair with a def-valued endpoint has no writable site here (defs are untouched and the rule
-   * forbids rewriting a name as a number), so it is refused and reported rather than half
-   * applied.
-   */
-  private applyGestureScope(): void {
-    for (const record of this.defs.values()) {
-      if (record.skipped) continue;
-      this.accumulator.countInert();
-      this.sink.note(
-        'untouched-in-gesture',
-        this.dimension,
-        record.site,
-        'gesture scope scales transition pairs around their own geomean; def values do not move',
-      );
-    }
+function isEndMarkerDuplicate(transition: Instruction, next: Instruction): boolean {
+  const { target } = transition;
+  const { level } = next;
+  if (target === null || !target.admitted) return false;
+  if (next.site.environment !== transition.site.environment) return false;
+  if (!(next.site.entry.date > transition.site.entry.date)) return false;
+  if (level === null || !level.admitted) return false;
+  if (next.target !== null && next.target.reading.value !== level.reading.value) return false;
+  return (
+    target.reading.value * transition.normalization === level.reading.value * next.normalization
+  );
+}
 
-    this.markEndMarkerDuplicates();
-
-    for (const instruction of this.instructions) {
-      if (instruction.duplicateOf !== null) continue;
-      this.applyGesturePair(instruction);
-    }
-  }
-
-  private applyGesturePair(instruction: Instruction): void {
-    const { level, target } = instruction;
-    if (level === null || level.skipped) return;
-
-    if (target === null || target.skipped || level.reading.value === target.reading.value) {
-      this.accumulator.countInert();
-      this.sink.note(
-        'constant-instruction',
-        this.dimension,
-        level.site,
-        target === null || target.skipped
-          ? 'a piecewise-constant instruction has no gesture for gesture scope to scale'
-          : `both endpoints resolve to ${level.reading.value}, which the renderer reads as a ` +
-              'constant instruction',
-      );
-      return;
-    }
-    if (level.reading.kind === 'def' || target.reading.kind === 'def') {
-      this.accumulator.countSkipped();
-      this.sink.note(
+/**
+ * Move an end-marker duplicate with its transition's written target.
+ *
+ * The duplicate is detected in quarter-note space, so it is written there: the target is
+ * re-expressed in the duplicate's own beat unit, or a quarter-note transition followed by a
+ * half-note marker would put two values a factor apart at what is one musical value.
+ */
+function moveEndMarkerDuplicate(
+  context: LevelContext,
+  transition: Instruction,
+  committedTarget: number,
+  duplicate: Instruction,
+): Findings {
+  const { dimension } = context.vocabulary;
+  const level = duplicate.level;
+  if (level === null) return NO_FINDINGS;
+  if (level.reading.kind === 'def') {
+    return combine(
+      counted('skipped'),
+      noted(
         'unwritable-level-site',
-        this.dimension,
-        level.reading.kind === 'def' ? level.site : target.site,
-        'a named endpoint has no writable site under gesture scope: defs are untouched, and ' +
-          'rewriting a name as a number would sever the style linkage',
-      );
-      return;
-    }
-
-    const pairCenter = geometricMean([
-      level.reading.value * instruction.normalization,
-      target.reading.value * instruction.normalization,
-    ]);
-    if (!pairCenter.ok) {
-      this.accumulator.countSkipped();
-      this.sink.note(
-        'out-of-domain-input',
-        this.dimension,
-        level.site,
-        `the pair has no geometric mean (${pairCenter.error})`,
-      );
-      return;
-    }
-
-    const space = { kind: 'log-around-center', center: pairCenter.value } as const;
-    for (const endpoint of [level, target]) {
-      const transformed = gateAndTransform(
-        endpoint.row,
-        space,
-        endpoint.reading.value * instruction.normalization,
-        this.factor,
-      );
-      if (!transformed.ok) {
-        level.skipped = true;
-        target.skipped = true;
-        this.accumulator.countSkipped();
-        this.sink.note(
-          transformed.error.kind,
-          this.dimension,
-          endpoint.site,
-          transformed.error.detail,
-        );
-        return;
-      }
-      const clamped = this.clamp(transformed.value / instruction.normalization, endpoint.site);
-      endpoint.after = clamped;
-      endpoint.write = clamped;
-    }
-    if (this.commitGesturePair(instruction)) this.moveEndMarkerDuplicate(instruction, target);
-  }
-
-  /**
-   * the MEI end-marker duplicate.
-   *
-   * MEI exports a `<dynamics>` transition and then repeats its `@transition.to` as the *level*
-   * of the next instruction, so one musical value is written at two sites. They are not
-   * independent levers, so moving the second with the first does not violate the one-site
-   * rule, and leaving it behind would put a discontinuity where the document had none.
-   *
-   * Detection is the conjunction the design states: the *next* instruction, in the same environment,
-   * at a strictly later date, constant, and resolving to exactly the transition's target value
-   * in the same normalized space.
-   *
-   * KNOWN DIVERGENCE, measured and unfixed: "the next instruction" is the next CLASSIFIED one,
-   * which for `dynamics` is looser than the next one in the view. `this.instructions` is not
-   * the date-stable view — {@link classifyInstruction} returns early for an element with
-   * neither a level nor a target, so `.at(index + 1)` steps over such an element. For tempo
-   * that is correct: a `<tempo>` without `@beatLength` is skipped by the renderer too (the
-   * `TempoMap.getTempoDataOf` returns null for it), so it opens no span. For dynamics it is
-   * not: a `<dynamics>` carrying neither `@volume` nor `@transition.to` classifies away here,
-   * but the renderer ENDS the previous span with it. Measured through `performMsm` on
-   * five notes, with a transition `volume="60" transition.to="90"` at 0 and a constant
-   * `volume="90"` at 2880:
-   *
-   *     without a bare <dynamics/> at 1440:  60, 67.49…, 75, 82.51…, 90   (one ramp)
-   *     with one:                            60, 75, 100.0, 100.0, 90
-   *
-   * The ramp stops at the bare instruction and the two notes after it fall to the renderer's
-   * hard-coded 100.0, so the `volume="90"` at 2880 is separated from the transition endpoint by
-   * a discontinuity the document already contains — not the endpoint repeated, and the "not
-   * independent levers" justification does not reach it. It is nevertheless marked and moved;
-   * `tests/expression/applierLevels.test.ts` pins that under `CHARACTERIZES`.
-   *
-   * The fix is not "compare view positions": that would also stop tempo stepping over the
-   * `<tempo>` it is right to step over. It needs a per-dimension notion of "an element the
-   * renderer ignores entirely" versus "an element the renderer treats as a boundary", which is
-   * a further ruling. Do not read the current rule as settled until that ruling lands.
-   */
-  private markEndMarkerDuplicates(): void {
-    for (const [index, instruction] of this.instructions.entries()) {
-      const target = instruction.target;
-      if (target === null || target.skipped) continue;
-      const next = this.instructions.at(index + 1);
-      if (next === undefined || next.environment !== instruction.environment) continue;
-      if (!(next.entry.date > instruction.entry.date)) continue;
-      if (next.level === null || next.level.skipped) continue;
-      if (next.target !== null && next.target.reading.value !== next.level.reading.value) continue;
-      const targetValue = target.reading.value * instruction.normalization;
-      if (targetValue !== next.level.reading.value * next.normalization) continue;
-      next.duplicateOf = target;
-    }
-  }
-
-  private moveEndMarkerDuplicate(transition: Instruction, target: Endpoint): void {
-    const duplicate = this.instructions.find((candidate) => candidate.duplicateOf === target);
-    const level = duplicate?.level;
-    if (duplicate === undefined || level == null) return;
-
-    if (level.reading.kind === 'def') {
-      this.accumulator.countSkipped();
-      this.sink.note(
-        'unwritable-level-site',
-        this.dimension,
+        dimension,
         level.site,
         'the end-marker duplicate resolves through a def, which gesture scope leaves ' +
           'untouched, so it cannot follow its transition endpoint',
-      );
-      return;
-    }
-
-    // the duplicate is DETECTED in quarter-note space, so it must be WRITTEN there too.
-    // `target.after` has already been divided by the TRANSITION's own `@beatLength`; writing it
-    // straight into the duplicate's `@bpm` is correct only where the two instructions share a
-    // beat unit. Where they do not — a quarter-note transition followed by a half-note marker —
-    // the mechanism whose entire purpose is "one musical value at two sites" would write two
-    // values a factor apart, moving in opposite directions.
-    const shared = target.after * transition.normalization;
-    const moved = shared / duplicate.normalization;
-    if (!Number.isFinite(moved)) return;
-
-    level.after = moved;
-    const outcome = writeNumber(duplicate.element, level.attribute, moved);
-    this.accumulator.countTransformed(outcome === 'written' ? 1 : 0);
-    this.sink.note(
+      ),
+    );
+  }
+  const shared = committedTarget * transition.normalization;
+  const moved = shared / duplicate.normalization;
+  if (!Number.isFinite(moved)) return NO_FINDINGS;
+  return combine(
+    counted('transformed'),
+    edited(editTo(context.read, duplicate.site.entry.element, level.attribute, moved)),
+    noted(
       'end-marker-moved',
-      this.dimension,
+      dimension,
       level.site,
       `moved with its transition endpoint to ${moved}${
         duplicate.normalization === transition.normalization
@@ -960,36 +1162,6 @@ class LevelPass {
           : ` (${shared} quarter-note bpm, re-expressed in this instruction's own beat unit)`
       }: the MEI export writes one musical value at two sites, and they are not ` +
         `independent levers`,
-    );
-  }
-}
-
-/** The `<tempoDef>`/`<dynamicsDef>` elements an instruction's endpoints resolve through. */
-function defsNamedBy(instruction: Instruction): readonly Element[] {
-  return filterMap(endpointsOf(instruction), (endpoint) =>
-    endpoint.reading.kind === 'def' ? endpoint.reading.def : null,
+    ),
   );
-}
-
-function endpointsOf(instruction: Instruction): readonly Endpoint[] {
-  return [instruction.level, instruction.target].filter(
-    (endpoint): endpoint is Endpoint => endpoint !== null,
-  );
-}
-
-/** A surviving def has exactly one normalization factor — `gateDefs` skipped the rest. */
-function onlyNormalization(record: DefRecord): number {
-  for (const normalization of record.normalizations) return normalization;
-  return NO_NORMALIZATION;
-}
-
-/** the `r`, the document-side input a caller completes the tempo bound formula with. */
-function deviationRatioOf(population: readonly number[], center: number): number | null {
-  let ratio: number | null = null;
-  for (const value of population) {
-    const deviation = Math.max(value / center, center / value);
-    if (!Number.isFinite(deviation)) continue;
-    ratio = ratio === null ? deviation : Math.max(ratio, deviation);
-  }
-  return ratio;
 }

@@ -3,10 +3,10 @@
  * TRANSFORMED document.
  *
  * `report.ts` declares the four fields and ships them null; this fills them in when a caller
- * supplies `options.msm`. Nothing here decides a transform — the applier has already run and
- * these walks read the tree it wrote. Reading the OUTPUT means the estimates are about the
- * values a caller will render, and that this module holds no copy of the transform arithmetic
- * that could drift from the engine's.
+ * supplies `options.msm`. Nothing here decides a transform: these walks read the document as
+ * the planned edits leave it, through an {@link AttributeReader}. Reading the output means the
+ * estimates are about the values a caller will render, and that this module holds no copy of
+ * the transform arithmetic that could drift from the engine's.
  *
  * ## `null` is a third answer
  *
@@ -33,11 +33,10 @@
  * fire on. A screening estimate, in the words: "the report carries the frame magnitude
  * and flags cliff risk rather than a bound".
  */
-import { filterMap, head, isNonEmpty, last } from '../prelude/index.js';
-import { readAttributeValue } from './attributes.js';
+import { head, isNonEmpty, last } from '../prelude/index.js';
+import { readParsed, type AttributeReader } from './edits.js';
+import { readFrame } from './frame.js';
 import {
-  FRAME_LENGTH_ATTRIBUTE,
-  FRAME_START_ATTRIBUTE,
   NOTEOFF_SHIFT_ATTRIBUTE,
   ORNAMENT_DEF_ELEMENT,
   ORNAMENT_STYLE_COLLECTION,
@@ -58,13 +57,7 @@ import {
   type MsmPart,
 } from './msmFacts.js';
 import type { MsmDependentEstimates } from './report.js';
-import {
-  detectFrameFormat,
-  parseTemporalText,
-  resolveTemporalDomain,
-  v3FrameOffsetAttribute,
-  type TemporalDomain,
-} from './temporalValue.js';
+import { resolveTemporalDomain, type TemporalDomain } from './temporalValue.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE, DYNAMICS_MAP } from '../mpm/names.js';
 import type { Element } from '../xml/XomTypes.js';
 
@@ -86,59 +79,49 @@ const RELATIVE_NOTE_LENGTH = 100;
 const DEFAULT_PERFORMANCE_PPQ = 720;
 
 /**
- * A count that knows whether it is complete: `at` sites are at risk, and `undecided` records
- * that some site's risk could not be read off this MSM at all. A document can hold one site
- * that is provably at risk and another whose domain this MSM cannot answer, and the report must
- * say `null` for that family rather than `1`, which would read as "one, and that is all".
+ * One site's verdict: at risk, clear, or not decidable from this MSM. A site with nothing to
+ * measure has no verdict at all.
  */
-class RiskTally {
-  private at = 0;
-  private undecided = false;
+type Risk = 'at-risk' | 'clear' | 'undecidable';
 
-  /** One site whose magnitude was comparable. */
-  count(atRisk: boolean): void {
-    if (atRisk) this.at += 1;
-  }
+/**
+ * The count of `at-risk` verdicts, or null when any verdict is `undecidable`. A document can
+ * hold one site that is provably at risk and another whose domain this MSM cannot answer, and
+ * the family must then read null rather than 1, which would read as "one, and that is all".
+ */
+function riskCount(verdicts: readonly (Risk | null)[]): number | null {
+  if (verdicts.includes('undecidable')) return null;
+  return verdicts.filter((verdict) => verdict === 'at-risk').length;
+}
 
-  /** One site whose magnitude had no length to compare against in this MSM. */
-  undecidable(): void {
-    this.undecided = true;
-  }
-
-  /**
-   * Compare one magnitude against a length that may be unavailable, recording either the
-   * verdict or the fact that there was none.
-   */
-  against(magnitude: number, length: number | null): void {
-    if (length === null) this.undecidable();
-    else this.count(magnitude >= length);
-  }
-
-  get total(): number | null {
-    return this.undecided ? null : this.at;
-  }
+/** One magnitude against a length that may be unavailable. */
+function riskAgainst(magnitude: number, length: number | null): Risk {
+  if (length === null) return 'undecidable';
+  return magnitude >= length ? 'at-risk' : 'clear';
 }
 
 /**
- * the estimates for one performance, given the score.
+ * The estimates for one performance, given the score.
  *
- * @param performance the transformed performance, as the applier left it.
+ * @param performance the performance's structure; element identity only, values come from `read`.
  * @param accentuationRan whether the `accentuation` dimension was walked, which is what
  *   {@link MsmDependentEstimates.beatsUnverifiable} reports on.
+ * @param read the document as the run leaves it: the parsed tree amended by the planned edits.
  */
 export function estimatesFromMsm(
   performance: PerformanceView,
   facts: MsmFacts,
   accentuationRan: boolean,
+  read: AttributeReader = readParsed,
 ): MsmDependentEstimates {
   const milliseconds = shortestNoteInMilliseconds(facts);
   return {
-    unreachableLevels: unreachableLevels(performance, facts),
-    articulationCommitCliffs: articulationCommitCliffs(performance, milliseconds),
-    ornamentSpreadCliffs: ornamentSpreadCliffs(performance, facts, milliseconds),
-    imprecisionDurationCliffs: imprecisionDurationCliffs(performance, milliseconds),
+    unreachableLevels: unreachableLevels(read, performance, facts),
+    articulationCommitCliffs: articulationCommitCliffs(read, performance, milliseconds),
+    ornamentSpreadCliffs: ornamentSpreadCliffs(read, performance, facts, milliseconds),
+    imprecisionDurationCliffs: imprecisionDurationCliffs(read, performance, milliseconds),
     // Unchanged by the MSM, deliberately: the flag reports how `velocityCoefficients` was
-    // computed, and that number is the applier's — computed over the def's own `@beat`
+    // computed, and that number is the planner's — computed over the def's own `@beat`
     // anchors, without an MSM to name the beats the score reaches. Flipping the flag here
     // while leaving the coefficient alone would make the report describe a computation that
     // never happened.
@@ -168,36 +151,33 @@ export function estimatesFromMsm(
  * every note (DynamicsMap.ts:286-289). Always a number, never null: both facts are symbolic,
  * and every MSM has them.
  */
-function unreachableLevels(performance: PerformanceView, facts: MsmFacts): number {
-  let count = 0;
-  for (const part of facts.parts) {
-    const dated = part.notes.filter((note) => Number.isFinite(note.date));
-    const map = governingDynamicsMap(performance, part);
-    const instructions =
-      map === null
-        ? []
-        : orderedEntries(map).filter(
-            (entry) =>
-              entry.element.getLocalName() === 'dynamics' &&
-              readAttributeValue(entry.element, 'volume') !== null,
-          );
+function unreachableLevels(
+  read: AttributeReader,
+  performance: PerformanceView,
+  facts: MsmFacts,
+): number {
+  return facts.parts
+    .map((part) => {
+      const dated = part.notes.filter((note) => Number.isFinite(note.date));
+      const map = governingDynamicsMap(read, performance, part);
+      const instructions =
+        map === null
+          ? []
+          : orderedEntries(map).filter(
+              (entry) =>
+                entry.element.getLocalName() === 'dynamics' &&
+                read(entry.element, 'volume') !== null,
+            );
+      if (!isNonEmpty(instructions)) return dated.length;
 
-    // `isNonEmpty` rather than `length === 0`: the type guard is what lets `head`/`last` below
-    // read without a bound check.
-    if (!isNonEmpty(instructions)) {
-      count += dated.length;
-      continue;
-    }
-
-    const firstDate = head(instructions).date;
-    const lastEntry = last(instructions);
-    const unterminated = readAttributeValue(lastEntry.element, TRANSITION_TO_ATTRIBUTE) !== null;
-    for (const note of dated) {
-      if (note.date < firstDate) count += 1;
-      else if (unterminated && note.date >= lastEntry.date) count += 1;
-    }
-  }
-  return count;
+      const firstDate = head(instructions).date;
+      const lastEntry = last(instructions);
+      const unterminated = read(lastEntry.element, TRANSITION_TO_ATTRIBUTE) !== null;
+      return dated.filter(
+        (note) => note.date < firstDate || (unterminated && note.date >= lastEntry.date),
+      ).length;
+    })
+    .reduce((sum, count) => sum + count, 0);
 }
 
 /**
@@ -207,8 +187,12 @@ function unreachableLevels(performance: PerformanceView, facts: MsmFacts): numbe
  * — `Performance.getGlobalMapRecipients` (Performance.ts:792-808) hands the global map only to
  * the parts that have none.
  */
-function governingDynamicsMap(performance: PerformanceView, part: MsmPart): Element | null {
-  const local = correspondingEnvironment(performance, part)?.maps.get(DYNAMICS_MAP);
+function governingDynamicsMap(
+  read: AttributeReader,
+  performance: PerformanceView,
+  part: MsmPart,
+): Element | null {
+  const local = correspondingEnvironment(read, performance, part)?.maps.get(DYNAMICS_MAP);
   return local ?? performance.global.maps.get(DYNAMICS_MAP) ?? null;
 }
 
@@ -217,18 +201,19 @@ function governingDynamicsMap(performance: PerformanceView, part: MsmPart): Elem
  * `Performance.getCorrespondingPart` (Performance.ts:313-319), in that order.
  */
 function correspondingEnvironment(
+  read: AttributeReader,
   performance: PerformanceView,
   part: MsmPart,
 ): MpmEnvironment | null {
   if (part.number !== null) {
     const byNumber = performance.parts.find(
-      (environment) => numberOrNull(environment.element, 'number') === part.number,
+      (environment) => numberOrNull(read, environment.element, 'number') === part.number,
     );
     if (byNumber !== undefined) return byNumber;
   }
   if (part.name !== null) {
     const byName = performance.parts.find(
-      (environment) => readAttributeValue(environment.element, 'name') === part.name,
+      (environment) => read(environment.element, 'name') === part.name,
     );
     if (byName !== undefined) return byName;
   }
@@ -249,29 +234,30 @@ function correspondingEnvironment(
  * `delay − change` reaches the note's rendered length.
  */
 function articulationCommitCliffs(
+  read: AttributeReader,
   performance: PerformanceView,
   millisecondNoteLength: number | null,
 ): number | null {
-  const tally = new RiskTally();
-  for (const site of articulationSites(performance)) {
-    const delay = numberOrNull(site, ARTICULATION_DELAY_MS);
-    const change = numberOrNull(site, ARTICULATION_DURATION_CHANGE_MS);
-    if (delay === null && change === null) continue;
-    tally.against((delay ?? 0) - (change ?? 0), millisecondNoteLength);
-  }
-  return tally.total;
+  return riskCount(
+    articulationSites(performance).map((site) => {
+      const delay = numberOrNull(read, site, ARTICULATION_DELAY_MS);
+      const change = numberOrNull(read, site, ARTICULATION_DURATION_CHANGE_MS);
+      if (delay === null && change === null) return null;
+      return riskAgainst((delay ?? 0) - (change ?? 0), millisecondNoteLength);
+    }),
+  );
 }
 
 function articulationSites(performance: PerformanceView): readonly Element[] {
-  const sites: Element[] = [];
-  for (const environment of environmentsOf(performance)) {
-    for (const styleDef of styleDefsOf(environment, ARTICULATION_STYLE)) {
-      sites.push(...styleDef.getChildElements(ARTICULATION_DEF_ELEMENT).toArray());
-    }
+  return environmentsOf(performance).flatMap((environment) => {
     const map = environment.maps.get(ARTICULATION_MAP);
-    if (map !== undefined) sites.push(...map.getChildElements(ARTICULATION_ELEMENT).toArray());
-  }
-  return sites;
+    return [
+      ...styleDefsOf(environment, ARTICULATION_STYLE).flatMap((styleDef) =>
+        styleDef.getChildElements(ARTICULATION_DEF_ELEMENT).toArray(),
+      ),
+      ...(map === undefined ? [] : map.getChildElements(ARTICULATION_ELEMENT).toArray()),
+    ];
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -292,6 +278,7 @@ function articulationSites(performance: PerformanceView): readonly Element[] {
  * reaching a note's length is enough for the guard to have a note to fire on.
  */
 function ornamentSpreadCliffs(
+  read: AttributeReader,
   performance: PerformanceView,
   facts: MsmFacts,
   millisecondNoteLength: number | null,
@@ -301,82 +288,56 @@ function ornamentSpreadCliffs(
     // is converted to the frame's grid — `performance ÷ msm`, not the other way round. The two
     // are equal in every fixture of this corpus, which is exactly why the direction has to be
     // reasoned about rather than observed.
-    ticks: scaleOrNull(shortestNoteInTicks(facts), performancePpq(performance) / facts.ppq),
+    ticks: scaleOrNull(shortestNoteInTicks(facts), performancePpq(read, performance) / facts.ppq),
     milliseconds: millisecondNoteLength,
     relative: RELATIVE_NOTE_LENGTH,
   };
-
-  const tally = new RiskTally();
-  for (const spread of temporalSpreads(performance)) {
-    if (readAttributeValue(spread, NOTEOFF_SHIFT_ATTRIBUTE) !== null) continue;
-    const bounds = frameBounds(spread);
-    if (bounds.length === 0) continue;
-
-    const measured: number[] = [];
-    for (const bound of bounds) {
-      const length = lengths[bound.domain];
-      if (length === null) break;
-      measured.push(bound.magnitude - length);
-    }
-    // One unanswerable bound makes the whole site unanswerable: the note could be drawn to
-    // either end of the frame, so a verdict from the other bound alone would be a guess.
-    if (measured.length < bounds.length) tally.undecidable();
-    else tally.count(measured.some((slack) => slack >= 0));
-  }
-  return tally.total;
-}
-
-/** One frame bound: how far it can displace a note, and on which clock it counts. */
-interface FrameBound {
-  readonly magnitude: number;
-  readonly domain: TemporalDomain;
+  return riskCount(
+    temporalSpreads(performance).map((spread) =>
+      read(spread, NOTEOFF_SHIFT_ATTRIBUTE) === null ? spreadRisk(read, spread, lengths) : null,
+    ),
+  );
 }
 
 /**
- * The frame's two bounds as magnitudes, in whichever generation the element is written in.
+ * One frame's verdict, or null when it carries no bound.
  *
- * A bound the element does not carry is not a bound: in v2 an absent one is the neutral 0,
- * and in v3 an absent `@frameLength` is `100%` — which the applier refuses to scale
- * at all, so there is no transformed value here to judge either.
+ * A frame the shared reader refuses is undecidable: the renderer ignores a malformed v3 value
+ * and applies its default, which this estimate has no transformed value for. So is a bound that
+ * reads as no finite number, and a bound whose domain this MSM has no note length in. One
+ * undecidable bound makes the whole frame undecidable: a note's offset is drawn from within
+ * `[offset, offset + length]`, so a verdict from the other bound alone would be a guess.
  */
-function frameBounds(spread: Element): readonly FrameBound[] {
-  if (detectFrameFormat(spread) === 'v2') {
-    const domain = resolveTemporalDomain('', spread);
-    return filterMap([FRAME_START_ATTRIBUTE, FRAME_LENGTH_ATTRIBUTE], (name) => {
-      const value = numberOrNull(spread, name);
-      return value === null ? null : { magnitude: Math.abs(value), domain };
-    });
-  }
-
-  const offsetAttribute = v3FrameOffsetAttribute(spread);
-  const names =
-    offsetAttribute === null ? [FRAME_LENGTH_ATTRIBUTE] : [offsetAttribute, FRAME_LENGTH_ATTRIBUTE];
-  return filterMap(names, (name) => {
-    const text = readAttributeValue(spread, name);
-    const temporal = text === null ? null : parseTemporalText(text);
-    return temporal === null
-      ? null
-      : {
-          magnitude: Math.abs(temporal.value),
-          domain: resolveTemporalDomain(temporal.suffix, spread),
-        };
-  });
+function spreadRisk(
+  read: AttributeReader,
+  spread: Element,
+  lengths: Readonly<Record<TemporalDomain, number | null>>,
+): Risk | null {
+  const frame = readFrame(read, spread);
+  if (!frame.ok) return 'undecidable';
+  if (frame.value.bounds.length === 0) return null;
+  const verdicts = frame.value.bounds.map((bound) =>
+    Number.isFinite(bound.value)
+      ? riskAgainst(Math.abs(bound.value), lengths[resolveTemporalDomain(bound.suffix, spread)])
+      : 'undecidable',
+  );
+  if (verdicts.includes('undecidable')) return 'undecidable';
+  return verdicts.includes('at-risk') ? 'at-risk' : 'clear';
 }
 
 function temporalSpreads(performance: PerformanceView): readonly Element[] {
-  const spreads: Element[] = [];
-  for (const environment of environmentsOf(performance)) {
-    for (const styleDef of styleDefsOf(environment, ORNAMENT_STYLE_COLLECTION)) {
-      for (const ornamentDef of styleDef.getChildElements(ORNAMENT_DEF_ELEMENT)) {
-        spreads.push(...ornamentDef.getChildElements(TEMPORAL_SPREAD_ELEMENT).toArray());
-      }
-    }
-  }
-  return spreads;
+  return environmentsOf(performance).flatMap((environment) =>
+    styleDefsOf(environment, ORNAMENT_STYLE_COLLECTION).flatMap((styleDef) =>
+      styleDef
+        .getChildElements(ORNAMENT_DEF_ELEMENT)
+        .toArray()
+        .flatMap((ornamentDef) => ornamentDef.getChildElements(TEMPORAL_SPREAD_ELEMENT).toArray()),
+    ),
+  );
 }
 
-function performancePpq(performance: PerformanceView): number {
-  const declared = numberOrNull(performance.element, 'pulsesPerQuarter');
+function performancePpq(read: AttributeReader, performance: PerformanceView): number {
+  const declared = numberOrNull(read, performance.element, 'pulsesPerQuarter');
   return declared !== null && declared > 0 ? declared : DEFAULT_PERFORMANCE_PPQ;
 }
 
@@ -402,47 +363,48 @@ function scaleOrNull(value: number | null, factor: number): number | null {
  * set the transform scaled together.
  */
 function imprecisionDurationCliffs(
+  read: AttributeReader,
   performance: PerformanceView,
   millisecondNoteLength: number | null,
 ): number | null {
   const mapName = IMPRECISION_DIMENSION_MAPS.imprecisionDuration;
-  const tally = new RiskTally();
-  if (mapName === undefined) return tally.total;
-
-  for (const environment of environmentsOf(performance)) {
-    const map = environment.maps.get(mapName);
-    if (map === undefined) continue;
-    for (const distribution of map.getChildElements()) {
-      if (!DISTRIBUTION_ELEMENTS.includes(distribution.getLocalName())) continue;
-      const widest = widestDrawableValue(distribution);
-      if (widest === null) continue;
-      tally.against(widest, millisecondNoteLength);
-    }
-  }
-  return tally.total;
+  if (mapName === undefined) return 0;
+  return riskCount(
+    environmentsOf(performance).flatMap((environment) => {
+      const map = environment.maps.get(mapName);
+      if (map === undefined) return [];
+      return map
+        .getChildElements()
+        .toArray()
+        .filter((distribution) => DISTRIBUTION_ELEMENTS.includes(distribution.getLocalName()))
+        .map((distribution) => {
+          const widest = widestDrawableValue(read, distribution);
+          return widest === null ? null : riskAgainst(widest, millisecondNoteLength);
+        });
+    }),
+  );
 }
 
 /**
  * The largest magnitude one distribution can contribute — the maximum over its atomic group,
  * plus the `<measurement>` values of a `distribution.list`, whose whole list is the group.
  */
-function widestDrawableValue(distribution: Element): number | null {
+function widestDrawableValue(read: AttributeReader, distribution: Element): number | null {
   const localName = distribution.getLocalName();
-  const magnitudes: number[] = [];
-
-  for (const name of imprecisionGroupAttributes('imprecisionDuration', localName)) {
-    const value = numberOrNull(distribution, name);
-    if (value !== null) magnitudes.push(Math.abs(value));
-  }
-  if (localName === DISTRIBUTION_LIST_ELEMENT) {
-    for (const measurement of distribution.getChildElements(MEASUREMENT_ELEMENT)) {
-      for (const name of imprecisionGroupAttributes('imprecisionDuration', MEASUREMENT_ELEMENT)) {
-        const value = numberOrNull(measurement, name);
-        if (value !== null) magnitudes.push(Math.abs(value));
-      }
-    }
-  }
-
+  const magnitudesOf = (element: Element, groupElement: string): readonly number[] =>
+    imprecisionGroupAttributes('imprecisionDuration', groupElement).flatMap((name) => {
+      const value = numberOrNull(read, element, name);
+      return value === null ? [] : [Math.abs(value)];
+    });
+  const magnitudes = [
+    ...magnitudesOf(distribution, localName),
+    ...(localName === DISTRIBUTION_LIST_ELEMENT
+      ? distribution
+          .getChildElements(MEASUREMENT_ELEMENT)
+          .toArray()
+          .flatMap((measurement) => magnitudesOf(measurement, MEASUREMENT_ELEMENT))
+      : []),
+  ];
   return magnitudes.length === 0 ? null : Math.max(...magnitudes);
 }
 
@@ -462,8 +424,8 @@ function styleDefsOf(environment: MpmEnvironment, collectionName: string): reado
  * "is there a magnitude to compare", and a `@limit.upper="wide"` supplies one no more than a
  * missing attribute does.
  */
-function numberOrNull(element: Element, name: string): number | null {
-  const text = readAttributeValue(element, name);
+function numberOrNull(read: AttributeReader, element: Element, name: string): number | null {
+  const text = read(element, name);
   if (text === null) return null;
   const value = parseFloat(text);
   return Number.isFinite(value) ? value : null;

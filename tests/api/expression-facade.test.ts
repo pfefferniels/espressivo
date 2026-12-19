@@ -418,45 +418,41 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
     });
   });
 
-  describe('EngineInvariantError', () => {
+  describe('the rubato window guard', () => {
     /**
-     * the `lateStart < earlyEnd` assertion, reached the only way it can be.
-     *
-     * The guard clamps the joint trim to `1 − minRubatoWindow`, so the split is ordered by
-     * construction for a `minRubatoWindow` big enough to survive the subtraction. Below about
-     * 2⁻⁵³ it is not: `1 − 1e-17` rounds to exactly 1.0, the clamp stops clamping, and a
-     * saturating trim collapses the window onto a point. The failure is the engine reporting on
-     * itself, not a condition of the document.
+     * The guard clamps the joint trim to `1 − minRubatoWindow`, and the two bounds are rounded
+     * independently off it, so the window that survives is `minRubatoWindow` to within a few
+     * units of 2⁻⁵³. A guard that small can round to a crossed pair, which the renderer resets
+     * to (0,1) — so it is refused as an option, before any document is read, rather than
+     * discovered by the engine mid-run.
      */
-    const crossing: ExaggerateOptions = {
-      factors: { rubato: 2000 },
-      minRubatoWindow: 1e-17,
-    };
     const rubato = document(
       performance(
         'P',
         '<rubatoMap><rubato date="0.0" frameLength="720.0" lateStart="0.25" earlyEnd="0.75"/></rubatoMap>',
       ),
     );
+    const bound = (mpm: string, name: string): number =>
+      Number(new RegExp(`${name}="([^"]+)"`).exec(mpm)?.[1]);
 
-    it('wraps an interior invariant failure, keeping the interior message', () => {
-      expect(() => exaggerateMpm(rubato, crossing)).toThrow(EngineInvariantError);
-      expect(() => exaggerateMpm(rubato, crossing)).toThrow(
-        /failed an internal invariant — rubato window \(0.25, 0.75\).*crossed pair at s = 2000/,
-      );
+    it('refuses a minRubatoWindow too small to be honoured, naming the bound', () => {
+      const call = () =>
+        exaggerateMpm(rubato, { factors: { rubato: 2000 }, minRubatoWindow: 1e-17 });
+      expect(call).toThrow(InvalidOptionError);
+      expect(call).toThrow(/minRubatoWindow must be at least 2\^-50 .*got 1e-17/);
     });
 
-    it('keeps the interior error as `cause`, so a bug report can carry the stack', () => {
-      try {
-        exaggerateMpm(rubato, crossing);
-        expect.unreachable('the crossing window should have thrown');
-      } catch (error) {
-        expect((error as Error).cause).toBeInstanceOf(Error);
-      }
+    it('keeps the window ordered at the smallest admissible guard and a saturating factor', () => {
+      const { mpm } = exaggerateMpm(rubato, {
+        factors: { rubato: 2000 },
+        minRubatoWindow: 2 ** -50,
+      });
+      expect(bound(mpm, 'lateStart')).toBeLessThan(bound(mpm, 'earlyEnd'));
     });
 
-    it('does not fire at the documented default, which is what the default is for', () => {
-      expect(() => exaggerateMpm(rubato, { factors: { rubato: 2000 } })).not.toThrow();
+    it('keeps the window ordered at the documented default', () => {
+      const { mpm } = exaggerateMpm(rubato, { factors: { rubato: 2000 } });
+      expect(bound(mpm, 'lateStart')).toBeLessThan(bound(mpm, 'earlyEnd'));
     });
   });
 
@@ -467,6 +463,8 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
       () => exaggerateMpm(SPANS, { factors, performance: 'nope' }),
     ])
       expect(thrower).toThrow(MeicoError);
+    // No document or validated option reaches it, so it is pinned by class alone.
+    expect(new EngineInvariantError('engine defect')).toBeInstanceOf(MeicoError);
   });
 });
 
@@ -761,6 +759,29 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
     const perf360 = document(performance('P', '', ornament('200.0'), 360));
     expect(cliffs(perf360, undeclaredScore)).toBe(1);
     expect(cliffs(perf360, undeclaredScore)).toBe(cliffs(perf360, reference('tempo', 'msm')));
+  });
+
+  it('answers null for a frame the planner refuses to read, rather than judging half of it', () => {
+    // One reader decides what a frame is for both the transform and the estimate. A v3 value
+    // outside the v3 grammar is not scaled — the renderer ignores it and applies its default —
+    // so there is no transformed value to judge, and the well-formed other bound alone would be
+    // a guess.
+    const frame = (offset: string) =>
+      document(
+        performance(
+          'P',
+          '',
+          '<ornamentationStyles><styleDef name="S"><ornamentDef name="roll">' +
+            `<temporalSpread frame.offset="${offset}" frameLength="900ticks"/>` +
+            '</ornamentDef></styleDef></ornamentationStyles>',
+        ),
+      );
+    const cliffs = (mpm: XmlText) =>
+      soleReportOf(
+        exaggerateMpm(mpm, { factors: { ornamentSpread: 2 }, msm: reference('tempo', 'msm') }),
+      ).estimates.ornamentSpreadCliffs;
+    expect(cliffs(frame('0ticks'))).toBe(1);
+    expect(cliffs(frame('1e2ticks'))).toBeNull();
   });
 
   it('answers null — not zero — where the risk is a millisecond one and the MSM is a score', () => {

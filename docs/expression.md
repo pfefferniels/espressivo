@@ -38,9 +38,11 @@ The first field of each is **required**:
   levels around a performance-wide centre so a piecewise-constant map grows section contrast;
   `'gesture'` scales each transition pair around its own mean and leaves constants alone),
   `center`, `velocityRange` (default `{ min: 1, max: 127 }` — the floor is 1 because velocity 0 is
-  a note-off), `minRubatoWindow`, and `msm`, which fills in the report's estimates and reaches
-  nothing else.
-- **`SpotlightOptions`** — `ids` and `attenuation` (both required), plus `performance`. There is no
+  a note-off), `minRubatoWindow` (default `1e-6`, at least `2⁻⁵⁰`: below that the guarded rubato
+  window can round to a crossed pair), and `msm`, which fills in the report's estimates and
+  reaches nothing else.
+- **`SpotlightOptions`** — `ids` and `attenuation` (both required), plus `performance`. With
+  `performance` given, `ids` are looked up only inside the selected performance. There is no
   `scope`: spotlight is always `'gesture'`, because under `'global'` damping a background level
   pulls it _toward_ the centre and re-levels quiet material louder.
 

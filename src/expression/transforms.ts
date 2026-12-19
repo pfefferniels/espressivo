@@ -513,13 +513,14 @@ export interface RubatoWindow {
  * rounds to exactly 1.0, the split returns `a' + b' = 1`, and the renderer's inclusive
  * `lateStart >= earlyEnd` test trips the very cliff the joint trim exists to remove. That makes
  * this the one place saturation is absorbed rather than refused (the rubato row); the only
- * refusal left is the failed assertion, for which the applier raises the typed engine error,
- * because only it knows the site.
+ * refusal left is the failed assertion, which `rubato.ts` turns into an engine fault naming the
+ * site, because only it knows the site.
  *
  * @param window `0 ≤ lateStart < earlyEnd ≤ 1`, the *effective* window of the site (the
  *   requires def/element inheritance to be resolved before this is called).
  * @param minWindow the caller's `options.minRubatoWindow`, in (0,1). An IEEE saturation guard,
- *   not a musical bound — it defaults to 1e-6.
+ *   not a musical bound — it defaults to 1e-6, and `options.ts` admits nothing below `2⁻⁵⁰`,
+ *   which keeps the assertion from failing.
  */
 export function jointTrimWindow(
   window: RubatoWindow,

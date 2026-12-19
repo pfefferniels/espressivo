@@ -30,6 +30,7 @@ import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
 import { DYNAMICS_STYLE, TEMPO_STYLE } from '../mpm/names.js';
 import { parseJavaDouble } from '../supplementary/parseJavaDouble.js';
+import { readParsed, type AttributeReader } from './edits.js';
 import type { MpmEnvironment } from './mpmTree.js';
 
 /** The two level families that resolve through a style: tempo and dynamics. */
@@ -130,12 +131,15 @@ export function findStyleDef(
  * One non-finite case survives: Java's grammar accepts the literals `NaN` and `Infinity`, so
  * `value="NaN"` yields a def the index holds with a NaN value. Keeping it out of the transform
  * is the gate's job; this function only reports what the renderer would read.
+ *
+ * `read` supplies the `@value` text, so a caller can read the document as amended by planned
+ * edits; it defaults to the parsed tree.
  */
-export function readDefValue(def: Element): number | null {
-  const raw = attribute('value', def);
+export function readDefValue(def: Element, read: AttributeReader = readParsed): number | null {
+  const raw = read(def, 'value');
   if (raw === null) return null;
   try {
-    return parseJavaDouble(raw.getValue(), `${def.getLocalName()}/@value`);
+    return parseJavaDouble(raw, `${def.getLocalName()}/@value`);
   } catch {
     return null;
   }
@@ -152,11 +156,14 @@ export function readDefValue(def: Element): number | null {
  * The def scan keeps the last VALID def of the name rather than the last def of the name:
  * `parseDefs` `continue`s past a def its factory rejected without assigning it
  * (GenericStyle.ts:62-63), so an invalid duplicate does not displace a valid earlier one.
+ *
+ * `read` supplies each def's `@value` text, as in {@link readDefValue}.
  */
 export function readLevel(
   levelString: string,
   style: ResolvedStyleDef | null,
   domain: LevelDomain,
+  read: AttributeReader = readParsed,
 ): LevelReading {
   if (style !== null) {
     let def: Element | null = null;
@@ -165,7 +172,7 @@ export function readLevel(
       .getChildElements(LEVEL_DOMAINS[domain].defName)
       .toArray()) {
       if (attribute('name', candidate)?.getValue() !== levelString) continue;
-      const value = readDefValue(candidate);
+      const value = readDefValue(candidate, read);
       if (value === null) continue;
       def = candidate;
       defValue = value;
@@ -188,7 +195,8 @@ export function readLevel(
 
 /**
  * {@link findStyleDef} composed with {@link readLevel}: the whole path from a level string
- * and the style name in scope to the number the renderer would use.
+ * and the style name in scope to the number the renderer would use. `read` supplies def
+ * `@value` text, as in {@link readDefValue}.
  */
 export function resolveLevel(
   levelString: string,
@@ -196,6 +204,7 @@ export function resolveLevel(
   styleName: string | null,
   environment: MpmEnvironment,
   globalEnvironment: MpmEnvironment,
+  read: AttributeReader = readParsed,
 ): LevelReading {
   const style = findStyleDef(
     LEVEL_DOMAINS[domain].styleKind,
@@ -203,5 +212,5 @@ export function resolveLevel(
     environment,
     globalEnvironment,
   );
-  return readLevel(levelString, style, domain);
+  return readLevel(levelString, style, domain, read);
 }
