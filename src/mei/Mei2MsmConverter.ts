@@ -620,8 +620,6 @@ export class Mei2MsmConverter {
 
   /** the movements entered so far, in the order their `mdiv`s were entered */
   protected movements: ConvertedMovement[] = [];
-  /** the grace groups of the last {@link convert}, for {@link getGraceGroups} */
-  private lastGraces: readonly (readonly GraceGroup[])[] = [];
 
   /** the MEI being converted, set by {@link convertMovements} before anything below it runs */
   private requireMei(): Mei {
@@ -640,25 +638,6 @@ export class Mei2MsmConverter {
     this.dontUseChannel10 = dontUseChannel10;
     this.ignoreExpansions = ignoreExpansions;
     this.cleanup = cleanup;
-  }
-
-  /**
-   * The MSM of each movement of `mei`; see {@link convertMovements}.
-   * @deprecated Use {@link convertMei}, which returns each movement's grace notes with its MSM.
-   */
-  convert(mei: Mei): Msm[] {
-    const movements = this.convertMovements(mei);
-    this.lastGraces = movements.map((movement) => movement.graces);
-    return movements.map((movement) => movement.msm);
-  }
-
-  /**
-   * The grace notes the last {@link convert} left out of each MSM it returned, in the same
-   * order: one list per movement.
-   * @deprecated Use {@link convertMei}: its {@link ConvertedMovement.graces}.
-   */
-  getGraceGroups(): readonly (readonly GraceGroup[])[] {
-    return this.lastGraces;
   }
 
   /**
@@ -843,7 +822,7 @@ export class Mei2MsmConverter {
       gap: IGNORE,
       gliss: IGNORE,
       // Converts nothing, as the reference converts nothing of it: the grace notes are only
-      // recorded, for `getGraceGroups`. A grace chord outside a `graceGrp` is recorded by `chord`.
+      // recorded, for `ConvertedMovement.graces`. A grace chord outside a `graceGrp` is recorded by `chord`.
       graceGrp: (c, e, ctx) => {
         c.recordGraces(e, ctx);
         return 'done';
@@ -2183,7 +2162,7 @@ export class Mei2MsmConverter {
 
   /**
    * Record the grace notes of a `graceGrp`, or of a grace `chord` outside one, for
-   * {@link getGraceGroups} — and convert nothing: the MSM is what it is without them.
+   * {@link ConvertedMovement.graces} — and convert nothing: the MSM is what it is without them.
    *
    * Each note's pitch is {@link computePitch}'s, read-only. Its own `accid` children are copied
    * onto it, as {@link processAccid} copies them for every note it walks, but without entering

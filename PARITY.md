@@ -869,6 +869,24 @@ yields — which a unison can only lower.
 MPM v3 note-generating ornaments are not touched: a figure is built on one principal note, and
 a unison partner of that note goes on sounding under the figure, as before.
 
+### Three MEI-converter fixes no fixture reaches
+
+|                           |                                                                                                                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | fixed 2026-12-19                                                                                                                                                                                              |
+| TypeScript                | `src/mei/Mei.ts` (`copyWithFreshIds`), `src/mei/Mei2MsmConverter.ts` (`MovementContext`)                                                                                                                      |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`: "an expansion plays a repeated section twice", "a note without @oct takes the octave.default in force", "keeps an enclosing movement whole across an mdiv nested in it" |
+| Reachable from a fixture? | No — no MEI fixture has an `<expansion>`, an `octave.default` or more than one `<mdiv>`                                                                                                                       |
+
+| Case                                         | Java                                                                                          | Before                                         | Now                                                                             |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `<expansion plist="#A #B #A">`               | `Mei.java`: the `MultipleParentException` handler copies `A` with fresh ids, refs rewritten   | `appendChild` re-parents silently: plays `B A` | plays `A B A`; the repeat is a copy with `meico_expansion_of_…` ids, as in Java |
+| a note without `@oct` under `octave.default` | `Mei2MsmMpmConverter.java` writes the miscMap entry's `@oct` and reads `@oct.default`: null   | same as Java: `MissingNodeError`               | reads `@oct`                                                                    |
+| an `<mdiv>` nested in another                | `reset()` per mdiv clears the enclosing movement's accidentals, spans, endings and note index | same as Java                                   | each movement owns its state; the enclosing one resumes intact                  |
+
+The first restores Java's behaviour; the other two fix Java bugs under the carve-out. The gate
+passes unchanged.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
@@ -1077,6 +1095,20 @@ this entry is the explanation; the fix would be to accept the JavaScript spellin
 widen the normaliser.
 
 ---
+
+### `MEI1` — the conversion leaves the MEI as it was
+
+|            |                                                                                                |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| Java       | `Mei2MsmMpmConverter.java` preprocesses the caller's `Mei` and restores it only with `cleanup` |
+| TypeScript | `convertMei` in `src/mei/Mei2MsmConverter.ts` converts a private copy                          |
+| Guard test | `tests/mei/Mei2MsmConverter.test.ts`, "the MEI it converts is left as it was"                  |
+
+Java rewrites the input (`copyof`, `rend`, `expansion`, a fresh `mdiv/@xml:id`, missing `@oct`)
+and keeps the rewrite when `cleanup` is off. Here the input is never touched, and `cleanup` has
+one meaning: strip the working attributes from the MSM. The walk's clocks are typed values,
+not attributes, so an uncleaned MSM carries no `currentDate`. The cleaned MSM, the only one the
+byte gate compares, is unchanged.
 
 ## 3. Bug-for-bug preservations
 
@@ -1904,7 +1936,7 @@ versions on npm do not carry the half.
 The reference skips a grace `chord` whole (`Mei2MsmMpmConverter.java:243`) and a `graceGrp`
 whole, by having no case for it, and the port does the same: MSM has no place for a note
 that takes no time, and a performance is not derived from the score (§9). What changed is that the
-port now **keeps a record of what it skipped**. `Mei2MsmConverter.getGraceGroups()` and the
+port now **keeps a record of what it skipped**. `convertMei(...)[i].graces` and the
 facade's `MovementDocuments.graces` report, per movement, one entry per `graceGrp` or grace
 `chord`: each note's pitch and spelling, the MSM note the group leads to, its date, and whether
 the group's last note is tied into it. That is what an MPM v3 `<ornament>` needs to play the

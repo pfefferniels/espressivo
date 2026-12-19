@@ -18,7 +18,7 @@
  */
 import { EventMaker } from '../midi/EventMaker.js';
 import { Mei } from '../mei/Mei.js';
-import { Mei2MsmConverter } from '../mei/Mei2MsmConverter.js';
+import { convertMei, DEFAULT_MEI_CONVERSION } from '../mei/Mei2MsmConverter.js';
 import type { GraceGroup as ConvertedGraceGroup } from '../mei/graceNotes.js';
 import { Msm } from '../msm/Msm.js';
 import { Mpm } from '../mpm/Mpm.js';
@@ -478,23 +478,22 @@ export function convertMeiToMsm(
   // `<title>` titles its movement from it, so it reaches `<msm title>` and is output-visible.
   if (options?.sourceName !== undefined) document.setFile(options.sourceName);
 
-  const converter = new Mei2MsmConverter(
-    options?.ppq ?? 720,
-    options?.dontUseChannel10 ?? true,
-    options?.ignoreExpansions ?? false,
-    options?.cleanup ?? true,
-  );
-  const msms = converter.convert(document);
-  const graces = converter.getGraceGroups();
+  const defaults = DEFAULT_MEI_CONVERSION;
+  const movements = convertMei(document, {
+    ppq: options?.ppq ?? defaults.ppq,
+    dontUseChannel10: options?.dontUseChannel10 ?? defaults.dontUseChannel10,
+    ignoreExpansions: options?.ignoreExpansions ?? defaults.ignoreExpansions,
+    cleanup: options?.cleanup ?? defaults.cleanup,
+  });
 
-  if (msms.length === 0)
+  if (movements.length === 0)
     throw new EmptyDocumentError('MEI: no convertible movement (mdiv) in this document');
 
-  return msms.map((msm, index) => ({
+  return movements.map(({ msm, graces }, index) => ({
     index,
     title: msm.getTitle(),
     msm: serialize(msm, 'MSM'),
-    graces: (graces[index] ?? []).map(toGraceGroup),
+    graces: graces.map(toGraceGroup),
   }));
 }
 

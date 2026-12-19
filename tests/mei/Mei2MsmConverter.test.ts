@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { dirname, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
-import { convertMei, Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
+import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
 import { elementAt } from '../../src/prelude/index.js';
 import type { Element } from '../../src/xml/XomTypes.js';
 
@@ -51,7 +51,7 @@ function score(sections: string): string {
 
 /** convert `xml`, returning the single MSM's root element */
 function convertToMsm(xml: string, cleanup = true): Element {
-  const msms = new Mei2MsmConverter(720, true, false, cleanup).convert(Mei.fromXml(xml));
+  const msms = convertMei(Mei.fromXml(xml), { cleanup }).map(({ msm }) => msm);
   expect(msms.length).toBe(1);
   const root = msms[0]?.getRootElement();
   expect(root).not.toBeNull();
@@ -438,7 +438,7 @@ describe('Mei2MsmConverter – the meiHead work a movement claims', () => {
   it('supplies the time signature when neither the part nor the score states one', () => {
     /** the MSM date of the one `<pedal>` entry, for a document whose work carries `meter` */
     const pedalDate = (meter: string): string | null => {
-      const msms = new Mei2MsmConverter(720, true, false, false).convert(
+      const msms = convertMei(
         Mei.fromXml(`<?xml version="1.0" encoding="UTF-8"?>
 <mei xmlns="http://www.music-encoding.org/ns/mei">
   <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc>
@@ -454,7 +454,8 @@ describe('Mei2MsmConverter – the meiHead work a movement claims', () => {
     </section>
   </score></mdiv></body></music>
 </mei>`),
-      );
+        { cleanup: false },
+      ).map(({ msm }) => msm);
       const msm = rootOf(elementAt(msms, 0, 'the converted movements'));
       const pedals = descendants(msm, 'pedal');
       expect(pedals.length).toBe(1);
@@ -683,7 +684,7 @@ describe('Mei2MsmConverter – the MEI it converts is left as it was', () => {
         const mei = Mei.fromXml(xml);
         const before = mei.toXML();
 
-        const msms = new Mei2MsmConverter(720, true, false, cleanup).convert(mei);
+        const msms = convertMei(mei, { cleanup }).map(({ msm }) => msm);
 
         expect(msms.length).toBeGreaterThan(0);
         expect(mei.toXML()).toBe(before);

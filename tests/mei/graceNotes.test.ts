@@ -6,7 +6,7 @@ import {
   type GraceGroup,
 } from '../../src/index.js';
 import { Mei } from '../../src/mei/Mei.js';
-import { convertMei, Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
+import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
 
 /**
  * The grace notes a conversion leaves out, and the record of them it now keeps.
@@ -85,14 +85,6 @@ describe('a graceGrp before a note', () => {
 
   it('is reported with the movement it belongs to', () => {
     expect(convertMei(Mei.fromXml(mei)).map(({ graces }) => graces.map((g) => g.id))).toEqual([
-      ['gg'],
-    ]);
-  });
-
-  it('is reported through the deprecated class API as well, one list per movement', () => {
-    const converter = new Mei2MsmConverter(720);
-    converter.convert(Mei.fromXml(mei));
-    expect(converter.getGraceGroups().map((movement) => movement.map((g) => g.id))).toEqual([
       ['gg'],
     ]);
   });

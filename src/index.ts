@@ -137,7 +137,8 @@ export { MeicoError, MissingNodeError } from './xml/errors.js';
 // MEI
 export { Mei } from './mei/Mei.js';
 export type { StaffProvenance } from './mei/Mei.js';
-export { Mei2MsmConverter } from './mei/Mei2MsmConverter.js';
+export { convertMei, DEFAULT_MEI_CONVERSION } from './mei/Mei2MsmConverter.js';
+export type { ConvertedMovement, MeiConversionSettings } from './mei/Mei2MsmConverter.js';
 
 // MSM
 export { Msm } from './msm/Msm.js';

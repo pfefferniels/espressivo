@@ -618,7 +618,7 @@ export class Msm {
   }
 
   /**
-   * Remove every rest. Not part of the `mei.exportMsm()` cleanup, since some applications still
+   * Remove every rest. Not part of the conversion's `cleanup`, since some applications still
    * need the rests; this is for the ones that want a purged MSM.
    *
    * The XPath is `descendant::*[local-name()='rest']`, so it takes every `<rest>` in the
