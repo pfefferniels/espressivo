@@ -18,8 +18,8 @@ import type { Element } from '../../src/xml/XomTypes.js';
  * The corpus is blind to these three for structural reasons, not by oversight:
  * - `tests/integration/fixtures/mei/**` contains no `section` or `phrase` carrying `@label`
  *   or `@n`, so the label the MSM section/phrase maps get is never compared;
- * - `layer` is a *working* attribute — `msmCleanup` strips it, along with `currentDate`,
- *   `tie`, `endid` and `tstamp2`, before the MSM is written — so the Java reference MSMs
+ * - `layer` is a *working* attribute — `msmCleanup` strips it, along with `tie`, `endid`
+ *   and `tstamp2`, before the MSM is written — so the Java reference MSMs
  *   contain no `layer` at all and a fixture can only catch it through a downstream effect.
  *   The converter's `cleanup` flag is the seam: with it off, the working attributes survive
  *   and the voice tracking becomes directly observable;
@@ -669,5 +669,45 @@ describe('Mei2MsmConverter – a note without @oct takes the octave.default in f
 
   it("prefers the part's default over the score's", () => {
     expect(pitches('octave.default="3"', 'octave.default="5"', twoCs)).toEqual(['72', '72']);
+  });
+});
+
+describe('Mei2MsmConverter – the part clocks', () => {
+  it("dates a part's opening signatures `0.0`, as the reference spells them", () => {
+    // `cross-validation` reads `0.0` and `0` as equal, so only this pins the spelling
+    const msm = convertToMsm(
+      score(`<section><measure n="1"><staff n="1"><layer n="1">
+        <note pname="c" oct="4" dur="4"/></layer></staff></measure></section>`).replace(
+        '<staffDef n="1" lines="5"/>',
+        '<staffDef n="1" lines="5" meter.count="3" meter.unit="4" key.sig="1s"/>',
+      ),
+    );
+    const part = elementAt(descendants(msm, 'part'), 0, 'the MSM parts');
+    expect(descendants(part, 'timeSignature').map((t) => t.getAttributeValue('date'))).toEqual([
+      '0.0',
+    ]);
+    expect(descendants(part, 'keySignature').map((k) => k.getAttributeValue('date'))).toEqual([
+      '0.0',
+    ]);
+  });
+
+  it('starts every layer where its staff starts, and what follows after the longest', () => {
+    const msm = convertToMsm(
+      score(`<section>
+      <measure n="1" metcon="false"><staff n="1">
+        <layer n="1"><note xml:id="a" pname="c" oct="4" dur="4"/></layer>
+        <layer n="2"><note xml:id="b" pname="e" oct="4" dur="4"/><note xml:id="c" pname="f" oct="4" dur="4"/></layer>
+        <layer n="3"><note xml:id="d" pname="g" oct="4" dur="4"/></layer>
+      </staff></measure>
+      <measure n="2" metcon="false"><staff n="1"><layer n="1"><note xml:id="e" pname="c" oct="5" dur="4"/></layer></staff></measure>
+    </section>`),
+    );
+    const dates = new Map(
+      descendants(msm, 'note').map((n) => [
+        n.getAttributeValue('xml:id'),
+        n.getAttributeValue('date'),
+      ]),
+    );
+    expect(Object.fromEntries(dates)).toEqual({ a: '0', b: '0', c: '720', d: '0', e: '1440' });
   });
 });
