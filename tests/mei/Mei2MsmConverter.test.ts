@@ -28,11 +28,9 @@ import type { Element } from '../../src/xml/XomTypes.js';
  *
  * The fourth blind spot has its own section further down, and is the largest of them: every
  * one of the sixteen MEI fixtures holds exactly one `mdiv`, so nothing in the corpus ever
- * crosses a movement boundary and `reset()` — which decides the lifetime of eleven fields —
- * runs once per conversion with nothing before it to clear. That is the hazard
- * ARCHITECTURE.md §8.5 named when it ruled the converter's cursor out of scope: a change to a
- * field's lifetime is invisible to a byte-equivalence suite. See "per-movement lifetimes"
- * below.
+ * crosses a movement boundary, and whether the walk's state is the movement's or the
+ * conversion's is invisible to a byte-equivalence suite. See "nothing of one movement reaches
+ * the next" below.
  *
  * The fifth is the plainest: no MEI fixture contains a `<choice>` element, so the whole
  * editorial-variant selector `processChoice` is never executed by the byte gate. See
@@ -228,18 +226,12 @@ describe('Mei2MsmConverter – an <accid> element carries to later notes in the 
 });
 
 /**
- * What `reset()` clears, what survives it, and what a cursor is worth once the walk leaves
- * the element that set it.
+ * What belongs to a movement, what to the whole conversion, and what a cursor is worth once the
+ * walk leaves the element that set it.
  *
  * Nothing in `tests/integration/fixtures/**` reaches this. All sixteen MEI fixtures hold
- * exactly one `mdiv`, so `reset()` runs once per conversion with an empty converter in front
- * of it and every "is this cleared between movements?" question answers itself trivially.
- * A field's lifetime is therefore invisible to the byte suites — which is the reason
- * ARCHITECTURE.md §8.5 ruled the cursor out of scope.
- *
- * Every test below is a control that came back green: removing the corresponding line from
- * `reset()` (or `processLayer`'s `this.currentLayer = parentLayer`) changed nothing anywhere
- * else.
+ * exactly one `mdiv`, so every "does this carry into the next movement?" question answers itself
+ * trivially, and the byte suites cannot tell a movement's state from the conversion's.
  */
 
 /** two movements in one document — the shape no fixture has */
@@ -294,7 +286,7 @@ function measure(n: number, noteId: string, pname: string, extra = ''): string {
   </layer></staff>${extra}</measure>`;
 }
 
-describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
+describe('Mei2MsmConverter – nothing of one movement reaches the next', () => {
   it('gives each mdiv its own MSM, in document order', () => {
     const { msm } = convertMovements(
       twoMovements(measure(1, 'm1n1', 'c'), measure(1, 'm2n1', 'e')),
@@ -321,7 +313,7 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     ).toEqual(['m2n1']);
   });
 
-  // control: drop `this.endingCounter = 0` from reset()
+  // control: count the endings per conversion rather than per movement
   it('restarts the ending counter, so the second movement numbers its endings from zero', () => {
     // an `ending` with `@label` and no `@n` is the one shape whose marker message is the
     // *counter* rather than the label — which is what makes the counter observable at all
@@ -344,7 +336,7 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     expect(messages(elementAt(msm, 1, 'the converted movements'))).toEqual(['ending0']);
   });
 
-  // control: drop `this.pendingGraces = []` from reset()
+  // control: collect the grace groups per conversion rather than per movement
   it('reports each grace group with the movement it is in', () => {
     const graceGroup = `<graceGrp xml:id="gg" grace="unacc">
         <note xml:id="g1" dur="16" pname="d" oct="4"/>
@@ -396,8 +388,37 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     );
 
     // both movements are on the raised grid — `ppq` belongs to the conversion, not to a
-    // movement, which is why `reset()` deliberately leaves it alone
+    // movement
     for (const root of msm) expect(root.getAttributeValue('pulsesPerQuarter')).toBe('8');
+  });
+
+  // control: share one pendingGraces list between movements
+  it('keeps an enclosing movement whole across an mdiv nested in it', () => {
+    const { msm, graces } = convertMovements(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body>
+    <mdiv n="1"><score>
+      <scoreDef><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+      <section><measure n="1"><staff n="1"><layer n="1">
+        <graceGrp xml:id="gg" grace="unacc"><note xml:id="g1" dur="16" pname="d" oct="4"/></graceGrp>
+        <note xml:id="m1n1" pname="c" oct="4" dur="4"/>
+      </layer></staff></measure></section>
+      </score>
+      <mdiv n="2"><score>
+        <scoreDef><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+        <section>${measure(1, 'm2n1', 'e')}</section>
+      </score></mdiv>
+    </mdiv>
+  </body></music>
+</mei>`);
+
+    // the enclosing movement is listed first, and the nested one does not take its grace group
+    expect(msm.map((root) => root.getAttributeValue('title'))).toEqual([
+      'Oracle - 1',
+      'Oracle - 2',
+    ]);
+    expect(graces).toEqual([['gg'], []]);
   });
 });
 

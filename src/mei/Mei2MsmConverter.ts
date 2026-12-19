@@ -142,7 +142,13 @@ const OPENING_CLOCK: Clock = { ticks: 0, text: '0.0' };
 
 /**
  * The movement being converted: the MSM being filled, the `meiHead` `work` this `mdiv` claims,
- * and the clocks of the walk through it. Ambient context for everything below the `mdiv`.
+ * the clocks of the walk through it, and the work it defers. Ambient context for everything below
+ * the `mdiv`, and nothing in it outlives the `mdiv`.
+ *
+ * The deferred work exists because MEI lets an element refer forward: an `accid` applies to notes
+ * that come later in the measure, a `tstamp2` or `endid` closes a span whose end has not been
+ * walked yet, a `syl` belongs to the MSM note made after it, and a grace group's principal is
+ * known only once the movement is walked. Each list is drained at a defined point, named on it.
  *
  * `work` is set only when the `mdiv` claims one by `@decls` or matches one by `@n`, and it
  * supplies the movement's fallback `<meter>`. It has to be per-movement for that reason: a value
@@ -156,6 +162,11 @@ interface MovementContext {
   readonly msm: Element;
   /** the `meiHead` `work` this movement claims, or null if it claims none */
   readonly work: Element | null;
+  /**
+   * every `note` and `chord` of the `mdiv` that has an `xml:id`, by that id: what `startid`,
+   * `endid` and `plist` resolve against; see {@link notesAndChordsById}
+   */
+  readonly notesAndChords: ReadonlyMap<string, Element>;
   /** each MSM part's running clock */
   readonly clocks: Map<Element, Clock>;
   /** the clock each walked MEI `layer` ended at; see {@link Mei2MsmConverter.processLayer} */
@@ -165,6 +176,40 @@ interface MovementContext {
    * they were met; see {@link Mei2MsmConverter.checkEndid}
    */
   readonly pendingElementEnds: Map<string, Element[]>;
+  /** MSM span entries waiting for the measure their `tstamp2` names; counted down per measure */
+  readonly pendingMeasureEnds: PendingMeasureEnd[];
+  /**
+   * the `accid` elements and `@accid` notes met since the last staff, layer or measure boundary,
+   * which apply to later notes of the same pitch; emptied at each of those boundaries
+   */
+  readonly accidentals: Element[];
+  /** the `lyrics` made from the `syl`s met since the last MSM note, which the next one takes */
+  readonly lyrics: Element[];
+  /** the grace groups met so far, resolved once the walk of the `mdiv` is over */
+  readonly pendingGraces: PendingGraceGroup[];
+  /** how many `ending`s have been met so far; it numbers the markers of the next one */
+  endingsMet: number;
+}
+
+/**
+ * Every `note` and `chord` below `mdiv` that has an `xml:id`, by that id.
+ *
+ * [knowledge] The index is built before the walk because MEI references point forward as readily
+ * as backward: {@link Mei2MsmConverter.computeControlEventTiming} has to find notes the walk has
+ * not reached yet. It is last-one-wins in document order, so two elements sharing an id resolve to
+ * the later one, as in meico.
+ *
+ * O(n) in the size of `mdiv`'s subtree.
+ */
+function notesAndChordsById(mdiv: Element): Map<string, Element> {
+  const nodes = descendantElements(mdiv, (element) => {
+    const name = element.getLocalName();
+    return (
+      (name === 'note' || name === 'chord') &&
+      element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null
+    );
+  });
+  return new Map(nodes.map((node) => [getAttributeValue('id', node), node]));
 }
 
 /**
@@ -543,21 +588,14 @@ export function convertMei(
  *   parameter threaded down {@link convertElement}, so a method that depends on the enclosing
  *   part says so in its signature.
  * - Which movement is being filled is {@link MovementContext}, reached through
- *   {@link WalkContext.movement}: built once per `mdiv`, read by everything below it, never
- *   changed.
- * - Genuinely sequential state stays a field, because it is an accumulator and not a
- *   position: the deferred lists (`accid`, `tstamp2s`, `lyrics`) and {@link endingCounter}.
- *   They exist because MEI lets an element refer forward: an `accid` applies to notes that
- *   come later in the measure, and a `tstamp2` closes a span whose end has not been walked
- *   yet. Each is drained at a defined point — `accid` per measure, `tstamp2s` as the measures
- *   they name are met. {@link reset} clears exactly these. Spans waiting for an `endid` are
- *   {@link MovementContext.pendingElementEnds}, drained by {@link checkEndid}.
+ *   {@link WalkContext.movement}: built once per `mdiv` and read by everything below it. It holds
+ *   all the state of the walk through that `mdiv` — the parts' clocks and the work deferred
+ *   because MEI refers forward — so nothing of one movement can reach the next.
  * - Each part's running clock is a {@link Clock} in {@link MovementContext.clocks}, advanced
  *   by `processNote`/`processChord`/`processRest` and reconciled per measure and per layer.
  *   {@link currentClock} is the one reader.
- *
- * The handlers in {@link ELEMENT_HANDLERS} take the converter itself, because the accumulators
- * above are the converter's.
+ * - What stays a field belongs to the whole conversion: the settings, the preprocessed copy of
+ *   the MEI, the tick grid, and the movements made so far.
  *
  * ### Parity constraints
  *
@@ -578,23 +616,10 @@ export class Mei2MsmConverter {
 
   /** the tick grid; raised during {@link convertMovements} if the source needs finer resolution */
   protected ppq: number;
-  /** serial number for the synthetic markers {@link processEnding} generates */
-  protected endingCounter = 0;
   protected readonly dontUseChannel10: boolean;
-
-  // --- deferred work, drained at the points named in the class comment ---
-  /** accidentals seen in this measure, applying to later notes of the same pitch */
-  protected accid: Element[] = [];
-  /** MSM entries still waiting for the measure their `tstamp2` names */
-  protected tstamp2s: PendingMeasureEnd[] = [];
-  protected lyrics: Element[] = [];
-  /** every note and chord of the current mdiv, by id — the target of `startid`/`plist` */
-  protected allNotesAndChords = new Map<string, Element>();
 
   /** the movements entered so far, in the order their `mdiv`s were entered */
   protected movements: ConvertedMovement[] = [];
-  /** the grace groups of the movement being walked, before their principals can be known */
-  protected pendingGraces: PendingGraceGroup[] = [];
   /** the grace groups of the last {@link convert}, for {@link getGraceGroups} */
   private lastGraces: readonly (readonly GraceGroup[])[] = [];
 
@@ -973,8 +998,8 @@ export class Mei2MsmConverter {
       staffGrp: DESCEND,
       subst: DESCEND,
       supplied: DESCEND,
-      syl: (c, e) => {
-        c.processSyl(e);
+      syl: (c, e, ctx) => {
+        c.processSyl(e, ctx);
         return 'done';
       },
       syllable: IGNORE,
@@ -1053,9 +1078,6 @@ export class Mei2MsmConverter {
     const graces: GraceGroup[] = [];
     this.movements.push({ msm, graces });
 
-    this.reset();
-    this.indexNotesAndChords(mdiv);
-
     // find the corresponding work element in meiHead; all three branches below have a
     // "no match" path, so `work` stays null unless one of them matches
     let work: Element | null = null;
@@ -1105,9 +1127,15 @@ export class Mei2MsmConverter {
     const movement: MovementContext = {
       msm: msmRoot,
       work,
+      notesAndChords: notesAndChordsById(mdiv),
       clocks: new Map(),
       layerEnds: new Map(),
       pendingElementEnds: new Map(),
+      pendingMeasureEnds: [],
+      accidentals: [],
+      lyrics: [],
+      pendingGraces: [],
+      endingsMet: 0,
     };
 
     // a movement begins with nothing else open
@@ -1117,7 +1145,7 @@ export class Mei2MsmConverter {
     // Only now: which note a group leads to is decided from the `date` and `pnum` the walk writes
     // onto the MEI notes, and from the `@tie` it writes when it meets a `<tie>` — after the staves
     // of its measure, so after the group.
-    graces.push(...resolveGraceGroups(this.pendingGraces, mdiv, noteIdsOf(msmRoot)));
+    graces.push(...resolveGraceGroups(movement.pendingGraces, mdiv, noteIdsOf(msmRoot)));
   }
 
   /**
@@ -1235,7 +1263,7 @@ export class Mei2MsmConverter {
     addToMap(cloneElement(staffDef), partDatedMap(inPart, 'miscMap'));
 
     this.convertElement(staffDef, inPart);
-    this.accid = [];
+    requireMovement(ctx).accidentals.length = 0;
   }
 
   /**
@@ -1243,7 +1271,7 @@ export class Mei2MsmConverter {
    *
    * A `staff` with no matching `staffDef` gets a part invented for it, which is the `else`
    * below; either way the part is this subtree's, exactly as in {@link processStaffDef}.
-   * {@link accid} is cleared on the way out — see {@link processLayer} for its lifetime.
+   * {@link MovementContext.accidentals} is emptied on the way out — see {@link processLayer}.
    */
   private processStaff(staff: Element, ctx: WalkContext): void {
     let ref = staff.getAttribute('def');
@@ -1262,7 +1290,7 @@ export class Mei2MsmConverter {
     }
 
     this.convertElement(staff, { ...ctx, part });
-    this.accid = [];
+    requireMovement(ctx).accidentals.length = 0;
   }
 
   private processLayerDef(layerDef: Element, ctx: WalkContext): void {
@@ -1304,8 +1332,8 @@ export class Mei2MsmConverter {
    * far, which is where the next music begins. Each layer's end is recorded in
    * {@link MovementContext.layerEnds} for exactly that comparison.
    *
-   * {@link accid} is cleared per layer as well as per measure: an accidental in one voice does
-   * not carry into another.
+   * {@link MovementContext.accidentals} is emptied per layer as well as per measure: an
+   * accidental in one voice does not carry into another.
    *
    * The layer reaches only its own subtree: the clock bookkeeping after the descent runs under
    * the enclosing context, so the `layer` attribute it writes is not stamped on it.
@@ -1318,9 +1346,9 @@ export class Mei2MsmConverter {
     this.convertElement(layer, { ...ctx, layer });
 
     const end = partClock(ctx, part);
-    const layerEnds = requireMovement(ctx).layerEnds;
+    const { layerEnds, accidentals } = requireMovement(ctx);
     layerEnds.set(layer, end);
-    this.accid = [];
+    accidentals.length = 0;
     if (getNextSiblingElement('layer', layer) !== null) setPartClock(ctx, part, opening);
     else {
       const siblingEnds = filterMap(allChildElements(requireParentElement(layer), 'layer'), (l) =>
@@ -1388,7 +1416,7 @@ export class Mei2MsmConverter {
    */
   private processEnding(ending: Element, ctx: WalkContext): void {
     const startDate = this.getMidiTime(ctx);
-    const endingCount = this.endingCounter++;
+    const endingCount = requireMovement(ctx).endingsMet++;
     const sequencingMap = requireGlobalDatedMap(ctx, 'sequencingMap');
 
     const activity = '1';
@@ -1559,10 +1587,11 @@ export class Mei2MsmConverter {
    * Convert one measure, and then reconcile the parts' clocks.
    *
    * Three things happen around the recursive descent:
-   * - before: parked {@link tstamp2s} are counted down one measure, and an entry that
+   * - before: {@link MovementContext.pendingMeasureEnds} are counted down one measure, and one that
    *   reaches zero resolves to a `date.end` at its beat of this measure;
    * - before: {@link reorderMeasureContent} hoists control events ahead of the staves;
-   * - after: {@link accid} is cleared, because MEI accidentals last exactly one measure.
+   * - after: {@link MovementContext.accidentals} is emptied, because MEI accidentals last
+   *   exactly one measure.
    *
    * The tail then decides how long the measure actually was. `metcon="false"` marks a
    * measure that deliberately does not fill its time signature (a pickup, a cadenza), and
@@ -1577,18 +1606,20 @@ export class Mei2MsmConverter {
     // after the descent runs under `ctx` again.
     const inMeasure: WalkContext = { ...ctx, measureStart: startDate };
 
-    this.tstamp2s = filterMap(this.tstamp2s, (pending) => {
+    const movement = requireMovement(ctx);
+    const stillPending = filterMap(movement.pendingMeasureEnds, (pending) => {
       const measures = pending.measures - 1;
       if (measures > 0) return { ...pending, measures };
       const endDate = this.tstampToTicks(pending.beat, null, inMeasure);
       pending.entry.addAttribute(new Attribute('date.end', String(endDate)));
       return null;
-    }).slice();
+    });
+    movement.pendingMeasureEnds.splice(0, Infinity, ...stillPending);
 
     Mei2MsmConverter.reorderMeasureContent(measure);
 
     this.convertElement(measure, inMeasure);
-    this.accid = [];
+    movement.accidentals.length = 0;
 
     const metconAtt = measure.getAttribute('metcon');
     const metcon = metconAtt === null || metconAtt.getValue() !== 'false';
@@ -1696,7 +1727,7 @@ export class Mei2MsmConverter {
    * (without overwriting one already there), so {@link computePitch} finds it in the usual
    * place.
    *
-   * Either way the element is also pushed onto {@link accid}, the per-measure list that
+   * Either way the element is also pushed onto {@link MovementContext.accidentals}, the list that
    * {@link computePitch} consults for later notes of the same pitch and octave.
    */
   private processAccid(accid: Element, ctx: WalkContext): void {
@@ -1764,7 +1795,7 @@ export class Mei2MsmConverter {
     accid.addAttribute(new Attribute('oct', oct));
 
     this.addLayerAttribute(accid, ctx);
-    this.accid.push(accid);
+    requireMovement(ctx).accidentals.push(accid);
   }
 
   private processDot(dot: Element): void {
@@ -1787,7 +1818,7 @@ export class Mei2MsmConverter {
     } else parentNote.addAttribute(new Attribute('childDots', '1'));
   }
 
-  private processSyl(syl: Element): void {
+  private processSyl(syl: Element, ctx: WalkContext): void {
     const lyricsElem = new Element('lyrics');
 
     for (
@@ -1834,7 +1865,7 @@ export class Mei2MsmConverter {
           }
         }
         lyricsElem.appendChild(text);
-        this.lyrics.push(lyricsElem);
+        requireMovement(ctx).lyrics.push(lyricsElem);
         return;
       }
       if (
@@ -2188,7 +2219,7 @@ export class Mei2MsmConverter {
     }
     if (notes.length === 0) return;
 
-    this.pendingGraces.push({
+    requireMovement(ctx).pendingGraces.push({
       element: container,
       part: parseInt(requireAttributeValue('number', ctx.part), 10),
       clock: this.getMidiTime(ctx),
@@ -2272,7 +2303,8 @@ export class Mei2MsmConverter {
     const startid = tie.getAttributeValue('startid');
     if (ctx.measureStart === null || startid === null || tie.getAttribute('endid') === null) return;
 
-    let note = this.allNotesAndChords.get(startid.trim().replace(/#/g, ''));
+    const notesAndChords = requireMovement(ctx).notesAndChords;
+    let note = notesAndChords.get(startid.trim().replace(/#/g, ''));
     if (note !== undefined) {
       const a = note.getAttribute('tie');
       if (a !== null) {
@@ -2283,7 +2315,7 @@ export class Mei2MsmConverter {
       }
     }
 
-    note = this.allNotesAndChords.get(requireAttributeValue('endid', tie).trim().replace(/#/g, ''));
+    note = notesAndChords.get(requireAttributeValue('endid', tie).trim().replace(/#/g, ''));
     if (note !== undefined) {
       const a = note.getAttribute('tie');
       if (a !== null) {
@@ -2664,7 +2696,7 @@ export class Mei2MsmConverter {
     s.addAttribute(new Attribute('octave', elementAt(pitchdata, 2, what)));
 
     if (note.getAttribute('accid') !== null) {
-      this.accid.push(note);
+      requireMovement(ctx).accidentals.push(note);
     }
 
     const dur = this.computeDuration(note, ctx);
@@ -2721,58 +2753,14 @@ export class Mei2MsmConverter {
     }
 
     // handle lyrics
-    for (const lyricsElem of this.lyrics) {
+    const lyrics = requireMovement(ctx).lyrics;
+    for (const lyricsElem of lyrics) {
       s.appendChild(lyricsElem);
     }
-    this.lyrics = [];
+    lyrics.length = 0;
 
     this.addLayerAttribute(s, ctx);
     addToMap(s, partDatedMap(ctx, 'score'));
-  }
-
-  /**
-   * Clear the per-movement deferred state, so a second `mdiv` starts from nothing.
-   *
-   * Two lines are belt-and-braces: `allNotesAndChords.clear()` is redundant, because
-   * {@link indexNotesAndChords} clears the map before filling it, and `accid = []` cannot
-   * matter across movements, because {@link processMeasure}, {@link processLayer},
-   * {@link processStaff} and {@link processStaffDef} each clear it on the way out. `lyrics` is
-   * the one line with no test: the queue is filled and drained inside a single
-   * {@link processNote}, so a leak needs the tie-merge path that returns before the drain.
-   */
-  protected reset(): void {
-    this.endingCounter = 0;
-    this.pendingGraces = [];
-    this.accid = [];
-    this.tstamp2s = [];
-    this.lyrics = [];
-    this.allNotesAndChords.clear();
-  }
-
-  /**
-   * Build the id → element index that `startid`, `endid` and `plist` references resolve
-   * against. Only `note` and `chord` elements with an `xml:id` are indexed: an element without
-   * one cannot be referenced, so it cannot be a target.
-   *
-   * Run once per movement, before the walk, because MEI references point forward as readily as
-   * backward — {@link computeControlEventTiming} depends on being able to find a note the
-   * traversal has not reached yet.
-   *
-   * The descent is pre-order and must stay that way: the index is last-one-wins, so two
-   * elements sharing an `xml:id` resolve to whichever comes later in the document.
-   */
-  public indexNotesAndChords(mdiv: Element): void {
-    this.allNotesAndChords.clear();
-    const nodes = descendantElements(mdiv, (element) => {
-      const name = element.getLocalName();
-      return (
-        (name === 'note' || name === 'chord') &&
-        element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null
-      );
-    });
-    for (const node of nodes) {
-      this.allNotesAndChords.set(getAttributeValue('id', node), node);
-    }
   }
 
   /**
@@ -2890,7 +2878,11 @@ export class Mei2MsmConverter {
         entry.addAttribute(new Attribute('date.end', String(end.date)));
         return;
       case 'laterMeasure':
-        this.tstamp2s.push({ entry, measures: end.measures, beat: end.beat });
+        requireMovement(ctx).pendingMeasureEnds.push({
+          entry,
+          measures: end.measures,
+          beat: end.beat,
+        });
         return;
       case 'element': {
         const pending = requireMovement(ctx).pendingElementEnds;
@@ -2983,7 +2975,7 @@ export class Mei2MsmConverter {
           // A `split` always yields at least one part, so index 0 is in range for any string.
           const references = startidAtt.getValue().trim().replace(/#/g, '').split(/\s+/);
           const startid = elementAt(references, 0, 'a startid/plist reference list').trim();
-          const node = this.allNotesAndChords.get(startid);
+          const node = requireMovement(ctx).notesAndChords.get(startid);
           if (node !== undefined) {
             const parent = requireParentElement(node);
             event.detach();
@@ -3195,7 +3187,7 @@ export class Mei2MsmConverter {
    *   part's `miscMap` (global as fallback). When it has to fall back this far it writes the
    *   resolved `oct` back onto the MEI element, so later passes see it;
    * - accidental, in four escalating steps: `accid.ges`; else `accid`; else the most recent
-   *   {@link accid} entry in this measure for the same pname *and* octave — MEI accidentals
+   *   {@link MovementContext.accidentals} entry for the same pname *and* octave — MEI accidentals
    *   are octave-specific here; else the key signature.
    *
    * ### Key signature resolution
@@ -3273,7 +3265,7 @@ export class Mei2MsmConverter {
         // The most recent accidental in this measure on the same pitch and octave. Java's
         // extra `getAttribute('pname') !== null` test is subsumed: `pname` is a `string`, and a
         // candidate without the attribute answers `null`, which equals no string.
-        const anAccid = findLast(this.accid, (candidate) => {
+        const anAccid = findLast(requireMovement(ctx).accidentals, (candidate) => {
           const candidateOct = candidate.getAttributeValue('oct');
           return (
             candidate.getAttributeValue('pname') === pname &&
