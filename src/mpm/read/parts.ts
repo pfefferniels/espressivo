@@ -35,6 +35,12 @@ const REQUIRED_MPM_PART_ATTRIBUTES = ['number', 'midi.channel', 'midi.port'] as 
  * Whether `Part.fromXml` parses this MPM `<part>` at all: `@number`, `@midi.channel` and
  * `@midi.port` each present and non-empty. A refused part is reported and skipped by
  * `Performance.readFrom`, so it never performs and never corresponds to an MSM part.
+ *
+ * [knowledge] The children are not read, and need not be: `Part.fromXml` also refuses a part
+ * whose `<dated>` fails to parse, but `Dated` and `Header` parse inside `attemptParse`, and every
+ * map and styleDef in them is read through its own `Result` and skipped with a report, so that
+ * arm needs a `MeicoError` no parsed document raises. A failed `<header>` would leave the part
+ * without a local header rather than refuse it.
  */
 export function isRenderableMpmPart(part: Element): boolean {
   return REQUIRED_MPM_PART_ATTRIBUTES.every((name) => {

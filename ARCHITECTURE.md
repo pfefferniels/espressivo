@@ -350,11 +350,13 @@ and no inheritance or incidental data structures. In order:
    `performedTransformer` for which `<ornamentDef>` child is performed. An MSM part finds its MPM
    part by one rule (`correspondingPart` in `src/mpm/read/parts.ts`) in all three, and an
    ornament's note pool and repeat count are read once (`src/mpm/read/ornamentPool.ts`) by the
-   renderer and the comparison's v3-shape gate. Remaining: the comparison does not yet drop a v3
-   offset the frame cannot resolve, as the renderer's `resolveFrame` does, and its other
-   attribute reads (`@scale`, `@intensity`, gradient endpoints, `@note.order`) still repeat the
-   renderer's by hand. Move each into the read layer with the renderer's reading as the truth,
-   and record every consumer-visible change in `PARITY.md` §11.
+   renderer and the comparison's v3-shape gate. A v3 offset is used on its frame's clock alone
+   (`v3OffsetOnFrameClock`, which `resolveFrame` decides by), and `@scale`, the gradient
+   endpoints, `@intensity` and `@note.order` are read once (`src/mpm/read/ornament.ts`) by
+   `OrnamentationMap`, `DynamicsGradient`, `TemporalSpread` and the comparison. The expression
+   transform plans only the `<ornamentDef>` child the renderer performs. Remaining, recorded in
+   `PARITY.md` §11: the transform scales an offset the renderer drops along with its length, and
+   its `ornamentDynamics` plan counts a non-finite `@scale` as 0.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
    place of passes that talk through string attributes on the MSM tree. After move 1. A part's
    loudness passes are such passes: dynamics, metrical accentuation and a global map's figure

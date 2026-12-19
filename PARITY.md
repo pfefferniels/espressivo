@@ -2016,8 +2016,11 @@ performs"; "plans the `<ornamentDef>` child the renderer performs, and leaves th
 
 An MSM part finds the MPM part that performs it through `correspondingPart`, on both sides'
 identities as `partIdentity` reads them (`parseInt` of `@number`, `@name` with absent read as
-`''`), among the parts `isRenderableMpmPart` admits. Each row below is an MSM part whose map
-governs differently under the reading before.
+`''`), among the parts `isRenderableMpmPart` admits. That predicate reads the part's attributes
+alone, and is exact for a parsed document: `Part.fromXml` also refuses a part whose `<dated>`
+fails to parse, but `Dated` and `Header` read every map and styleDef through its own `Result`,
+so no parsed document reaches that arm. Each row below is an MSM part whose map governs
+differently under the reading before.
 
 | Input                                                             | Reader                 | Reading before                              | Reading now (the renderer's)                |
 | ----------------------------------------------------------------- | ---------------------- | ------------------------------------------- | ------------------------------------------- |
@@ -2030,7 +2033,7 @@ governs differently under the reading before.
 | an MSM part with no `@name` and no usable `@number`, or `name=""` | comparison, expression | no match: the global maps govern            | the first MPM part with no or empty `@name` |
 
 _Pinned:_ `tests/mpm/read/parts.test.ts` against `Performance.getCorrespondingPart` and
-`Part.fromXml`, and per consumer in `tests/comparison/compare.test.ts` ("a score part is compared
+`Part.fromXml`, hostile `<header>` and `<dated>` children included, and per consumer in `tests/comparison/compare.test.ts` ("a score part is compared
 in the MPM part the renderer performs it with") and `tests/api/expression-facade.test.ts`, over
 the cases of `tests/support/partCorrespondence.ts`.
 

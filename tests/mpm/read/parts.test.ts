@@ -53,6 +53,32 @@ describe('isRenderableMpmPart — Part.fromXml’s refusal rule', () => {
   ])('agrees with Part.fromXml on %j', (attributes) => {
     expect(isRenderableMpmPart(part(attributes))).toBe(Part.fromXml(part(attributes)).ok);
   });
+
+  // `<header>` and `<dated>` are parsed inside `attemptParse`, whose `err` arm a parsed document
+  // does not reach: every map and every styleDef is read through its own `Result` and skipped
+  // with a report. A part with a well-formed attribute set is therefore parsed whatever its
+  // children hold, which is why the predicate reads attributes alone.
+  it.each([
+    ['an unknown map', '<dated><fooMap><bar/></fooMap></dated>'],
+    ['a map nested in a map', '<dated><tempoMap><dynamicsMap/></tempoMap></dated>'],
+    ['two maps of one type', '<dated><tempoMap/><tempoMap/></dated>'],
+    ['a map with no attributes it needs', '<dated><tempoMap><tempo/></tempoMap></dated>'],
+    ['a <dated> inside a <dated>', '<dated><dated><tempoMap/></dated></dated>'],
+    ['two <dated>', '<dated/><dated><tempoMap/></dated>'],
+    ['a styleDef with no name', '<header><tempoStyles><styleDef/></tempoStyles></header>'],
+    [
+      'a style collection nested in another',
+      '<header><tempoStyles><dynamicsStyles/></tempoStyles></header>',
+    ],
+    ['two <header>', '<header/><header><tempoStyles/></header>'],
+    ['a map in the <header>', '<header><tempoMap/></header>'],
+  ])('parses a renderable part with %s', (_, children) => {
+    const xml = parseMpmRoot(
+      `<part xmlns="${MPM_NAMESPACE}" number="1" midi.channel="0" midi.port="0">${children}</part>`,
+    );
+    expect(isRenderableMpmPart(xml)).toBe(true);
+    expect(Part.fromXml(xml).ok).toBe(true);
+  });
 });
 
 describe('correspondingPart', () => {
