@@ -70,13 +70,13 @@ that fail if the fix is reverted, and proven not to touch fixture bytes.
 
 ### `articulateNote` no longer hangs
 
-|                           |                                                          |
-| ------------------------- | -------------------------------------------------------- |
-| Item                      | `TD1`, approved 2026-08-08 (ARCHITECTURE.md §6.3 row P3) |
-| Java                      | `ArticulationData.java:197`                              |
-| TypeScript                | `src/mpm/elements/maps/data/articulation.ts:170-178`     |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`             |
-| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`         |
+|                           |                                                      |
+| ------------------------- | ---------------------------------------------------- |
+| Item                      | `TD1`, approved 2026-08-08                           |
+| Java                      | `ArticulationData.java:197`                          |
+| TypeScript                | `src/mpm/elements/maps/data/articulation.ts:170-178` |
+| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`         |
+| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`     |
 
 Java writes the `absoluteDurationChange` loop as
 `for (double reduce = 2.0; durNew >= 0.0; reduce *= 2.0)` with no guard, **and that loop never
@@ -147,7 +147,7 @@ equivalence suite tests the corrected behaviour.
 3. `getMovementDataOf` parses `curvature`, `protraction` and `controller`.
 4. The movement sampling step became a knob instead of a literal (see D1 below).
 5. The reference generator's movement cases use normalized 0..1 positions — see
-   ARCHITECTURE.md §7 for the double-scaling bug this uncovered (fixtures had stored
+   ARCHITECTURE.md RULE U3 for the double-scaling bug this uncovered (fixtures had stored
    16129 = 127 × 127).
 
 **Ground-truth provenance.** Every `tests/integration/fixtures/**` file involving movement
@@ -196,7 +196,7 @@ the corrections as _rejected_ — that inversion is the deliberate half of this 
 
 |             |                                                                                                                                                                |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Item        | `TD2` (ARCHITECTURE.md §6.3 row P1)                                                                                                                            |
+| Item        | `TD2`                                                                                                                                                          |
 | Java        | `TempoDef.java:88`, `DynamicsDef.java:88`, `RubatoDef.java:135,148,153-154`, `AccentuationPatternDef.java:113,122-136,198-212`, `ArticulationDef.java:100-133` |
 | TypeScript  | `src/supplementary/parseJavaDouble.ts` and the five def classes that call it                                                                                   |
 | Guard tests | `tests/supplementary/parseJavaDouble.test.ts` + a malformed-input block in each of the five def test files                                                     |
@@ -233,7 +233,7 @@ DISCOVERED note.
 
 |             |                                                                        |
 | ----------- | ---------------------------------------------------------------------- |
-| Item        | `TD2` (ARCHITECTURE.md §6.3 row P2)                                    |
+| Item        | `TD2`                                                                  |
 | Java        | `MovementMap.java:200`                                                 |
 | TypeScript  | `src/mpm/elements/maps/MovementMap.ts`, `getPreviousPosition`          |
 | Guard tests | `tests/mpm/elements/MovementMap.test.ts`, "position inheritance" block |
@@ -259,7 +259,7 @@ alone kept it out of reach.
 
 |             |                                                                          |
 | ----------- | ------------------------------------------------------------------------ |
-| Item        | `TD2` (ARCHITECTURE.md §6.3 row P4)                                      |
+| Item        | `TD2`                                                                    |
 | Java        | present identically in `RandomNumberProvider.java` — this fixes both     |
 | TypeScript  | `src/supplementary/RandomNumberProvider.ts`, `requireUsableIndex`        |
 | Guard tests | `tests/supplementary/RandomNumberProvider.test.ts`, "index guards" block |
@@ -292,7 +292,7 @@ costs 1.7 s and 1.5 GB, and 10^9 spends 1.9 s allocating before V8 refuses to gr
 limit sits at the last value that is merely expensive; at the default 100 ms timing basis it
 stands for about eleven days of music, where a real document reaches an index in the hundreds.
 
-For the record, the inherited description of this bug (ARCHITECTURE.md §6.3) says it
+For the record, the inherited description of this bug says it
 "hangs". On this runtime it does not: it allocates for a few seconds and then dies with an
 untyped `RangeError`. The table above is what a re-run reproduces.
 
@@ -938,9 +938,10 @@ throw out of the constructor, where Java answers all seven with an empty documen
 The `parsererror` probe is browser-`DOMParser` semantics — a browser signals a parse failure by
 _returning_ a document containing that element — so under xmldom it fires only as a **false
 positive**: a perfectly well-formed document containing an element named `parsererror`, at any
-depth and in any namespace, is reported as a failed parse. That is the one and only way a `Mei`,
-`Msm` or `Mpm` can leave a constructor with `isEmpty()` true, and four tests in
-`tests/mei/Mei.test.ts` now use it instead of forging the state with `Object.create`.
+depth and in any namespace, is reported as a failed parse. That is the one and only way a `Mei` can
+leave its constructor with `isEmpty()` true, and four tests in `tests/mei/Mei.test.ts` use it
+instead of forging the state with `Object.create`. `Msm` and `Mpm` do not catch: for them the probe
+throws out of the constructor.
 
 Frozen deliberately. The throwing behaviour is the one `src/api/parse.ts` is built on — its
 `parseOrThrow` exists precisely because "a fatal parser error escapes as `@xmldom/xmldom`'s

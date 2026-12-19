@@ -26,7 +26,7 @@ import {
 import type { Normalized } from '../../../src/units.js';
 
 /**
- * Brand a plain literal as {@link Normalized} (ARCHITECTURE.md §7). RULE U2 forbids converter
+ * Brand a plain literal as {@link Normalized} (ARCHITECTURE.md RULE U3). RULE U2 forbids converter
  * functions in `src/`, where one would emit JavaScript and cost the brands their zero-line
  * emitted-JS proof; a test-local one emits nothing into `dist/`.
  */

@@ -3,8 +3,8 @@ import { repeatString } from '../music/text.js';
 /**
  * Cosmetic XML re-indentation.
  *
- * Moved verbatim out of `mei/Helper` (ARCHITECTURE.md §8.2). Nothing on the conversion path
- * calls it — see {@link prettyXml}.
+ * One of the modules behind the `Helper` shim (ARCHITECTURE.md RULE M2). Nothing on the
+ * conversion path calls it — see {@link prettyXml}.
  *
  * Port of `meico.mei.Helper.prettyXml`.
  * @author Axel Berndt

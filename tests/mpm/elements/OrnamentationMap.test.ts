@@ -1752,7 +1752,7 @@ describe('OrnamentationMap — reading v3 ornaments', () => {
  * `RenderOptions.expandOrnaments` () at its point of use.
  *
  * The default is resolved here, inside `src/mpm/`, and not at the facade
- * (ARCHITECTURE.md §2.4) — which is exactly why it needs a test here: a caller that hands
+ * (ARCHITECTURE.md RULE F8) — which is exactly why it needs a test here: a caller that hands
  * over no context at all, as every existing call site and every fixture does, must still
  * expand. `movementSampleMaxStep` is the precedent this follows.
  */

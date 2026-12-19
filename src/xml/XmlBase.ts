@@ -72,7 +72,7 @@ export class XmlBase {
    * which is browser-`DOMParser` semantics: browsers report a parse failure by returning a
    * document containing a `<parsererror>` element, and xmldom never does. So the probe fires
    * only as a false positive, on a well-formed document that happens to contain an element
-   * named `parsererror` — the one and only way a `Mei`, `Msm` or `Mpm` can come out of a
+   * named `parsererror` — the one and only way a `Mei` can come out of its
    * constructor with `isEmpty()` true. `tests/xml/XmlBase.test.ts` pins both halves.
    *
    * The `console.error` stays, and it is the only one left in this class: unlike

@@ -42,10 +42,10 @@
  *
  * ## Timeouts
  *
- * Every case here carries an explicit timeout. `vitest.config.ts` sets a 30 s global one, but
- * the rule in ARCHITECTURE.md §1216-1221 is that a family which can fail to terminate states
- * its own, so a regression fails the suite instead of hanging it — and an integration case
- * drives the expansion engine's repeat loops through the whole pipeline.
+ * Every case here carries an explicit timeout. `vitest.config.ts` sets a high global one, but
+ * a family that can fail to terminate states its own as the outer net (ARCHITECTURE.md
+ * RULE T2), and an integration case drives the expansion engine's repeat loops through the
+ * whole pipeline.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'fs';

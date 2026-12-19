@@ -30,7 +30,7 @@
  * above this one, not to the document tree itself (RULE I1 draws the boundary).
  *
  * The public API mirrors XOM's Java names on purpose, because the call sites across
- * `mei/`, `msm/` and `mpm/` are transliterated Java. ARCHITECTURE.md the design rules against
+ * `mei/`, `msm/` and `mpm/` are transliterated Java. ARCHITECTURE.md RULE M5 rules out
  * wrapping that surface behind a slim interface or renaming the module: the attribute
  * ordering and namespace handling above are load-bearing, and the XOM names are what makes a
  * side-by-side comparison with the Java original readable. This file stays internals-only.

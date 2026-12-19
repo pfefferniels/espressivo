@@ -513,7 +513,7 @@ export class OrnamentationMap extends GenericMap {
    * `expandOrnaments` is read here, once per call, and is the only thing the option does: with
    * it off, an ornament that generates notes is dropped on the spot instead of being
    * prepared. The read sits inside this method because the default belongs to `src/mpm/`
-   * (ARCHITECTURE.md §2.4).
+   * (ARCHITECTURE.md RULE F8).
    */
   private apply(maps: readonly GenericMap[], ctx?: RenderContext): void {
     if (maps.length === 0) return;

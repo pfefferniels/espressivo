@@ -26,9 +26,9 @@ import type { Element } from '../../src/xml/XomTypes.js';
  * The fourth blind spot has its own section further down, and is the largest of them: every
  * one of the sixteen MEI fixtures holds exactly one `mdiv`, so nothing in the corpus ever
  * crosses a movement boundary and `reset()` — which decides the lifetime of eleven fields —
- * runs once per conversion with nothing before it to clear. That is the hazard
- * ARCHITECTURE.md §8.5 named when it ruled the converter's cursor out of scope: a change to a
- * field's lifetime is invisible to a byte-equivalence suite. See "per-movement lifetimes"
+ * runs once per conversion with nothing before it to clear. That is a fixture blind spot
+ * (ARCHITECTURE.md RULE T4): a change to a field's lifetime is invisible to a
+ * byte-equivalence suite. See "per-movement lifetimes"
  * below.
  *
  * The fifth is the plainest: no MEI fixture contains a `<choice>` element, so the whole
@@ -231,8 +231,8 @@ describe('Mei2MsmConverter – an <accid> element carries to later notes in the 
  * Nothing in `tests/integration/fixtures/**` reaches this. All sixteen MEI fixtures hold
  * exactly one `mdiv`, so `reset()` runs once per conversion with an empty converter in front
  * of it and every "is this cleared between movements?" question answers itself trivially.
- * A field's lifetime is therefore invisible to the byte suites — which is the reason
- * ARCHITECTURE.md §8.5 ruled the cursor out of scope.
+ * A field's lifetime is therefore invisible to the byte suites, the blind spot
+ * ARCHITECTURE.md RULE T4 names.
  *
  * Every test below is a control that came back green: removing the corresponding line from
  * `reset()` (or `processLayer`'s `this.currentLayer = parentLayer`) changed nothing anywhere

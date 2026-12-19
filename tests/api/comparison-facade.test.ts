@@ -134,7 +134,7 @@ describe('compareMpm end to end', () => {
     expect(arrived).toEqual(report);
   });
 
-  it('allocates a fresh result each call, so `===` memoization sees a change (RULE I3b)', () => {
+  it('allocates a fresh result each call, so `===` memoization sees a change (RULE I3(b))', () => {
     const first = compareMpm({ a: simple(90), b: simple(120) }).report;
     const second = compareMpm({ a: simple(90), b: simple(120) }).report;
     expect(first).toEqual(second);

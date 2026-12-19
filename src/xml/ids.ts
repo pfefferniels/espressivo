@@ -5,7 +5,7 @@ import { attribute } from './tree.js';
 /**
  * `xml:id` handling and the space-separated list-attribute helper.
  *
- * Moved verbatim out of `mei/Helper` (ARCHITECTURE.md §8.2). See the warning on
+ * One of the modules behind the `Helper` shim (ARCHITECTURE.md RULE M2). See the warning on
  * {@link addUUID} about generation order — it is the one thing in this module that can
  * change serialized output without changing any logic.
  *

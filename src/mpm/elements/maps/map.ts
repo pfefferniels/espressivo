@@ -34,8 +34,7 @@ import { TempoMap } from './TempoMap.js';
  * The table lives in its own module because the nine classes extend `GenericMap`: putting it
  * in `GenericMap.ts` would be a nine-way import cycle. The edges run `map.ts` → the nine →
  * `GenericMap` and are acyclic, which `import/no-cycle` checks on every lint run.
- * `ARCHITECTURE.md` RULE M4 required a mutable registry to avoid that cycle and is superseded
- * accordingly, the same move `styles/style.ts` made for the six style subclasses.
+ * `styles/style.ts` makes the same move for the style kinds (ARCHITECTURE.md RULE M4).
  *
  * A kind is an element's local name: it is the key `Dated` files its maps under, and
  * `mpm/names.ts` publishes all thirteen as constants. The five `imprecisionMap.*` domains are

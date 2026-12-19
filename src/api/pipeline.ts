@@ -1,10 +1,10 @@
 /**
- * The public facade: MEI ⇒ MSM+MPM ⇒ performed data / MIDI (ARCHITECTURE.md §2).
+ * The public facade: MEI ⇒ MSM+MPM ⇒ performed data / MIDI (ARCHITECTURE.md RULE F1).
  *
  * Nothing in `src/` calls anything here; what this layer adds is a boundary:
  *
  * - **documents cross it as XML text** (RULE F2), which is what makes every other guarantee
- *   free: text is plain data, so inputs cannot be mutated (RULE I3a) and outputs are
+ *   free: text is plain data, so inputs cannot be mutated (RULE I3(a)) and outputs are
  *   `structuredClone`-safe (RULE F1). No XomTypes type appears in any exported signature
  *   here, only in the module-private readers below;
  * - **document text is produced by `getRootElement().toXML()`** (RULE F2a), never
@@ -517,7 +517,7 @@ export function listPerformances(mpm: XmlText): readonly PerformanceInfo[] {
  * Apply an MPM performance to an MSM. Returns the augmented (performed) MSM as text.
  *
  * The input MSM is not touched: the interior performs on a clone (`Performance.perform`
- * opens with `msm.clone()`), and the caller's value is a string anyway (RULE I3a).
+ * opens with `msm.clone()`), and the caller's value is a string anyway (RULE I3(a)).
  *
  * @throws {ParseError} either input is not well-formed, or has the wrong root element
  * @throws {PerformanceNotFoundError} `options.performance` names/indexes nothing

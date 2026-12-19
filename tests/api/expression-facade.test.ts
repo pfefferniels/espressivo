@@ -123,7 +123,7 @@ describe('P1: the identity transform returns the canonical baseline byte for byt
     expect(exaggerateMpm(ALL_MAPS, { factors }).mpm).toBe(exaggerateMpm(ALL_MAPS, { factors }).mpm);
   });
 
-  it("does not touch the caller's input, which is a string and so cannot be (RULE I3a)", () => {
+  it("does not touch the caller's input, which is a string and so cannot be (RULE I3(a))", () => {
     const before = SPANS;
     exaggerateMpm(SPANS, { factors: uniformFactors(3) });
     expect(SPANS).toBe(before);
@@ -200,7 +200,7 @@ describe('RULE F1: the result is plain data', () => {
     }
   });
 
-  it('hands out fresh objects, so `===` memoization sees a change (RULE I3b)', () => {
+  it('hands out fresh objects, so `===` memoization sees a change (RULE I3(b))', () => {
     const first = result();
     const second = result();
     expect(second).toEqual(first);

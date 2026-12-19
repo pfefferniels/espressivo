@@ -130,8 +130,8 @@ You can find the full API documentation [here](https://pfefferniels.github.io/es
 ## Development
 
 ```sh
-npm run verify        # clean build + typecheck the tests + full suite — the gate
-npm run gate          # the byte surface only: 4 suites, 121 tests, ~2s — what to iterate on
+npm run verify        # build, typecheck, ratchets, format check, full suite — the gate
+npm run gate          # the byte surface only: the four equivalence suites — what to iterate on
 npm run bench         # rendering benchmark; --check compares against the committed baseline
 npm test              # suite only
 npm run test:coverage # scoped coverage (see vitest.config.ts)

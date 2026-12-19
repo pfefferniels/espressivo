@@ -1,5 +1,5 @@
 /**
- * The public facade (ARCHITECTURE.md §2), in one import.
+ * The public facade (ARCHITECTURE.md RULE F1), in one import.
  *
  * ```ts
  * import { convertMeiToMsm, exaggerateMpm, performMsmToData, renderExpressiveMidi } from 'espressivo';

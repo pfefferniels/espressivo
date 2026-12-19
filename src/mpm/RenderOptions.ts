@@ -2,7 +2,7 @@ import { foldl } from '../prelude/index.js';
 import type { Normalized } from '../units.js';
 
 /**
- * Caller-supplied knobs for one performance render (ARCHITECTURE.md §2.4).
+ * Caller-supplied knobs for one performance render (ARCHITECTURE.md RULE F8).
  *
  * Every field is optional and every default reproduces the historic behaviour exactly, so
  * `perform(msm)` and `perform(msm, {})` are bit-identical to a render with no options at all.

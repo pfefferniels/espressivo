@@ -1,6 +1,6 @@
 /**
  * Behavioural probe for the navigation primitives that were rewritten for speed
- * (ARCHITECTURE.md RULE M2a, §9).
+ * (ARCHITECTURE.md RULE M2a).
  *
  * Five functions on the MSM/MPM ⇒ MIDI path used to be written in a shape that is
  * quadratic in the size of the document — three of them by routing a structural query

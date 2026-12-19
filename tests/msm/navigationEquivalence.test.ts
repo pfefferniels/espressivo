@@ -1,14 +1,13 @@
 /**
- * The per-method behavioural comparison ARCHITECTURE.md RULE the design demands before
+ * The per-method behavioural comparison ARCHITECTURE.md RULE M2a demands before
  * `src/msm/Msm.ts`'s module-local navigation helpers may be merged onto `src/xml/`.
  *
- * RULE the design names eight of them — `getAttribute`, `getAttributeValue`,
- * `getFirstChildElement`, `getAllChildElements`, `getNextSiblingElement`, `cloneElement`,
- * `getFilenameWithoutExtension`, `addUUID` — and says: "a probe that feeds both
- * implementations the same element trees, including namespaced children and elements with
- * same-local-name children in different namespaces, and requires identical results before
- * either is deleted. Any method where they differ stays duplicated, with the difference
- * documented."
+ * There were eight of them — `getAttribute`, `getAttributeValue`, `getFirstChildElement`,
+ * `getAllChildElements`, `getNextSiblingElement`, `cloneElement`,
+ * `getFilenameWithoutExtension`, `addUUID`. RULE M2a: feed both implementations the same
+ * element trees, including namespaced children and same-local-name children in different
+ * namespaces, and merge only on identical results; any method where they differ stays
+ * duplicated, with the difference pinned by a test.
  *
  * This file is that probe. Each `describe` below restates the deleted `Msm.ts` copy
  * verbatim as `msm*` and asserts the shipped `src/xml/` function agrees with it, over the
@@ -177,7 +176,7 @@ function everyElement(root: Element): Element[] {
 const corpus: Element[] = documents.flatMap((d) => everyElement(d.root));
 
 /**
- * The adversarial trees RULE the design names by hand: a namespaced attribute, an element whose
+ * The adversarial trees RULE M2a names by hand: a namespaced attribute, an element whose
  * children share a local name across two namespaces, text nodes wedged between elements,
  * and a detached element with no parent at all.
  */

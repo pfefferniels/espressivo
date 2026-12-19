@@ -1,7 +1,7 @@
 /**
  * The facade produces exactly what the class API produces — and, because the facade serializes
  * and re-parses between stages while the class API does not, this is at the same time
- * ARCHITECTURE.md the required RULE F2 round-trip gate: `convert → serialize → re-parse →
+ * the round-trip gate ARCHITECTURE.md RULE F2 requires: `convert → serialize → re-parse →
  * perform` must be byte-identical to `convert → perform`.
  *
  * This is not a Java-equivalence test — `tests/integration/**` owns that, still through the
