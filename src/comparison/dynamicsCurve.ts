@@ -42,7 +42,8 @@ import { resolveComparisonLevel } from './values.js';
 import { DYNAMICS_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { resolutionAt, type OrderedMapView } from './document.js';
-import { heldSegmentAt } from './segments.js';
+import { heldSegmentAt, type TickSpan } from './segments.js';
+import { comparisonRowFor } from './registry.js';
 
 /** `DynamicsMap.renderDynamicsToMap`'s pin for notes with no dynamics in force. */
 export const NEUTRAL_VELOCITY = 100;
@@ -71,7 +72,8 @@ export interface DynamicsCurveNote {
     | 'inert-transition'
     | 'sub-note-mechanism'
     | 'renderer-skip'
-    | 'degenerate-shape';
+    | 'degenerate-shape'
+    | 'renderer-error';
   readonly dateTicks: number;
   readonly detail: string;
 }
@@ -278,6 +280,19 @@ export function readDynamicsSegments(
       volume: NEUTRAL_VELOCITY,
     });
 
+  // A performed volume outside the row's domain has no logarithm: the span reads `⊥`.
+  const pushPerformed = (segment: DynamicsSegment): void => {
+    segments.push(segment);
+    if (segment.endTicks > segment.startTicks && volumeRange(segment) === null)
+      notes.push({
+        kind: 'renderer-error',
+        dateTicks: segment.startTicks,
+        detail:
+          'a performed volume of 0, below 0 or not finite has no logarithm, so the span reads ' +
+          '⊥ and is priced at δ_row from every value',
+      });
+  };
+
   // `withNext`, not `pairwise`: the last instruction is a span too, running to `+Infinity`.
   const paired = withNext(raws);
   // The index survives only as a BOUND in the look-ahead predicate below, never as a read.
@@ -322,7 +337,7 @@ export function readDynamicsSegments(
       // The two exact endpoints (`getTForDate` short-circuits `t = 0` and `t = 1`) are single
       // points of measure zero and are not modelled: an integral does not see them, and a
       // breakpoint for each would put two zero-width cells in every grid.
-      segments.push({
+      pushPerformed({
         kind: 'constant',
         startTicks: raw.dateTicks,
         endTicks,
@@ -338,7 +353,7 @@ export function readDynamicsSegments(
       });
     } else if (isTransition) {
       const [x1, x2] = innerControlPointsXPositions(raw.curvature, raw.protraction);
-      segments.push({
+      pushPerformed({
         kind: 'bezier',
         startTicks: raw.dateTicks,
         endTicks,
@@ -348,7 +363,7 @@ export function readDynamicsSegments(
         x2,
       });
     } else {
-      segments.push({
+      pushPerformed({
         kind: 'constant',
         startTicks: raw.dateTicks,
         endTicks,
@@ -444,6 +459,29 @@ export function volumeOn(segment: DynamicsSegment | null, ticks: number): number
 
   const t = idealCurveParameter(segment.x1, segment.x2, x);
   return segment.from + (segment.to - segment.from) * valueFraction(t);
+}
+
+/**
+ * The least and greatest volume `segment` performs, or null where it performs one outside the
+ * volume row's domain (0, a negative or a non-finite volume), which has no logarithm and so
+ * reads `⊥`. A Bézier performs every volume between its endpoints, so its endpoints decide; a
+ * null segment performs the neutral velocity. O(1).
+ */
+export function volumeRange(segment: DynamicsSegment | null): readonly [number, number] | null {
+  if (segment === null) return [NEUTRAL_VELOCITY, NEUTRAL_VELOCITY];
+  const [low, high] =
+    segment.kind === 'constant'
+      ? [segment.volume, segment.volume]
+      : [Math.min(segment.from, segment.to), Math.max(segment.from, segment.to)];
+  const inDomain = comparisonRowFor('dynamics/dynamics@volume').valueDomain;
+  return inDomain(low) && inDomain(high) ? [low, high] : null;
+}
+
+/** The non-empty spans whose segment reads `⊥` (see {@link volumeRange}), ascending. O(n). */
+export function dynamicsBottomSpans(curve: DynamicsCurve): readonly TickSpan[] {
+  return curve.segments.filter(
+    (segment) => segment.endTicks > segment.startTicks && volumeRange(segment) === null,
+  );
 }
 
 /** `g(t) = ln(volume(t))`, in nepers. */

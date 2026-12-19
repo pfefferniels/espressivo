@@ -66,7 +66,12 @@ import {
 import { dynamicsDistance } from './dynamicsDistance.js';
 import { editScript, type EditScriptResult } from './editScript.js';
 import { affectedTicks, editInstructionsOf, editView, type EditInstruction } from './editState.js';
-import { readDynamicsSegments, volumeAt, type DynamicsCurve } from './dynamicsCurve.js';
+import {
+  dynamicsBottomSpans,
+  readDynamicsSegments,
+  volumeAt,
+  type DynamicsCurve,
+} from './dynamicsCurve.js';
 import type { EventAtomMass } from './eventAlignment.js';
 import { imprecisionDistance, type ImprecisionDecomposition } from './imprecisionDistance.js';
 import {
@@ -881,8 +886,13 @@ function dynamicsPlan(settings: DimensionSettings): CurvePlan<DynamicsCurve> {
         resolution.globalEnvironment,
       ),
     breakpoints: (curve) => curve.breakpointsTicks,
-    sampler: (curve) => (ticks) => Math.log(volumeAt(curve, ticks)),
-    bottomSpans: () => [],
+    sampler: (curve, startTicks, endTicks) =>
+      dynamicsBottomSpans(curve).some(
+        (span) => span.startTicks < endTicks && span.endTicks > startTicks,
+      )
+        ? null
+        : (ticks: number) => Math.log(volumeAt(curve, ticks)),
+    bottomSpans: (curve) => dynamicsBottomSpans(curve),
     distance: (curveA, curveB, jnd, canonical, window) =>
       dynamicsDistance(curveA, curveB, window, settings.ticksPerQuarter, jnd, canonical),
     notes: (curve, role) =>

@@ -7,7 +7,7 @@
  * them to ±∞ for a quantity whose musical meaning — pedal depth as a fraction of full travel —
  * is already linear.
  *
- * The density is capped where tempo's and dynamics' are not, because this dimension can produce
+ * The density is capped where tempo's is not, because this dimension can produce
  * `⊥`: a non-monotone date component has no `date ↦ position` function at all. See
  * `integrateCappedAbsolute` for why a reachable `⊥` forces the value-value case through
  * the cap as well.

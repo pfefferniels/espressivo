@@ -23,6 +23,7 @@ import { refinementGridTicks } from '../../src/comparison/window.js';
 import { DYNAMICS_JND_NEPERS } from '../../src/comparison/registry.js';
 import { innerControlPointsXPositions, tForDate } from '../../src/mpm/elements/maps/data/bezier.js';
 import { integrateAbsolute } from '../../src/comparison/quadrature.js';
+import { compareMpm } from '../../src/api/index.js';
 
 const dynamicsDoc = (map: string, header = '') =>
   '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
@@ -455,5 +456,45 @@ describe('dynamics log axis', () => {
   it('reports g in nepers', () => {
     const curve = curveFor('<dynamics date="0.0" volume="50"/>');
     expect(dynamicsLogAt(curve, 0)).toBeCloseTo(Math.log(50), 12);
+  });
+});
+
+describe('a volume outside the logarithm’s domain is ⊥', () => {
+  const window = { start: 0, end: 4 };
+  const flat = (volume: string) => dynamicsDoc(`<dynamics date="0.0" volume="${volume}"/>`);
+  const dynamicsOf = (a: string, b: string) =>
+    compareMpm({ a, b, window }).report.dimensions.dynamics;
+  // `δ_row` for the volume row, in JND per quarter.
+  const DELTA = 10;
+
+  it('prices 0 and a negative volume at δ_row against any value, never NaN', () => {
+    for (const volume of ['0', '-5', '0.0']) {
+      const result = compareMpm({ a: flat(volume), b: flat('60'), window }).report;
+      expect(result.dimensions.dynamics.distance).toBe(DELTA * 4);
+      expect(result.dimensions.dynamics.bottomLengthQuarters).toBe(4);
+      expect(result.dimensions.dynamics.cappedCells).toBeGreaterThan(0);
+      expect(Number.isFinite(result.aggregate.distance)).toBe(true);
+    }
+  });
+
+  it('is 0 from itself', () => {
+    expect(dynamicsOf(flat('0'), flat('-5')).distance).toBe(0);
+  });
+
+  it('takes a transition into or through 0 as ⊥ for the whole span', () => {
+    const toZero = dynamicsDoc(
+      '<dynamics date="0.0" volume="60" transition.to="0"/><dynamics date="1440.0" volume="60"/>',
+    );
+    const result = dynamicsOf(toZero, flat('60'));
+    expect(result.bottomLengthQuarters).toBe(2);
+    expect(result.distance).toBe(DELTA * 2);
+  });
+
+  it('keeps the triangle inequality with a ⊥ document as the middle term', () => {
+    // 10 against 120 is |ln 12| / ln 1.1 ≈ 26 JND, past the 2·δ_row = 20 an uncapped integral
+    // would need to stay under for the inequality to survive a ⊥ in the middle.
+    const [a, b, c] = [flat('10'), flat('0'), flat('120')];
+    const d = (x: string, y: string) => dynamicsOf(x, y).distance;
+    expect(d(a, c)).toBeLessThanOrEqual((d(a, b) + d(b, c)) * (1 + 1e-9));
   });
 });
