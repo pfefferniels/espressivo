@@ -922,3 +922,47 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
     ).toBe(false);
   });
 });
+
+describe('plans the <ornamentDef> child the renderer performs, and leaves the rest', () => {
+  const run = (children: string, factors: ExaggerationFactors) =>
+    exaggerateMpm(
+      document(
+        performance(
+          'P',
+          '<ornamentationMap><style date="0.0" name.ref="S"/>' +
+            '<ornament date="0.0" name.ref="roll" scale="1.0"/></ornamentationMap>',
+          `<ornamentationStyles><styleDef name="S"><ornamentDef name="roll">${children}` +
+            '</ornamentDef></styleDef></ornamentationStyles>',
+        ),
+      ),
+      { factors },
+    );
+
+  it.each([
+    [
+      'ornamentSpread',
+      '<temporalSpread frame.start="-20.0" frameLength="40.0"/>',
+      '<temporalSpread frame.start="-10.0" frameLength="20.0"/>',
+      'frame.start="-20.0" frameLength="40.0"',
+    ],
+    [
+      'ornamentSpacing',
+      '<temporalSpread frame.start="-20.0" frameLength="40.0" intensity="2.0"/>',
+      '<temporalSpread frame.start="-10.0" frameLength="20.0" intensity="3.0"/>',
+      'intensity="2.0"',
+    ],
+    [
+      'ornamentDynamics',
+      '<dynamicsGradient transition.from="-0.2" transition.to="0.2"/>',
+      '<dynamicsGradient transition.from="-0.1" transition.to="0.1"/>',
+      'transition.from="-0.2" transition.to="0.2"',
+    ],
+  ] as const)('%s', (dimension, dead, live, deadBytes) => {
+    const result = run(dead + live, { [dimension]: 2 });
+    const report = soleReportOf(result);
+    expect(result.mpm).toContain(deadBytes);
+    expect(report.dimensions[dimension].sitesTransformed).toBe(1);
+    expect(report.dimensions[dimension].sitesInert).toBe(1);
+    expect(report.notes.map((note) => note.kind)).toContain('transformer-shadowed');
+  });
+});

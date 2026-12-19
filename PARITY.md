@@ -1991,25 +1991,27 @@ drops an offset off that clock to 0; the comparison reads it as 0 (`PerformedSpr
 carries the domain a used offset is in), and the expression estimates leave it out
 (`usedFrameBounds`).
 
-| Input                                                     | Reader               | Reading before                                    | Reading now (the renderer's)                          |
-| --------------------------------------------------------- | -------------------- | ------------------------------------------------- | ----------------------------------------------------- |
-| an `<ornamentDef>` with two `<temporalSpread>` children   | comparison           | the first child is priced                         | the last child, the one `OrnamentDef.parseData` keeps |
-| the same                                                  | expression estimates | every child is counted for `ornamentSpreadCliffs` | the last child alone                                  |
-| an `<ornamentDef>` with two `<dynamicsGradient>` children | comparison           | the first child is priced                         | the last child                                        |
-| a v2 `frameLength="-Infinity"`                            | comparison           | `⊥` (`renderer-error`)                            | a frame of length 0, a rigid shift by `@frame.start`  |
-| a v2 spread with `time.unit="relative"`                   | expression estimates | each bound measured as a percentage of the note   | ticks: v2 knows only `milliseconds` and ticks         |
-| a negative `frameLength`                                  | expression estimates | its magnitude is measured                         | it is clamped to 0 first, and reaches nowhere         |
-| `frame.offset="100ms" frameLength="360ticks"`             | comparison           | a start of 100, priced as 100 ticks               | a start of 0: the offset is off the frame's clock     |
-| `frame.offset="100ticks" frameLength="200ms"`             | comparison           | a start of 100 ticks priced as 100 ms             | a start of 0                                          |
-| `frame.offset="5000ms" frameLength="10ticks"`             | expression estimates | the offset needs a millisecond note length        | the offset reaches nowhere; the length is measured    |
-| `frame.offset="100ticks" frameLength="50%"`               | comparison           | a start of 100 priced as a percentage             | a start of 100 ticks, priced in quarters              |
-| the same, on a one-note pool                              | comparison           | one shift of 150 percent                          | a 100-tick start and a 50% length, kept apart         |
-| `frame.offset="10%"` against `"72ticks"`, both on `50%`   | comparison           | 10 against 72 on one scale                        | incomparable: only the principal relates the two      |
+| Input                                                     | Reader               | Reading before                                    | Reading now (the renderer's)                                                               |
+| --------------------------------------------------------- | -------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| an `<ornamentDef>` with two `<temporalSpread>` children   | comparison           | the first child is priced                         | the last child, the one `OrnamentDef.parseData` keeps                                      |
+| the same                                                  | expression estimates | every child is counted for `ornamentSpreadCliffs` | the last child alone                                                                       |
+| an `<ornamentDef>` with two `<dynamicsGradient>` children | comparison           | the first child is priced                         | the last child                                                                             |
+| an `<ornamentDef>` with two `<temporalSpread>` children   | expression transform | both are scaled, and counted transformed          | the last; the first is left as found and counted inert, with a `transformer-shadowed` note |
+| an `<ornamentDef>` with two `<dynamicsGradient>` children | expression transform | both are scaled                                   | the last, likewise                                                                         |
+| a v2 `frameLength="-Infinity"`                            | comparison           | `⊥` (`renderer-error`)                            | a frame of length 0, a rigid shift by `@frame.start`                                       |
+| a v2 spread with `time.unit="relative"`                   | expression estimates | each bound measured as a percentage of the note   | ticks: v2 knows only `milliseconds` and ticks                                              |
+| a negative `frameLength`                                  | expression estimates | its magnitude is measured                         | it is clamped to 0 first, and reaches nowhere                                              |
+| `frame.offset="100ms" frameLength="360ticks"`             | comparison           | a start of 100, priced as 100 ticks               | a start of 0: the offset is off the frame's clock                                          |
+| `frame.offset="100ticks" frameLength="200ms"`             | comparison           | a start of 100 ticks priced as 100 ms             | a start of 0                                                                               |
+| `frame.offset="5000ms" frameLength="10ticks"`             | expression estimates | the offset needs a millisecond note length        | the offset reaches nowhere; the length is measured                                         |
+| `frame.offset="100ticks" frameLength="50%"`               | comparison           | a start of 100 priced as a percentage             | a start of 100 ticks, priced in quarters                                                   |
+| the same, on a one-note pool                              | comparison           | one shift of 150 percent                          | a 100-tick start and a 50% length, kept apart                                              |
+| `frame.offset="10%"` against `"72ticks"`, both on `50%`   | comparison           | 10 against 72 on one scale                        | incomparable: only the principal relates the two                                           |
 
 _Pinned:_ `tests/comparison/ornamentation.test.ts` ("the transformer a def performs, and its
 frame, read as the renderer reads them"; "a v3 frame offset, used or dropped as the renderer
 resolves it"), `tests/api/expression-facade.test.ts` ("measures the frame the renderer
-performs"), and against `TemporalSpread` and `OrnamentDef` on separate parses in
+performs"; "plans the `<ornamentDef>` child the renderer performs, and leaves the rest"), and against `TemporalSpread` and `OrnamentDef` on separate parses in
 `tests/mpm/read/frame.test.ts`.
 
 An MSM part finds the MPM part that performs it through `correspondingPart`, on both sides'
@@ -2069,7 +2071,8 @@ alone, several chords get `scale·(to−from)/(n−1)·k + from·scale` and onse
 _Pinned:_ `tests/comparison/ornamentation.test.ts` ("@scale, the gradient, @intensity and
 @note.order, read as the renderer reads them") and `tests/mpm/read/ornament.test.ts`.
 
-Still read differently: the expression transform scales every `<temporalSpread>` child, the
-dead ones included, since writing a dead child changes nothing the renderer performs; and it
-scales a v3 offset the renderer drops together with its length, since the frame is one atomic
-pair and the offset is used again once the length is on its clock.
+Still read differently: the expression transform scales a v3 offset the renderer drops
+together with its length, since the frame is one atomic pair and the offset is used again once
+the length is on its clock; and `ornamentScales` counts a non-finite `@scale` as 0, so the
+`ornamentDynamics` plan reports the gradient dead where the renderer writes a NaN or infinite
+velocity onto the pool.

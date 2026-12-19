@@ -113,6 +113,12 @@ export type ReportNoteKind =
    * as found; this note is what keeps that from being a silent skip.
    */
   | 'frame-alias-shadowed'
+  /**
+   * a `<temporalSpread>` or `<dynamicsGradient>` followed by another of its name in the same
+   * `<ornamentDef>`: the renderer performs only the last, so this one is dead, counted inert and
+   * left exactly as found.
+   */
+  | 'transformer-shadowed'
   /** `@noteoff.shift`, which decides what absorbs the offset and can flip its sign. */
   | 'frame-noteoff-shift'
   /** `@subNoteDynamics="true"`: a CC-based regime for which the clamp is the wrong model. */

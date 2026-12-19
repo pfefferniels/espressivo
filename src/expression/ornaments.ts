@@ -17,7 +17,12 @@ import {
   type Result,
 } from '../prelude/index.js';
 import { editTo } from './edits.js';
-import { ABSENT_ORNAMENT_SCALE, readOrnamentScale } from '../mpm/read/ornament.js';
+import {
+  ABSENT_ORNAMENT_SCALE,
+  performedTransformer,
+  readOrnamentScale,
+  type OrnamentTransformerName,
+} from '../mpm/read/ornament.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -50,6 +55,7 @@ import {
   TEMPORAL_SPREAD_ELEMENT,
   TRANSITION_TO_ATTRIBUTE,
   rowsOf,
+  type ExpressionDimension,
 } from './registry.js';
 import { siteRefOf, type SiteRef } from './siteRef.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
@@ -68,25 +74,67 @@ import {
 interface OrnamentChild {
   readonly ornamentDef: Element;
   readonly element: Element;
+  /** Whether the renderer performs it: the last child of its name ({@link performedTransformer}). */
+  readonly performed: boolean;
   readonly siteFor: (attribute: string) => SiteRef;
 }
 
 /** Every `<childName>` of every `<ornamentDef>` in the performance, in walk order. */
-function ornamentChildren(context: PlanContext, childName: string): readonly OrnamentChild[] {
+function ornamentChildren(
+  context: PlanContext,
+  childName: OrnamentTransformerName,
+): readonly OrnamentChild[] {
   return defsOf(context.performance, ORNAMENT_STYLE_COLLECTION, ORNAMENT_DEF_ELEMENT).flatMap(
     ({ environment, container, def: ornamentDef }) => {
       const label = `${container}/${context.read(ornamentDef, 'name') ?? ''}`;
+      const performed = performedTransformer(ornamentDef, childName);
       return ornamentDef
         .getChildElements(childName)
         .toArray()
         .map((element) => ({
           ornamentDef,
           element,
+          performed: element === performed,
           siteFor: (attribute: string) =>
             siteRefOf(environment, label, ornamentDef, element, attribute),
         }));
     },
   );
+}
+
+/**
+ * Plan `dimension` at the child of each `<ornamentDef>` the renderer performs, and leave every
+ * earlier child of the same name as found.
+ *
+ * [knowledge] A child the renderer does not perform is not scaled: writing it changes no
+ * performed note, and counting it as transformed would report a change that is not there. It is
+ * counted inert, with a `transformer-shadowed` note at the first attribute of `dimension` it
+ * carries, and is silent when it carries none.
+ */
+function planPerformedChildren(
+  context: PlanContext,
+  childName: OrnamentTransformerName,
+  dimension: ExpressionDimension,
+  plan: (child: OrnamentChild) => Findings,
+): readonly Findings[] {
+  return ornamentChildren(context, childName).map((child) => {
+    if (child.performed) return plan(child);
+    const carried = rowsOf(dimension).find(
+      (row) => context.read(child.element, row.attribute) !== null,
+    );
+    return carried === undefined
+      ? NO_FINDINGS
+      : combine(
+          counted('inert'),
+          noted(
+            'transformer-shadowed',
+            dimension,
+            child.siteFor(carried.attribute),
+            `a later <${childName}> in this <ornamentDef> is the one the renderer performs, ` +
+              'so this one is dead and is left exactly as found',
+          ),
+        );
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +152,9 @@ function ornamentChildren(context: PlanContext, childName: string): readonly Orn
  */
 export function planOrnamentSpread(context: PlanContext): Findings {
   return combineAll(
-    ornamentChildren(context, TEMPORAL_SPREAD_ELEMENT).map((spread) => planSpread(context, spread)),
+    planPerformedChildren(context, TEMPORAL_SPREAD_ELEMENT, 'ornamentSpread', (spread) =>
+      planSpread(context, spread),
+    ),
   );
 }
 
@@ -319,14 +369,18 @@ function frameDomainPhrase(context: PlanContext, spread: Element, bound: FrameBo
 export function planOrnamentSpacing(context: PlanContext): Findings {
   const row = requireRow(TEMPORAL_SPREAD_ELEMENT, 'intensity');
   return combineAll(
-    ornamentChildren(context, TEMPORAL_SPREAD_ELEMENT).map(({ element, siteFor }) =>
-      context.read(element, row.attribute) === null
-        ? NO_FINDINGS
-        : scalarSiteFindings(
-            row,
-            planScalar(context.read, row, element, context.factor),
-            siteFor(row.attribute),
-          ),
+    planPerformedChildren(
+      context,
+      TEMPORAL_SPREAD_ELEMENT,
+      'ornamentSpacing',
+      ({ element, siteFor }) =>
+        context.read(element, row.attribute) === null
+          ? NO_FINDINGS
+          : scalarSiteFindings(
+              row,
+              planScalar(context.read, row, element, context.factor),
+              siteFor(row.attribute),
+            ),
     ),
   );
 }
@@ -349,7 +403,7 @@ export function planOrnamentDynamics(context: PlanContext): Findings {
   const scales = ornamentScales(context);
   return combine(
     REPORTS_VELOCITY,
-    ...ornamentChildren(context, DYNAMICS_GRADIENT_ELEMENT).map((gradient) =>
+    ...planPerformedChildren(context, DYNAMICS_GRADIENT_ELEMENT, 'ornamentDynamics', (gradient) =>
       planGradient(context, gradient, scales.get(gradient.ornamentDef) ?? ABSENT_ORNAMENT_SCALE),
     ),
   );
