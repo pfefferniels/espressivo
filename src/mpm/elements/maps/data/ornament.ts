@@ -140,7 +140,7 @@ export function principalNoteId(ornament: Ornament): string | null {
  *
  * The dynamics gradient runs before the temporal spread, and both mutate the note elements in
  * place: they write `ornament.*` attributes that later passes fold into the real performance
- * attributes (see `OrnamentationMap.renderAllNonmillisecondsModifiersToMap` and
+ * attributes (see `ornamentNotes` in `src/mpm/render/ornamentation.ts` and
  * `OrnamentationMap.renderMillisecondsModifiersToMap`).
  *
  * The empty return is the Java reference's too (OrnamentData.java, where a TODO marks the

@@ -63,6 +63,7 @@ import {
   type TimeSignature,
 } from '../render/performedNotes.js';
 import { defaultVelocities, figureVelocities } from '../render/velocity.js';
+import { ornamentNotes } from '../render/ornamentation.js';
 
 /**
  * The coordinate system a scope's dates are currently expressed in. Each phase names what the
@@ -541,8 +542,9 @@ export class Performance extends AbstractXmlSubtree {
    * {@link PartMaps}: collect the MSM maps, run the symbolic passes, cross into the millisecond
    * domain with the tempo pass, then run the millisecond passes. The state is **not** immutable:
    * the maps are views onto the clone's XML and the passes write through them. The exception is a
-   * part's loudness, articulation and rubato stages, which map a table of performed notes to a new
-   * table that {@link renderPartTable} writes back once, before the first tree pass.
+   * part's symbolic stages, loudness, articulation, rubato and ornamentation, which map a table of
+   * performed notes to a new table that {@link renderPartTable} writes back once, before the first
+   * tree pass.
    *
    * ## Which edges are mechanised, and which are only written down
    *
@@ -799,8 +801,8 @@ export class Performance extends AbstractXmlSubtree {
 
   /**
    * One part, in two segments. {@link renderPartTable} reads the score into a table of performed
-   * notes, runs the loudness, articulation and rubato passes over it as pure functions and writes
-   * it back; the stages after it run on the tree: ornamentation and the millisecond side.
+   * notes, runs the symbolic passes over it as pure functions and writes it back; the stages after
+   * it run on the tree: tempo and the millisecond side.
    *
    * The chain returns nothing. Everything it produced is in the clone's XML, which the maps in
    * the folded state are views onto.
@@ -810,7 +812,6 @@ export class Performance extends AbstractXmlSubtree {
     const { ctx, global } = state;
     pipe(
       this.renderPartTable(dated, mpm, global, ctx),
-      (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
       (part) => this.renderPartTiming(part, mpm, ctx),
       (part) => this.renderPartMilliseconds(part, mpm, ctx),
     );
@@ -819,10 +820,12 @@ export class Performance extends AbstractXmlSubtree {
   /**
    * The part's table segment: collect the MSM maps and read the score into a table, give the
    * notes their loudness (dynamics, metrical accentuation, then a global map's figures), articulate
-   * them, displace them by rubato, and write the table back onto the score, once.
+   * them, displace them by rubato, ornament them, and write the table back onto the score, once.
+   * A part's own ornaments run their first pass on the tree, and the table is written before it
+   * and read back after ({@link renderPartOrnamentation}).
    *
-   * These passes read and write nothing but the table, so the score's elements are
-   * untouched between the read and the write-back, which is what lets the write-back reproduce
+   * Every other pass reads and writes nothing but the table, so the score's elements are
+   * untouched between a read and the next write-back, which is what lets the write-back reproduce
    * the attribute order the tree passes would have left ({@link writePerformedNotes}).
    */
   private renderPartTable(
@@ -839,6 +842,7 @@ export class Performance extends AbstractXmlSubtree {
       (part) => this.renderGlobalFigureLoudness(part, mpm, global, ctx),
       (part) => Performance.renderPartArticulation(part, mpm, ctx),
       (part) => Performance.renderPartRubato(part, mpm),
+      (part) => Performance.renderPartOrnamentation(part, mpm, ctx),
       (part) => Performance.writePart(part),
     );
   }
@@ -1085,20 +1089,34 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * Ornamentation, still in the symbolic domain: it writes the `ornament.*` modifier attributes
-   * that {@link OrnamentationMap.renderMillisecondsModifiersToMap} turns into real `milliseconds.*` values once
-   * the tempo pass has run — the same two-half arrangement articulation has.
+   * Ornamentation, still in the symbolic domain: the part's own ornaments write their `ornament.*`
+   * markers (`OrnamentationMap.applyToScore`), and the tick-domain markers are folded into the
+   * table ({@link ornamentNotes}); {@link OrnamentationMap.renderMillisecondsModifiersToMap} folds
+   * the millisecond ones in once the tempo pass has run — the same two-half arrangement
+   * articulation has. A part without a score is not ornamented.
    *
    * Placed after rubato because Java places it there, and it is not indifferent to that: the
    * v3 ornament instantiation reads and writes `date.perf`, which rubato has just moved.
    */
   private static renderPartOrnamentation(
-    state: At<PartRender, 'displaced'>,
+    state: At<VoicedPartTable, 'displaced'>,
     mpm: MpmMaps,
     ctx: RenderContext,
-  ): At<PartRender, 'displaced'> {
-    if (mpm.ornamentation !== null) mpm.ornamentation.renderOrnamentationToMap(state.score, ctx);
-    return state;
+  ): At<VoicedPartTable, 'displaced'> {
+    const { ornamentation } = mpm;
+    const { score } = state.collected;
+    if (ornamentation === null || score === null) return state;
+    // [knowledge] The first pass runs on the tree: it reads the notes it targets as elements, and
+    // a v3 ornament clones its principal's element into the notes it generates. So the table is
+    // written onto the score before it and read back after, generated notes and markers included;
+    // a row read from the tree holds what a written row would have, so nothing it writes is lost.
+    let { notes } = state;
+    if (ornamentation.appliesToPartScore()) {
+      writePerformedNotes(notes);
+      ornamentation.applyToScore(score, ctx);
+      notes = readPerformedNotes(score);
+    }
+    return { ...state, notes: ornamentNotes(notes) };
   }
 
   /**

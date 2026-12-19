@@ -101,6 +101,27 @@ const SLOT_ATTRIBUTE: Readonly<Record<Slot, string>> = {
 const SLOTS = Object.keys(SLOT_ATTRIBUTE) as readonly Slot[];
 
 /**
+ * The `ornament.*` markers ornamentation's first pass leaves on a note, for its tick-domain and
+ * millisecond-domain passes to fold into the performance. No table pass writes them.
+ */
+export interface OrnamentMarkers {
+  /** `ornament.dynamics`: added to the velocity. */
+  readonly dynamics: number | null;
+  /** `ornament.date.offset`, in ticks: added to `date.perf`. */
+  readonly dateOffset: number | null;
+  /** `ornament.duration`, in ticks: the performed duration outright, copied as spelled. */
+  readonly duration: Spelled | null;
+  /** Whether the note carries `ornament.noteoff.shift`, which is written only when true. */
+  readonly noteoffShift: boolean;
+  /** `ornament.milliseconds.date.offset`: added to `milliseconds.date`. */
+  readonly millisecondsDateOffset: number | null;
+  /** `ornament.milliseconds.fromend.offset`: the onset, from `milliseconds.date.end`. */
+  readonly millisecondsFromEndOffset: number | null;
+  /** `ornament.milliseconds.duration`: the performed duration in milliseconds outright. */
+  readonly millisecondsDuration: number | null;
+}
+
+/**
  * One entry of an MSM map, as the render passes see it: what the score says, which no pass
  * writes, the {@link PerformedValues} the passes write, and the order the passes appended them in.
  *
@@ -129,6 +150,8 @@ export interface PerformedNote extends PerformedValues {
    * generated stands. Null on every other entry.
    */
   readonly anchorDate: number | null;
+  /** The note's ornament markers; null on every entry that is not a `<note>`. */
+  readonly ornament: OrnamentMarkers | null;
   /**
    * The slots a pass appended, in the order of their last append; every other non-null slot is
    * where the element carried it. Holds each slot at most once.
@@ -186,6 +209,23 @@ function spelledAttribute(name: string, element: Element): Spelled | null {
   return a === null ? null : spelledAs(a.getValue());
 }
 
+function numberAttribute(name: string, element: Element): number | null {
+  const a = attribute(name, element);
+  return a === null ? null : parseFloat(a.getValue());
+}
+
+function readOrnamentMarkers(note: Element): OrnamentMarkers {
+  return {
+    dynamics: numberAttribute('ornament.dynamics', note),
+    dateOffset: numberAttribute('ornament.date.offset', note),
+    duration: spelledAttribute('ornament.duration', note),
+    noteoffShift: attribute('ornament.noteoff.shift', note) !== null,
+    millisecondsDateOffset: numberAttribute('ornament.milliseconds.date.offset', note),
+    millisecondsFromEndOffset: numberAttribute('ornament.milliseconds.fromend.offset', note),
+    millisecondsDuration: numberAttribute('ornament.milliseconds.duration', note),
+  };
+}
+
 /**
  * Read `element`, an entry of an MSM map dated `date`, into a row as it stands: each slot holds
  * the attribute the element carries, spelled as it carries it, and nothing is appended.
@@ -196,7 +236,7 @@ function spelledAttribute(name: string, element: Element): Spelled | null {
 export function readPerformedNote(element: Element, date: number): PerformedNote {
   const isNote = element.getLocalName() === 'note';
   const id = attribute('id', element);
-  const anchorDate = isNote ? attribute('ornament.anchor.date', element) : null;
+  const anchorDate = isNote ? numberAttribute('ornament.anchor.date', element) : null;
   const modified = attribute(SLOT_ATTRIBUTE.modified, element);
   const spelled = (slot: Exclude<Slot, 'modified'>): Spelled | null =>
     spelledAttribute(SLOT_ATTRIBUTE[slot], element);
@@ -208,7 +248,8 @@ export function readPerformedNote(element: Element, date: number): PerformedNote
     dateText: getAttributeValue('date', element),
     duration: spelledAttribute('duration', element),
     dateEnd: spelledAttribute('date.end', element),
-    anchorDate: anchorDate === null ? null : parseFloat(anchorDate.getValue()),
+    anchorDate,
+    ornament: isNote ? readOrnamentMarkers(element) : null,
     datePerf: spelled('datePerf'),
     durationPerf: spelled('durationPerf'),
     dateEndPerf: spelled('dateEndPerf'),

@@ -54,9 +54,45 @@ const UNCARRIED = {
   detuneHz: null,
 } as const;
 
+/** The ornament markers of a note that carries none. */
+const NO_MARKERS = {
+  dynamics: null,
+  dateOffset: null,
+  duration: null,
+  noteoffShift: false,
+  millisecondsDateOffset: null,
+  millisecondsFromEndOffset: null,
+  millisecondsDuration: null,
+} as const;
+
 describe('readPerformedNotes', () => {
   it('reads the empty table from no map', () => {
     expect(readPerformedNotes(null)).toEqual([]);
+  });
+
+  it("reads a note's ornament markers, the duration as spelled and the shift by presence", () => {
+    const note = element('note', {
+      date: '0',
+      'ornament.dynamics': '-4',
+      'ornament.date.offset': '-22',
+      'ornament.duration': '44.0',
+      'ornament.noteoff.shift': 'false',
+      'ornament.milliseconds.date.offset': '40',
+      'ornament.milliseconds.fromend.offset': '-100',
+      'ornament.milliseconds.duration': '80',
+    });
+    const rest = element('rest', { date: '0', 'ornament.dynamics': '-4' });
+    const [noteRow, restRow] = readPerformedNotes(mapOf('score', [note, rest]));
+    expect(noteRow?.ornament).toEqual({
+      dynamics: -4,
+      dateOffset: -22,
+      duration: { value: 44, text: '44.0' },
+      noteoffShift: true,
+      millisecondsDateOffset: 40,
+      millisecondsFromEndOffset: -100,
+      millisecondsDuration: 80,
+    });
+    expect(restRow?.ornament).toBe(null);
   });
 
   it('reads one row per entry in date order, each attribute as the entry spells it', () => {
@@ -92,6 +128,7 @@ describe('readPerformedNotes', () => {
         duration: { value: 360, text: '360.0' },
         dateEnd: { value: 360, text: '360.0' },
         anchorDate: 720,
+        ornament: NO_MARKERS,
         datePerf: null,
         durationPerf: { value: 100, text: '1e2' },
         dateEndPerf: { value: -3, text: '-3' },
@@ -109,6 +146,7 @@ describe('readPerformedNotes', () => {
         duration: { value: 360, text: '360' },
         dateEnd: null,
         anchorDate: null,
+        ornament: null,
         datePerf: { value: 5, text: '5' },
         durationPerf: null,
         dateEndPerf: null,
@@ -126,6 +164,7 @@ describe('readPerformedNotes', () => {
         duration: { value: 360, text: '360.0' },
         dateEnd: null,
         anchorDate: null,
+        ornament: NO_MARKERS,
         datePerf: null,
         durationPerf: null,
         dateEndPerf: null,

@@ -44,6 +44,8 @@ import {
 } from '../../../xml/attributeTable.js';
 import type { OrnamentNote } from './data/OrnamentNote.js';
 import type { PreparedOrnament } from './ornamentInstantiation.js';
+import { readPerformedNotes, writePerformedNotes } from '../../render/performedNotes.js';
+import { ornamentNotes } from '../../render/ornamentation.js';
 
 /**
  * Everything an MPM v3 `<ornament>` can say, for {@link OrnamentationMap.addOrnamentV3}
@@ -197,7 +199,7 @@ const ORNAMENT_V2: InstructionCodec<OrnamentV2Attributes> = {
  *
  * 1. {@link apply} runs the ornament definitions over the notes. It does not write
  *    performance attributes directly; it writes `ornament.*` markers onto the notes.
- * 2. {@link renderAllNonmillisecondsModifiersToMap} folds the tick-domain markers
+ * 2. `ornamentNotes` (`src/mpm/render/ornamentation.ts`) folds the tick-domain markers
  *    (`ornament.dynamics`, `ornament.date.offset`, `ornament.duration`) into `velocity`,
  *    `date.perf`, `duration.perf` and `date.end.perf` — before the tempo map runs.
  * 3. {@link renderMillisecondsModifiersToMap} folds the millisecond-domain markers into
@@ -491,12 +493,34 @@ export class OrnamentationMap extends GenericMap {
     if (ornamentationMap !== null) ornamentationMap.renderOrnamentationToMap(map, ctx);
   }
 
+  /**
+   * Passes one and two over `map` on the tree: pass one where {@link appliesToPartScore}, then the
+   * tick-domain markers folded in ({@link ornamentNotes}, through a table read from `map` and
+   * written back). Writes `map`'s elements and may add generated notes to it.
+   */
   renderOrnamentationToMap(map: GenericMap | null, ctx?: RenderContext): void {
     if (map === null) return;
-    if (this.getLocalHeader() !== null) {
-      this.apply([map], ctx);
-    }
-    this.renderAllNonmillisecondsModifiersToMap(map);
+    if (this.appliesToPartScore()) this.applyToScore(map, ctx);
+    writePerformedNotes(ornamentNotes(readPerformedNotes(map)));
+  }
+
+  /**
+   * Whether a part render runs pass one over the part's score: a part's map does where its part
+   * has a header to look styles up in. A global map has no part header; its ornaments are
+   * distributed over every part's score before any part is rendered
+   * ({@link renderGlobalOrnamentationToParts}), so the part render folds in their markers alone.
+   */
+  appliesToPartScore(): boolean {
+    return this.getLocalHeader() !== null;
+  }
+
+  /**
+   * Pass one ({@link apply}) over one part's score, on the tree: the `ornament.*` markers written
+   * onto the notes the ornaments target, and the notes a v3 ornament generates added to `score`.
+   * O(ornaments × notes at their dates + entries of `score`).
+   */
+  applyToScore(score: GenericMap, ctx?: RenderContext): void {
+    this.apply([score], ctx);
   }
 
   /**
@@ -689,78 +713,6 @@ export class OrnamentationMap extends GenericMap {
     // seen all of them; the layout needs a principal's ornaments together. Nothing here
     // runs for a document without a v3 ornament.
     if (owners !== null) instantiateOrnaments(prepared, owners, maps, report);
-  }
-
-  /**
-   * Pass two: fold the tick-domain `ornament.*` markers into the real performance
-   * attributes. Runs before the tempo map.
-   *
-   * `ornament.dynamics` is *added* to the existing velocity, not substituted for it, so
-   * an ornament layers on top of whatever the dynamics map decided.
-   *
-   * The date branch is the delicate one. `datePerf` and `ornamentDateOffset` are both
-   * read before anything is written, and every subsequent expression uses those saved
-   * values rather than re-reading the attribute that has meanwhile been updated. An
-   * absolute `ornament.duration` wins outright and sets both duration and end date; with
-   * no absolute duration, `ornament.noteoff.shift` decides which of the end date and the
-   * duration absorbs the onset shift.
-   *
-   * FROZEN — mirrors the Java reference line for line. Do not reorder the reads, do not
-   * regroup `datePerf + ornamentDateOffset + parseFloat(...)`, do not hoist the repeated
-   * `parseFloat` calls: each one re-reads an attribute that may have been rewritten, and
-   * that is deliberate.
-   */
-  private renderAllNonmillisecondsModifiersToMap(map: GenericMap): void {
-    for (const e of map.getAllElementsOfType('note')) {
-      const note = e.value;
-      const ornamentDynamics = attribute('ornament.dynamics', note);
-      if (ornamentDynamics !== null) {
-        const velocity = attribute('velocity', note);
-        if (velocity !== null)
-          velocity.setValue(
-            String(parseFloat(velocity.getValue()) + parseFloat(ornamentDynamics.getValue())),
-          );
-      }
-      const ornamentDateOffsetAtt = attribute('ornament.date.offset', note);
-      if (ornamentDateOffsetAtt !== null) {
-        const datePerfAtt = attribute('date.perf', note);
-        if (datePerfAtt !== null) {
-          const datePerf = parseFloat(datePerfAtt.getValue());
-          const ornamentDateOffset = parseFloat(ornamentDateOffsetAtt.getValue());
-          datePerfAtt.setValue(String(datePerf + ornamentDateOffset));
-
-          const dateEndPerfAtt = attribute('date.end.perf', note);
-          const durationPerfAtt = attribute('duration.perf', note);
-
-          const ornamentDurationAtt = attribute('ornament.duration', note);
-          if (ornamentDurationAtt !== null) {
-            if (durationPerfAtt !== null) durationPerfAtt.setValue(ornamentDurationAtt.getValue());
-            else note.addAttribute(new Attribute('duration.perf', ornamentDurationAtt.getValue()));
-
-            const dateEndPerf = String(
-              datePerf + ornamentDateOffset + parseFloat(ornamentDurationAtt.getValue()),
-            );
-            if (dateEndPerfAtt !== null) dateEndPerfAtt.setValue(dateEndPerf);
-            else note.addAttribute(new Attribute('date.end.perf', dateEndPerf));
-          } else {
-            // The attribute exists only when it is "true": present shifts `date.end.perf` and
-            // preserves the duration, absent leaves the end and lets the duration absorb it.
-            const ornamentNoteoffShiftAtt = attribute('ornament.noteoff.shift', note);
-            if (ornamentNoteoffShiftAtt !== null) {
-              if (dateEndPerfAtt !== null)
-                dateEndPerfAtt.setValue(
-                  String(parseFloat(dateEndPerfAtt.getValue()) + ornamentDateOffset),
-                );
-            } else {
-              if (durationPerfAtt !== null)
-                durationPerfAtt.setValue(
-                  String(parseFloat(durationPerfAtt.getValue()) - ornamentDateOffset),
-                );
-            }
-          }
-        }
-      }
-    }
   }
 
   /**
