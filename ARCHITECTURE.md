@@ -195,14 +195,15 @@ RULE I1 (mutation boundaries). An object that outlives the current expression is
 inside one of these boundaries:
 
 1. a XomTypes document tree;
-2. `Mei2MsmConverter` during one `convert()` call: its accumulators and the MEI tree it rewrites,
-   which `cleanup` restores;
+2. one `convertMei` call: the private MEI copy it preprocesses, and each movement's
+   `MovementContext`;
 3. `Performance.perform` and its render passes, on the clone `perform` makes first; the caller's
    `Msm` is never written;
 4. `Midi` and its tracks while a MIDI file is built;
 5. `RandomNumberProvider`'s memoized series;
 6. `RenderContext.streamOrdinal`, for the `perform` call that created the context;
-7. the MPM tree `src/expression/` parses for one transform run.
+7. `applyEdits` in `src/expression/edits.ts`, on the MPM tree one transform run parsed; the
+   `plan*` passes only read it.
 
 RULE I2 (no argument mutation elsewhere). Outside RULE I1's boundaries no function writes to a
 parameter or through one. `no-param-reassign` is an error in `src/`.
@@ -311,8 +312,8 @@ and no inheritance or incidental data structures. In order:
 1. Documents are values. MSM and MPM are parsed once at the boundary into immutable, validated
    records (`readMsm`, `readMpm` returning a `Result` with attribute-level errors) and serialized
    once at the end; per-kind codec tables replace the hand-written attribute lists of each
-   instruction, and the `XmlBase` inheritance goes (`Msm` and `Mpm` already hold their document;
-   `Mei` still inherits). One map kind at a time, tempo
+   instruction. `Mei`, `Msm` and `Mpm` already hold their document rather than inherit it. One
+   map kind at a time, tempo
    first; the risk is attribute order and number spelling on write, so each kind lands only with
    `npm run gate` green.
 2. One MPM reader for renderer, expression and comparison, replacing the parallel readers in
@@ -322,19 +323,13 @@ and no inheritance or incidental data structures. In order:
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
    place of passes that talk through string attributes on the MSM tree. After move 1. The highest
    gate risk: attribute order on a performed note records which passes touched it.
-4. The expression engine as a pure planner, `plan(model, run) -> { edits, report }` plus one
-   `applyEdits`, deleting the mutable per-pass records and `Element`-keyed tables. The expression
-   suites in `tests/integration/` compare document bytes and are its gate.
-5. Comparison on one generic piecewise-curve engine (`PiecewiseCurve<S>` with an
+4. Comparison on one generic piecewise-curve engine (`PiecewiseCurve<S>` with an
    `integrateDifference` that walks both partitions), replacing the per-dimension curve and distance
    near-copies; `prepare(doc)` once per corpus item; one alignment algorithm shared by
    `editScript` and `alignEvents`. The risk is summation order moving distances in the last bits.
-6. Diagnostics as values: RULE E5 holds in `src/mpm`, `src/msm`, `src/midi` and `src/music`;
+5. Diagnostics as values: RULE E5 holds in `src/mpm`, `src/msm`, `src/midi` and `src/music`;
    `src/mei`, `src/xml` and `src/expression` still print. Bytes are safe as long as the same
    elements are skipped (RULE E1).
-7. MEI to MSM conversion as a pure function: preprocess a copy and keep walk state (clocks, pending
-   `endid` spans) in typed values rather than `currentDate` attributes on the input. The risk is
-   `cross-validation`'s strict text comparison and the multi-`mdiv` blind spot (RULE T4).
 
 ## 5. Proving a change is byte-neutral
 

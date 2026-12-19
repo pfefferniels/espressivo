@@ -234,8 +234,6 @@ describe('Mpm', () => {
     });
 
     /**
-     * `XmlBase.parseXmlString` reads as though a bad string yields an empty document: it
-     * catches `ParsingException`, prints it and stores null. That catch is dead.
      * `@xmldom/xmldom` throws its own `ParseError` from inside `DOMParser.parseFromString`,
      * so `Builder.build` never reaches either of its `throw new ParsingException` lines and
      * the error travels straight out of the constructor.

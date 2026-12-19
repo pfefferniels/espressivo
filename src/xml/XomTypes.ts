@@ -1030,7 +1030,7 @@ export class Document {
   toXML(): string {
     // The trailing newline is Java's: XOM's `Serializer` ends the document with one, and all
     // 32 reference fixtures carry exactly one. This is the whole-document spelling, which is
-    // what `XmlBase.toXML` and the reference comparison use; the byte-compared public API path
+    // what `Mei`/`Msm`/`Mpm.toXML` and the reference comparison use; the byte-compared public API path
     // serialises through `getRootElement().toXML()` (RULE F2a) and is unaffected.
     return `${this._declaration}\n${this._rootElement.toXML()}\n`;
   }
@@ -1103,10 +1103,9 @@ function stripByteOrderMark(xml: string): string {
  * XML parser — XOM's `Builder`. Parses a string with `@xmldom/xmldom` and hands the
  * result to {@link Element.wrap}, which is where the DOM stops being authoritative.
  *
- * This is the one choke point every document in the port passes through — `XmlBase`'s
- * constructor for the `Mei`/`Msm`/`Mpm` classes (`XmlBase.ts:56-59`), and the expression
- * layer's two raw parses (`expression/mpmDocument.ts:52`, `expression/msmFacts.ts:80`),
- * which deliberately bypass those classes. Input normalization therefore belongs here and
+ * This is the one choke point every document in the port passes through — the `Mei`, `Msm`
+ * and `Mpm` constructors, and the expression layer's raw parses in `expression/mpmDocument.ts`
+ * and `expression/msmFacts.ts`, which deliberately bypass those classes. Input normalization therefore belongs here and
  * nowhere else: anything applied further up would cover one path and miss the others.
  */
 export class Builder {

@@ -90,9 +90,7 @@ export { EXPRESSION_DIMENSIONS } from '../expression/registry.js';
  * merely *parsing* a document rewrites it — `rubatoDef` gains three attributes and has present
  * values respelled, `GenericMap.parseData` re-sorts every map's children and hoists them in
  * front of the whitespace, duplicate maps are deleted. A transform that inherited those edits
- * could not tell a caller which bytes it changed. So this path never touches the `Mpm` class,
- * and `checkParsed`'s `isEmpty()` test next door has no equivalent here: `Builder` either
- * yields a tree or throws.
+ * could not tell a caller which bytes it changed. So this path never touches the `Mpm` class.
  */
 function parseRoot(kind: DocumentKind, text: XmlText, parse: (text: string) => Element): Element {
   requireXmlText(kind, text);

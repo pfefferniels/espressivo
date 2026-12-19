@@ -7,7 +7,7 @@
  * before the document entity begins, never content. This port parses a decoded string, so the
  * same bytes arrive as a U+FEFF character in front of the XML declaration and `@xmldom/xmldom`
  * rejects the document outright. The fix lives in `Builder.build` (`src/xml/XomTypes.ts`), the
- * one choke point `XmlBase` and the expression layer's raw parses pass through. Three of the six
+ * one choke point the document constructors and the expression layer's raw parses pass through. Three of the six
  * encodings in the MPM format's own sample corpus carry a BOM.
  *
  * The assertion shape throughout is equality of a downstream product against the same input

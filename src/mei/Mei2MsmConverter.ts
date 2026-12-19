@@ -649,18 +649,13 @@ export class Mei2MsmConverter {
    */
   convertMovements(source: Mei): ConvertedMovement[] {
     const music = source.getMusic();
-    const sourceDocument = source.getDocument();
-    if (
-      sourceDocument === null ||
-      music === null ||
-      music.getFirstChildElement('body', music.getNamespaceURI()) === null
-    )
+    if (music === null || music.getFirstChildElement('body', music.getNamespaceURI()) === null)
       return [];
 
     // [knowledge] Everything below works on a private copy: preprocessing rewrites the tree and
     // the walk writes its working attributes (`date`, `pnum`, `tie`, …) onto MEI elements, and
     // `source` belongs to the caller.
-    this.mei = new Mei(sourceDocument.copy());
+    this.mei = new Mei(source.getDocument().copy());
     const file = source.getFile();
     if (file !== null) this.mei.setFile(file);
 
@@ -673,7 +668,7 @@ export class Mei2MsmConverter {
       );
     }
 
-    this.mei.resolveCopyofsAndSameas();
+    this.mei.resolveCopyofs();
     this.mei.removeRendElements();
     if (!this.ignoreExpansions) this.mei.resolveExpansions();
 

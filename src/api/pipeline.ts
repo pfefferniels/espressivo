@@ -67,16 +67,15 @@ export { VERSION } from '../version.js';
 
 /** Anything with a root element to check or serialize: `Mei`, `Msm`, `Mpm`. */
 interface Rooted {
-  getRootElement(): Element | null;
+  getRootElement(): Element;
 }
 
 /**
- * Checks that `doc` has a root element named `rootName`.
- * @throws {ParseError} when it has no root or another one
+ * Checks that `doc`'s root element is named `rootName`.
+ * @throws {ParseError} when it is another one
  */
 function checkParsed(doc: Rooted, kind: DocumentKind, rootName: string): void {
   const root = doc.getRootElement();
-  if (root === null) throw new ParseError(`${kind}: the input is not well-formed XML`);
   if (root.getLocalName() !== rootName)
     throw new ParseError(
       `${kind}: expected a <${rootName}> root element, found <${root.getLocalName()}>`,
@@ -114,7 +113,6 @@ function parseMpm(mpm: XmlText): Mpm {
   return doc;
 }
 
-/** RULE F2a: the declaration-free serialization, which is what the fixtures are compared as. */
 /** A converted grace group as plain, branded facade data (RULE F1, U3). */
 function toGraceGroup(group: ConvertedGraceGroup): GraceGroup {
   return {
@@ -136,10 +134,9 @@ function toGraceGroup(group: ConvertedGraceGroup): GraceGroup {
   };
 }
 
-function serialize(doc: Rooted, kind: DocumentKind): XmlText {
-  const root = doc.getRootElement();
-  if (root === null) throw new EmptyDocumentError(`${kind}: nothing to serialize`);
-  return root.toXML();
+/** RULE F2a: the declaration-free serialization, which is what the fixtures are compared as. */
+function serialize(doc: Rooted): XmlText {
+  return doc.getRootElement().toXML();
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +489,7 @@ export function convertMeiToMsm(
   return movements.map(({ msm, graces }, index) => ({
     index,
     title: msm.getTitle(),
-    msm: serialize(msm, 'MSM'),
+    msm: serialize(msm),
     graces: graces.map(toGraceGroup),
   }));
 }
@@ -532,7 +529,7 @@ export function performMsm(
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
 
-  return serialize(performance.perform(msm, renderOptions), 'MSM');
+  return serialize(performance.perform(msm, renderOptions));
 }
 
 /**

@@ -549,10 +549,9 @@ The divergence is an artefact of parsing characters where Java parses bytes; it 
 decision either side made about BOMs.
 
 **Where the fix goes, and why not higher up.** In `Builder.build`, which is the one choke point
-every document passes through: `XmlBase`'s constructor for `Mei`/`Msm`/`Mpm`
-(`src/xml/XmlBase.ts:56-59`), and the expression layer's two raw parses
-(`src/expression/mpmDocument.ts:52`, `src/expression/msmFacts.ts:80`) which deliberately bypass
-those classes. The obvious alternative, `src/api/parse.ts`, cannot do it:
+every document passes through: the `Mei`, `Msm` and `Mpm` constructors, and the expression
+layer's raw parses in `src/expression/mpmDocument.ts` and `src/expression/msmFacts.ts`, which
+deliberately bypass those classes. The obvious alternative, `src/api/parse.ts`, cannot do it:
 `parseOrThrow` receives an already-bound `() => parse(text)` closure and never sees the text, so
 normalising there would have meant changing its signature and would still have covered only the
 facade — leaving the expression engine, and any future module that follows its raw-`Builder`
@@ -937,38 +936,28 @@ then throws away.
 
 ### `XB1` — malformed XML throws here and yields an empty document there
 
-| Item                      | `XB1` (`src/xml`)                                                                                                       |
+|                           |                                                                                                                         |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Item                      | `XB1` (`src/xml`)                                                                                                       |
 | Java                      | `XmlBase`'s string constructor: `try { data = builder.build(xml); } catch (ParsingException e) { print; data = null; }` |
-| TypeScript                | `src/xml/XmlBase.ts` `parseXmlString`, and `Builder.build` in `src/xml/XomTypes.ts`                                     |
-| Guard tests               | `tests/xml/XmlBase.test.ts` — "malformed XML throws, and only a `<parsererror>` yields an empty document"               |
+| TypeScript                | the `Mei`, `Msm` and `Mpm` constructors, and `Builder.build` in `src/xml/XomTypes.ts`                                   |
+| Guard tests               | `tests/mei/Mei.test.ts`, "construction"; `tests/mpm/Mpm.test.ts`                                                        |
 | Reachable from a fixture? | No fixture is malformed. Reachable from any caller who hands a document type text that is not well-formed XML           |
 
-**The catch arm and the rethrow arm have swapped roles, and both halves were measured.**
-Java's XOM `Builder` throws `ParsingException` for malformed XML, `XmlBase` catches it, and
-the caller gets a document whose `isEmpty()` is true. This port's `Builder.build` also throws
-`ParsingException` — twice, for a `parsererror` node and for a missing root element — but
-under `@xmldom/xmldom` neither throw is reached for malformed input: `DOMParser.parseFromString`
-raises **its own** `ParseError` first. Probed across seven categories (plain text, empty source,
-comment-only, two roots, invalid element name, undeclared prefix, unterminated CDATA); all seven
-throw out of the constructor, where Java answers all seven with an empty document.
+Java's XOM `Builder` throws `ParsingException` for malformed XML, `XmlBase` catches it, and the
+caller gets a document whose `isEmpty()` is true. Here no document type catches, so none is
+ever empty. Under `@xmldom/xmldom`, `DOMParser.parseFromString` raises its own `ParseError`
+before `Builder.build` can throw `ParsingException`; probed across seven categories (plain text,
+empty source, comment-only, two roots, invalid element name, undeclared prefix, unterminated
+CDATA), all seven throw out of the constructor.
 
-The `parsererror` probe is browser-`DOMParser` semantics — a browser signals a parse failure by
-_returning_ a document containing that element — so under xmldom it fires only as a **false
-positive**: a perfectly well-formed document containing an element named `parsererror`, at any
-depth and in any namespace, is reported as a failed parse. That is the one and only way a `Mei` can
-leave its constructor with `isEmpty()` true, and four tests in `tests/mei/Mei.test.ts` use it
-instead of forging the state with `Object.create`. `Msm` and `Mpm` do not catch: for them the probe
-throws out of the constructor.
+`Builder.build`'s `parsererror` probe is browser-`DOMParser` semantics, so under xmldom it fires
+only as a false positive: a well-formed document containing an element named `parsererror`
+throws `ParsingException`. No MEI, MSM or MPM schema has such an element.
 
-Frozen deliberately. The throwing behaviour is the one `src/api/parse.ts` is built on — its
-`parseOrThrow` exists precisely because "a fatal parser error escapes as `@xmldom/xmldom`'s
-`ParseError`" — so restoring Java's silent-empty-document would change the facade's contract,
-not just an internal. The `parsererror` false positive cannot bite a real document: no MEI, MSM
-or MPM schema has such an element. What is worth correcting is the _comment_ in
-`src/api/pipeline.ts`'s `checkParsed`, which states the Java behaviour ("`XmlBase` swallows the
-`ParsingException` and leaves `data` null") as though it were this port's; that file is outside
-the audit that found this.
+Frozen deliberately: `src/api/parse.ts`'s `parseOrThrow` turns every parser throw into the
+facade's `ParseError`, so restoring Java's silent empty document would change the facade's
+contract.
 
 ### `TS1` — the work-level tempo's style switch is written even with no style to point at
 
@@ -1828,9 +1817,9 @@ types `staff/@n` and `layer/@n` as `data.INT` (`att.nInteger`), so a conforming 
 reach it. The port sorts such entries last instead of throwing: strictly more useful than a crash,
 and unobservable on any schema-valid input.
 
-### 8.6 `XmlBase.fixDuplicateIds`
+### 8.6 `fixDuplicateIds`
 
-`layersToStaffs` ends by calling it, because the `staffDef` copies carry the originals' `xml:id`s.
+`layersToStaffs` ends by calling it (a module function in `src/mei/Mei.ts`), because the `staffDef` copies carry the originals' `xml:id`s.
 It is a straight port of `XmlBase.java:448` — first occurrence keeps its id, every later one is
 reassigned `meico_<uuid>` — and that asymmetry is what keeps the original's references valid while
 the copies move. It draws a UUID per duplicate and so is not idempotent in the ids it produces,
