@@ -1,10 +1,19 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { attribute, firstChildElement, getAttributeValue } from '../../../xml/tree.js';
-import { MPM_NAMESPACE, ORNAMENTATION_STYLE } from '../../names.js';
+import { ORNAMENTATION_STYLE } from '../../names.js';
 import { DEFAULT_EXPAND_ORNAMENTS } from '../../RenderOptions.js';
 import type { RenderContext } from '../../RenderOptions.js';
-import { discard, elementAt, filterMap, unwrapOr, type Report } from '../../../prelude/index.js';
-import { GenericMap } from './GenericMap.js';
+import {
+  discard,
+  elementAt,
+  filterMap,
+  identity,
+  mapPresent,
+  optional,
+  unwrapOr,
+  type Report,
+} from '../../../prelude/index.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { styleOfKind, type OrnamentationStyle } from '../styles/style.js';
@@ -24,7 +33,13 @@ import {
 } from './ornamentInstantiation.js';
 import { listedUnisonChords, unisonChords } from './unisons.js';
 import { parseOrnamentRepetitions } from '../../read/ornamentPool.js';
-import { patchAttribute, readId, readNumber, readString } from '../../../xml/attributes.js';
+import {
+  NUMBER_CODEC,
+  STRING_CODEC,
+  absentAt,
+  readAttributes,
+  type AttributeCodec,
+} from '../../../xml/attributeTable.js';
 import type { OrnamentNote } from './data/OrnamentNote.js';
 import type { PreparedOrnament } from './ornamentInstantiation.js';
 
@@ -64,12 +79,15 @@ export interface AddOrnamentOptions {
   readonly id?: string;
 }
 
+/** The fields of {@link AddOrnamentOptions} written as attributes: all but the note pool. */
+type OrnamentAttributes = Omit<AddOrnamentOptions, 'notes'>;
+
 /**
  * What {@link OrnamentationMap.updateOrnamentAt} accepts: every field of
  * {@link AddOrnamentOptions} except the note pool, which is `<note>` children rather than an
  * attribute and so is not patchable — see that method.
  */
-export type OrnamentPatch = Partial<Omit<AddOrnamentOptions, 'notes'>>;
+export type OrnamentPatch = Partial<OrnamentAttributes>;
 
 /**
  * The `scale` default (`ornament.xml:36-44`). It is `0.0`, not `1.0`: an `<ornament>` without
@@ -99,18 +117,74 @@ function noteOrderAttributeValue(noteOrder: readonly string[]): string {
 }
 
 /**
- * What `note.order` holds for either spelling {@link AddOrnamentOptions} accepts, or undefined
- * where the attribute is not written at all.
+ * `note.order` in either spelling {@link AddOrnamentOptions} accepts: a string verbatim, an array
+ * as {@link noteOrderAttributeValue} spells it, and an empty one of either as no attribute.
  *
- * Shared by {@link OrnamentationMap.addOrnamentV3} and
- * {@link OrnamentationMap.updateOrnamentAt} so that the two cannot come to spell an array
- * differently.
+ * It reads back as the text, never as the v2 list: the flat list cannot carry the v3 grammar
+ * (see {@link Ornament.noteOrderText}), and the text an array is written as is its own fixed
+ * point under verbatim writing, so both spellings round-trip through it.
  */
-function noteOrderValue(noteOrder: string | readonly string[] | undefined): string | undefined {
-  if (noteOrder === undefined) return undefined;
-  const value = typeof noteOrder === 'string' ? noteOrder : noteOrderAttributeValue(noteOrder);
-  return value === '' ? undefined : value;
-}
+const NOTE_ORDER_CODEC: AttributeCodec<string | readonly string[]> = {
+  encode: (order) => {
+    const text = typeof order === 'string' ? order : noteOrderAttributeValue(order);
+    return text === '' ? undefined : text;
+  },
+  decode: identity,
+};
+
+/** A reference or an id, where an empty one is written as no attribute. */
+const NON_EMPTY_STRING_CODEC = absentAt('', STRING_CODEC);
+
+/**
+ * The `<ornament>` element as {@link OrnamentationMap.addOrnamentV3} writes it: each attribute
+ * named once, in the order written, which is byte-visible (see that method for why the order
+ * extends v2's). `scale` is always written and an absent one reads as the spec default;
+ * `noteid`, `note.order`, `repetitions` and `xml:id` are omitted at their empty values.
+ */
+const ORNAMENT: InstructionCodec<OrnamentAttributes> = {
+  localName: 'ornament',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: true },
+    noteid: { name: 'noteid', codec: NON_EMPTY_STRING_CODEC, required: false },
+    scale: {
+      name: 'scale',
+      codec: NUMBER_CODEC,
+      required: false,
+      writeDefault: DEFAULT_ORNAMENT_SCALE,
+      readDefault: DEFAULT_ORNAMENT_SCALE,
+    },
+    noteOrder: { name: 'note.order', codec: NOTE_ORDER_CODEC, required: false },
+    repetitions: { name: 'repetitions', codec: absentAt(0, NUMBER_CODEC), required: false },
+    id: { name: 'xml:id', codec: NON_EMPTY_STRING_CODEC, required: false },
+  },
+};
+
+/** The fields the v2 writer has: no principal, no repeat count, no pool. */
+type OrnamentV2Attributes = Pick<
+  OrnamentAttributes,
+  'date' | 'nameRef' | 'scale' | 'noteOrder' | 'id'
+>;
+
+/**
+ * The `<ornament>` element as {@link OrnamentationMap.addOrnamentV2} writes it, byte-frozen
+ * against the Java fixtures: {@link ORNAMENT}'s rows for the attributes v2 has, in the same
+ * order, except `scale`, which v2 omits at 1.0 and writes no default for.
+ */
+const ORNAMENT_V2: InstructionCodec<OrnamentV2Attributes> = {
+  localName: ORNAMENT.localName,
+  attributes: {
+    date: ORNAMENT.attributes.date,
+    nameRef: ORNAMENT.attributes.nameRef,
+    scale: {
+      name: ORNAMENT.attributes.scale.name,
+      codec: absentAt(1.0, NUMBER_CODEC),
+      required: false,
+    },
+    noteOrder: ORNAMENT.attributes.noteOrder,
+    id: ORNAMENT.attributes.id,
+  },
+};
 
 /**
  * An MPM `ornamentationMap`: trills, arpeggios, mordents — ornaments that reshape the
@@ -158,13 +232,16 @@ export class OrnamentationMap extends GenericMap {
   }
 
   /**
-   * Add an ornament entry in v2 form. BYTE-FROZEN against the Java fixtures — `date`,
-   * `name.ref`, `scale` (only when it differs from `1.0`), `note.order`, `xml:id` (only when
-   * non-empty), in that order.
+   * Add an ornament entry in v2 form, after every entry already at its date. BYTE-FROZEN against
+   * the Java fixtures — `date`, `name.ref`, `scale` (only when it differs from `1.0`),
+   * `note.order` (only when the list is not empty), `xml:id` (only when non-empty), in that
+   * order, as the `ORNAMENT_V2` table writes them.
    *
    * {@link addOrnamentV3} writes the other serialisation version. The two disagree on bytes
    * by design — see there for the two deliberate differences — so which one a call wants is
    * spelled at the call site.
+   *
+   * @returns the new entry's index. O(entries).
    */
   addOrnamentV2(
     date: number,
@@ -173,15 +250,13 @@ export class OrnamentationMap extends GenericMap {
     noteOrder: readonly string[] | null = null,
     id: string | null = null,
   ): number {
-    const ornament = new Element('ornament', MPM_NAMESPACE);
-    ornament.addAttribute(new Attribute('date', String(date)));
-    ornament.addAttribute(new Attribute('name.ref', nameRef));
-    if (scale !== 1.0) ornament.addAttribute(new Attribute('scale', String(scale)));
-    if (noteOrder !== null && noteOrder.length > 0)
-      ornament.addAttribute(new Attribute('note.order', noteOrderAttributeValue(noteOrder)));
-    if (id !== null && id !== '')
-      ornament.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', id));
-    return this.insertElement({ key: date, value: ornament }, false);
+    return this.addInstruction(ORNAMENT_V2, {
+      date,
+      nameRef,
+      scale,
+      noteOrder: optional(noteOrder),
+      id: optional(id),
+    });
   }
 
   /**
@@ -202,30 +277,17 @@ export class OrnamentationMap extends GenericMap {
    * leads with `noteid`): `date` and `name.ref` stay in front so a v2 and a v3 ornament read
    * alike in a diff, and each new attribute sits next to the one it qualifies. Order is
    * byte-visible; no Java reference writes these attributes, so nothing
-   * external binds the choice.
+   * external binds the choice. The `ORNAMENT` table holds it.
+   *
+   * The note pool follows the attributes as `<note>` children, in the given order.
+   *
+   * @returns the new entry's index. O(entries + pool).
    */
   addOrnamentV3(options: AddOrnamentOptions): number {
-    const ornament = new Element('ornament', MPM_NAMESPACE);
-    ornament.addAttribute(new Attribute('date', String(options.date)));
-    ornament.addAttribute(new Attribute('name.ref', options.nameRef));
-    if (options.noteid !== undefined && options.noteid !== '')
-      ornament.addAttribute(new Attribute('noteid', options.noteid));
-    ornament.addAttribute(new Attribute('scale', String(options.scale ?? DEFAULT_ORNAMENT_SCALE)));
-
-    const noteOrder = noteOrderValue(options.noteOrder);
-    if (noteOrder !== undefined) ornament.addAttribute(new Attribute('note.order', noteOrder));
-
-    const repetitions = options.repetitions ?? 0;
-    if (repetitions !== 0) ornament.addAttribute(new Attribute('repetitions', String(repetitions)));
-
-    if (options.id !== undefined && options.id !== '')
-      ornament.addAttribute(
-        new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', options.id),
-      );
-
+    const index = this.addInstruction(ORNAMENT, options);
+    const ornament = this.entryAt(index).value;
     for (const note of options.notes ?? []) ornament.appendChild(note.generateXML());
-
-    return this.insertElement({ key: options.date, value: ornament }, false);
+    return index;
   }
 
   /**
@@ -352,43 +414,31 @@ export class OrnamentationMap extends GenericMap {
    * reads. Three fields need saying:
    *
    * - `noteOrder` comes back as the attribute's text, never as the v2 list, because that is the
-   *   only spelling that survives a rewrite — the flat list cannot carry the v3 grammar (see
-   *   {@link Ornament.noteOrderText}), and the text an array spelling produces is its own fixed
-   *   point, so both forms round-trip through it.
+   *   only spelling that survives a rewrite (`NOTE_ORDER_CODEC`).
    * - `scale` is always answered, at the spec default where the attribute is absent, because
    *   {@link addOrnamentV3} always writes one and there is no absence for it to preserve.
    * - the note pool is read with {@link parseOrnamentNotePool}, the renderer's own reader, which
    *   is the one place this is not literal about the document: a `<note>` that reader cannot use
    *   is dropped with a log, so a hand-written pool can come back shorter than it went in. Every
-   *   pool {@link addOrnamentV3} wrote survives it.
+   *   pool {@link addOrnamentV3} wrote survives it. No `<note>` child reads as no pool.
+   *
+   * Null as well where the `<ornament>` carries no `@date`. O(attributes + pool).
    */
   getOrnamentOptionsOf(index: number): AddOrnamentOptions | null {
-    const i = this.resolveEntryIndex(index, 'ornament');
-    if (i < 0) return null;
-
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const nameRef = readString(e, 'name.ref');
-    if (nameRef === undefined) return null;
-
-    const notes = parseOrnamentNotePool(e);
-    return {
-      date: readNumber(e, 'date') ?? entry.key,
-      nameRef,
-      scale: readNumber(e, 'scale') ?? DEFAULT_ORNAMENT_SCALE,
-      noteOrder: readString(e, 'note.order'),
-      noteid: readString(e, 'noteid'),
-      repetitions: readNumber(e, 'repetitions'),
-      notes: notes.length === 0 ? undefined : notes,
-      id: readId(e),
-    };
+    const ornament = this.instructionAt(index, ORNAMENT);
+    if (ornament === null) return null;
+    return mapPresent(readAttributes(ornament, ORNAMENT.attributes), (attributes) => {
+      const notes = parseOrnamentNotePool(ornament);
+      return { ...attributes, notes: notes.length === 0 ? undefined : notes };
+    });
   }
 
   /**
    * Patch the `<ornament>` at `index` in place: a field the patch omits is left alone, and a
-   * field it carries is written exactly as {@link addOrnamentV3} would write it. That second
-   * half is what keeps a patched element one {@link getOrnamentOptionsOf} can round-trip, and it
-   * has three consequences the plain "undefined removes the attribute" rule does not cover:
+   * field it carries is written exactly as {@link addOrnamentV3} would write it, through the
+   * same table. That is what keeps a patched element one {@link getOrnamentOptionsOf} can
+   * round-trip, and it has three consequences the plain "undefined removes the attribute" rule
+   * does not cover:
    *
    * - an array `noteOrder` is written in the v2 spelling, not as `String(array)`;
    * - a value that writer omits — `repetitions` at 0, an empty `noteOrder`, `noteid` or `id` —
@@ -400,36 +450,13 @@ export class OrnamentationMap extends GenericMap {
    * not attributes, and swapping a whole pool is a different operation from patching one value.
    * Naming it is a compile error rather than a silent no-op; re-add the ornament to change it.
    *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * Patching `@date` re-keys and re-sorts the map ({@link GenericMap.updateInstructionAt}).
    *
    * @returns false if the entry is not an `<ornament>`, in which case nothing was written.
+   *   O(attributes), or O(entries²) when `date` is patched.
    */
   updateOrnamentAt(index: number, patch: OrnamentPatch): boolean {
-    const i = this.resolveEntryIndex(index, 'ornament');
-    if (i < 0) return false;
-
-    const written: OrnamentPatch = {
-      ...patch,
-      ...('noteOrder' in patch ? { noteOrder: noteOrderValue(patch.noteOrder) } : {}),
-      ...('scale' in patch ? { scale: patch.scale ?? DEFAULT_ORNAMENT_SCALE } : {}),
-      ...(patch.repetitions === 0 ? { repetitions: undefined } : {}),
-      ...(patch.noteid === '' ? { noteid: undefined } : {}),
-      ...(patch.id === '' ? { id: undefined } : {}),
-    };
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, written, 'date');
-    patchAttribute(e, written, 'nameRef', 'name.ref');
-    patchAttribute(e, written, 'noteid');
-    patchAttribute(e, written, 'scale');
-    patchAttribute(e, written, 'noteOrder', 'note.order');
-    patchAttribute(e, written, 'repetitions');
-    patchAttribute(e, written, 'id', 'xml:id');
-
-    if ('date' in patch) this.sort();
-    return true;
+    return this.updateInstructionAt(index, ORNAMENT, patch);
   }
 
   /**

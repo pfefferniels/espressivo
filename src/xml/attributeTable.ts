@@ -166,7 +166,8 @@ export function writeAttributes<O>(element: Element, table: AttributeTable<O>, o
  *
  * Every key of `O` is present in the answer, an absent attribute's included, so the answer used
  * as a patch ({@link patchAttributes}) removes what the element does not carry, or writes it at
- * its row's `readDefault`. Attributes the table does not name are not read. O(fields × attributes of `element`).
+ * its row's `readDefault`. Attributes the table does not name are not read.
+ * O(fields × attributes of `element`).
  */
 export function readAttributes<O>(element: Element, table: AttributeTable<O>): O | null {
   const fields = fieldsOf(table);

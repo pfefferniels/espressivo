@@ -11,7 +11,15 @@ import {
   type StyleOfKind,
 } from '../styles/style.js';
 import { elementAt, lowerBoundBy, optionAt, scanl, upperBoundBy } from '../../../prelude/seq.js';
-import { err, isErr, mapPresent, ok, orCompute, type Result } from '../../../prelude/index.js';
+import {
+  err,
+  flatMapPresent,
+  isErr,
+  mapPresent,
+  ok,
+  orCompute,
+  type Result,
+} from '../../../prelude/index.js';
 import { attemptParse, type MpmParseError } from '../parseError.js';
 import {
   patchAttributes,
@@ -64,6 +72,11 @@ const MPM_NAMES = new Set([
  * One kind of dated instruction: the element's local name, in the MPM namespace, and the table
  * of the attributes its options are written to. The table's `date` row is the date the map
  * keys the instruction by.
+ *
+ * Child content is not in the table: a kind whose options also say what its children are (an
+ * ornament's note pool, a distribution list's measurements) writes them into the element
+ * {@link GenericMap.addInstruction} inserted, and reads them off the one
+ * {@link GenericMap.instructionAt} finds. A patch does not reach them.
  */
 export interface InstructionCodec<O extends { readonly date: number }> {
   readonly localName: string;
@@ -525,17 +538,30 @@ export class GenericMap extends AbstractXmlSubtree {
   }
 
   /**
+   * The `kind` element an options reader finds for `index`: the entry {@link resolveEntryIndex}
+   * lands on, or null where that entry is not a `kind`. For a kind with child content, whose
+   * reader reads the children of the same element. O(1).
+   */
+  protected instructionAt<O extends { readonly date: number }>(
+    index: number,
+    kind: InstructionCodec<O>,
+  ): Element | null {
+    const i = this.resolveEntryIndex(index, kind.localName);
+    return i < 0 ? null : this.entryAt(i).value;
+  }
+
+  /**
    * The instruction at `index` as the options that would write it, the document as it stands
    * (`readAttributes`). Null if the entry {@link resolveEntryIndex} lands on is not a `kind`, or
-   * lacks an attribute the options require.
+   * lacks an attribute the options require. O(fields × attributes).
    */
   protected instructionOptionsOf<O extends { readonly date: number }>(
     index: number,
     kind: InstructionCodec<O>,
   ): O | null {
-    const i = this.resolveEntryIndex(index, kind.localName);
-    if (i < 0) return null;
-    return readAttributes(this.entryAt(i).value, kind.attributes);
+    return flatMapPresent(this.instructionAt(index, kind), (e) =>
+      readAttributes(e, kind.attributes),
+    );
   }
 
   /**

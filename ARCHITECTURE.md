@@ -196,11 +196,16 @@ RULE C3 (instruction data are records). An MPM instruction's data is a `readonly
 `src/mpm/elements/maps/data/`, read by its map's `get<X>DataOf` and written from an `Add<X>Options`
 object. A kind's attribute table (`src/xml/attributeTable.ts`) names each attribute once, with its
 codec and write order; `add<X>`, `get<X>OptionsOf` and `update<X>At` derive from it, and
-`get<X>DataOf` takes its names and decoders from it. Ornamentation has no table: its note pool is
-child content, and its v2 writer has omission rules of its own. Imprecision distributions are
-written positionally and have no options or patch surface to derive. Arithmetic shared between
-instruction kinds lives in pure modules there (`bezier.ts`, `noteOrder.ts`, `ornamentExpansion.ts`):
-no XML, no class, no state, no logging; diagnostics are returned.
+`get<X>DataOf` takes its names and decoders from it, except ornamentation's, which shares its
+reading with the render pass. A row states what absence means: a `writeDefault` written for an
+undefined field, a `readDefault` an absent attribute reads as and a patch to `undefined` writes,
+and a codec that spells one value by absence (`absentAt`). Child content, an ornament's note
+pool, is written and read beside the table on the same element, and no patch reaches it.
+Ornamentation's v2 writer has a table of its own, built from the v3 table's rows. Imprecision
+distributions are written positionally and have no options or patch surface to derive.
+Arithmetic shared between instruction kinds lives in pure modules there (`bezier.ts`,
+`noteOrder.ts`, `ornamentExpansion.ts`): no XML, no class, no state, no logging; diagnostics are
+returned.
 
 ### 3.5 Mutation
 
@@ -329,8 +334,7 @@ and no inheritance or incidental data structures. In order:
 1. Documents are values. MSM and MPM are parsed once at the boundary into immutable, validated
    records (`readMsm`, `readMpm` returning a `Result` with attribute-level errors) and serialized
    once at the end. `Mei`, `Msm` and `Mpm` already hold their document rather than inherit it, and
-   every instruction kind but ornamentation and imprecision names its attributes once, in a codec
-   table (RULE C3). The risk is attribute order and number spelling on write, which the gate does
+   every instruction kind but imprecision names its attributes once, in a codec table (RULE C3). The risk is attribute order and number spelling on write, which the gate does
    not see (RULE T4).
 2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
    (`src/mpm/read/`), and expression and comparison read through it; comparison imports the
