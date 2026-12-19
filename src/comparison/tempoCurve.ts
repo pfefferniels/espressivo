@@ -32,14 +32,7 @@
  * where a document places an instruction there — a divergence of measure zero for an integral,
  * documented rather than reproduced.
  */
-import {
-  elementAtOrNull,
-  filterMap,
-  isNonEmpty,
-  last,
-  upperBoundBy,
-  withNext,
-} from '../prelude/index.js';
+import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
 import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
@@ -49,6 +42,7 @@ import { resolveComparisonLevel } from './values.js';
 import { TEMPO_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { resolutionAt, type OrderedMapView } from './document.js';
+import { heldSegmentAt } from './segments.js';
 
 /** MPM's no-tempo default, in quarter-bpm: `computeMillisecondsForNoTempo` is `600·date/ppq`. */
 export const NO_TEMPO_QUARTER_BPM = 100;
@@ -86,7 +80,11 @@ export interface TempoCurveNote {
 }
 
 export interface TempoCurve {
-  /** Contiguous, ascending, gap-free over `[0, lastEndTicks]`. */
+  /**
+   * Ascending by `startTicks`, co-starting segments in map order, covering every tick from the
+   * first start on. Segments that overlap share their right end. Every finite `endTicks` is
+   * some segment's `startTicks`; the last segment's is not finite.
+   */
   readonly segments: readonly TempoSegment[];
   /** Segment boundaries in common ticks — the grid's contribution from this dimension. */
   readonly breakpointsTicks: readonly number[];
@@ -278,13 +276,8 @@ export function readTempoSegments(
   const segments: TempoSegment[] = [];
   const notes: TempoCurveNote[] = [];
 
-  // Every VALID instruction with the position it holds in `raws`, ascending — the one structure
-  // both look-aheads below need. The positions ascend because `filterMap` preserves order, so
-  // "the first valid instruction strictly after `index`" is `upperBoundBy`, O(log n) after one
-  // O(n) pass. Measured on the isolated shape at 16 000 entries, 5% of them valid: 167 ms for a
-  // per-instruction `raws.slice(index + 1).find(…)`, 529 ms for the `find((c, at) => at > index
-  // && …)` that removes only the allocation — a JS predicate call per skipped element costs far
-  // more than the memcpy it saves — and 0.07 ms for this.
+  // Every VALID instruction with its position in `raws`, ascending by position, so "the first
+  // valid instruction strictly after `index`" is an `upperBoundBy`, O(log n).
   const valid = filterMap(raws, (raw, at) =>
     raw.parsed === null ? null : { at, dateTicks: raw.dateTicks },
   );
@@ -383,9 +376,16 @@ export function tempoLogAt(curve: TempoCurve, ticks: number): number {
   return Math.log(quarterBpmAt(curve, ticks));
 }
 
-/** `qbpm(t)` at a position in common ticks. Right-continuous; holds past the end. */
+/** `qbpm(t)` at a position in common ticks. Right-continuous; holds past the end. O(log n). */
 export function quarterBpmAt(curve: TempoCurve, ticks: number): number {
-  const segment = segmentAt(curve, ticks);
+  return quarterBpmOn(segmentAt(curve, ticks), ticks);
+}
+
+/**
+ * `qbpm(t)` by `segment`'s own interpolation, clamped to its endpoints outside its span; a span
+ * without a positive finite length reads `qbpm0`, and `null` the no-tempo default. O(1).
+ */
+export function quarterBpmOn(segment: TempoSegment | null, ticks: number): number {
   if (segment === null) return NO_TEMPO_QUARTER_BPM;
   if (segment.kind === 'constant') return segment.qbpm;
 
@@ -398,33 +398,31 @@ export function quarterBpmAt(curve: TempoCurve, ticks: number): number {
 }
 
 /**
- * The segment governing `ticks`, right-continuous: `[start, end)`.
+ * `ticks ↦ quarterBpmAt(curve, ticks)`, reading `segment` directly inside `[cellStart, cellEnd)`:
+ * O(1) there, O(log n) outside.
  *
- * A scan, deliberately, where the accentuation, rubato and pedal siblings share
- * `segments.ts`'s `coveringSegmentAt`. Three differences, each alone sufficient:
- *
- * 1. `|| !Number.isFinite(segment.endTicks)` makes an `Infinity`-ended segment count as covering
- *    a tick it does not contain. A bare containment test after a bound drops that arm — a silent
- *    behaviour change, not a speed-up.
- * 2. `?? last(curve.segments)` returns the LAST segment where the bound returns `null`. Past the
- *    end the two coincide; BEFORE the first segment they do not, and the bound gives −1.
- * 3. The segments genuinely overlap, where the other three provably do not: a skipped
- *    instruction opens a gap running to the next VALID instruction, so two consecutive skips
- *    give `[d1, dv)` and `[d2, dv)` — nested, sharing a right end. `coveringSegmentAt` assumes
- *    at most one segment covers a tick, which does not hold here.
- *
- * The overlap alone would be survivable — every overlapping family shares its right endpoint and
- * only invalid instructions lie strictly inside a gap, so "last start wins" holds. Clauses 1 and
- * 2 are not: both decide what a published report field says at a tick nothing covers, and the
- * hazard is a `NaN` tick, where a wrong answer looks like an answer.
+ * Precondition: `segment` is `segmentAt(curve, cellStart)`, and no segment of `curve` starts
+ * strictly between `cellStart` and `cellEnd`.
+ */
+export function quarterBpmOverCell(
+  curve: TempoCurve,
+  segment: TempoSegment | null,
+  cellStart: number,
+  cellEnd: number,
+): (ticks: number) => number {
+  return (ticks) =>
+    cellStart <= ticks && ticks < cellEnd
+      ? quarterBpmOn(segment, ticks)
+      : quarterBpmAt(curve, ticks);
+}
+
+/**
+ * The segment governing `ticks`, right-continuous: {@link heldSegmentAt} over the curve's
+ * segments. Before the first segment and at `NaN` that is the last segment. `null` only for a
+ * curve with no segments. O(log n).
  */
 export function segmentAt(curve: TempoCurve, ticks: number): TempoSegment | null {
-  let found: TempoSegment | null = null;
-  for (const segment of curve.segments) {
-    if (segment.startTicks > ticks) break;
-    if (ticks < segment.endTicks || !Number.isFinite(segment.endTicks)) found = segment;
-  }
-  return found ?? (isNonEmpty(curve.segments) ? last(curve.segments) : null);
+  return heldSegmentAt(curve.segments, ticks);
 }
 
 /** Whether `element` is a `<tempo>` the renderer would skip — exported for the grid. */

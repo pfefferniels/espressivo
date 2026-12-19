@@ -100,7 +100,7 @@ import { readTempoSegments, quarterBpmAt, type TempoCurve } from './tempoCurve.j
 import { tempoDistance } from './tempoDistance.js';
 import { isBottom } from './values.js';
 import { NonPositiveTempoError } from './errors.js';
-import type { ComparisonWindow } from './window.js';
+import { gridTicks, type ComparisonWindow } from './window.js';
 
 // ---------------------------------------------------------------------------
 // The uniform shape
@@ -242,18 +242,6 @@ function coveredLength(
   return total;
 }
 
-/** One document's own breakpoints inside the window — the grid its moments are taken on. */
-function documentGrid(
-  breakpointsTicks: readonly number[],
-  startTicks: number,
-  endTicks: number,
-): readonly number[] {
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of breakpointsTicks)
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-  return [...points].sort((x, y) => x - y);
-}
-
 /** `∫ g dt / L` over a grid, in the grid's own abscissa. */
 function meanOverGrid(g: SampledCurve, grid: readonly number[]): number | null {
   const length = isNonEmpty(grid) ? last(grid) - head(grid) : 0;
@@ -352,8 +340,8 @@ function evaluateCurve<C>(
   // quadrature exactness (the transform is per DOCUMENT and never pair-dependent).
   const samplerA = plan.sampler(curveA, startTicks, endTicks);
   const samplerB = plan.sampler(curveB, startTicks, endTicks);
-  const gridA = documentGrid(plan.breakpoints(curveA), startTicks, endTicks);
-  const gridB = documentGrid(plan.breakpoints(curveB), startTicks, endTicks);
+  const gridA = gridTicks([plan.breakpoints(curveA)], startTicks, endTicks);
+  const gridB = gridTicks([plan.breakpoints(curveB)], startTicks, endTicks);
   const momentsA = samplerA === null ? null : curveMoments(samplerA, gridA);
   const momentsB = samplerB === null ? null : curveMoments(samplerB, gridB);
 
@@ -396,8 +384,8 @@ function evaluateCurve<C>(
   const canonicalB =
     samplerB === null ? null : (ticks: number) => canonicalApply(canonical.b, samplerB(ticks));
 
-  const pairGrid = documentGrid(
-    [...plan.breakpoints(curveA), ...plan.breakpoints(curveB)],
+  const pairGrid = gridTicks(
+    [plan.breakpoints(curveA), plan.breakpoints(curveB)],
     startTicks,
     endTicks,
   );

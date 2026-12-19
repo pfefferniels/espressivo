@@ -151,6 +151,10 @@ export interface PedalCurveNote {
 }
 
 export interface PedalCurve {
+  /**
+   * Ascending by `startTicks` and non-overlapping: the lead-in, then each movement's span and
+   * hold, each ending at or before the next movement's date.
+   */
   readonly segments: readonly PedalSegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly PedalCurveNote[];
@@ -526,13 +530,7 @@ function endValueOf(shape: Valued<PedalShape>): Valued<PedalShape> {
   });
 }
 
-/**
- * The segment governing `ticks`, right-continuous, or null where none does.
- *
- * A scan here would take the LAST covering segment where accentuation and rubato take the first;
- * on a timeline whose spans and holds abut those are the same segment, and
- * {@link coveringSegmentAt} carries that argument with the `NaN`/`Infinity` cases.
- */
+/** The segment governing `ticks`, right-continuous, or null where none does. O(log n). */
 export function pedalSegmentAt(curve: PedalCurve, ticks: number): PedalSegment | null {
   return coveringSegmentAt(curve.segments, ticks);
 }

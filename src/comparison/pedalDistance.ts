@@ -28,7 +28,7 @@ import { CompensatedSum, integrateCappedAbsolute } from './quadrature.js';
 import { BEZIER_PAIR_SUBDIVISIONS } from './dynamicsDistance.js';
 import { hasBottomIn, pedalSegmentAt, positionAt, type PedalCurve } from './pedalCurve.js';
 import { isBottom } from './values.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 export interface PedalCell {
@@ -70,23 +70,8 @@ export interface PedalDistance {
   readonly controllerFindings: readonly ControllerFinding[];
 }
 
-/** The sorted, deduplicated union of both curves' breakpoints, clipped to the window. */
-export function pedalGridTicks(
-  a: PedalCurve,
-  b: PedalCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
-}
+/** The refinement grid of two pedal curves: {@link refinementGridTicks}. */
+export const pedalGridTicks = refinementGridTicks;
 
 /** Controllers named by one side and not the other, in first-appearance order. */
 export function controllerFindings(a: PedalCurve, b: PedalCurve): readonly ControllerFinding[] {
@@ -116,7 +101,7 @@ export function pedalDistance(
   const row = comparisonRowFor('pedal/movement@position');
   const jnd = jndOverride ?? row.jnd;
   const cap = 2 * row.delta;
-  const grid = pedalGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
   const cells: PedalCell[] = [];
   const total = new CompensatedSum();

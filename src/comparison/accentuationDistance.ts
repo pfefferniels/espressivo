@@ -45,7 +45,7 @@ import {
   type BeatGrid,
 } from './accentuationCurve.js';
 import { isBottom } from './values.js';
-import type { ComparisonWindow } from './window.js';
+import { gridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 /**
@@ -178,19 +178,13 @@ export function accentuationGridTicks(
   const startTicks = window.startQuarters * ticksPerQuarter;
   const endTicks = window.endQuarters * ticksPerQuarter;
   if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const curve of [a, b])
-    for (const tick of accentuationBreakpointsTicks(
-      curve,
-      startTicks,
-      endTicks,
-      ticksPerQuarter,
-      grid,
-    ))
-      points.add(tick);
-
-  return [...points].sort((x, y) => x - y);
+  return gridTicks(
+    [a, b].map((curve) =>
+      accentuationBreakpointsTicks(curve, startTicks, endTicks, ticksPerQuarter, grid),
+    ),
+    startTicks,
+    endTicks,
+  );
 }
 
 /**

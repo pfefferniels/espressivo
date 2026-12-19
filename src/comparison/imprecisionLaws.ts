@@ -95,6 +95,7 @@ import {
 } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import type { OrderedMapView } from './document.js';
+import { coveringSegmentAt } from './segments.js';
 
 /** The three imprecision dimensions, plus the map name each reads. */
 export const IMPRECISION_DOMAINS = Object.freeze({
@@ -210,7 +211,9 @@ export interface ImprecisionNote {
 
 export interface ImprecisionReading {
   readonly domain: ImprecisionDomain;
+  /** Ascending by `startTicks`, non-empty and non-overlapping. */
   readonly spans: readonly ImprecisionSpan[];
+  /** 0 and every entry's date, ascending: so every span's start, and its end where finite. */
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly ImprecisionNote[];
 }
@@ -220,21 +223,20 @@ export function neutralImprecisionReading(domain: ImprecisionDomain): Imprecisio
   return { domain, spans: [], breakpointsTicks: [0], notes: [] };
 }
 
-/** The law in force at `ticks` — `δ₀` outside every span, which is what a gap performs. */
+/**
+ * The law in force at `ticks` — `δ₀` outside every span, which is what a gap performs.
+ * O(log n).
+ */
 export function lawAt(reading: ImprecisionReading, ticks: number): Valued<ImprecisionLaw> {
-  for (const span of reading.spans)
-    if (ticks >= span.startTicks && ticks < span.endTicks) return span.law;
-  return valued(DELTA_ZERO);
+  return coveringSegmentAt(reading.spans, ticks)?.law ?? valued(DELTA_ZERO);
 }
 
-/** The process parameters in force at `ticks`; empty outside every correlated span. */
+/** The process parameters in force at `ticks`; empty outside every correlated span. O(log n). */
 export function processParametersAt(
   reading: ImprecisionReading,
   ticks: number,
 ): readonly ProcessParameter[] {
-  for (const span of reading.spans)
-    if (ticks >= span.startTicks && ticks < span.endTicks) return span.processParameters;
-  return [];
+  return coveringSegmentAt(reading.spans, ticks)?.processParameters ?? [];
 }
 
 /**

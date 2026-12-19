@@ -40,6 +40,7 @@ import { bottom, valued, type Valued } from './values.js';
 import { ASYNCHRONY_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import type { OrderedMapView } from './document.js';
+import { coveringSegmentAt } from './segments.js';
 
 /** One constant-offset span. `offset` is `⊥` where the renderer would emit NaN. */
 export interface AsynchronySegment {
@@ -56,6 +57,7 @@ export interface AsynchronyCurveNote {
 }
 
 export interface AsynchronyCurve {
+  /** Ascending by `startTicks` and non-overlapping. */
   readonly segments: readonly AsynchronySegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly AsynchronyCurveNote[];
@@ -138,15 +140,11 @@ export function readAsynchronySegments(
 }
 
 /**
- * The offset in force at `ticks`, right-continuous.
+ * The offset in force at `ticks`, right-continuous. O(log n).
  *
  * Outside every segment the answer is a *value* of 0, not `⊥`: no asynchrony in force is a
  * perfectly well-defined performance, while a broken instruction is not.
  */
 export function offsetAt(curve: AsynchronyCurve, ticks: number): Valued<number> {
-  for (const segment of curve.segments) {
-    if (ticks < segment.startTicks) break;
-    if (ticks < segment.endTicks) return segment.offset;
-  }
-  return valued(0);
+  return coveringSegmentAt(curve.segments, ticks)?.offset ?? valued(0);
 }

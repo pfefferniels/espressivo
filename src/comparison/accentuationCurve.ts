@@ -119,6 +119,10 @@ export function rendererDefaultBeatGrid(): BeatGrid {
 }
 
 export interface AccentuationCurve {
+  /**
+   * Ascending by `startTicks` and non-overlapping: each runs from its instruction's date to the
+   * next instruction's.
+   */
   readonly segments: readonly AccentuationSegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly AccentuationCurveNote[];
@@ -384,13 +388,7 @@ export function readAccentuationSegments(
   };
 }
 
-/**
- * The segment governing `ticks`, right-continuous, or null where none does.
- *
- * Called once per Gauss-Legendre node, where a linear scan would make one dimension's integral
- * quadratic in the size of the map it integrates. {@link coveringSegmentAt} carries the proof
- * that the bound answers identically here, including at `NaN` and `Infinity`.
- */
+/** The segment governing `ticks`, right-continuous, or null where none does. O(log n). */
 export function accentuationSegmentAt(
   curve: AccentuationCurve,
   ticks: number,

@@ -17,7 +17,7 @@
  */
 import { pairwise } from '../prelude/index.js';
 import { CompensatedSum, bisectSignChange, gaussLegendre10 } from './quadrature.js';
-import { quarterBpmAt, segmentAt, type TempoCurve } from './tempoCurve.js';
+import { quarterBpmOverCell, segmentAt, type TempoCurve, type TempoSegment } from './tempoCurve.js';
 import { gradedBoundariesIn } from './tempoDistance.js';
 
 /** the `cumulativeDrift` block. */
@@ -49,14 +49,17 @@ export function cumulativeDrift(
   let maxAbsSeconds = 0;
 
   for (const [cellStart, cellEnd] of pairwise(grid)) {
-    const secondsPerQuarter = (curve: TempoCurve) => (ticks: number) =>
-      60 / quarterBpmAt(curve, ticks);
+    // The grid holds every breakpoint of both curves, so each segment governs its whole cell.
+    const segmentA = segmentAt(a, cellStart);
+    const segmentB = segmentAt(b, cellStart);
+    const qbpmA = quarterBpmOverCell(a, segmentA, cellStart, cellEnd);
+    const qbpmB = quarterBpmOverCell(b, segmentB, cellStart, cellEnd);
 
     // The stationary point of the two clocks' difference is where their INTEGRANDS cross, so
     // the extremum inside a cell is bracketed there rather than sampled for. Without such a
     // point the difference is monotone and its extremes are the edges the loop visits anyway.
     const crossing = bisectSignChange(
-      (ticks) => secondsPerQuarter(a)(ticks) - secondsPerQuarter(b)(ticks),
+      (ticks) => 60 / qbpmA(ticks) - 60 / qbpmB(ticks),
       cellStart,
       cellEnd,
     );
@@ -65,8 +68,8 @@ export function cumulativeDrift(
     let low = cellStart;
     for (const high of probes) {
       if (!(high > low)) continue;
-      secondsA.add(integrateClock(a, low, high, ticksPerQuarter));
-      secondsB.add(integrateClock(b, low, high, ticksPerQuarter));
+      secondsA.add(integrateClock(segmentA, qbpmA, low, high, ticksPerQuarter));
+      secondsB.add(integrateClock(segmentB, qbpmB, low, high, ticksPerQuarter));
       maxAbsSeconds = Math.max(maxAbsSeconds, Math.abs(secondsA.total - secondsB.total));
       low = high;
     }
@@ -85,18 +88,22 @@ export function cumulativeDrift(
   };
 }
 
-/** `∫ 60/qbpm dt` over one interval of common ticks, in seconds. */
+/**
+ * `∫ 60/qbpm dt` over one interval of common ticks, in seconds.
+ *
+ * Precondition: `segment` governs all of `[startTicks, endTicks)` on the curve `qbpm` evaluates.
+ */
 function integrateClock(
-  curve: TempoCurve,
+  segment: TempoSegment | null,
+  qbpm: (ticks: number) => number,
   startTicks: number,
   endTicks: number,
   ticksPerQuarter: number,
 ): number {
-  const segment = segmentAt(curve, startTicks);
   const boundaries = segment === null ? [] : gradedBoundariesIn(segment, startTicks, endTicks);
   const points = [startTicks, ...boundaries, endTicks];
   const total = new CompensatedSum();
   for (const [low, high] of pairwise(points))
-    total.add(gaussLegendre10((ticks) => 60 / quarterBpmAt(curve, ticks), low, high));
+    total.add(gaussLegendre10((ticks) => 60 / qbpm(ticks), low, high));
   return total.total / ticksPerQuarter;
 }

@@ -55,7 +55,7 @@ import {
   type ImprecisionReading,
   type ProcessParameter,
 } from './imprecisionLaws.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import type { InvarianceMode } from './decomposition.js';
 
 /**
@@ -223,26 +223,11 @@ export interface ImprecisionDistanceResult {
   readonly invariance: InvarianceMode;
 }
 
-/** The sorted, deduplicated union of both readings' span edges, clipped to the window. */
-export function imprecisionGridTicks(
-  a: ImprecisionReading,
-  b: ImprecisionReading,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-  for (const span of [...a.spans, ...b.spans])
-    for (const edge of [span.startTicks, span.endTicks])
-      if (edge > startTicks && edge < endTicks) points.add(edge);
-
-  return [...points].sort((x, y) => x - y);
-}
+/**
+ * The refinement grid of two readings: {@link refinementGridTicks}, which carries every span
+ * edge because a reading's breakpoints do.
+ */
+export const imprecisionGridTicks = refinementGridTicks;
 
 /**
  * `d_imprecision` over the window, plus the interpretive decomposition.
@@ -264,7 +249,7 @@ export function imprecisionDistance(
     throw new Error(`imprecisionDistance: ${a.domain} against ${b.domain}`);
 
   const row = marginalRow(a.domain, jnd);
-  const grid = imprecisionGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
   const canonical = canonicalizers(a, b, grid, ticksPerQuarter, invariance);
 
   const w1Memo = new Map<string, number>();

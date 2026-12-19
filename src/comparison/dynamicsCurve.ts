@@ -32,14 +32,7 @@
  *   on the date axis while driving two different MIDI mechanisms. It is inert on a map's last
  *   instruction, by the same `size()-1` guard as the trailing rule.
  */
-import {
-  elementAtOrNull,
-  filterMap,
-  isNonEmpty,
-  last,
-  upperBoundBy,
-  withNext,
-} from '../prelude/index.js';
+import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
 import type { Element } from '../xml/XomTypes.js';
 import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
@@ -49,6 +42,7 @@ import { resolveComparisonLevel } from './values.js';
 import { DYNAMICS_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { resolutionAt, type OrderedMapView } from './document.js';
+import { heldSegmentAt } from './segments.js';
 
 /** `DynamicsMap.renderDynamicsToMap`'s pin for notes with no dynamics in force. */
 export const NEUTRAL_VELOCITY = 100;
@@ -83,6 +77,11 @@ export interface DynamicsCurveNote {
 }
 
 export interface DynamicsCurve {
+  /**
+   * Ascending by `startTicks`, co-starting segments in map order, covering every tick from the
+   * first start on. Segments that overlap share their right end. Every finite `endTicks` is
+   * some segment's `startTicks`; the last segment's is not finite.
+   */
   readonly segments: readonly DynamicsSegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly DynamicsCurveNote[];
@@ -262,9 +261,8 @@ export function readDynamicsSegments(
   const segments: DynamicsSegment[] = [];
   const notes: DynamicsCurveNote[] = [];
 
-  // Every VALID instruction with its position in `raws`, ascending — the tempo reader's
-  // structure, so that the skip look-ahead below is a bounded search rather than a tail slice
-  // per instruction; `tempoCurve.readTempoSegments` carries the measurement.
+  // Every VALID instruction with its position in `raws`, ascending by position, so "the first
+  // valid instruction strictly after `index`" is an `upperBoundBy`, O(log n).
   const valid = filterMap(raws, (raw, at) =>
     raw.volume === null ? null : { at, dateTicks: raw.dateTicks },
   );
@@ -386,6 +384,10 @@ export function readDynamicsSegments(
       });
   }
 
+  // Ascending by start, as `DynamicsCurve.segments` states: a skip dated before 0 belongs ahead
+  // of the neutral lead-in, which opens at 0. Stable, so co-starting segments keep map order.
+  segments.sort((a, b) => a.startTicks - b.startTicks);
+
   return {
     segments,
     breakpointsTicks: [...new Set(segments.map((segment) => segment.startTicks))].sort(
@@ -396,25 +398,41 @@ export function readDynamicsSegments(
 }
 
 /**
- * The segment governing `ticks`, right-continuous.
- *
- * A SCAN, deliberately — the same three reasons `tempoCurve.segmentAt` gives, in the same shape:
- * the `!Number.isFinite(endTicks)` arm, the `?? last(curve.segments)` fallback, and skip gaps
- * that nest. The accentuation, rubato and pedal siblings share `segments.ts`'s
- * `coveringSegmentAt`; these two do not.
+ * The segment governing `ticks`, right-continuous: {@link heldSegmentAt} over the curve's
+ * segments. Before the first segment and at `NaN` that is the last segment. `null` only for a
+ * curve with no segments. O(log n).
  */
 export function dynamicsSegmentAt(curve: DynamicsCurve, ticks: number): DynamicsSegment | null {
-  let found: DynamicsSegment | null = null;
-  for (const segment of curve.segments) {
-    if (segment.startTicks > ticks) break;
-    if (ticks < segment.endTicks || !Number.isFinite(segment.endTicks)) found = segment;
-  }
-  return found ?? (isNonEmpty(curve.segments) ? last(curve.segments) : null);
+  return heldSegmentAt(curve.segments, ticks);
 }
 
-/** `volume(t)` on the ideal curve, at a position in common ticks. */
+/** `volume(t)` on the ideal curve, at a position in common ticks. O(log n). */
 export function volumeAt(curve: DynamicsCurve, ticks: number): number {
-  const segment = dynamicsSegmentAt(curve, ticks);
+  return volumeOn(dynamicsSegmentAt(curve, ticks), ticks);
+}
+
+/**
+ * `ticks ↦ volumeAt(curve, ticks)`, reading `segment` directly inside `[cellStart, cellEnd)`:
+ * O(1) there, O(log n) outside.
+ *
+ * Precondition: `segment` is `dynamicsSegmentAt(curve, cellStart)`, and no segment of `curve`
+ * starts strictly between `cellStart` and `cellEnd`.
+ */
+export function volumeOverCell(
+  curve: DynamicsCurve,
+  segment: DynamicsSegment | null,
+  cellStart: number,
+  cellEnd: number,
+): (ticks: number) => number {
+  return (ticks) =>
+    cellStart <= ticks && ticks < cellEnd ? volumeOn(segment, ticks) : volumeAt(curve, ticks);
+}
+
+/**
+ * `volume(t)` by `segment`'s own ideal curve, clamped to its endpoints outside its span; a span
+ * without a positive finite length reads `from`, and `null` the neutral velocity. O(1).
+ */
+export function volumeOn(segment: DynamicsSegment | null, ticks: number): number {
   if (segment === null) return NEUTRAL_VELOCITY;
   if (segment.kind === 'constant') return segment.volume;
 

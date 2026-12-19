@@ -17,8 +17,8 @@
 import { pairwise } from '../prelude/index.js';
 import { comparisonRowFor } from './registry.js';
 import { CompensatedSum, integrateAbsolute } from './quadrature.js';
-import { dynamicsSegmentAt, volumeAt, type DynamicsCurve } from './dynamicsCurve.js';
-import type { ComparisonWindow } from './window.js';
+import { dynamicsSegmentAt, volumeOverCell, type DynamicsCurve } from './dynamicsCurve.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 /**
@@ -77,23 +77,8 @@ export interface DynamicsDistance {
   readonly jnd: number;
 }
 
-/** The sorted, deduplicated union of both curves' breakpoints, clipped to the window. */
-export function dynamicsGridTicks(
-  a: DynamicsCurve,
-  b: DynamicsCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
-}
+/** The refinement grid of two dynamics curves: {@link refinementGridTicks}. */
+export const dynamicsGridTicks = refinementGridTicks;
 
 /**
  * `d_dynamics` over the window, cell by cell.
@@ -115,22 +100,23 @@ export function dynamicsDistance(
   canonical: CanonicalPair = IDENTITY_CANONICAL_PAIR,
 ): DynamicsDistance {
   const jnd = jndOverride ?? comparisonRowFor('dynamics/dynamics@volume').jnd;
-  const grid = dynamicsGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
   const cells: DynamicsCell[] = [];
   const total = new CompensatedSum();
 
   for (const [cellStart, cellEnd] of pairwise(grid)) {
+    // The grid holds every breakpoint of both curves, so each segment governs its whole cell.
+    const segmentA = dynamicsSegmentAt(a, cellStart);
+    const segmentB = dynamicsSegmentAt(b, cellStart);
+    const volumeA = volumeOverCell(a, segmentA, cellStart, cellEnd);
+    const volumeB = volumeOverCell(b, segmentB, cellStart, cellEnd);
     const difference = (ticks: number) =>
-      canonicalValue(canonical.a, Math.log(volumeAt(a, ticks))) -
-      canonicalValue(canonical.b, Math.log(volumeAt(b, ticks)));
+      canonicalValue(canonical.a, Math.log(volumeA(ticks))) -
+      canonicalValue(canonical.b, Math.log(volumeB(ticks)));
 
-    // subdivide only where both sides are live transitions. The segment governing the
-    // cell is the one at its left edge — the grid carries every breakpoint of both curves,
-    // so no segment boundary falls strictly inside a cell.
-    const bothBezier =
-      dynamicsSegmentAt(a, cellStart)?.kind === 'bezier' &&
-      dynamicsSegmentAt(b, cellStart)?.kind === 'bezier';
+    // Subdivide only where both sides are live transitions.
+    const bothBezier = segmentA?.kind === 'bezier' && segmentB?.kind === 'bezier';
     const splitPoints: number[] = [];
     if (bothBezier)
       for (let k = 1; k < BEZIER_PAIR_SUBDIVISIONS; ++k)

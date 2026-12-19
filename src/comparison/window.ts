@@ -1,5 +1,6 @@
 /**
- * The comparison window, and the two stamps that say how much the resulting number is worth.
+ * The comparison window, the two stamps that say how much the resulting number is worth, and the
+ * refinement grid over the window.
  *
  * the design fixes both the precedence and the honesty:
  *
@@ -97,4 +98,45 @@ export function computeWindow(inputs: WindowInputs): ComparisonWindow {
     rule: 'pair-derived',
     metricGuarantee: guaranteeOf('pair-derived'),
   };
+}
+
+/** A curve's contribution to a refinement grid: its breakpoints, in common ticks. */
+export interface WithBreakpoints {
+  readonly breakpointsTicks: readonly number[];
+}
+
+/**
+ * The sorted set `{startTicks, endTicks} ∪ {b ∈ lists : startTicks < b < endTicks}` — the
+ * partition of `[startTicks, endTicks]` the breakpoints induce.
+ *
+ * Precondition: `startTicks` and `endTicks` are finite.
+ * Complexity: O(n log n) for n breakpoints across `lists`.
+ */
+export function gridTicks(
+  lists: readonly (readonly number[])[],
+  startTicks: number,
+  endTicks: number,
+): readonly number[] {
+  const points = new Set<number>([startTicks, endTicks]);
+  for (const list of lists)
+    for (const breakpoint of list)
+      if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
+  return [...points].sort((x, y) => x - y);
+}
+
+/**
+ * The refinement grid of two curves over a window, in common ticks: {@link gridTicks} of both
+ * curves' breakpoints over the window, or empty when the window is. No breakpoint of either
+ * curve lies strictly between two consecutive grid points.
+ */
+export function refinementGridTicks(
+  a: WithBreakpoints,
+  b: WithBreakpoints,
+  window: ComparisonWindow,
+  ticksPerQuarter: number,
+): readonly number[] {
+  const startTicks = window.startQuarters * ticksPerQuarter;
+  const endTicks = window.endQuarters * ticksPerQuarter;
+  if (!(endTicks > startTicks)) return [];
+  return gridTicks([a.breakpointsTicks, b.breakpointsTicks], startTicks, endTicks);
 }

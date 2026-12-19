@@ -122,6 +122,10 @@ export interface RubatoCurveNote {
 }
 
 export interface RubatoCurve {
+  /**
+   * Ascending by `startTicks` and non-overlapping: each runs from its instruction's date to the
+   * next instruction's.
+   */
   readonly segments: readonly RubatoSegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly RubatoCurveNote[];
@@ -382,13 +386,7 @@ export function readRubatoSegments(
   };
 }
 
-/**
- * The segment governing `ticks`, right-continuous, or null where nothing warps.
- *
- * Called once per Gauss-Legendre node, where a linear scan would make one dimension's integral
- * quadratic in the size of the map it integrates. {@link coveringSegmentAt} carries the proof
- * that the bound answers identically here — including at `NaN` and `Infinity`.
- */
+/** The segment governing `ticks`, right-continuous, or null where nothing warps. O(log n). */
 export function rubatoSegmentAt(curve: RubatoCurve, ticks: number): RubatoSegment | null {
   return coveringSegmentAt(curve.segments, ticks);
 }

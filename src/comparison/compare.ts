@@ -86,7 +86,7 @@ import {
   type JndOverrides,
 } from './registry.js';
 import { readTempoSegments } from './tempoCurve.js';
-import { refinementGridTicks } from './tempoDistance.js';
+import { refinementGridTicks } from './window.js';
 import type { Element } from '../xml/XomTypes.js';
 import type {
   ComparisonNote,

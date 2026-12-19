@@ -26,9 +26,11 @@ import {
   integrateAbsolute,
   powerCriticalPoint,
 } from './quadrature.js';
-import { quarterBpmAt, segmentAt, type TempoCurve, type TempoSegment } from './tempoCurve.js';
-import type { ComparisonWindow } from './window.js';
+import { quarterBpmOverCell, segmentAt, type TempoCurve, type TempoSegment } from './tempoCurve.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
+
+export { refinementGridTicks } from './window.js';
 
 /** One cell of the refinement grid, with the mass it carries. */
 export interface TempoCell {
@@ -54,29 +56,6 @@ export interface TempoDistance {
   readonly mean: number | null;
   readonly cells: readonly TempoCell[];
   readonly jnd: number;
-}
-
-/**
- * The sorted, deduplicated union of both curves' breakpoints, clipped to the window.
- *
- * Integer ticks throughout, so `Set` deduplication is exact. The window bounds are always
- * present, so the returned array is a partition of `[start, end]` whenever it has ≥ 2 entries.
- */
-export function refinementGridTicks(
-  a: TempoCurve,
-  b: TempoCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
 }
 
 /**
@@ -193,14 +172,15 @@ export function tempoDistance(
   const total = new CompensatedSum();
 
   for (const [cellStart, cellEnd] of pairwise(grid)) {
-    // The segment governing the cell is the one at its left edge: the grid is built from
-    // every breakpoint of both curves, so no segment boundary falls strictly inside a cell.
     const segmentA = segmentAt(a, cellStart);
     const segmentB = segmentAt(b, cellStart);
 
+    // The grid holds every breakpoint of both curves, so each segment governs its whole cell.
+    const qbpmA = quarterBpmOverCell(a, segmentA, cellStart, cellEnd);
+    const qbpmB = quarterBpmOverCell(b, segmentB, cellStart, cellEnd);
     const difference = (ticks: number) =>
-      canonicalValue(canonical.a, Math.log(quarterBpmAt(a, ticks))) -
-      canonicalValue(canonical.b, Math.log(quarterBpmAt(b, ticks)));
+      canonicalValue(canonical.a, Math.log(qbpmA(ticks))) -
+      canonicalValue(canonical.b, Math.log(qbpmB(ticks)));
 
     const splitPoints = [
       ...(segmentA === null ? [] : gradedBoundariesIn(segmentA, cellStart, cellEnd)),

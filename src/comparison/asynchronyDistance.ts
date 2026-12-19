@@ -20,7 +20,7 @@ import { comparisonRowFor } from './registry.js';
 import { CompensatedSum } from './quadrature.js';
 import { canonicalLocalDistance } from './registry.js';
 import { offsetAt, type AsynchronyCurve } from './asynchronyCurve.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, type CanonicalPair } from './decomposition.js';
 
 export interface AsynchronyCell {
@@ -49,23 +49,8 @@ export interface AsynchronyDistance {
   readonly capped: boolean;
 }
 
-/** The sorted, deduplicated union of both curves' breakpoints, clipped to the window. */
-export function asynchronyGridTicks(
-  a: AsynchronyCurve,
-  b: AsynchronyCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
-}
+/** The refinement grid of two asynchrony curves: {@link refinementGridTicks}. */
+export const asynchronyGridTicks = refinementGridTicks;
 
 /**
  * `d_asynchrony` over the window — exact, cell by cell.
@@ -84,7 +69,7 @@ export function asynchronyDistance(
 ): AsynchronyDistance {
   const registryRow = comparisonRowFor('asynchrony/asynchrony@milliseconds.offset');
   const row = jndOverride === undefined ? registryRow : { ...registryRow, jnd: jndOverride };
-  const grid = asynchronyGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
   const cells: AsynchronyCell[] = [];
   const total = new CompensatedSum();

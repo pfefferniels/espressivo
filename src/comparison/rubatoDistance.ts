@@ -21,7 +21,7 @@ import {
   type RubatoSegment,
 } from './rubatoCurve.js';
 import { bottom, valued } from './values.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 /**
@@ -125,24 +125,6 @@ export interface RubatoDistance {
   readonly capped: boolean;
 }
 
-/** The sorted, deduplicated union of both curves' breakpoints, clipped to the window. */
-export function rubatoGridTicks(
-  a: RubatoCurve,
-  b: RubatoCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
-}
-
 /**
  * `d_rubato` over the window.
  *
@@ -161,7 +143,7 @@ export function rubatoDistance(
   const row = comparisonRowFor('rubato/rubato@frameLength');
   const jnd = jndOverride ?? row.jnd;
   const cap = 2 * row.delta;
-  const grid = rubatoGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
   const cells: RubatoCell[] = [];
   const total = new CompensatedSum();
