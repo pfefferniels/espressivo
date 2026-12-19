@@ -34,9 +34,8 @@
  * be capped at `2·δ_row` or a `⊥` document as middle term breaks the triangle inequality. See
  * `integrateCappedAbsolute`'s note.
  */
-import { pairwise } from '../prelude/index.js';
 import { comparisonRowFor, localDistance } from './registry.js';
-import { CompensatedSum, integrateCappedAbsolute } from './quadrature.js';
+import { cappedCell, constantCell, integrateDifference, type CurveDistance } from './piecewise.js';
 import {
   accentuationContributionAt,
   accentuationSegmentAt,
@@ -77,29 +76,9 @@ export function accentuationSampler(
   };
 }
 
-export interface AccentuationCell {
-  readonly startTicks: number;
-  readonly endTicks: number;
-  readonly startQuarters: number;
-  readonly endQuarters: number;
-  readonly mass: number;
-  readonly capped: boolean;
-  /**
-   * `p_accentuation(t)` in JND per quarter, at a position in quarters.
-   *
-   * The integrand this cell's mass was computed from, exposed so the caller can refine segment
-   * boundaries to the roots of `p_D − τ_D` rather than to a cell-quantized edge that can sit
-   * many bars from the crossing. `mass` stays the authority — see `DensityCell`.
-   */
-  readonly densityAt: (quarters: number) => number;
-}
-
-export interface AccentuationDistance {
-  readonly distance: number;
-  readonly mean: number | null;
-  readonly cells: readonly AccentuationCell[];
+/** `d_accentuation` in JND·quarters, cell by cell, capped at `2·δ_row`. */
+export interface AccentuationDistance extends CurveDistance {
   readonly jnd: number;
-  readonly capped: boolean;
   /** Where the two documents disagree about the beat grid the phase is anchored to. */
   readonly timeSignatureSourceMismatch: boolean;
 }
@@ -206,75 +185,41 @@ export function accentuationDistance(
   const row = comparisonRowFor('accentuation/accentuationPattern@scale');
   const jnd = jndOverride ?? row.jnd;
   const cap = 2 * row.delta;
-  const cells: AccentuationCell[] = [];
-  const total = new CompensatedSum();
-  let anyCapped = false;
-
   const gridTicks = accentuationGridTicks(a, b, window, ticksPerQuarter, grid);
   const contribution = (curve: AccentuationCurve, ticks: number) =>
     accentuationContributionAt(curve, ticks, ticksPerQuarter, grid);
 
-  for (const [cellStart, cellEnd] of pairwise(gridTicks)) {
-    const lengthQuarters = (cellEnd - cellStart) / ticksPerQuarter;
-
+  const distance = integrateDifference(gridTicks, window, ticksPerQuarter, (cellStart, cellEnd) => {
     // The cell's ⊥-ness is decided at its left edge, as every dimension decides a
     // piecewise-constant property: right continuity plus a grid that carries every
     // segment boundary.
     const bottomA = accentuationSegmentAt(a, cellStart)?.pattern.kind === 'bottom';
     const bottomB = accentuationSegmentAt(b, cellStart)?.pattern.kind === 'bottom';
 
-    let mass: number;
-    let capped: boolean;
-    let densityAt: (quarters: number) => number;
-    if (bottomA || bottomB) {
-      const local = localDistance(row, contribution(a, cellStart), contribution(b, cellStart));
-      mass = local.distance * lengthQuarters;
-      capped = local.capped;
-      // A `⊥` cell is priced at `δ_row` for its whole length, so its density is that constant.
-      densityAt = () => local.distance;
-    } else {
-      const difference = (ticks: number) => {
-        const x = contribution(a, ticks);
-        const y = contribution(b, ticks);
-        // Unreachable while the grid carries every segment boundary; priced at the cap if it
-        // ever is, which is what an incomparable pair costs anyway.
-        if (isBottom(x) || isBottom(y)) return cap * jnd;
-        return canonicalValue(canonical.a, x.value) - canonicalValue(canonical.b, y.value);
-      };
-      const integral = integrateCappedAbsolute(
-        (ticks) => difference(ticks) / jnd,
-        cap,
+    // A `⊥` cell is priced at `δ_row` for its whole length, so its density is that constant.
+    if (bottomA || bottomB)
+      return constantCell(
+        localDistance(row, contribution(a, cellStart), contribution(b, cellStart)),
         cellStart,
         cellEnd,
+        ticksPerQuarter,
       );
-      mass = integral.mass / ticksPerQuarter;
-      capped = integral.capped;
-      // The capped integrand itself (the `min(|·|, 2·δ_row)`), so the sampler and the
-      // quadrature see one function rather than two that agree by inspection.
-      densityAt = (quarters) =>
-        Math.min(Math.abs(difference(quarters * ticksPerQuarter)) / jnd, cap);
-    }
 
-    if (capped) anyCapped = true;
-    total.add(mass);
-    cells.push({
-      startTicks: cellStart,
-      endTicks: cellEnd,
-      startQuarters: cellStart / ticksPerQuarter,
-      endQuarters: cellEnd / ticksPerQuarter,
-      mass,
-      capped,
-      densityAt,
-    });
-  }
+    const difference = (ticks: number) => {
+      const x = contribution(a, ticks);
+      const y = contribution(b, ticks);
+      // Unreachable while the grid carries every segment boundary; priced at the cap if it
+      // ever is, which is what an incomparable pair costs anyway.
+      if (isBottom(x) || isBottom(y)) return cap * jnd;
+      return canonicalValue(canonical.a, x.value) - canonicalValue(canonical.b, y.value);
+    };
+    // Affine within a cell, so `difference` changes sign at most once there: no split point.
+    return cappedCell(difference, jnd, cap, cellStart, cellEnd, ticksPerQuarter, []);
+  });
 
-  const length = window.endQuarters - window.startQuarters;
   return {
-    distance: total.total,
-    mean: length > 0 ? total.total / length : null,
-    cells,
+    ...distance,
     jnd,
-    capped: anyCapped,
     timeSignatureSourceMismatch: a.timeSignatureSource !== b.timeSignatureSource,
   };
 }
