@@ -33,6 +33,7 @@ import type { Element } from '../xml/XomTypes.js';
 import { attribute } from '../xml/tree.js';
 import type { MpmEnvironment, PerformanceView } from '../mpm/read/mpmTree.js';
 import { isRenderableMpmPart } from '../mpm/read/parts.js';
+import { mapViewOf, type OrderedMapView } from './mapView.js';
 
 /**
  * One evaluation scope: the global environment, or one `<part>` with the global one behind
@@ -61,6 +62,8 @@ export interface ComparisonScope {
   readonly environment: MpmEnvironment;
   /** Map local name → element, after wholesale part-over-global resolution. */
   readonly maps: ReadonlyMap<string, Element>;
+  /** Map local name → the view of that element, one per entry of {@link maps}. */
+  readonly views: ReadonlyMap<string, OrderedMapView>;
 }
 
 /** `@number` the way `Part.parseData:108` reads it, with its rejection rule applied first. */
@@ -94,14 +97,28 @@ export function resolveScopeMaps(
 }
 
 /**
- * The scopes one performance is evaluated over.
+ * The scopes one performance is evaluated over, each with the view of every map it resolves.
  *
  * *"Documents that are global-only on both sides evaluate once, not per part."* That
  * decision needs both documents, so it is not taken here — this returns the global scope and
  * every part scope, and {@link matchScopes} is where a pair with no parts on either side
  * collapses to the single global evaluation.
+ *
+ * A global map that several scopes resolve is viewed once and its view shared: a view depends
+ * on its element alone. O(maps) views, each {@link mapViewOf}'s cost.
  */
 export function readScopes(performance: PerformanceView): readonly ComparisonScope[] {
+  const viewed = new Map<Element, OrderedMapView>();
+  const viewsOf = (maps: ReadonlyMap<string, Element>): ReadonlyMap<string, OrderedMapView> =>
+    new Map(
+      [...maps].map(([name, element]) => {
+        const view = viewed.get(element) ?? mapViewOf(name, element);
+        viewed.set(element, view);
+        return [name, view] as const;
+      }),
+    );
+
+  const globalMaps = new Map(performance.global.maps);
   const global: ComparisonScope = {
     scope: 'global',
     partIndex: null,
@@ -109,11 +126,13 @@ export function readScopes(performance: PerformanceView): readonly ComparisonSco
     name: attribute('name', performance.element)?.getValue() ?? null,
     renderable: true,
     environment: performance.global,
-    maps: new Map(performance.global.maps),
+    maps: globalMaps,
+    views: viewsOf(globalMaps),
   };
 
   const parts = performance.parts.map((environment, partIndex): ComparisonScope => {
     const element = environment.element;
+    const maps = resolveScopeMaps(environment, performance.global);
     return {
       scope: 'part',
       partIndex,
@@ -121,7 +140,8 @@ export function readScopes(performance: PerformanceView): readonly ComparisonSco
       name: attribute('name', element)?.getValue() ?? null,
       renderable: isRenderableMpmPart(element),
       environment,
-      maps: resolveScopeMaps(environment, performance.global),
+      maps,
+      views: viewsOf(maps),
     };
   });
 

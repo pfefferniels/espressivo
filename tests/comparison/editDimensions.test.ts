@@ -16,9 +16,10 @@ import { readComparisonPair } from '../../src/comparison/document.js';
 import {
   editScriptForDimension,
   evaluateDimension,
+  readScopeSide,
   type DimensionEditScript,
   type DimensionSettings,
-  type ScopeSide,
+  type ReadScopeSide,
 } from '../../src/comparison/dimensions.js';
 import { COMPARISON_DIMENSIONS, type ComparisonDimension } from '../../src/comparison/registry.js';
 import { EPSILON_FAMILY_OF } from '../../src/comparison/report.js';
@@ -36,8 +37,8 @@ const NO_INVARIANCE = Object.fromEntries(
 ) as Record<ComparisonDimension, InvarianceMode>;
 
 interface Bench {
-  readonly a: ScopeSide;
-  readonly b: ScopeSide;
+  readonly a: ReadScopeSide;
+  readonly b: ReadScopeSide;
   readonly settings: DimensionSettings;
 }
 
@@ -67,8 +68,9 @@ function bench(
   // over scope indices should skip the ones a document does not have.
   if (globalA === undefined || globalB === undefined) return null;
   return {
-    a: { role: 'a', document: pair.a, scope: globalA },
-    b: { role: 'b', document: pair.b, scope: globalB },
+    // `beatGrid: null` below, so the readings take the renderer's own grid source.
+    a: readScopeSide({ role: 'a', document: pair.a, scope: globalA }, 'renderer-default'),
+    b: readScopeSide({ role: 'b', document: pair.b, scope: globalB }, 'renderer-default'),
     settings: {
       window: pair.window,
       ticksPerQuarter: pair.ppq.lcm,

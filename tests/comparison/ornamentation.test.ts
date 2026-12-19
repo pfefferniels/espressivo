@@ -9,7 +9,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { performMsm } from '../../src/api/pipeline.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument } from '../../src/comparison/document.js';
 import {
   readOrnamentAtoms,
@@ -94,7 +94,7 @@ const atomsOf = (defs: string, map: string, where: 'part' | 'global' = 'part'): 
   const scope = document.scopes.find((candidate) => candidate.scope === where);
   if (scope === undefined) throw new Error(`no ${where} scope`);
   return readOrnamentAtoms(
-    readScopeMapViews(scope).get('ornamentationMap') ?? null,
+    scope.views.get('ornamentationMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,

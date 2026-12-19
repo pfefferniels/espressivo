@@ -166,7 +166,7 @@ describe('datedView', () => {
   describe('styleNamesOf', () => {
     /**
      * `styleNamesOf` is `styleNameAt` for every position in one forward pass — a `scanl`, so
-     * that `readScopeMapViews` need not run the per-index backwards scan once per index,
+     * that `mapViewOf` need not run the per-index backwards scan once per index,
      * quadratically.
      *
      * The `+ 1` inside is where an off-by-one would live: `scanl` is seed-first, so the state

@@ -14,7 +14,7 @@ import { describe, it, expect } from 'vitest';
 import { Builder } from '../../src/xml/XomTypes.js';
 import '../../src/mpm/Mpm.js';
 import { MovementMap } from '../../src/mpm/elements/maps/MovementMap.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   DEFAULT_MOVEMENT_CURVATURE,
@@ -44,10 +44,7 @@ const curveOf = (pair: ComparisonPair, side: 'a' | 'b'): PedalCurve => {
   const document: ComparisonDocument = pair[side];
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
-  return readMovementSegments(
-    readScopeMapViews(scope).get('movementMap') ?? null,
-    document.scaleFactor,
-  );
+  return readMovementSegments(scope.views.get('movementMap') ?? null, document.scaleFactor);
 };
 
 const curveFor = (map: string): PedalCurve => curveOf(readComparisonPair({ a: doc(map) }), 'a');

@@ -13,7 +13,7 @@ import { Attribute, Element } from '../../src/xml/XomTypes.js';
 import { Mpm } from '../../src/mpm/Mpm.js';
 import { GenericMap } from '../../src/mpm/elements/maps/GenericMap.js';
 import type { ArticulationMap } from '../../src/mpm/elements/maps/ArticulationMap.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   ARTICULATION_NEUTRALS,
@@ -69,7 +69,7 @@ const atomsOf = (map: string): ArticulationAtoms => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readArticulationAtoms(
-    readScopeMapViews(scope).get('articulationMap') ?? null,
+    scope.views.get('articulationMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -319,7 +319,7 @@ describe('the default articulation step function', () => {
     const scope = document.scopes.find((candidate) => candidate.scope === 'global');
     if (scope === undefined) throw new Error('no global scope');
     return readDefaultArticulation(
-      readScopeMapViews(scope).get('articulationMap') ?? null,
+      scope.views.get('articulationMap') ?? null,
       document.scaleFactor,
       scope.environment,
       document.performance.global,
@@ -455,7 +455,7 @@ describe('the composed effective modifier', () => {
       const scope = document.scopes.find((candidate) => candidate.scope === 'global');
       if (scope === undefined) throw new Error('no global scope');
       return readArticulationAtoms(
-        readScopeMapViews(scope).get('articulationMap') ?? null,
+        scope.views.get('articulationMap') ?? null,
         document.scaleFactor,
         scope.environment,
         document.performance.global,
@@ -577,7 +577,7 @@ describe('d_articulation', () => {
       const scope = document.scopes.find((candidate) => candidate.scope === 'global');
       if (scope === undefined) throw new Error('no global scope');
       return readArticulationAtoms(
-        readScopeMapViews(scope).get('articulationMap') ?? null,
+        scope.views.get('articulationMap') ?? null,
         document.scaleFactor,
         scope.environment,
         document.performance.global,
@@ -686,7 +686,7 @@ describe('articulation atom placement', () => {
       const scope = document.scopes.find((candidate) => candidate.scope === 'global');
       if (scope === undefined) throw new Error('no global scope');
       return readArticulationAtoms(
-        readScopeMapViews(scope).get('articulationMap') ?? null,
+        scope.views.get('articulationMap') ?? null,
         document.scaleFactor,
         scope.environment,
         document.performance.global,

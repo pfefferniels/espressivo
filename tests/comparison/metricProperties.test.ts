@@ -25,7 +25,11 @@ import {
 } from './adversarialFamily.js';
 import { readComparisonPair } from './../../src/comparison/document.js';
 import type { ComparisonPair } from '../../src/comparison/document.js';
-import { evaluateDimension, type ScopeSide } from '../../src/comparison/dimensions.js';
+import {
+  evaluateDimension,
+  readScopeSide,
+  type ReadScopeSide,
+} from '../../src/comparison/dimensions.js';
 import { DEFAULT_LAMBDA_DATE } from '../../src/comparison/eventAlignment.js';
 import { COMPARISON_DIMENSIONS, type ComparisonDimension } from '../../src/comparison/registry.js';
 import type { InvarianceMode } from '../../src/comparison/decomposition.js';
@@ -57,11 +61,12 @@ function pairOf(x: AdversarialMember, y: AdversarialMember): ComparisonPair {
   return parsed;
 }
 
-function sideOf(pair: ComparisonPair, role: 'a' | 'b'): ScopeSide {
+/** The global scope of one side, read for settings whose `beatGrid` is null. */
+function sideOf(pair: ComparisonPair, role: 'a' | 'b'): ReadScopeSide {
   const document = pair[role];
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
-  return { role, document, scope };
+  return readScopeSide({ role, document, scope }, 'renderer-default');
 }
 
 function distanceFor(dimension: Dimension, pair: ComparisonPair): number {

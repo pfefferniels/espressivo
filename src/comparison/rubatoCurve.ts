@@ -50,7 +50,7 @@ import { readAttributeValue } from '../mpm/read/attributes.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
 import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 import { coveringSegmentAt } from './segments.js';
 
 /**

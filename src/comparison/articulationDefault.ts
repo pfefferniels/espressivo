@@ -52,7 +52,7 @@ import { ARTICULATION_STYLE } from '../mpm/names.js';
 import { readAttributeValue } from '../mpm/read/attributes.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
 import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /** Why a switch left no default in force — the two cancelling dispositions. */
 export type DefaultCancelCause = 'no-attribute' | 'unknown-def';

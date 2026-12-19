@@ -20,11 +20,20 @@
  * performance, labelled `«docLabel»:«perfName»` — the natural reading of the official
  * multi-performance samples.
  *
+ * ## Each document is read once
+ *
+ * An item is prepared once (`document.ts`'s `prepareDocument`: performance selection, tick grid,
+ * scopes, map views) and read once per scale factor a pair places it at (`reading.ts`). A
+ * reading is a function of the prepared document, the factor and the time-signature source, and
+ * the source is the score's for every pair, so the factor is the whole key: a corpus whose items
+ * share one `@pulsesPerQuarter` reads each item once, and a mixed one reads an item once per
+ * distinct `lcm(ppq_i, ppq_j)/ppq_i`. Every pair then compares the readings it is handed.
+ *
  * ## What this module is not
  *
- * Not a second comparison. Every cell comes from `compareInterior`, the same engine the pairwise
- * facade uses and the same options record, so a corpus number and a pairwise number for the same
- * two documents under the same window are the same number.
+ * Not a second comparison. Every cell comes from `comparePair`, the engine `compareInterior` is
+ * a read in front of, with the same options record, so a corpus number and a pairwise number for
+ * the same two documents under the same window are the same number.
  */
 import { fromEntriesExact, groupBy } from '../prelude/index.js';
 import { elementAt, elementAtOrNull, numberAt, upperBoundBy } from '../prelude/seq.js';
@@ -32,13 +41,26 @@ import { agglomerate, pam, silhouette, SILHOUETTE_RELIABLE_MINIMUM } from './clu
 import type { Linkage } from './clustering.js';
 import { classicalMds, seriationOrder } from './embedding.js';
 import {
-  compareInterior,
+  comparePair,
   effectiveJnd,
   note,
+  pairTimeSignatureSource,
+  requirePositiveTempos,
   sortNotes,
   type InteriorCompareOptions,
+  type PairCompareOptions,
 } from './compare.js';
-import { readPerformances } from '../mpm/read/mpmTree.js';
+import {
+  pairDocuments,
+  prepareDocument,
+  type ComparisonPair,
+  type PairWindowInputs,
+  type PreparedDocument,
+} from './document.js';
+import { readPerformances, type PerformanceView } from '../mpm/read/mpmTree.js';
+import { readComparisonMsm, type ComparisonMsm } from './msm.js';
+import { normalizePpq, type PpqReading } from './ppq.js';
+import { evaluableScopes, readDocumentAt, type DocumentReading } from './reading.js';
 import { CorpusLabelCollisionError, CorpusOptionRangeError, CorpusSizeError } from './errors.js';
 import {
   COMPARISON_DIMENSIONS,
@@ -89,7 +111,8 @@ export interface InteriorCorpusOptions extends Omit<
 
 /** One expanded row of the corpus: a document, a performance in it, and its label. */
 interface ExpandedItem {
-  readonly root: Element;
+  /** `readPerformances(root)`, navigated once per document and shared by its expansions. */
+  readonly performances: readonly PerformanceView[];
   readonly itemIndex: number;
   readonly performance: string;
   readonly selector: string | number;
@@ -118,7 +141,7 @@ function expand(items: readonly InteriorCorpusItem[]): readonly ExpandedItem[] {
           ? elementAtOrNull(performances, item.performance)
           : (performances.find((candidate) => candidate.name === item.performance) ?? null);
       expanded.push({
-        root: item.root,
+        performances,
         itemIndex,
         performance: named?.name ?? String(item.performance),
         selector: item.performance,
@@ -129,7 +152,7 @@ function expand(items: readonly InteriorCorpusItem[]): readonly ExpandedItem[] {
 
     if (performances.length <= 1) {
       expanded.push({
-        root: item.root,
+        performances,
         itemIndex,
         performance: performances[0]?.name ?? '',
         selector: 0,
@@ -140,7 +163,7 @@ function expand(items: readonly InteriorCorpusItem[]): readonly ExpandedItem[] {
 
     for (const performance of performances)
       expanded.push({
-        root: item.root,
+        performances,
         itemIndex,
         performance: performance.name,
         selector: performance.name,
@@ -241,7 +264,32 @@ export function compareCorpusInterior(options: InteriorCorpusOptions): CorpusRep
   // One window for the whole matrix, derived from the corpus rather than from a pair: the
   // maximum last date across every item, handed to every pairwise call as `corpusEndQuarters` so
   // no cell can pick a different one.
-  const corpusEnd = corpusEndOf(options, items);
+  const msm = n === 0 || options.msm == null ? null : readComparisonMsm(options.msm);
+  const windowInputs = {
+    msmEndQuarters: msm === null ? null : msm.endQuarters,
+    window: options.window ?? null,
+  };
+  const { prepared, corpusEnd } = prepareCorpus(items, msm, windowInputs);
+  const pairOptions: PairCompareOptions = {
+    window: options.window,
+    weights: options.weights,
+    jnd: options.jnd,
+    plausibleRange: options.plausibleRange,
+    invariance: options.invariance,
+    lambdaDate: options.lambdaDate,
+  };
+  const comparePrepared = (
+    x: number,
+    y: number,
+    extra: Partial<PairCompareOptions> = {},
+  ): ComparisonReport => {
+    const pair = pairDocuments(
+      elementAt(prepared, x, ITEMS).document,
+      elementAt(prepared, y, ITEMS).document,
+      { ...windowInputs, corpusEndQuarters: corpusEnd },
+    );
+    return comparePair(pair, msm, readingsOf(pair, prepared, x, y), { ...pairOptions, ...extra });
+  };
 
   /**
    * Item indices in label order — the canonical sequence every corpus-level sum accumulates in
@@ -266,23 +314,8 @@ export function compareCorpusInterior(options: InteriorCorpusOptions): CorpusRep
   const signed = new Array<Record<ComparisonDimension, number | null>>(n * n);
 
   for (let i = 0; i < n; ++i) {
-    const itemA = elementAt(items, i, ITEMS);
     for (let j = i + 1; j < n; ++j) {
-      const itemB = elementAt(items, j, ITEMS);
-      const report = compareInterior({
-        a: itemA.root,
-        b: itemB.root,
-        performanceA: itemA.selector,
-        performanceB: itemB.selector,
-        msm: options.msm,
-        window: options.window,
-        corpusEndQuarters: corpusEnd,
-        weights: options.weights,
-        jnd: options.jnd,
-        plausibleRange: options.plausibleRange,
-        invariance: options.invariance,
-        lambdaDate: options.lambdaDate,
-      });
+      const report = comparePrepared(i, j);
       pairwise.set(`${String(i)},${String(j)}`, report);
 
       // Both triangles written from the same number, so `m[i*n+j] === m[j*n+i]` is bit-symmetry
@@ -483,7 +516,11 @@ export function compareCorpusInterior(options: InteriorCorpusOptions): CorpusRep
 
   const context = options.noiseFloor ? contextOf(aggregate, n) : null;
   const scape =
-    options.scape == null ? null : corpusScape(options, items, corpusEnd, corpusMedoid, n);
+    options.scape == null
+      ? null
+      : corpusScape(options.scape.bins, items, corpusMedoid, n, (index, medoid, bins) =>
+          comparePrepared(index, medoid, { scape: { bins } }),
+        );
   const first = pairwise.values().next().value;
 
   return {
@@ -533,36 +570,19 @@ export function compareCorpusInterior(options: InteriorCorpusOptions): CorpusRep
  * the structural ties expected here rather than a measure-zero one.
  */
 function corpusScape(
-  options: InteriorCorpusOptions,
+  bins: number,
   items: readonly ExpandedItem[],
-  corpusEnd: number | null,
   medoid: number | null,
   n: number,
+  compare: (index: number, medoid: number, bins: number) => ComparisonReport,
 ): CorpusReport['scape'] {
-  const bins = options.scape?.bins ?? 0;
   if (medoid === null || n < 2) return { bins: 0, kind: 'closest-to-medoid', medoid, cells: [] };
 
   const rows = new Map<number, readonly number[]>();
   let width = 0;
-  const central = elementAt(items, medoid, ITEMS);
   for (let index = 0; index < n; ++index) {
     if (index === medoid) continue;
-    const item = elementAt(items, index, ITEMS);
-    const report = compareInterior({
-      a: item.root,
-      b: central.root,
-      performanceA: item.selector,
-      performanceB: central.selector,
-      msm: options.msm,
-      window: options.window,
-      corpusEndQuarters: corpusEnd,
-      weights: options.weights,
-      jnd: options.jnd,
-      plausibleRange: options.plausibleRange,
-      invariance: options.invariance,
-      lambdaDate: options.lambdaDate,
-      scape: { bins },
-    });
+    const report = compare(index, medoid, bins);
     rows.set(index, report.scape?.cells ?? []);
     width = report.scape?.bins ?? width;
   }
@@ -616,36 +636,110 @@ function degenerateSettings(options: InteriorCorpusOptions): ResolvedComparisonS
   };
 }
 
+/** One corpus item prepared once, with one reading per scale factor a pair places it at. */
+interface PreparedItem {
+  readonly document: PreparedDocument;
+  readonly readings: ReadonlyMap<number, DocumentReading>;
+}
+
 /**
- * The corpus-shared window end: the MSM's score end, or the maximum last date over the items.
+ * Every item prepared and read, and the corpus-shared window end: the maximum over the items of
+ * the window end each one's self-pair takes, or null for an empty corpus.
  *
- * A self-comparison per item is what reads that date, because `readComparisonPair` is the one
- * place `@pulsesPerQuarter` normalization and the `<part>` walk live and a second reading of a
- * document is a second thing to keep in step. It costs one parse-free pass per item.
+ * Items are visited in order, and each is prepared, read at the self-pair's factor and checked as
+ * the self-comparison would check it before the next is touched, so the first error a corpus
+ * raises is the one the item-by-item self-comparison raised: a selection error names document
+ * `a`, and so does a non-positive tempo, at the item's own tick scale. A pair's checks on scopes
+ * its self-pair never evaluates stay with the pair ({@link comparePair}).
+ *
+ * Then each item is read once per further factor any pair or scape row can place it at (see
+ * {@link placementFactors}). O(N · factors · read) for N items; the factors number one where the
+ * items share a `@pulsesPerQuarter`.
  */
-function corpusEndOf(
-  options: InteriorCorpusOptions,
+function prepareCorpus(
   items: readonly ExpandedItem[],
-): number | null {
-  if (items.length === 0) return null;
-  let end = 0;
+  msm: ComparisonMsm | null,
+  windowInputs: Omit<PairWindowInputs, 'corpusEndQuarters'>,
+): { readonly prepared: readonly PreparedItem[]; readonly corpusEnd: number | null } {
+  if (items.length === 0) return { prepared: [], corpusEnd: null };
+
+  let corpusEnd = 0;
+  const selfRead: { document: PreparedDocument; self: ComparisonPair; reading: DocumentReading }[] =
+    [];
   for (const item of items) {
-    const report = compareInterior({
-      a: item.root,
-      b: item.root,
-      performanceA: item.selector,
-      performanceB: item.selector,
-      msm: options.msm,
-      window: options.window,
-      weights: options.weights,
-      jnd: options.jnd,
-      plausibleRange: options.plausibleRange,
-      invariance: options.invariance,
-      lambdaDate: options.lambdaDate,
-    });
-    end = Math.max(end, report.window.endQuarters);
+    const document = prepareDocument(item.performances, item.selector, 'a');
+    const self = pairDocuments(document, document, { ...windowInputs, corpusEndQuarters: null });
+    const reading = readDocumentAt(
+      document,
+      self.a.scaleFactor,
+      pairTimeSignatureSource(self, msm),
+      evaluableScopes(document),
+    );
+    requirePositiveTempos(self, msm, { a: reading, b: reading });
+    corpusEnd = Math.max(corpusEnd, self.window.endQuarters);
+    selfRead.push({ document, self, reading });
   }
-  return end;
+
+  const grids = [...new Map(selfRead.map(({ document }) => [document.ppq.value, document.ppq]))];
+  const prepared = selfRead.map(({ document, self, reading }): PreparedItem => {
+    const further = [
+      ...placementFactors(
+        document.ppq,
+        grids.map(([, ppq]) => ppq),
+      ),
+    ].filter((factor) => factor !== reading.scaleFactor);
+    return {
+      document,
+      readings: new Map([
+        [reading.scaleFactor, reading],
+        ...further.map(
+          (factor) =>
+            [
+              factor,
+              readDocumentAt(
+                document,
+                factor,
+                pairTimeSignatureSource(self, msm),
+                evaluableScopes(document),
+              ),
+            ] as const,
+        ),
+      ]),
+    };
+  });
+  return { prepared, corpusEnd };
+}
+
+/**
+ * Every scale factor a document on the grid `ppq` takes in a pair with a document on any of
+ * `grids`, as `a` and as `b` — `normalizePpq`'s own factors, so a pair finds its reading under the
+ * exact double it computes. O(grids).
+ */
+function placementFactors(ppq: PpqReading, grids: readonly PpqReading[]): ReadonlySet<number> {
+  return new Set(
+    grids.flatMap((other) => [normalizePpq(ppq, other).factorA, normalizePpq(other, ppq).factorB]),
+  );
+}
+
+/**
+ * The readings of items `x` and `y` at the factors `pair` places them at.
+ *
+ * Throws when an item has no reading at its factor: {@link prepareCorpus} read every factor a
+ * pair can take, so a miss is an engine invariant.
+ */
+function readingsOf(
+  pair: ComparisonPair,
+  prepared: readonly PreparedItem[],
+  x: number,
+  y: number,
+): { readonly a: DocumentReading; readonly b: DocumentReading } {
+  const at = (index: number, factor: number): DocumentReading => {
+    const reading = elementAt(prepared, index, ITEMS).readings.get(factor);
+    if (reading === undefined)
+      throw new Error('comparison: a corpus item was paired at a scale it was not read at');
+    return reading;
+  };
+  return { a: at(x, pair.a.scaleFactor), b: at(y, pair.b.scaleFactor) };
 }
 
 function profileOf(

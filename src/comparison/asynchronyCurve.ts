@@ -39,7 +39,7 @@ import { readAttributeValue } from '../mpm/read/attributes.js';
 import { bottom, valued, type Valued } from './values.js';
 import { ASYNCHRONY_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import type { OrderedMapView } from './document.js';
+import type { OrderedMapView } from './mapView.js';
 import { coveringSegmentAt } from './segments.js';
 
 /** One constant-offset span. `offset` is `⊥` where the renderer would emit NaN. */

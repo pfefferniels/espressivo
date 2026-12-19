@@ -367,10 +367,16 @@ and no inheritance or incidental data structures. In order:
    that introduced each recorded in the row before those passes move onto the table.
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
-   `leastCostMonotonePath` in `src/comparison/monotonePath.ts`; the readers still run once per pair,
-   on that pair's least-common-multiple tick grid. A `prepare(doc)` keyed on the scale factor is
-   bit-identical by construction and reads each item once for a corpus of uniform ppq; one keyed on
-   the document alone needs proof that every reader gives the same result on any tick scale.
+   `leastCostMonotonePath` in `src/comparison/monotonePath.ts`. A document is prepared once
+   (`prepareDocument` in `src/comparison/document.ts`: selection, tick grid, scopes, map views)
+   and read once per scale factor that places it on a pair's common grid (`readDocumentAt` in
+   `src/comparison/reading.ts`); `comparePair` compares readings and reads no map. A reading is
+   keyed on the factor and the time-signature source, which is bit-identical by construction:
+   a corpus of one `@pulsesPerQuarter` reads each item once, a mixed one once per distinct
+   `lcm(ppq_i, ppq_j)/ppq_i`, and the corpus checks each item as its self-comparison would
+   instead of running one. Remaining: keying on the document alone, which needs proof that every
+   reader gives the same result on any tick scale, and the plausibility walk, which still reads
+   attributes once per pair.
 
 ## 5. Proving a change is byte-neutral
 

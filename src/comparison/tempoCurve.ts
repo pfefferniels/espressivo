@@ -41,7 +41,7 @@ import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { resolveComparisonLevel } from './values.js';
 import { TEMPO_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 import { heldSegmentAt } from './segments.js';
 
 /** MPM's no-tempo default, in quarter-bpm: `computeMillisecondsForNoTempo` is `600·date/ppq`. */

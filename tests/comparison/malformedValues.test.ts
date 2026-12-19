@@ -23,7 +23,7 @@
 import { describe, it, expect } from 'vitest';
 import { performMsm } from '../../src/api/pipeline.js';
 import { compareMpm } from '../../src/api/index.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import { readDynamicsSegments, volumeAt } from '../../src/comparison/dynamicsCurve.js';
 import {
   isRubatoBottomAt,
@@ -67,7 +67,7 @@ const scopeOf = (mpm: string, container: string) => {
   const scope = pair.a.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return {
-    view: readScopeMapViews(scope).get(container) ?? null,
+    view: scope.views.get(container) ?? null,
     scaleFactor: pair.a.scaleFactor,
     environment: scope.environment,
     global: pair.a.performance.global,

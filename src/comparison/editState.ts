@@ -33,7 +33,7 @@ import type { Element } from '../xml/XomTypes.js';
 import type { DatedEntry } from '../mpm/read/datedView.js';
 import { spanEndRuleOf } from './spanEnds.js';
 import type { EditableInstruction } from './editScript.js';
-import type { EntryResolution, OrderedMapView } from './document.js';
+import type { EntryResolution, OrderedMapView } from './mapView.js';
 
 /** One editable instruction: an entry of one document's map, with what it resolves against. */
 export interface EditInstruction extends EditableInstruction {

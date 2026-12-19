@@ -57,7 +57,7 @@ import { INLINE_DURATION_PRECEDENCE } from '../mpm/read/articulation.js';
 import { findStyleDef } from '../mpm/read/styleScope.js';
 import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /**
  * The attribute whose presence takes the whole tick-domain duration branch out of play

@@ -88,7 +88,7 @@ import { MOVEMENT_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { idealCurveParameter } from './dynamicsCurve.js';
 import { bottom, valued, type Valued } from './values.js';
-import { entryTicksAt, type OrderedMapView } from './document.js';
+import { entryTicksAt, type OrderedMapView } from './mapView.js';
 
 /** No controller event has been sent yet: the pedal is up (MIDI's CC default). */
 export const PEDAL_NEUTRAL_POSITION = 0;

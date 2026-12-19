@@ -20,7 +20,7 @@
  * construction, so constancy is what is asserted there.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import { quarterBpmAt, readTempoSegments } from '../../src/comparison/tempoCurve.js';
 import { tempoDistance } from '../../src/comparison/tempoDistance.js';
@@ -63,7 +63,7 @@ const viewOf = (pair: ComparisonPair, side: 'a' | 'b', mapName: string) => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return {
-    view: readScopeMapViews(scope).get(mapName) ?? null,
+    view: scope.views.get(mapName) ?? null,
     scaleFactor: document.scaleFactor,
     environment: scope.environment,
     global: document.performance.global,

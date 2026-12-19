@@ -14,11 +14,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import { readPerformances } from '../../src/mpm/read/mpmTree.js';
-import {
-  documentDateToQuarters,
-  readComparisonPair,
-  readScopeMapViews,
-} from '../../src/comparison/document.js';
+import { documentDateToQuarters, readComparisonPair } from '../../src/comparison/document.js';
 import {
   PerformanceSelectionAmbiguousError,
   PerformanceSelectionNotFoundError,
@@ -362,7 +358,7 @@ describe('scopes, matching and map resolution', () => {
     const resolved = part?.maps.get('dynamicsMap');
     expect(resolved).toBeDefined();
     // The part's own empty element, not the global one with an instruction in it.
-    expect(readScopeMapViews(part!).get('dynamicsMap')?.entries).toHaveLength(0);
+    expect(part!.views.get('dynamicsMap')?.entries).toHaveLength(0);
     expect(resolved?.getChildElements().size()).toBe(0);
   });
 
@@ -377,7 +373,7 @@ describe('scopes, matching and map resolution', () => {
 
     const scopes = readScopes(solePerformance(text));
     const part = scopes.find((scope) => scope.scope === 'part');
-    expect(readScopeMapViews(part!).get('tempoMap')?.entries).toHaveLength(1);
+    expect(part!.views.get('tempoMap')?.entries).toHaveLength(1);
   });
 
   it('reads maps of the real three-performance fixture per performance', () => {
@@ -388,7 +384,7 @@ describe('scopes, matching and map resolution', () => {
     });
     const global = pair.a.scopes.find((scope) => scope.scope === 'global');
     expect(global?.maps.has('tempoMap')).toBe(true);
-    expect(readScopeMapViews(global!).get('tempoMap')?.entries.length).toBeGreaterThan(0);
+    expect(global!.views.get('tempoMap')?.entries.length).toBeGreaterThan(0);
     expect(pair.comparability.instructionCountA).toBeGreaterThan(0);
     expect(pair.comparability.instructionCountB).toBeGreaterThan(0);
   });
@@ -403,7 +399,7 @@ describe('ordered instruction views', () => {
         '</tempoMap>',
     );
     const scopes = readScopes(solePerformance(text));
-    const view = readScopeMapViews(elementAt(scopes, 0, 'the document’s scopes')).get('tempoMap');
+    const view = elementAt(scopes, 0, 'the document’s scopes').views.get('tempoMap');
     expect(view?.entries.map((entry) => entry.date)).toEqual([0, 960]);
     // documentIndex survives, so the site locator still points into the untouched tree
     expect(view?.entries.map((entry) => entry.documentIndex)).toEqual([1, 0]);
@@ -420,9 +416,7 @@ describe('ordered instruction views', () => {
         '</dynamicsMap>',
     );
     const scopes = readScopes(solePerformance(text));
-    const view = readScopeMapViews(elementAt(scopes, 0, 'the document’s scopes')).get(
-      'dynamicsMap',
-    );
+    const view = elementAt(scopes, 0, 'the document’s scopes').views.get('dynamicsMap');
     expect(view?.styleNames).toEqual([null, 'MEI export', 'MEI export']);
   });
 });
@@ -548,7 +542,7 @@ describe('renderer-default level resolution', () => {
       `<global><header>${header}</header><dated>${dated}</dated></global></performance></mpm>`;
     const performance = solePerformance(text);
     const scopes = readScopes(performance);
-    const styleName = readScopeMapViews(elementAt(scopes, 0, 'the document’s scopes')).get(
+    const styleName = elementAt(scopes, 0, 'the document’s scopes').views.get(
       domain === 'tempo' ? 'tempoMap' : 'dynamicsMap',
     )?.styleNames[0];
     return resolveComparisonLevel(

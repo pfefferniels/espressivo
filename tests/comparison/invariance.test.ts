@@ -16,7 +16,7 @@
  *   mode as working and leave asynchrony's trap unseen.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   quarterBpmAt,
@@ -56,7 +56,7 @@ const pairOf = (mapName: string, a: string, b: string): ComparisonPair =>
 const scopeOf = (document: ComparisonDocument, mapName: string) => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
-  return readScopeMapViews(scope).get(mapName) ?? null;
+  return scope.views.get(mapName) ?? null;
 };
 
 /**

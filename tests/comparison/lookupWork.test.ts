@@ -11,7 +11,7 @@ import {
   lastStartingAtOrBefore,
   type TickSpan,
 } from '../../src/comparison/segments.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonPair } from '../../src/comparison/document.js';
 import { readTempoSegments, type TempoCurve } from '../../src/comparison/tempoCurve.js';
 import { tempoDistance } from '../../src/comparison/tempoDistance.js';
@@ -179,7 +179,7 @@ function viewOf(pair: ComparisonPair, side: 'a' | 'b', mapName: string) {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return {
-    view: readScopeMapViews(scope).get(mapName) ?? null,
+    view: scope.views.get(mapName) ?? null,
     scaleFactor: document.scaleFactor,
     environment: scope.environment,
     globalEnvironment: document.performance.global,

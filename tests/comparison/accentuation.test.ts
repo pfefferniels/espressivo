@@ -15,7 +15,7 @@ import { okValue } from '../support/result.js';
 import { Builder } from '../../src/xml/XomTypes.js';
 import '../../src/mpm/Mpm.js';
 import { AccentuationPatternDef } from '../../src/mpm/elements/styles/defs/AccentuationPatternDef.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   DEFAULT_PATTERN_LENGTH,
@@ -56,7 +56,7 @@ const curveOf = (pair: ComparisonPair, side: 'a' | 'b'): AccentuationCurve => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readAccentuationSegments(
-    readScopeMapViews(scope).get('metricalAccentuationMap') ?? null,
+    scope.views.get('metricalAccentuationMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,

@@ -43,7 +43,7 @@ import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { resolveComparisonLevel } from './values.js';
 import { DYNAMICS_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 import { heldSegmentAt, type TickSpan } from './segments.js';
 import { comparisonRowFor } from './registry.js';
 

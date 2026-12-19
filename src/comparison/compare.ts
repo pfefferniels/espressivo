@@ -48,17 +48,17 @@ import {
 } from './aggregate.js';
 import { cumulativeDrift, type CumulativeDrift } from './drift.js';
 import {
-  containerOf,
   evaluateDimension,
   hasEntries,
+  requirePositiveTempoOf,
   type DimensionEvaluation,
   type DimensionSettings,
   type RawNote,
+  type ReadScopeSide,
   type ScopeSide,
 } from './dimensions.js';
 import {
   readComparisonPair,
-  readScopeMapViews,
   type ComparisonPair,
   type MpmSource,
   type PerformanceSelector,
@@ -74,6 +74,13 @@ import {
 import type { ComparisonScope } from './parts.js';
 import { correspondingPart, partIdentity } from '../mpm/read/parts.js';
 import { plausibilityFindings, type PlausibleRanges } from './plausibility.js';
+import {
+  containerOf,
+  readDocumentAt,
+  scopeReadingOf,
+  timeSignatureSourceOf,
+  type DocumentReading,
+} from './reading.js';
 import { scapeOf } from './scape.js';
 import { CompensatedSum, gaussLegendre10 } from './quadrature.js';
 import {
@@ -86,7 +93,6 @@ import {
   type ComparisonJndKey,
   type JndOverrides,
 } from './registry.js';
-import { readTempoSegments } from './tempoCurve.js';
 import { refinementGridTicks } from './window.js';
 import type { Element } from '../xml/XomTypes.js';
 import type {
@@ -99,6 +105,7 @@ import type {
   DimensionComparison,
   EpsilonFamily,
   ResolvedComparisonSettings,
+  TimeSignatureSource,
 } from './report.js';
 
 // ---------------------------------------------------------------------------
@@ -244,10 +251,31 @@ export interface InteriorCompareOptions {
   readonly scape?: { readonly bins: number } | null;
 }
 
+/**
+ * What {@link comparePair} takes besides the pair, the score and the readings: the options with
+ * the document selection and the window inputs, which the pair already embodies, left out.
+ */
+export type PairCompareOptions = Omit<
+  InteriorCompareOptions,
+  'a' | 'b' | 'performanceA' | 'performanceB' | 'msm' | 'corpusEndQuarters'
+>;
+
+/** Each side of a pair read at the scale factor the pair places it at. */
+export interface PairReadings {
+  readonly a: DocumentReading;
+  readonly b: DocumentReading;
+}
+
 // ---------------------------------------------------------------------------
 // The driver
 // ---------------------------------------------------------------------------
 
+/**
+ * Compare two documents: read and pair them, read each side once, and compare the readings.
+ *
+ * Throws the facade-typed interior errors: performance selection, `NonPositiveTempoError`.
+ * O(read) + O(evaluation), the second dominating; see {@link comparePair}.
+ */
 export function compareInterior(options: InteriorCompareOptions): ComparisonReport {
   const msm = options.msm == null ? null : readComparisonMsm(options.msm);
   const pair = readComparisonPair({
@@ -259,10 +287,110 @@ export function compareInterior(options: InteriorCompareOptions): ComparisonRepo
     window: options.window ?? null,
     corpusEndQuarters: options.corpusEndQuarters ?? null,
   });
+  return comparePair(pair, msm, readPair(pair, msm), options);
+}
 
+/** The time-signature source the accentuation of `pair` is read and sampled under. */
+export function pairTimeSignatureSource(
+  pair: ComparisonPair,
+  msm: ComparisonMsm | null,
+): TimeSignatureSource {
+  return timeSignatureSourceOf(msm === null ? null : beatGridOf(msm, pair.ppq.lcm));
+}
+
+/**
+ * Each side of `pair` read at its own scale factor, over exactly the scopes {@link scopeSides}
+ * evaluates. O(Σ entries of those scopes' maps), the readers' cost.
+ */
+export function readPair(pair: ComparisonPair, msm: ComparisonMsm | null): PairReadings {
+  const source = pairTimeSignatureSource(pair, msm);
+  const { sides } = scopeSides(pair, msm);
+  return {
+    a: readDocumentAt(
+      pair.a,
+      pair.a.scaleFactor,
+      source,
+      sides.map(([a]) => a.scope),
+    ),
+    b: readDocumentAt(
+      pair.b,
+      pair.b.scaleFactor,
+      source,
+      sides.map(([, b]) => b.scope),
+    ),
+  };
+}
+
+/**
+ * The scope pairs of `pair` with each side's reading attached.
+ *
+ * Throws when a reading was taken at another scale factor or under another time-signature source
+ * than the pair's, or lacks an evaluated scope: the caller paired a reading with the wrong
+ * comparison, an engine invariant. O(scopes).
+ */
+function readSides(
+  pair: ComparisonPair,
+  msm: ComparisonMsm | null,
+  readings: PairReadings,
+): {
+  readonly rule: ScopeRule;
+  readonly sides: readonly (readonly [ReadScopeSide, ReadScopeSide])[];
+} {
+  const source = pairTimeSignatureSource(pair, msm);
+  for (const role of ['a', 'b'] as const)
+    if (
+      readings[role].scaleFactor !== pair[role].scaleFactor ||
+      readings[role].timeSignatureSource !== source
+    )
+      throw new Error(`comparison: document ${role} was read at another scale than its pair's`);
+  const scopes = scopeSides(pair, msm);
+  return {
+    rule: scopes.rule,
+    sides: scopes.sides.map(
+      ([a, b]) =>
+        [
+          { ...a, reading: scopeReadingOf(readings.a, a.scope) },
+          { ...b, reading: scopeReadingOf(readings.b, b.scope) },
+        ] as const,
+    ),
+  };
+}
+
+/**
+ * The first `NonPositiveTempoError` {@link comparePair} raises for `pair`, raised without
+ * evaluating anything: the tempo check of every side in evaluation order, `a` before `b` in each
+ * scope pair. Returns where the comparison would raise none. O(scopes · tempo segments).
+ */
+export function requirePositiveTempos(
+  pair: ComparisonPair,
+  msm: ComparisonMsm | null,
+  readings: PairReadings,
+): void {
+  for (const [a, b] of readSides(pair, msm, readings).sides) {
+    requirePositiveTempoOf(a);
+    requirePositiveTempoOf(b);
+  }
+}
+
+/**
+ * Compare the two read documents of `pair`: every dimension over every scope pair, merged into
+ * one report.
+ *
+ * Preconditions: `msm` is the score `pair`'s window was taken against, and `readings` hold each
+ * side read at the pair's scale factor under the pair's time-signature source over every scope
+ * the pair evaluates ({@link readPair}; a corpus reads once per item and factor). Throws
+ * `NonPositiveTempoError` as {@link requirePositiveTempos} states, and an engine error when the
+ * readings break the precondition. Reads no map. O(dimensions · scopes · evaluation).
+ */
+export function comparePair(
+  pair: ComparisonPair,
+  msm: ComparisonMsm | null,
+  readings: PairReadings,
+  options: PairCompareOptions,
+): ComparisonReport {
   const ticksPerQuarter = pair.ppq.lcm;
   const notes: ComparisonNote[] = [];
-  const scopes = scopeSides(pair, msm);
+  const scopes = readSides(pair, msm, readings);
   const sides = scopes.sides;
 
   const settings: DimensionSettings = {
@@ -992,39 +1120,21 @@ function measureRange(
   return start === null || end === null ? null : { start, end };
 }
 
+/** The drift of the first scope pair, from the same tempo readings the tempo dimension compared. */
 function driftOf(
   pair: ComparisonPair,
-  sides: readonly (readonly [ScopeSide, ScopeSide])[],
+  sides: readonly (readonly [ReadScopeSide, ReadScopeSide])[],
   ticksPerQuarter: number,
 ): CumulativeDrift {
   const [a, b] = elementAt(sides, 0, SCOPE_SIDES);
-  const read = (side: ScopeSide) =>
-    readTempoSegments(
-      readScopeTempoView(side),
-      side.document.scaleFactor,
-      side.scope.environment,
-      side.document.performance.global,
-    );
-  const curveA = read(a);
-  const curveB = read(b);
+  const curveA = a.reading.tempo;
+  const curveB = b.reading.tempo;
   return cumulativeDrift(
     curveA,
     curveB,
     refinementGridTicks(curveA, curveB, pair.window, ticksPerQuarter),
     ticksPerQuarter,
   );
-}
-
-/**
- * The tempo map view of one side, re-read rather than plumbed through.
- *
- * `readScopeMapViews` is a pure function of the scope, and threading one map view for one
- * secondary product through eleven evaluations would be more coupling than the read costs.
- * `containerOf` rather than a literal, so the drift and the tempo dimension cannot address two
- * different maps if the correspondence ever moves.
- */
-function readScopeTempoView(side: ScopeSide) {
-  return readScopeMapViews(side.scope).get(containerOf('tempo')) ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1242,7 +1352,7 @@ export function effectiveJnd(overrides: JndOverrides): Record<ComparisonJndKey, 
 }
 
 export function resolvedSettings(
-  options: InteriorCompareOptions,
+  options: PairCompareOptions,
   pair: ComparisonPair,
 ): ResolvedComparisonSettings {
   const plausibleRange: Partial<Record<ComparisonJndKey, readonly [number, number]>> = {};
@@ -1264,7 +1374,7 @@ export function resolvedSettings(
 // ---------------------------------------------------------------------------
 
 function profilesOf(
-  options: InteriorCompareOptions,
+  options: PairCompareOptions,
   evaluations: ReadonlyMap<ComparisonDimension, readonly DimensionEvaluation[]>,
   pair: ComparisonPair,
   notes: ComparisonNote[],

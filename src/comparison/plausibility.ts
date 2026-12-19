@@ -19,7 +19,7 @@
  * the same band the referencing instruction's own attributes are checked against.
  */
 import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
-import { readScopeMapViews, type ComparisonDocument } from './document.js';
+import type { ComparisonDocument } from './document.js';
 import { COMPARISON_REGISTRY_ROWS, type ComparisonJndKey } from './registry.js';
 import type { ComparisonDocumentRole } from './errors.js';
 import type { ComparisonSiteRef } from './report.js';
@@ -51,8 +51,7 @@ export function plausibilityFindings(
 
   for (const scope of document.scopes) {
     if (scope.scope === 'part' && !scope.renderable) continue;
-    const views = readScopeMapViews(scope);
-    for (const [container, view] of views) {
+    for (const [container, view] of scope.views) {
       const rows = COMPARISON_REGISTRY_ROWS.filter((row) =>
         row.sites.some((site) => site.kind === 'instruction' && site.container === container),
       );

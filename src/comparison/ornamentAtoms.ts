@@ -103,7 +103,7 @@ import { findStyleDef } from '../mpm/read/styleScope.js';
 import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { bottom, valued, type Valued } from './values.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /** `@scale`'s default of 0.0 — and the reason half an unscaled ornament is inert. */
 export const DEFAULT_ORNAMENT_SCALE = 0;

@@ -19,7 +19,7 @@
  * exactly that call) and reports a `⊥` length no renderer performs.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   accentuationSegmentAt,
@@ -65,7 +65,7 @@ const accentuationCurve = () => {
     }),
   );
   return readAccentuationSegments(
-    readScopeMapViews(scope).get('metricalAccentuationMap') ?? null,
+    scope.views.get('metricalAccentuationMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -85,7 +85,7 @@ const rubatoCurve = () => {
     }),
   );
   return readRubatoSegments(
-    readScopeMapViews(scope).get('rubatoMap') ?? null,
+    scope.views.get('rubatoMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -110,10 +110,7 @@ const pedalCurve = () => {
       ),
     }),
   );
-  return readMovementSegments(
-    readScopeMapViews(scope).get('movementMap') ?? null,
-    document.scaleFactor,
-  );
+  return readMovementSegments(scope.views.get('movementMap') ?? null, document.scaleFactor);
 };
 
 describe('the segment lookup is half-open: [start, end)', () => {

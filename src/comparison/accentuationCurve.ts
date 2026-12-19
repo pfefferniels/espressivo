@@ -61,7 +61,7 @@ import { findStyleDef } from '../mpm/read/styleScope.js';
 import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { bottom, valued, type Valued } from './values.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /** `AccentuationPatternDef`'s own default, which it also writes onto the element at parse. */
 export const DEFAULT_PATTERN_LENGTH = 4;
@@ -280,13 +280,17 @@ export function beatAt(
  * `<accentuationPattern>`), so a `<style>` between two instructions is transparent to the
  * span — though a `<style>` *before* the first instruction is what makes that instruction
  * resolvable at all.
+ *
+ * The curve is a function of the view, the resolution and `timeSignatureSource` alone; the beat
+ * grid's phase and meter enter only where the curve is sampled (`accentuationSampler`), which is
+ * what lets a prepared reading serve every pair whose grid has the same source.
  */
 export function readAccentuationSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
   environment: MpmEnvironment,
   globalEnvironment: MpmEnvironment,
-  grid: BeatGrid = rendererDefaultBeatGrid(),
+  timeSignatureSource: TimeSignatureSource = 'renderer-default',
 ): AccentuationCurve {
   assertSpanEndRule(METRICAL_ACCENTUATION_MAP, 'same-local-name');
   if (view === null) return neutralAccentuationCurve();
@@ -386,7 +390,7 @@ export function readAccentuationSegments(
     segments,
     breakpointsTicks: [...breakpoints].sort((a, b) => a - b),
     notes,
-    timeSignatureSource: grid.source,
+    timeSignatureSource,
   };
 }
 

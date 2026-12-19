@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   NO_TEMPO_QUARTER_BPM,
@@ -40,7 +40,7 @@ const curveOf = (pair: ComparisonPair, side: 'a' | 'b'): TempoCurve => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readTempoSegments(
-    readScopeMapViews(scope).get('tempoMap') ?? null,
+    scope.views.get('tempoMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,

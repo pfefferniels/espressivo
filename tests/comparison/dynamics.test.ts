@@ -7,7 +7,7 @@
  * asserts that the two really do differ.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   NEUTRAL_VELOCITY,
@@ -35,7 +35,7 @@ const curveOf = (pair: ComparisonPair, side: 'a' | 'b'): DynamicsCurve => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readDynamicsSegments(
-    readScopeMapViews(scope).get('dynamicsMap') ?? null,
+    scope.views.get('dynamicsMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,

@@ -14,7 +14,7 @@ import {
   isShapelessUnder,
   type SampledCurve,
 } from '../../src/comparison/decomposition.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   readTempoSegments,
@@ -243,7 +243,7 @@ describe('zero-set transitivity', () => {
     const scope = document.scopes.find((candidate) => candidate.scope === 'global');
     if (scope === undefined) throw new Error('no global scope');
     return readTempoSegments(
-      readScopeMapViews(scope).get('tempoMap') ?? null,
+      scope.views.get('tempoMap') ?? null,
       document.scaleFactor,
       scope.environment,
       document.performance.global,
@@ -324,7 +324,7 @@ describe('decomposition on the W3a cut 1 dimensions', () => {
 
   const pedalCurveOf = (pair: ComparisonPair, side: 'a' | 'b') =>
     readMovementSegments(
-      readScopeMapViews(sideScope(pair, side)).get('movementMap') ?? null,
+      sideScope(pair, side).views.get('movementMap') ?? null,
       pair[side].scaleFactor,
     );
 
@@ -392,7 +392,7 @@ describe('decomposition on the W3a cut 1 dimensions', () => {
     });
     const curveFor = (side: 'a' | 'b') =>
       readAccentuationSegments(
-        readScopeMapViews(sideScope(pair, side)).get('metricalAccentuationMap') ?? null,
+        sideScope(pair, side).views.get('metricalAccentuationMap') ?? null,
         pair[side].scaleFactor,
         sideScope(pair, side).environment,
         pair[side].performance.global,
@@ -428,13 +428,13 @@ describe('decomposition on a real tempo pair', () => {
 
     const pair = readComparisonPair({ a: text, b: other });
     const curveA = readTempoSegments(
-      readScopeMapViews(sideScope(pair, 'a')).get('tempoMap') ?? null,
+      sideScope(pair, 'a').views.get('tempoMap') ?? null,
       pair.a.scaleFactor,
       sideScope(pair, 'a').environment,
       pair.a.performance.global,
     );
     const curveB = readTempoSegments(
-      readScopeMapViews(sideScope(pair, 'b')).get('tempoMap') ?? null,
+      sideScope(pair, 'b').views.get('tempoMap') ?? null,
       pair.b.scaleFactor,
       sideScope(pair, 'b').environment,
       pair.b.performance.global,

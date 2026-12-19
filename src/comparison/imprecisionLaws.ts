@@ -94,7 +94,7 @@ import {
   IMPRECISION_MAP_TUNING,
 } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import type { OrderedMapView } from './document.js';
+import type { OrderedMapView } from './mapView.js';
 import { coveringSegmentAt } from './segments.js';
 
 /** The three imprecision dimensions, plus the map name each reads. */

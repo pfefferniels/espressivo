@@ -7,7 +7,7 @@
  * rather than the two numbers separately, because the ratio is the claim.
  */
 import { describe, expect, it } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import {
   readImprecisionSpans,
   type ImprecisionReading,
@@ -45,7 +45,7 @@ const readingFor = (body: string): ImprecisionReading => {
   const scope = pair.a.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readImprecisionSpans(
-    readScopeMapViews(scope).get('imprecisionMap.timing') ?? null,
+    scope.views.get('imprecisionMap.timing') ?? null,
     'imprecisionTiming',
     pair.a.scaleFactor,
   );
