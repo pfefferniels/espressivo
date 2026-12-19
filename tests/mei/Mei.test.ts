@@ -362,18 +362,18 @@ describe('Mei – getAllVariantEncodings', () => {
 </mei>`;
     const mei = new Mei(xml);
     const variants = mei.getAllVariantEncodings();
-    expect(variants.size()).toBeGreaterThanOrEqual(1);
+    expect(variants.length).toBeGreaterThanOrEqual(1);
   });
 
   it('should find app elements as well', () => {
     const inner = `<app><lem><note dur="4"/></lem><rdg><note dur="8"/></rdg></app>`;
     const mei = new Mei(wrap(inner));
-    expect(mei.getAllVariantEncodings().size()).toBe(1);
+    expect(mei.getAllVariantEncodings().length).toBe(1);
   });
 
   it('should return an empty result when there is no variant encoding', () => {
     const mei = new Mei(wrap('<note dur="4"/>'));
-    expect(mei.getAllVariantEncodings().size()).toBe(0);
+    expect(mei.getAllVariantEncodings().length).toBe(0);
   });
 });
 

@@ -34,7 +34,7 @@ import {
   normalize,
   orDefault,
 } from '../prelude/index.js';
-import { elementAt, filterMap, findLast } from '../prelude/seq.js';
+import { elementAt, filterMap, find, findLast } from '../prelude/seq.js';
 import {
   adoptAccidentals,
   graceSlots,
@@ -305,6 +305,18 @@ function requireDatedMap(container: Element, name: string): Element {
  */
 function labelOrN(ofThis: Element): string | null {
   return firstPresent(ofThis.getAttributeValue('label'), ofThis.getAttributeValue('n'));
+}
+
+/**
+ * The `marker`s of an MSM `sequencingMap` whose `@message` satisfies `accepts`, in document
+ * order. A marker without a message is not one of them. O(n) in the map's size.
+ */
+function markers(sequencingMap: Element, accepts: (message: string) => boolean): Element[] {
+  return descendantElements(sequencingMap, (e) => {
+    if (e.getLocalName() !== 'marker') return false;
+    const message = e.getAttributeValue('message');
+    return message !== null && accepts(message);
+  });
 }
 
 /** the clock of `part`, a part of the movement `ctx` is in; see {@link MovementContext} */
@@ -1194,11 +1206,8 @@ export class Mei2MsmConverter {
   }
 
   private processRestore(restore: Element): void {
-    const dels = restore.query("descendant::*[local-name()='del']");
-    for (let i = 0; i < dels.size(); ++i) {
-      const d = dels.get(i) as unknown as Element;
-      d.addAttribute(new Attribute('restored-meico', 'true'));
-    }
+    for (const del of descendantElements(restore, (e) => e.getLocalName() === 'del'))
+      del.addAttribute(new Attribute('restored-meico', 'true'));
   }
 
   private processDel(del: Element, ctx: WalkContext): void {
@@ -1254,31 +1263,23 @@ export class Mei2MsmConverter {
     marker.addAttribute(idAttr);
     addToMap(marker, sequencingMap);
 
-    // find the last repetition start marker before or at the date of this
-    const ns = sequencingMap.query(
-      "descendant::*[local-name()='marker' and attribute::message='repetition start']",
+    // the last repetition start marker before or at the date of this
+    const repetitionStartMarker = findLast(
+      markers(sequencingMap, (message) => message === 'repetition start'),
+      (e) => {
+        const date = e.getAttributeValue('date');
+        return date !== null && parseFloat(date) <= startDate;
+      },
     );
-    let repetitionStartMarker: Element | null = null;
-    for (let i = ns.size() - 1; i >= 0; --i) {
-      const e = ns.get(i) as unknown as Element;
-      const date = e.getAttributeValue('date');
-      if (date !== null && parseFloat(date) <= startDate) {
-        repetitionStartMarker = e;
-        break;
-      }
-    }
 
     let noPreviousEndings = false;
     const find1stEndingMarkerAfterThisDate =
       repetitionStartMarker === null
         ? 0.0
         : parseFloat(requireAttributeValue('date', repetitionStartMarker));
-    const ends = sequencingMap.query(
-      "descendant::*[local-name()='marker' and contains(attribute::message, 'ending')]",
-    );
+    const ends = markers(sequencingMap, (message) => message.includes('ending'));
     let dateOfGoto = Number.MAX_VALUE;
-    for (let i = 0; i < ends.size(); ++i) {
-      const end = ends.get(i) as unknown as Element;
+    for (const end of ends) {
       if (
         (repetitionStartMarker !== null &&
           requireParentElement(end).indexOf(end) <
@@ -1313,34 +1314,26 @@ export class Mei2MsmConverter {
 
     if (n === Number.MIN_SAFE_INTEGER) addToMap(gt, sequencingMap);
     else {
-      const gotosAtSameDate = sequencingMap.query(
-        `descendant::*[local-name()='goto' and attribute::date='${gotoObj.date}']`,
+      const gotoDate = String(gotoObj.date);
+      const gotosAtSameDate = descendantElements(
+        sequencingMap,
+        (e) => e.getLocalName() === 'goto' && e.getAttributeValue('date') === gotoDate,
       );
-      if (gotosAtSameDate.size() === 0) {
+      if (!isNonEmpty(gotosAtSameDate)) {
         gt.addAttribute(new Attribute('first', 'true'));
         requireAttribute('target.id', gt).setValue('');
         addToMap(gt, sequencingMap);
       } else {
-        let index: number;
-        for (index = 0; index < gotosAtSameDate.size(); ++index) {
-          const gtast = gotosAtSameDate.get(index) as unknown as Element;
-          const gtastN = gtast.getAttributeValue('n');
-          if (gtastN === null) continue;
-          if (parseInt(gtastN) > n) break;
-        }
-        if (index === 0) requireAttribute('activity', gt).setValue(activity);
-        const firstGoto = gotosAtSameDate.get(0) as unknown as Element;
-        if (index >= gotosAtSameDate.size()) addToMap(gt, sequencingMap);
-        else
-          sequencingMap.insertChild(
-            gt,
-            sequencingMap.indexOf(
-              gotosAtSameDate.size() === 0 ? marker : gotosAtSameDate.get(index),
-            ),
-          );
-        if (firstGoto.getAttribute('first') !== null) {
-          sequencingMap.removeChild(firstGoto);
-        }
+        // the first goto at this date numbered above `n`; `gt` goes before it
+        const before = find(gotosAtSameDate, (other) => {
+          const otherN = other.getAttributeValue('n');
+          return otherN !== null && parseInt(otherN) > n;
+        });
+        if (before === head(gotosAtSameDate)) requireAttribute('activity', gt).setValue(activity);
+        if (before === null) addToMap(gt, sequencingMap);
+        else sequencingMap.insertChild(gt, sequencingMap.indexOf(before));
+        const firstGoto = head(gotosAtSameDate);
+        if (firstGoto.getAttribute('first') !== null) sequencingMap.removeChild(firstGoto);
       }
     }
 
@@ -2014,17 +2007,18 @@ export class Mei2MsmConverter {
       }
     }
 
-    let dur = 0.0;
-    if (chord.getAttribute('dur') !== null) {
-      dur = this.computeDuration(chord, ctx);
-    } else {
-      const durs = chord.query('descendant::*[attribute::dur]');
-      let idur = 0.0;
-      for (let i = 0; i < durs.size(); ++i) {
-        idur = this.computeDuration(durs.get(i) as unknown as Element, ctx);
-        if (idur > dur) dur = idur;
-      }
-    }
+    // its own duration, else the longest of its members'
+    const dur =
+      chord.getAttribute('dur') !== null
+        ? this.computeDuration(chord, ctx)
+        : foldl(
+            descendantElements(chord, (e) => e.getAttribute('dur') !== null),
+            0.0,
+            (longest, member) => {
+              const d = this.computeDuration(member, ctx);
+              return d > longest ? d : longest;
+            },
+          );
 
     // Everything from here down is *inside* the chord — the duration above deliberately is
     // not, since it reads the enclosing chord's `dur` when this one has none.
@@ -2032,7 +2026,7 @@ export class Mei2MsmConverter {
 
     // marks the chord so `processNote` mints ids for its members: an anonymous note in an
     // articulated chord reaches the MSM with an `xml:id` and the reference expects it there.
-    if (chord.query("descendant::*[local-name()='artic']").size() > 0)
+    if (descendantElements(chord, (e) => e.getLocalName() === 'artic').length > 0)
       chord.addAttribute(new Attribute('hasArticulations', 'true'));
 
     this.convertElement(chord, inChord);
@@ -3639,16 +3633,13 @@ export class Mei2MsmConverter {
       gt.addAttribute(new Attribute('target.date', '0'));
       gt.addAttribute(new Attribute('target.id', ''));
       addToMap(gt, sequencingMap);
-      const ns = sequencingMap.query(
-        "descendant::*[local-name()='marker' and (@message='repetition start' or @message='fine')]",
+      const target = findLast(
+        markers(sequencingMap, (message) => message === 'repetition start' || message === 'fine'),
+        (marker) => parseFloat(requireAttributeValue('date', marker)) < date,
       );
-      for (let i = ns.size() - 1; i >= 0; --i) {
-        const n = ns.get(i) as unknown as Element;
-        if (parseFloat(requireAttributeValue('date', n)) < date) {
-          requireAttribute('target.date', gt).setValue(requireAttributeValue('date', n));
-          requireAttribute('target.id', gt).setValue(`#${requireAttributeValue('id', n)}`);
-          break;
-        }
+      if (target !== null) {
+        requireAttribute('target.date', gt).setValue(requireAttributeValue('date', target));
+        requireAttribute('target.id', gt).setValue(`#${requireAttributeValue('id', target)}`);
       }
     }
 

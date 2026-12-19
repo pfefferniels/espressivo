@@ -1,5 +1,6 @@
-import { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
+import type { Attribute, Element } from '../xml/XomTypes.js';
+import { attribute, descendantElements, requireAttribute } from '../xml/tree.js';
+import { insertionIndexBy } from '../prelude/seq.js';
 
 /**
  * Repairing MPM `noteid` references after MSM repetitions have been resolved. Lives under
@@ -15,8 +16,13 @@ import { attribute } from '../xml/tree.js';
  * `Msm.resolveRepetitions()` and repoints them. The map mutates in place.
  *
  * `noteIdMappings` is a chain, not a lookup table: it maps each note id to the id its next
- * copy received. Hence the walk from index 1, stepping `current` once per element — the
- * first occurrence keeps the original id, and the n-th gets the id found after n-1 steps.
+ * copy received. For each key in iteration order, the elements whose `noteid` is `#key` at that
+ * moment are taken in document order: the first keeps the original id, and the n-th gets the id
+ * found after n-1 steps along the chain, until the chain ends. A rewrite made for one key is
+ * seen by the keys after it.
+ *
+ * O(n log n + k + r·g) for n elements under the map, k keys, r rewrites and g the largest
+ * number of elements sharing one `noteid`.
  *
  * @param noteIdMappings note id → id of the next copy of that note
  */
@@ -24,21 +30,63 @@ export function updateMpmNoteidsAfterResolvingRepetitions(
   map: { getXml(): Element },
   noteIdMappings: Map<string, string>,
 ): void {
-  for (const key of noteIdMappings.keys()) {
-    const ns = map.getXml().query(`descendant::*[attribute::noteid = '#${key}']`);
-    if (ns.size() < 2)
-      // one occurrence keeps the original id
-      continue;
+  const byNoteid = new NoteidIndex(map.getXml());
 
+  for (const key of noteIdMappings.keys()) {
     let current: string | undefined = key;
-    for (let i = 1; i < ns.size(); ++i) {
+    // one occurrence keeps the original id
+    for (const occurrence of byNoteid.withValue(`#${key}`).slice(1)) {
       // the chain ends where a note has no further copy
-      if (current === undefined) break;
       current = noteIdMappings.get(current);
-      const a = attribute('noteid', ns.get(i) as Element);
-      if (a != null && current != null) {
-        a.setValue(`#${current}`);
-      }
+      if (current === undefined) break;
+      byNoteid.repoint(occurrence, `#${current}`);
+    }
+  }
+}
+
+/** an element carrying a `noteid`, and its place in document order */
+interface Occurrence {
+  readonly noteid: Attribute;
+  readonly position: number;
+}
+
+/**
+ * The `noteid` attributes under a root, grouped by value, each group in document order, kept
+ * current as values are rewritten through {@link NoteidIndex.repoint}.
+ *
+ * Invariant: `groups.get(v)` holds exactly the occurrences whose `noteid` is `v`, sorted by
+ * `position`.
+ */
+class NoteidIndex {
+  private readonly groups = new Map<string, Occurrence[]>();
+
+  /** O(n log n) in the size of `root`'s subtree */
+  constructor(root: Element) {
+    const carriers = descendantElements(root, (e) => attribute('noteid', e) !== null);
+    for (const [position, e] of carriers.entries())
+      this.insert({ noteid: requireAttribute('noteid', e), position });
+  }
+
+  /** the occurrences whose `noteid` is `value`, in document order; a snapshot */
+  withValue(value: string): Occurrence[] {
+    return [...(this.groups.get(value) ?? [])];
+  }
+
+  /** set an occurrence's `noteid` to `value`. O(g) for g occurrences sharing either value. */
+  repoint(occurrence: Occurrence, value: string): void {
+    const group = this.groups.get(occurrence.noteid.getValue());
+    if (group !== undefined) group.splice(group.indexOf(occurrence), 1);
+    occurrence.noteid.setValue(value);
+    this.insert(occurrence);
+  }
+
+  private insert(occurrence: Occurrence): void {
+    const value = occurrence.noteid.getValue();
+    const group = this.groups.get(value);
+    if (group === undefined) this.groups.set(value, [occurrence]);
+    else {
+      const at = insertionIndexBy(group, (o) => o.position, occurrence.position);
+      group.splice(at, 0, occurrence);
     }
   }
 }

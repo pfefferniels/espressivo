@@ -1,5 +1,5 @@
 import { XmlBase } from '../xml/XmlBase.js';
-import { Document, Element, Attribute, Nodes } from '../xml/XomTypes.js';
+import { Document, Element, Attribute } from '../xml/XomTypes.js';
 import type { KeyValue } from '../supplementary/KeyValue.js';
 import { duration2decimal } from '../music/duration.js';
 import { getFilenameWithoutExtension } from '../music/text.js';
@@ -47,6 +47,27 @@ const MINIMAL_MEI = `<?xml version="1.0" encoding="UTF-8"?>
         </body>
     </music>
 </mei>`;
+
+const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
+
+/** the elements {@link Mei.addIds} identifies */
+const ID_WORTHY: ReadonlySet<string> = new Set([
+  'measure',
+  'note',
+  'rest',
+  'mRest',
+  'multiRest',
+  'chord',
+  'tuplet',
+  'mdiv',
+  'reh',
+  'section',
+]);
+
+/** the predicate "has local name `name`", for {@link descendantElements} */
+function named(name: string): (e: Element) => boolean {
+  return (e) => e.getLocalName() === name;
+}
 
 /**
  * Walk a chain of child-element names down from `start`, stopping at the first missing link.
@@ -278,18 +299,15 @@ export class Mei extends XmlBase {
     return result;
   }
 
-  /** all variant encodings — `choice` and `app` elements — anywhere in this document */
-  getAllVariantEncodings(): Nodes {
-    return Mei.getAllVariantEncodingsStatic(this.requireRootElement());
-  }
-
   /**
-   * All `choice` and `app` elements in the subtree of `inThis`. Java overloads the name
-   * `getAllVariantEncodings` for the instance and the static form; TypeScript cannot, so
-   * the static one carries the `Static` suffix.
+   * All variant encodings — `choice` and `app` elements — anywhere in this document, in
+   * document order. O(n) in the document's size.
    */
-  static getAllVariantEncodingsStatic(inThis: Element): Nodes {
-    return inThis.query("descendant::*[(local-name()='choice' or local-name()='app')]");
+  getAllVariantEncodings(): Element[] {
+    return descendantElements(this.requireRootElement(), (e) => {
+      const name = e.getLocalName();
+      return name === 'choice' || name === 'app';
+    });
   }
 
   /**
@@ -419,7 +437,7 @@ export class Mei extends XmlBase {
         (element) =>
           element.getAttribute('copyof') !== null ||
           element.getAttribute('sameas') !== null ||
-          element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null,
+          element.getAttribute('id', XML_NAMESPACE) !== null,
       );
       for (const element of all) {
         let a = element.getAttribute('copyof');
@@ -430,7 +448,7 @@ export class Mei extends XmlBase {
           placeholders.set(element, copyof);
         }
 
-        a = element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+        a = element.getAttribute('id', XML_NAMESPACE);
         if (a !== null) {
           elements.set(a.getValue(), element);
         }
@@ -479,21 +497,20 @@ export class Mei extends XmlBase {
         // order is the sequence the UUIDs below are drawn in, and the axis includes self, so
         // the copy's own root id is renamed too — before the loop after this one overwrites it
         // with the placeholder's.
-        const hasXmlId = (element: Element) =>
-          element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null;
+        const hasXmlId = (element: Element) => element.getAttribute('id', XML_NAMESPACE) !== null;
         const ids = descendantElements(copy, hasXmlId);
         if (hasXmlId(copy)) ids.unshift(copy);
         for (const idElement of ids) {
-          const idAttr = idElement.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+          const idAttr = idElement.getAttribute('id', XML_NAMESPACE);
           if (idAttr) {
             const uuid = `${idAttr.getValue()}_meico_${uuidv4()}`;
             idAttr.setValue(uuid);
           }
         }
 
-        const id = placeholder.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+        const id = placeholder.getAttribute('id', XML_NAMESPACE);
         if (id !== null) {
-          const copyId = copy.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
+          const copyId = copy.getAttribute('id', XML_NAMESPACE);
           if (copyId) copyId.setValue(id.getValue());
         }
       }
@@ -639,16 +656,14 @@ export class Mei extends XmlBase {
       return 0;
     }
 
-    const e = root.query(
-      "descendant::*[(local-name()='measure' or local-name()='note' or local-name()='rest' or local-name()='mRest' or local-name()='multiRest' or local-name()='chord' or local-name()='tuplet' or local-name()='mdiv' or local-name()='reh' or local-name()='section') and not(@xml:id)]",
+    const unidentified = descendantElements(
+      root,
+      (e) => ID_WORTHY.has(e.getLocalName()) && e.getAttribute('id', XML_NAMESPACE) === null,
     );
-    for (let i = 0; i < e.size(); ++i) {
-      const uuid = `meico_${uuidv4()}`;
-      const a = new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', uuid);
-      (e.get(i) as unknown as Element).addAttribute(a);
-    }
+    for (const e of unidentified)
+      e.addAttribute(new Attribute('xml:id', XML_NAMESPACE, `meico_${uuidv4()}`));
 
-    return e.size();
+    return unidentified.length;
   }
 
   /**
@@ -721,9 +736,7 @@ export class Mei extends XmlBase {
         // add staffDef elements here; if it is not empty at the end, add it to score
         scoreDef = new Element('scoreDef', namespaceURI);
       } else {
-        const staffDefs = scoreDef.query("descendant::*[local-name()='staffDef']");
-        for (let i = 0; i < staffDefs.size(); ++i) {
-          const staffDef = staffDefs.get(i) as unknown as Element;
+        for (const staffDef of descendantElements(scoreDef, named('staffDef'))) {
           const n = staffDef.getAttribute('n');
           if (n !== null) origStaffDefs.set(n.getValue(), staffDef);
         }
@@ -734,11 +747,11 @@ export class Mei extends XmlBase {
       const newStaffOrigStaff = new Map<string, StaffProvenance>();
       provenance.push(newStaffOrigStaff);
 
-      const staffsOriginal = score.query(
-        "descendant::*[local-name()='staff' or local-name()='oStaff']",
-      );
-      for (let s = 0; s < staffsOriginal.size(); ++s) {
-        const staff = staffsOriginal.get(s) as unknown as Element;
+      const staffsOriginal = descendantElements(score, (e) => {
+        const name = e.getLocalName();
+        return name === 'staff' || name === 'oStaff';
+      });
+      for (const staff of staffsOriginal) {
         const staffContainer = staff.getParent();
         if (staffContainer === null) continue;
         let index = staffContainer.indexOf(staff);
@@ -746,9 +759,8 @@ export class Mei extends XmlBase {
         const nStaff = staff.getAttribute('n');
         const staffN = nStaff !== null ? nStaff.getValue() : '1000000';
 
-        const layers = staff.query("descendant::*[local-name()='layer']");
-        for (let l = 0; l < layers.size(); ++l) {
-          const layer = layers.get(l) as unknown as Element;
+        const layers = descendantElements(staff, named('layer'));
+        for (const [l, layer] of layers.entries()) {
           const nLayer = layer.getAttribute('n');
           const layerN = nLayer !== null ? nLayer.getValue() : String(l * 1000000);
 

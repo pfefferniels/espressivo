@@ -49,4 +49,37 @@ describe('updateMpmNoteidsAfterResolvingRepetitions', () => {
     updateMpmNoteidsAfterResolvingRepetitions({ getXml: () => map }, new Map());
     expect(allChildElements(map)![0].getAttributeValue('noteid')).toBe('#n1');
   });
+
+  it('should let a rewrite for one key be seen by the keys after it, in document order', () => {
+    const map = tree('articulationMap', [
+      el('articulation', { noteid: '#n1' }),
+      el('articulation', { noteid: '#n1' }),
+      el('articulation', { noteid: '#n1_rep1' }),
+    ]);
+    const mappings = new Map<string, string>([
+      ['n1', 'n1_rep1'],
+      ['n1_rep1', 'n1_rep2'],
+    ]);
+
+    updateMpmNoteidsAfterResolvingRepetitions({ getXml: () => map }, mappings);
+
+    // the second element joins `#n1_rep1` ahead of the third, which is then the one repointed
+    const ids = allChildElements(map).map((e) => e.getAttributeValue('noteid'));
+    expect(ids).toEqual(['#n1', '#n1_rep1', '#n1_rep2']);
+  });
+
+  it('should match ids containing quotes', () => {
+    const map = tree('articulationMap', [
+      el('articulation', { noteid: "#n'1" }),
+      el('articulation', { noteid: "#n'1" }),
+    ]);
+
+    updateMpmNoteidsAfterResolvingRepetitions(
+      { getXml: () => map },
+      new Map([["n'1", "n'1_rep1"]]),
+    );
+
+    const ids = allChildElements(map).map((e) => e.getAttributeValue('noteid'));
+    expect(ids).toEqual(["#n'1", "#n'1_rep1"]);
+  });
 });
