@@ -63,8 +63,8 @@
  * `ornament.dynamics` NaN and the fold writes velocity NaN onto every note in the pool, and a v2
  * `frameLength="abc"` writes date.perf NaN — the condition, priced at
  * `⊥` because the note vanishes from the MIDI export. Those two take `⊥` (`renderer-error`) and
- * the rest take the renderer's own fallback: `parseOrnamentRepetitions` logs and returns 0,
- * `readV3FrameValue` logs and applies the v3 default. A departure from the wording on the
+ * the rest take the renderer's own fallback: `parseOrnamentRepetitions` reports and returns 0,
+ * `readV3FrameValue` reports and applies the v3 default. A departure from the wording on the
  * two cases where its route would price a note-destroying document at zero.
  *
  * ## The style is carried, and a failed switch behaves differently per SCOPE
@@ -327,7 +327,7 @@ function spreadOf(def: Element): Valued<PerformedSpread> | null {
   const lengthText = readAttributeValue(element, 'frameLength');
   const length = lengthText === null ? null : parseFrameValue(lengthText);
 
-  // A malformed v3 value is logged and DEFAULTED by the renderer, never propagated as NaN —
+  // A malformed v3 value is reported and DEFAULTED by the renderer, never propagated as NaN —
   // `frame.offset` to 0 ticks, `frameLength` to 100% (`temporalSpread.xml:38`, D3).
   const start =
     offset === null || !Number.isFinite(offset.value)
@@ -535,18 +535,18 @@ export function readOrnamentAtoms(
         detail:
           'an unusable v2 frame value makes ornament.date.offset NaN and the fold writes ' +
           'date.perf NaN — measured. The condition again, so the frame reads ⊥. A v3 frame ' +
-          'value cannot reach this: its reader logs and applies the v3 default.',
+          'value cannot reach this: its reader reports and applies the v3 default.',
       });
     const repetitionsText = readAttributeValue(element, 'repetitions');
     let repetitions = 0;
     if (repetitionsText !== null) {
       const parsed = parseFloat(repetitionsText);
-      // `parseOrnamentRepetitions` logs and returns 0 for anything unusable or below -1.
+      // `parseOrnamentRepetitions` reports and falls back to 0 for anything unusable or below -1.
       if (!Number.isFinite(parsed) || parsed < -1) {
         notes.push({
           kind: 'repetitions-unusable',
           dateTicks,
-          detail: `repetitions="${repetitionsText}" is no usable repeat count; the renderer logs and uses 0`,
+          detail: `repetitions="${repetitionsText}" is no usable repeat count; the renderer reports it and uses 0`,
         });
       } else repetitions = parsed;
     }

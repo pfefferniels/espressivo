@@ -33,9 +33,10 @@
  *
  * `getMetricalAccentuationDataOf` returns a non-null datum with
  * `accentuationPatternDef = null` when the style resolves but the def name does not, and the
- * render then dereferences it unguarded: `TypeError: Cannot read properties of null (reading
- * 'getLength')` — the whole performance render throws. There is no performed function to
- * compare, so the span reads `⊥`. Contrast tempo and dynamics, whose unresolvable levels do
+ * render refuses it: `renderMetricalAccentuationToMap` throws a `MissingNodeError` ("the style in
+ * scope has no `<accentuationPatternDef name=…>`"), as Java's dereference of the null def dies,
+ * and the whole performance render fails. There is no performed function to compare, so the span
+ * reads `⊥`. Contrast tempo and dynamics, whose unresolvable levels do
  * have a performed value (the fabricated 100.0).
  *
  * An `<accentuationPattern>` before the map's first `<style>` switch is silently skipped even
@@ -362,9 +363,9 @@ export function readAccentuationSegments(
         kind: 'renderer-error',
         dateTicks: raw.dateTicks,
         detail:
-          `no <accentuationPatternDef name="${nameRef}"> in the style in scope: the datum is ` +
-          'non-null with a null def and the render dereferences it — TypeError, the whole ' +
-          'performance render throws, so the span is ⊥',
+          `no <accentuationPatternDef name="${nameRef}"> in the style in scope: the render ` +
+          'throws a MissingNodeError and the whole performance fails to render, so the span ' +
+          'is ⊥',
       });
       continue;
     }

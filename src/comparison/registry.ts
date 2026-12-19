@@ -1583,7 +1583,7 @@ const ORNAMENT_ROWS: readonly ComparisonRegistryRow[] = [
       '[convention]: "one more turn of the figure" is the smallest difference there is, and no ' +
       'perceptual constant exists for it. `-1` is admitted by the domain predicate as the ' +
       'documented extension rather than rejected as a negative count; any other unusable value ' +
-      'is logged by `parseOrnamentRepetitions` and falls back to 0, which the reader ' +
+      'is reported by `parseOrnamentRepetitions` and falls back to 0, which the reader ' +
       'reproduces rather than propagating a NaN.',
   },
   {

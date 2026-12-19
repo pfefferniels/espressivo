@@ -445,7 +445,7 @@ describe('valueDomain — the comparability gate on a RESOLVED value', () => {
     'articulation/articulation@detuneHz': [NaN, -Infinity],
     'ornamentation/ornament@scale': [NaN, Infinity],
     'ornamentation/ornament@note.order': [0.5, -1, 2, NaN],
-    // -1 is the extension; -2 is simply not a repeat count, and the renderer logs and uses 0.
+    // -1 is the extension; -2 is simply not a repeat count, and the renderer reports it and uses 0.
     'ornamentation/ornament@repetitions': [-2, NaN, Infinity],
     'ornamentation/dynamicsGradient@transition.from': [NaN, Infinity],
     'ornamentation/dynamicsGradient@transition.to': [NaN, -Infinity],
