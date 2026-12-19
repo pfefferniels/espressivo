@@ -1,7 +1,5 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
-import { attribute } from '../../../xml/tree.js';
-import { MPM_NAMESPACE } from '../../names.js';
-import { GenericMap } from './GenericMap.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import {
@@ -14,7 +12,8 @@ import { discard, mapPresent, unwrapOr, type Report } from '../../../prelude/ind
 import { DEFAULT_MOVEMENT_SAMPLE_MAX_STEP } from '../../RenderOptions.js';
 import type { RenderContext } from '../../RenderOptions.js';
 import type { Normalized } from '../../../units.js';
-import { patchAttribute, readId, readNumber, readString } from '../../../xml/attributes.js';
+import { attributeTextOf } from '../../../xml/attributes.js';
+import { NUMBER_CODEC, STRING_CODEC, type AttributeCodec } from '../../../xml/attributeTable.js';
 
 /**
  * Everything a `<movement>` element can say, for {@link MovementMap.addMovement} (RULE F5's
@@ -44,15 +43,38 @@ export interface AddMovementOptions {
 }
 
 /**
- * `@name` as a {@link Normalized}, for the two attributes RULE U3(b) brands.
+ * A {@link Normalized} number, for the two attributes RULE U3(b) brands.
  *
- * The reader is here rather than beside `readNumber` because it is where the cast belongs: a
- * raw number becomes a branded one by an `as` at a parse boundary, RULE U2 having ruled out
- * an `asNormalized(n)` converter. One site, so neither caller below carries one.
+ * The codec is where the cast belongs: a raw number becomes a branded one by an `as` at a parse
+ * boundary, RULE U2 having ruled out an `asNormalized(n)` converter.
  */
-function readNormalized(element: Element, name: string): Normalized | undefined {
-  return readNumber(element, name) as Normalized | undefined;
-}
+const NORMALIZED_CODEC: AttributeCodec<Normalized> = {
+  encode: String,
+  decode: (text) => parseFloat(text) as Normalized,
+};
+
+/**
+ * The `<movement>` element: each attribute named once, in the order
+ * {@link MovementMap.addMovement} writes them. That order is byte-visible; `controller` goes
+ * after `protraction` and before `xml:id` (MovementMap.java:120-121).
+ */
+const MOVEMENT: InstructionCodec<AddMovementOptions> = {
+  localName: 'movement',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    position: { name: 'position', codec: NORMALIZED_CODEC, required: false },
+    transitionTo: { name: 'transition.to', codec: NORMALIZED_CODEC, required: false },
+    curvature: { name: 'curvature', codec: NUMBER_CODEC, required: false },
+    protraction: { name: 'protraction', codec: NUMBER_CODEC, required: false },
+    controller: {
+      name: 'controller',
+      codec: STRING_CODEC,
+      required: false,
+      writeDefault: DEFAULT_CONTROLLER,
+    },
+    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
+  },
+};
 
 /**
  * An MPM `movementMap`: continuous controller movement, most commonly the sustain
@@ -83,32 +105,18 @@ export class MovementMap extends GenericMap {
   }
 
   /**
-   * Add a `<movement>`.
+   * Add a `<movement>`, after every entry already at its date.
    *
-   * Attribute order is `date`, `position`, `transition.to`, `curvature`, `protraction`,
-   * `controller`, `xml:id`, each omitted where the caller supplied nothing. Order is
-   * byte-visible; `controller` in particular goes after `protraction` and before `xml:id`
-   * (MovementMap.java:120-121).
+   * Attributes are written in the order of the `MOVEMENT` table: `date`, `position`,
+   * `transition.to`, `curvature`, `protraction`, `controller`, `xml:id`, each omitted where the
+   * caller supplied nothing — except `controller`, which defaults to `sustain`. That is also
+   * {@link resolveMovement}'s default for an absent one, so writing it out and leaving it off
+   * render the same.
    *
-   * `date` and `controller` are unconditional, `controller` defaulting to `sustain` — which is
-   * also {@link resolveMovement}'s default for an absent one, so writing it out and leaving it
-   * off render the same.
+   * @returns the new entry's index. O(entries).
    */
   addMovement(movement: AddMovementOptions): number {
-    const e = new Element('movement', MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(movement.date)));
-    if (movement.position !== undefined)
-      e.addAttribute(new Attribute('position', String(movement.position)));
-    if (movement.transitionTo !== undefined)
-      e.addAttribute(new Attribute('transition.to', String(movement.transitionTo)));
-    if (movement.curvature !== undefined)
-      e.addAttribute(new Attribute('curvature', String(movement.curvature)));
-    if (movement.protraction !== undefined)
-      e.addAttribute(new Attribute('protraction', String(movement.protraction)));
-    e.addAttribute(new Attribute('controller', movement.controller ?? DEFAULT_CONTROLLER));
-    if (movement.id !== undefined)
-      e.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', movement.id));
-    return this.insertElement({ key: movement.date, value: e }, false);
+    return this.addInstruction(MOVEMENT, movement);
   }
 
   /**
@@ -126,14 +134,15 @@ export class MovementMap extends GenericMap {
    * target still builds the transitioning arm and the span travels towards `NaN`.
    */
   getMovementDataOf(index: number, report: Report = discard): Movement | null {
-    const i = this.resolveEntryIndex(index, 'movement');
+    const i = this.resolveEntryIndex(index, MOVEMENT.localName);
     if (i < 0) return null;
     const entry = this.entryAt(i);
     const e = entry.value;
+    const a = MOVEMENT.attributes;
 
-    const posAtt = attribute('position', e);
+    const positionText = attributeTextOf(e, a.position.name);
     let position: number;
-    if (posAtt === null) {
+    if (positionText === null) {
       const inherited = this.getPreviousPosition(i);
       if (inherited === null) {
         report(
@@ -142,7 +151,7 @@ export class MovementMap extends GenericMap {
         return null;
       }
       position = inherited;
-    } else position = parseFloat(posAtt.getValue());
+    } else position = parseFloat(positionText);
 
     // Parsed since 2026-08-08 (MovementMap.java:182-192). Previously the shape and the
     // target controller written into a `<movement>` were ignored on the way back out, so
@@ -150,15 +159,15 @@ export class MovementMap extends GenericMap {
     // "sustain") regardless of the XML.
     return resolveMovement({
       startDate: entry.key,
-      endDate: this.nextDateOfType(i, 'movement'),
+      endDate: this.nextDateOfType(i, MOVEMENT.localName),
       position: position as Normalized,
       transitionTo: mapPresent(
-        attribute('transition.to', e),
-        (a) => parseFloat(a.getValue()) as Normalized,
+        attributeTextOf(e, a.transitionTo.name),
+        a.transitionTo.codec.decode,
       ),
-      curvature: mapPresent(attribute('curvature', e), (a) => parseFloat(a.getValue())),
-      protraction: mapPresent(attribute('protraction', e), (a) => parseFloat(a.getValue())),
-      controller: mapPresent(attribute('controller', e), (a) => a.getValue()),
+      curvature: mapPresent(attributeTextOf(e, a.curvature.name), parseFloat),
+      protraction: mapPresent(attributeTextOf(e, a.protraction.name), parseFloat),
+      controller: attributeTextOf(e, a.controller.name),
     });
   }
 
@@ -175,8 +184,8 @@ export class MovementMap extends GenericMap {
   private getPreviousPosition(index: number): number | null {
     for (let j = index - 1; j >= 0; --j) {
       const previous = this.entryAt(j).value;
-      if (previous.getLocalName() === 'movement') {
-        const ttAtt = previous.getAttribute('transition.to');
+      if (previous.getLocalName() === MOVEMENT.localName) {
+        const ttAtt = previous.getAttribute(MOVEMENT.attributes.transitionTo.name);
         return ttAtt === null ? null : parseFloat(ttAtt.getValue());
       }
     }
@@ -185,7 +194,8 @@ export class MovementMap extends GenericMap {
 
   /**
    * The movement at `index` as the options that would write it — the document as it stands,
-   * with nothing inherited and nothing defaulted. Null if the entry is not a `<movement>`.
+   * with nothing inherited and nothing defaulted. Null if the entry is not a `<movement>` or
+   * lacks `@date`.
    *
    * The complement of {@link getMovementDataOf}, not a variant of it: that one answers what
    * the renderer will do, this one what the document says. `@position` is where the two are
@@ -196,48 +206,18 @@ export class MovementMap extends GenericMap {
    * every `<movement>` this library produced reports one.
    */
   getMovementOptionsOf(index: number): AddMovementOptions | null {
-    const i = this.resolveEntryIndex(index, 'movement');
-    if (i < 0) return null;
-
-    const entry = this.entryAt(i);
-    const e = entry.value;
-
-    return {
-      date: readNumber(e, 'date') ?? entry.key,
-      position: readNormalized(e, 'position'),
-      transitionTo: readNormalized(e, 'transition.to'),
-      curvature: readNumber(e, 'curvature'),
-      protraction: readNumber(e, 'protraction'),
-      controller: readString(e, 'controller'),
-      id: readId(e),
-    };
+    return this.instructionOptionsOf(index, MOVEMENT);
   }
 
   /**
    * Patch the `<movement>` at `index` in place: a field the patch omits is left alone, one it
-   * carries as `undefined` has its attribute removed, anything else is written.
-   *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * carries as `undefined` has its attribute removed, anything else is written. Patching `date`
+   * re-sorts the map ({@link GenericMap.updateInstructionAt}).
    *
    * @returns false if the entry is not a `<movement>`, in which case nothing was written.
    */
   updateMovementAt(index: number, patch: Partial<AddMovementOptions>): boolean {
-    const i = this.resolveEntryIndex(index, 'movement');
-    if (i < 0) return false;
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, patch, 'date');
-    patchAttribute(e, patch, 'position');
-    patchAttribute(e, patch, 'transitionTo', 'transition.to');
-    patchAttribute(e, patch, 'curvature');
-    patchAttribute(e, patch, 'protraction');
-    patchAttribute(e, patch, 'controller');
-    patchAttribute(e, patch, 'id', 'xml:id');
-
-    if ('date' in patch) this.sort();
-    return true;
+    return this.updateInstructionAt(index, MOVEMENT, patch);
   }
 
   /**

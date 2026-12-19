@@ -185,9 +185,13 @@ RULE C2 (no static-only classes). A class with only static members is a module o
 
 RULE C3 (instruction data are records). An MPM instruction's data is a `readonly` record in
 `src/mpm/elements/maps/data/`, read by its map's `get<X>DataOf` and written from an `Add<X>Options`
-object. Arithmetic shared between instruction kinds lives in pure modules there (`bezier.ts`,
-`noteOrder.ts`, `ornamentExpansion.ts`): no XML, no class, no state, no logging; diagnostics are
-returned.
+object. A kind's attribute table (`src/xml/attributeTable.ts`) names each attribute once, with its
+codec and write order; `add<X>`, `get<X>OptionsOf` and `update<X>At` derive from it, and
+`get<X>DataOf` takes its names and decoders from it. Ornamentation has no table: its note pool is
+child content, and its v2 writer has omission rules of its own. Imprecision distributions are
+written positionally and have no options or patch surface to derive. Arithmetic shared between
+instruction kinds lives in pure modules there (`bezier.ts`, `noteOrder.ts`, `ornamentExpansion.ts`):
+no XML, no class, no state, no logging; diagnostics are returned.
 
 ### 3.5 Mutation
 
@@ -301,7 +305,8 @@ draws, never by timing. Timing belongs to `npm run bench`.
 RULE T4 (fixture blind spots). A change on a path no fixture reaches is not proven by the byte gate;
 it needs a test that fails when the change is reverted. Known blind spots: documents with more than
 one `mdiv` (converter state lifetimes, pinned in `tests/mei/Mei2MsmConverter.test.ts`), `<choice>`,
-`absoluteDurationChange`, and the millisecond-domain ornament renderer.
+`absoluteDurationChange`, the millisecond-domain ornament renderer, and writing instructions: no
+fixture calls `add<X>` or `update<X>At`, so each map's test file pins its kind's written bytes.
 
 ## 4. Direction
 
@@ -310,11 +315,10 @@ and no inheritance or incidental data structures. In order:
 
 1. Documents are values. MSM and MPM are parsed once at the boundary into immutable, validated
    records (`readMsm`, `readMpm` returning a `Result` with attribute-level errors) and serialized
-   once at the end; per-kind codec tables replace the hand-written attribute lists of each
-   instruction. `Mei`, `Msm` and `Mpm` already hold their document rather than inherit it. One
-   map kind at a time, tempo
-   first; the risk is attribute order and number spelling on write, so each kind lands only with
-   `npm run gate` green.
+   once at the end. `Mei`, `Msm` and `Mpm` already hold their document rather than inherit it, and
+   every instruction kind but ornamentation and imprecision names its attributes once, in a codec
+   table (RULE C3). The risk is attribute order and number spelling on write, which the gate does
+   not see (RULE T4).
 2. One MPM reader for renderer, expression and comparison, replacing the parallel readers in
    `src/expression/` and the duplicated part matching and frame reading. Two of those readers
    disagree today, so unifying them changes one consumer's output; decide which is right and record

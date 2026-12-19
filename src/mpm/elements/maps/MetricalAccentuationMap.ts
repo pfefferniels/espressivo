@@ -1,19 +1,13 @@
-import { Attribute, Element } from '../../../xml/XomTypes.js';
+import type { Element } from '../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../xml/tree.js';
 import { MissingNodeError } from '../../../xml/errors.js';
-import { MPM_NAMESPACE } from '../../names.js';
 import { elementAt } from '../../../prelude/index.js';
-import { GenericMap } from './GenericMap.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import type { MetricalAccentuation } from './data/metricalAccentuation.js';
-import {
-  patchAttribute,
-  readBoolean,
-  readId,
-  readNumber,
-  readString,
-} from '../../../xml/attributes.js';
+import { attributeTextOf } from '../../../xml/attributes.js';
+import { BOOLEAN_CODEC, NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 
 /**
  * Everything an `<accentuationPattern>` element can say, for
@@ -41,6 +35,23 @@ export interface AddAccentuationPatternOptions {
   /** `xml:id` of the accentuationPattern element. */
   readonly id?: string;
 }
+
+/**
+ * The `<accentuationPattern>` element: each attribute named once, in the order
+ * {@link MetricalAccentuationMap.addAccentuationPattern} writes them. That order is
+ * byte-visible.
+ */
+const ACCENTUATION_PATTERN: InstructionCodec<AddAccentuationPatternOptions> = {
+  localName: 'accentuationPattern',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    accentuationPatternDefName: { name: 'name.ref', codec: STRING_CODEC, required: true },
+    scale: { name: 'scale', codec: NUMBER_CODEC, required: true },
+    loop: { name: 'loop', codec: BOOLEAN_CODEC, required: false },
+    stickToMeasures: { name: 'stickToMeasures', codec: BOOLEAN_CODEC, required: false },
+    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
+  },
+};
 
 /**
  * An MPM `metricalAccentuationMap`: the emphasis pattern of the metre — the reason a
@@ -79,15 +90,18 @@ export class MetricalAccentuationMap extends GenericMap {
   }
 
   /**
-   * Add an `<accentuationPattern>`.
+   * Add an `<accentuationPattern>`, after every entry already at its date.
    *
-   * Attribute order is `date`, `name.ref`, `scale`, `loop`, `stickToMeasures`, `xml:id`, the
-   * last three omitted where the caller supplied nothing. `loop="false"` and
-   * `stickToMeasures="false"` are written where they are supplied as `false`, which is not the
-   * same document as leaving them out even though it renders the same.
+   * Attributes are written in the order of the `ACCENTUATION_PATTERN` table: `date`,
+   * `name.ref`, `scale`, `loop`, `stickToMeasures`, `xml:id`, the last three omitted where the
+   * caller supplied nothing. `loop="false"` and `stickToMeasures="false"` are written where they
+   * are supplied as `false`, which is not the same document as leaving them out even though it
+   * renders the same.
    *
    * The positional form is the older one and writes exactly what the options form writes; only
    * the options form can carry an `xml:id`.
+   *
+   * @returns the new entry's index. O(entries).
    */
   addAccentuationPattern(options: AddAccentuationPatternOptions): number;
   addAccentuationPattern(
@@ -118,17 +132,7 @@ export class MetricalAccentuationMap extends GenericMap {
             loop: args[3],
             stickToMeasures: args[4],
           };
-
-    const e = new Element('accentuationPattern', MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(options.date)));
-    e.addAttribute(new Attribute('name.ref', options.accentuationPatternDefName));
-    e.addAttribute(new Attribute('scale', String(options.scale)));
-    if (options.loop !== undefined) e.addAttribute(new Attribute('loop', String(options.loop)));
-    if (options.stickToMeasures !== undefined)
-      e.addAttribute(new Attribute('stickToMeasures', String(options.stickToMeasures)));
-    if (options.id !== undefined)
-      e.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', options.id));
-    return this.insertElement({ key: options.date, value: e }, false);
+    return this.addInstruction(ACCENTUATION_PATTERN, options);
   }
 
   /**
@@ -142,37 +146,37 @@ export class MetricalAccentuationMap extends GenericMap {
    * of {@link MetricalAccentuation}. The no-style case above it is the skip.
    */
   getMetricalAccentuationDataOf(index: number): MetricalAccentuation | null {
-    const i = this.resolveEntryIndex(index, 'accentuationPattern');
+    const i = this.resolveEntryIndex(index, ACCENTUATION_PATTERN.localName);
     if (i < 0) return null;
     const entry = this.entryAt(i);
     const e = entry.value;
+    const a = ACCENTUATION_PATTERN.attributes;
 
-    const nameRefAtt = attribute('name.ref', e);
-    if (nameRefAtt === null) return null;
-    const scaleAtt = attribute('scale', e);
-    if (scaleAtt === null) return null;
+    const accentuationPatternDefName = attributeTextOf(e, a.accentuationPatternDefName.name);
+    if (accentuationPatternDefName === null) return null;
+    const scale = attributeTextOf(e, a.scale.name);
+    if (scale === null) return null;
     const style = this.getStyle('metricalAccentuation', this.findStyleNameAt(i));
     if (style === null) return null;
 
-    const accentuationPatternDefName = nameRefAtt.getValue();
-    const loopAtt = attribute('loop', e);
-    const stmAtt = attribute('stickToMeasures', e);
+    const loop = attributeTextOf(e, a.loop.name);
+    const stickToMeasures = attributeTextOf(e, a.stickToMeasures.name);
 
     return {
       startDate: entry.key,
-      endDate: this.nextDateOfType(i, 'accentuationPattern'),
+      endDate: this.nextDateOfType(i, ACCENTUATION_PATTERN.localName),
       accentuationPatternDefName,
       accentuationPatternDef: style.getDef(accentuationPatternDefName) ?? null,
-      scale: parseFloat(scaleAtt.getValue()),
-      loop: loopAtt !== null && loopAtt.getValue() === 'true',
-      stickToMeasures: stmAtt === null || stmAtt.getValue() === 'true',
+      scale: a.scale.codec.decode(scale),
+      loop: loop !== null && a.loop.codec.decode(loop),
+      stickToMeasures: stickToMeasures === null || a.stickToMeasures.codec.decode(stickToMeasures),
     };
   }
 
   /**
    * The accentuation instruction at `index` as the options that would write it — the document
    * as it stands, with nothing defaulted. Null if the entry is not an `<accentuationPattern>`,
-   * or carries neither `@name.ref` nor `@scale`.
+   * or lacks `@date`, `@name.ref` or `@scale`.
    *
    * The complement of {@link getMetricalAccentuationDataOf}, not a variant of it: that one
    * answers what the renderer will do, this one what the document says. An absent
@@ -181,32 +185,13 @@ export class MetricalAccentuationMap extends GenericMap {
    * defines is still an instruction, and is readable and patchable as one.
    */
   getAccentuationPatternOptionsOf(index: number): AddAccentuationPatternOptions | null {
-    const i = this.resolveEntryIndex(index, 'accentuationPattern');
-    if (i < 0) return null;
-
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const accentuationPatternDefName = readString(e, 'name.ref');
-    const scale = readNumber(e, 'scale');
-    if (accentuationPatternDefName === undefined || scale === undefined) return null;
-
-    return {
-      date: readNumber(e, 'date') ?? entry.key,
-      accentuationPatternDefName,
-      scale,
-      loop: readBoolean(e, 'loop'),
-      stickToMeasures: readBoolean(e, 'stickToMeasures'),
-      id: readId(e),
-    };
+    return this.instructionOptionsOf(index, ACCENTUATION_PATTERN);
   }
 
   /**
    * Patch the `<accentuationPattern>` at `index` in place: a field the patch omits is left
    * alone, one it carries as `undefined` has its attribute removed, anything else is written.
-   *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * Patching `date` re-sorts the map ({@link GenericMap.updateInstructionAt}).
    *
    * @returns false if the entry is not an `<accentuationPattern>`, in which case nothing was
    *   written.
@@ -215,19 +200,7 @@ export class MetricalAccentuationMap extends GenericMap {
     index: number,
     patch: Partial<AddAccentuationPatternOptions>,
   ): boolean {
-    const i = this.resolveEntryIndex(index, 'accentuationPattern');
-    if (i < 0) return false;
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, patch, 'date');
-    patchAttribute(e, patch, 'accentuationPatternDefName', 'name.ref');
-    patchAttribute(e, patch, 'scale');
-    patchAttribute(e, patch, 'loop');
-    patchAttribute(e, patch, 'stickToMeasures');
-    patchAttribute(e, patch, 'id', 'xml:id');
-
-    if ('date' in patch) this.sort();
-    return true;
+    return this.updateInstructionAt(index, ACCENTUATION_PATTERN, patch);
   }
 
   /**

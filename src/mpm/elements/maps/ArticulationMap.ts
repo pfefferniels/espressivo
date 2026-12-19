@@ -3,9 +3,10 @@ import { attribute, getAttributeValue } from '../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
 import { discard, elementAt, type Report } from '../../../prelude/index.js';
-import { GenericMap } from './GenericMap.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
+import { attributeTextOf } from '../../../xml/attributes.js';
 import {
   articulateNote,
   NEUTRAL_ARTICULATION_MODIFIERS,
@@ -13,7 +14,7 @@ import {
 } from './data/articulation.js';
 import { ArticulationDef } from '../styles/defs/ArticulationDef.js';
 import type { ArticulationStyle } from '../styles/style.js';
-import { patchAttribute, readId, readNumber, readString } from '../../../xml/attributes.js';
+import { NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 
 /**
  * Everything {@link ArticulationMap.addArticulation} can write into an `<articulation>`
@@ -65,6 +66,44 @@ export interface AddArticulationOptions {
 }
 
 /**
+ * The `<articulation>` element: each attribute named once, in the order
+ * {@link ArticulationMap.addArticulation} writes them. That order is byte-visible.
+ */
+const ARTICULATION: InstructionCodec<AddArticulationOptions> = {
+  localName: 'articulation',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: true },
+    noteid: { name: 'noteid', codec: STRING_CODEC, required: false },
+    absoluteDuration: { name: 'absoluteDuration', codec: NUMBER_CODEC, required: false },
+    absoluteDurationChange: {
+      name: 'absoluteDurationChange',
+      codec: NUMBER_CODEC,
+      required: false,
+    },
+    relativeDuration: { name: 'relativeDuration', codec: NUMBER_CODEC, required: false },
+    absoluteDurationMs: { name: 'absoluteDurationMs', codec: NUMBER_CODEC, required: false },
+    absoluteDurationChangeMs: {
+      name: 'absoluteDurationChangeMs',
+      codec: NUMBER_CODEC,
+      required: false,
+    },
+    absoluteDelay: { name: 'absoluteDelay', codec: NUMBER_CODEC, required: false },
+    absoluteDelayMs: { name: 'absoluteDelayMs', codec: NUMBER_CODEC, required: false },
+    absoluteVelocity: { name: 'absoluteVelocity', codec: NUMBER_CODEC, required: false },
+    absoluteVelocityChange: {
+      name: 'absoluteVelocityChange',
+      codec: NUMBER_CODEC,
+      required: false,
+    },
+    relativeVelocity: { name: 'relativeVelocity', codec: NUMBER_CODEC, required: false },
+    detuneCents: { name: 'detuneCents', codec: NUMBER_CODEC, required: false },
+    detuneHz: { name: 'detuneHz', codec: NUMBER_CODEC, required: false },
+    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
+  },
+};
+
+/**
  * An MPM `articulationMap`: staccato, accent, tenuto and the rest — per-note changes to
  * duration, velocity, onset and tuning.
  *
@@ -103,57 +142,20 @@ export class ArticulationMap extends GenericMap {
   }
 
   /**
-   * Add an `<articulation>`, with any of the twelve modifiers {@link Articulation} reads.
+   * Add an `<articulation>`, with any of the twelve modifiers {@link Articulation} reads, after
+   * every entry already at its date.
    *
-   * Attribute order is `date`, `name.ref`, `noteid`, then the modifiers — `absoluteDuration`,
-   * `absoluteDurationChange`, `relativeDuration`, `absoluteDurationMs`,
-   * `absoluteDurationChangeMs`, `absoluteDelay`, `absoluteDelayMs`, `absoluteVelocity`,
-   * `absoluteVelocityChange`, `relativeVelocity`, `detuneCents`, `detuneHz` — and `xml:id`
-   * last, each omitted where the caller supplied nothing. Order is byte-visible: the first
-   * three modifiers keep the positions they had before the other nine became writable, so a
-   * call site that names only those produces the bytes it always did.
+   * Attributes are written in the order of the `ARTICULATION` table: `date`, `name.ref`,
+   * `noteid`, then the modifiers — `absoluteDuration`, `absoluteDurationChange`,
+   * `relativeDuration`, `absoluteDurationMs`, `absoluteDurationChangeMs`, `absoluteDelay`,
+   * `absoluteDelayMs`, `absoluteVelocity`, `absoluteVelocityChange`, `relativeVelocity`,
+   * `detuneCents`, `detuneHz` — and `xml:id` last, each omitted where the caller supplied
+   * nothing.
+   *
+   * @returns the new entry's index. O(entries).
    */
   addArticulation(articulation: AddArticulationOptions): number {
-    const e = new Element('articulation', MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(articulation.date)));
-    e.addAttribute(new Attribute('name.ref', articulation.nameRef));
-    if (articulation.noteid !== undefined)
-      e.addAttribute(new Attribute('noteid', articulation.noteid));
-    if (articulation.absoluteDuration !== undefined)
-      e.addAttribute(new Attribute('absoluteDuration', String(articulation.absoluteDuration)));
-    if (articulation.absoluteDurationChange !== undefined)
-      e.addAttribute(
-        new Attribute('absoluteDurationChange', String(articulation.absoluteDurationChange)),
-      );
-    if (articulation.relativeDuration !== undefined)
-      e.addAttribute(new Attribute('relativeDuration', String(articulation.relativeDuration)));
-    if (articulation.absoluteDurationMs !== undefined)
-      e.addAttribute(new Attribute('absoluteDurationMs', String(articulation.absoluteDurationMs)));
-    if (articulation.absoluteDurationChangeMs !== undefined)
-      e.addAttribute(
-        new Attribute('absoluteDurationChangeMs', String(articulation.absoluteDurationChangeMs)),
-      );
-    if (articulation.absoluteDelay !== undefined)
-      e.addAttribute(new Attribute('absoluteDelay', String(articulation.absoluteDelay)));
-    if (articulation.absoluteDelayMs !== undefined)
-      e.addAttribute(new Attribute('absoluteDelayMs', String(articulation.absoluteDelayMs)));
-    if (articulation.absoluteVelocity !== undefined)
-      e.addAttribute(new Attribute('absoluteVelocity', String(articulation.absoluteVelocity)));
-    if (articulation.absoluteVelocityChange !== undefined)
-      e.addAttribute(
-        new Attribute('absoluteVelocityChange', String(articulation.absoluteVelocityChange)),
-      );
-    if (articulation.relativeVelocity !== undefined)
-      e.addAttribute(new Attribute('relativeVelocity', String(articulation.relativeVelocity)));
-    if (articulation.detuneCents !== undefined)
-      e.addAttribute(new Attribute('detuneCents', String(articulation.detuneCents)));
-    if (articulation.detuneHz !== undefined)
-      e.addAttribute(new Attribute('detuneHz', String(articulation.detuneHz)));
-    if (articulation.id !== undefined)
-      e.addAttribute(
-        new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', articulation.id),
-      );
-    return this.insertElement({ key: articulation.date, value: e }, false);
+    return this.addInstruction(ARTICULATION, articulation);
   }
 
   addArticulationStyleSwitch(
@@ -189,59 +191,60 @@ export class ArticulationMap extends GenericMap {
    * (`#note123`) while the map is keyed by bare IDs.
    */
   getArticulationDataOf(index: number): Articulation | null {
-    const i = this.resolveEntryIndex(index, 'articulation');
+    const i = this.resolveEntryIndex(index, ARTICULATION.localName);
     if (i < 0) return null;
     const entry = this.entryAt(i);
     const e = entry.value;
+    const a = ARTICULATION.attributes;
 
     const style = this.findStyle(i);
-    const nameRef = attribute('name.ref', e);
-    const articulationDefName = nameRef === null ? null : nameRef.getValue();
+    const articulationDefName = attributeTextOf(e, a.nameRef.name);
     const articulationDef =
       style === null || articulationDefName === null
         ? null
         : (style.getDef(articulationDefName) ?? null);
 
-    // `'id'`, not `'xml:id'`: `attribute()` matches local names only. PARITY.md §1.
-    const xmlId = attribute('id', e);
-    const noteid = attribute('noteid', e);
+    // `attributeTextOf` finds `xml:id` by its local name `id`, as `attribute()` matches local
+    // names only. PARITY.md §1.
+    const xmlId = attributeTextOf(e, a.id.name);
+    const noteid = attributeTextOf(e, a.noteid.name);
 
     // null = attribute absent, so the field keeps its neutral. Reads through `parseFloat`
     // rather than `ArticulationDef.parseData`'s `parseJavaDouble`: a def can be skipped by the
     // factory above it, an articulation entry cannot, so there is nowhere for a
     // NumberFormatError to go. One of the map-level reads PARITY.md's P1 entry leaves open.
-    const numeric = (name: string): number | null => {
-      const a = attribute(name, e);
-      return a === null ? null : parseFloat(a.getValue());
+    const numeric = (field: { readonly name: string }): number | null => {
+      const text = attributeTextOf(e, field.name);
+      return text === null ? null : parseFloat(text);
     };
     const neutral = NEUTRAL_ARTICULATION_MODIFIERS;
 
     return {
-      xmlId: xmlId === null ? null : xmlId.getValue(),
+      xmlId,
       date: entry.key,
-      noteid: noteid === null ? null : noteid.getValue().substring(1),
+      noteid: noteid === null ? null : noteid.substring(1),
       articulationDefName,
       articulationDef,
-      absoluteDuration: numeric('absoluteDuration') ?? neutral.absoluteDuration,
-      absoluteDurationChange: numeric('absoluteDurationChange') ?? neutral.absoluteDurationChange,
-      relativeDuration: numeric('relativeDuration') ?? neutral.relativeDuration,
-      absoluteDurationMs: numeric('absoluteDurationMs') ?? neutral.absoluteDurationMs,
+      absoluteDuration: numeric(a.absoluteDuration) ?? neutral.absoluteDuration,
+      absoluteDurationChange: numeric(a.absoluteDurationChange) ?? neutral.absoluteDurationChange,
+      relativeDuration: numeric(a.relativeDuration) ?? neutral.relativeDuration,
+      absoluteDurationMs: numeric(a.absoluteDurationMs) ?? neutral.absoluteDurationMs,
       absoluteDurationChangeMs:
-        numeric('absoluteDurationChangeMs') ?? neutral.absoluteDurationChangeMs,
-      absoluteVelocityChange: numeric('absoluteVelocityChange') ?? neutral.absoluteVelocityChange,
-      absoluteVelocity: numeric('absoluteVelocity') ?? neutral.absoluteVelocity,
-      relativeVelocity: numeric('relativeVelocity') ?? neutral.relativeVelocity,
-      absoluteDelayMs: numeric('absoluteDelayMs') ?? neutral.absoluteDelayMs,
-      absoluteDelay: numeric('absoluteDelay') ?? neutral.absoluteDelay,
-      detuneCents: numeric('detuneCents') ?? neutral.detuneCents,
-      detuneHz: numeric('detuneHz') ?? neutral.detuneHz,
+        numeric(a.absoluteDurationChangeMs) ?? neutral.absoluteDurationChangeMs,
+      absoluteVelocityChange: numeric(a.absoluteVelocityChange) ?? neutral.absoluteVelocityChange,
+      absoluteVelocity: numeric(a.absoluteVelocity) ?? neutral.absoluteVelocity,
+      relativeVelocity: numeric(a.relativeVelocity) ?? neutral.relativeVelocity,
+      absoluteDelayMs: numeric(a.absoluteDelayMs) ?? neutral.absoluteDelayMs,
+      absoluteDelay: numeric(a.absoluteDelay) ?? neutral.absoluteDelay,
+      detuneCents: numeric(a.detuneCents) ?? neutral.detuneCents,
+      detuneHz: numeric(a.detuneHz) ?? neutral.detuneHz,
     };
   }
 
   /**
    * The articulation at `index` as the options that would write it — the document as it stands,
    * with no def resolved and no modifier defaulted. Null if the entry is not an
-   * `<articulation>`, or carries no `@name.ref`, which {@link addArticulation} requires.
+   * `<articulation>`, or lacks `@date` or `@name.ref`, which {@link addArticulation} requires.
    *
    * The complement of {@link getArticulationDataOf}, not a variant of it: that one answers what
    * the renderer will do, this one what the document says. Two differences follow from that.
@@ -252,67 +255,18 @@ export class ArticulationMap extends GenericMap {
    * and what it has to be handed back.
    */
   getArticulationOptionsOf(index: number): AddArticulationOptions | null {
-    const i = this.resolveEntryIndex(index, 'articulation');
-    if (i < 0) return null;
-
-    const e = this.entryAt(i).value;
-    const nameRef = readString(e, 'name.ref');
-    if (nameRef === undefined) return null;
-
-    return {
-      date: readNumber(e, 'date') ?? this.entryAt(i).key,
-      nameRef,
-      noteid: readString(e, 'noteid'),
-      absoluteDuration: readNumber(e, 'absoluteDuration'),
-      absoluteDurationChange: readNumber(e, 'absoluteDurationChange'),
-      relativeDuration: readNumber(e, 'relativeDuration'),
-      absoluteDurationMs: readNumber(e, 'absoluteDurationMs'),
-      absoluteDurationChangeMs: readNumber(e, 'absoluteDurationChangeMs'),
-      absoluteDelay: readNumber(e, 'absoluteDelay'),
-      absoluteDelayMs: readNumber(e, 'absoluteDelayMs'),
-      absoluteVelocity: readNumber(e, 'absoluteVelocity'),
-      absoluteVelocityChange: readNumber(e, 'absoluteVelocityChange'),
-      relativeVelocity: readNumber(e, 'relativeVelocity'),
-      detuneCents: readNumber(e, 'detuneCents'),
-      detuneHz: readNumber(e, 'detuneHz'),
-      id: readId(e),
-    };
+    return this.instructionOptionsOf(index, ARTICULATION);
   }
 
   /**
    * Patch the `<articulation>` at `index` in place: a field the patch omits is left alone, one
-   * it carries as `undefined` has its attribute removed, anything else is written.
-   *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * it carries as `undefined` has its attribute removed, anything else is written. Patching
+   * `date` re-sorts the map ({@link GenericMap.updateInstructionAt}).
    *
    * @returns false if the entry is not an `<articulation>`, in which case nothing was written.
    */
   updateArticulationAt(index: number, patch: Partial<AddArticulationOptions>): boolean {
-    const i = this.resolveEntryIndex(index, 'articulation');
-    if (i < 0) return false;
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, patch, 'date');
-    patchAttribute(e, patch, 'nameRef', 'name.ref');
-    patchAttribute(e, patch, 'noteid');
-    patchAttribute(e, patch, 'absoluteDuration');
-    patchAttribute(e, patch, 'absoluteDurationChange');
-    patchAttribute(e, patch, 'relativeDuration');
-    patchAttribute(e, patch, 'absoluteDurationMs');
-    patchAttribute(e, patch, 'absoluteDurationChangeMs');
-    patchAttribute(e, patch, 'absoluteDelay');
-    patchAttribute(e, patch, 'absoluteDelayMs');
-    patchAttribute(e, patch, 'absoluteVelocity');
-    patchAttribute(e, patch, 'absoluteVelocityChange');
-    patchAttribute(e, patch, 'relativeVelocity');
-    patchAttribute(e, patch, 'detuneCents');
-    patchAttribute(e, patch, 'detuneHz');
-    patchAttribute(e, patch, 'id', 'xml:id');
-
-    if ('date' in patch) this.sort();
-    return true;
+    return this.updateInstructionAt(index, ARTICULATION, patch);
   }
 
   /** The articulation style in force at `index`, or null where no switch precedes it. */

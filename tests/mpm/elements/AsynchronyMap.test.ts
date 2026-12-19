@@ -59,6 +59,19 @@ describe('AsynchronyMap', () => {
       expect(map.getElement(2)!.getAttributeValue('date')).toBe('960');
     });
 
+    /**
+     * The whole element, byte for byte: no fixture writes an `<asynchrony>`, so this pins the
+     * attribute order and number spelling `addAsynchrony` writes (RULE T4).
+     */
+    it('should write every attribute in serialization order', () => {
+      const map = AsynchronyMap.createAsynchronyMap();
+      const index = map.addAsynchrony({ date: 720, millisecondsOffset: -12.5, id: 'asyn-1' });
+      expect(map.getElement(index)!.toXML()).toBe(
+        '<asynchrony xmlns="http://www.cemfi.de/mpm/ns/1.0" date="720" milliseconds.offset="-12.5" ' +
+          'xml:id="asyn-1" />',
+      );
+    });
+
     it('should support positive and negative offsets', () => {
       const map = AsynchronyMap.createAsynchronyMap();
       map.addAsynchrony(0, 100);

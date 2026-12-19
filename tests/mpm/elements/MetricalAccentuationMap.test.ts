@@ -78,6 +78,26 @@ describe('MetricalAccentuationMap', () => {
       expect(map.getElement(2)!.getAttributeValue('date')).toBe('960');
     });
 
+    /**
+     * The whole element, byte for byte: no fixture writes an `<accentuationPattern>`, so this
+     * pins the attribute order and number spelling `addAccentuationPattern` writes (RULE T4).
+     */
+    it('should write every attribute in serialization order', () => {
+      const map = MetricalAccentuationMap.createMetricalAccentuationMap();
+      const index = map.addAccentuationPattern({
+        id: 'acc-1',
+        stickToMeasures: true,
+        loop: false,
+        scale: 2,
+        accentuationPatternDefName: 'threeFour',
+        date: 720,
+      });
+      expect(map.getElement(index)!.toXML()).toBe(
+        '<accentuationPattern xmlns="http://www.cemfi.de/mpm/ns/1.0" date="720" ' +
+          'name.ref="threeFour" scale="2" loop="false" stickToMeasures="true" xml:id="acc-1" />',
+      );
+    });
+
     it('should not add loop/stickToMeasures if not provided', () => {
       const map = MetricalAccentuationMap.createMetricalAccentuationMap();
       const index = map.addAccentuationPattern(0, 'myPattern', 1.0);

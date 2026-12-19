@@ -1,7 +1,6 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
-import { attribute, getAttributeValue } from '../../../xml/tree.js';
-import { MPM_NAMESPACE } from '../../names.js';
-import { GenericMap } from './GenericMap.js';
+import { getAttributeValue } from '../../../xml/tree.js';
+import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import {
@@ -12,13 +11,13 @@ import {
 } from './data/dynamics.js';
 import { numericDynamicsValue } from '../styles/style.js';
 import { discard, elementAt, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
+import { attributeTextOf } from '../../../xml/attributes.js';
 import {
-  patchAttribute,
-  readBoolean,
-  readId,
-  readNumber,
-  readNumberOrString,
-} from '../../../xml/attributes.js';
+  NUMBER_CODEC,
+  NUMBER_OR_STRING_CODEC,
+  STRING_CODEC,
+  TRUE_OR_ABSENT_CODEC,
+} from '../../../xml/attributeTable.js';
 
 /**
  * Everything a `<dynamics>` element can say, for {@link DynamicsMap.addDynamics} (RULE F5's
@@ -41,11 +40,74 @@ export interface AddDynamicsOptions {
   readonly curvature?: number;
   /** `@protraction`, clamped into `[-1, 1]` on the way out. */
   readonly protraction?: number;
-  /** `@subNoteDynamics`; written only when true, which is the only value the schema uses. */
+  /**
+   * `@subNoteDynamics`; written only when true, which is the only value the schema uses. False
+   * is spelled by the attribute's absence, on add and on patch alike.
+   */
   readonly subNoteDynamics?: boolean;
   /** `xml:id` of the dynamics element. */
   readonly id?: string;
 }
+
+/**
+ * Curvature is a fraction of the segment's own extent, so only `[0, 1]` denotes anything; a
+ * value outside it is corrected and reported rather than let through into the Bézier's control
+ * points. Both clamps run wherever a curve parameter enters or leaves the map —
+ * {@link DynamicsMap.getDynamicsDataOf} on the way in, the `DYNAMICS` table's codecs on the way
+ * out — so an out-of-range value can neither be written to a document nor read back out of one.
+ */
+function clampCurvature(curvature: number, report: Report): number {
+  if (curvature < 0.0) {
+    report(`Invalid curvature value: ${String(curvature)} < 0.0. Setting it to 0.0.`);
+    return 0.0;
+  }
+  if (curvature > 1.0) {
+    report(`Invalid curvature value: ${String(curvature)} > 1.0. Setting it to 1.0.`);
+    return 1.0;
+  }
+  return curvature;
+}
+
+/** Protraction skews the curve towards one end; `[-1, 1]`. See {@link clampCurvature}. */
+function clampProtraction(protraction: number, report: Report): number {
+  if (protraction < -1.0) {
+    report(`Invalid protraction value: ${String(protraction)} < -1.0. Setting it to -1.0.`);
+    return -1.0;
+  }
+  if (protraction > 1.0) {
+    report(`Invalid protraction value: ${String(protraction)} > 1.0. Setting it to 1.0.`);
+    return 1.0;
+  }
+  return protraction;
+}
+
+/**
+ * The `<dynamics>` element: each attribute named once, in the order
+ * {@link DynamicsMap.addDynamics} writes them. That order is byte-visible.
+ *
+ * The curve parameters are clamped when written and read back as written, so a document saying
+ * `curvature="5"` reports so through {@link DynamicsMap.getDynamicsOptionsOf}.
+ */
+const DYNAMICS: InstructionCodec<AddDynamicsOptions> = {
+  localName: 'dynamics',
+  attributes: {
+    date: { name: 'date', codec: NUMBER_CODEC, required: true },
+    volume: { name: 'volume', codec: NUMBER_OR_STRING_CODEC, required: true },
+    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC, required: false },
+    curvature: {
+      name: 'curvature',
+      codec: { encode: (value) => String(clampCurvature(value, discard)), decode: parseFloat },
+      required: false,
+    },
+    protraction: {
+      name: 'protraction',
+      codec: { encode: (value) => String(clampProtraction(value, discard)), decode: parseFloat },
+      required: false,
+    },
+    subNoteDynamics: { name: 'subNoteDynamics', codec: TRUE_OR_ABSENT_CODEC, required: false },
+    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
+  },
+};
 
 /**
  * An MPM `dynamicsMap`: loudness over the timeline, as constant levels and as
@@ -79,70 +141,17 @@ export class DynamicsMap extends GenericMap {
   }
 
   /**
-   * Add a `<dynamics>`.
+   * Add a `<dynamics>`, after every entry already at its date.
    *
-   * Attribute order is `date`, `volume`, `transition.to`, `curvature`, `protraction`,
-   * `subNoteDynamics`, `xml:id`, each omitted where the caller supplied nothing.
+   * Attributes are written in the order of the `DYNAMICS` table: `date`, `volume`,
+   * `transition.to`, `curvature`, `protraction`, `subNoteDynamics`, `xml:id`, each omitted where
+   * the caller supplied nothing, and `subNoteDynamics` where it is false. The curve parameters
+   * are clamped in the element, not in the caller's object.
    *
-   * The clamps correct the element, not the caller's object. The `addDynamicsFromData` arm this
-   * replaces wrote the clamped values back into the payload it was handed, which is Java's
-   * behaviour and an argument mutation RULE I1 does not sanction; nothing in `src/` read the
-   * payload again afterwards.
+   * @returns the new entry's index. O(entries).
    */
   addDynamics(dynamics: AddDynamicsOptions): number {
-    const e = new Element('dynamics', MPM_NAMESPACE);
-    e.addAttribute(new Attribute('date', String(dynamics.date)));
-    e.addAttribute(new Attribute('volume', String(dynamics.volume)));
-    if (dynamics.transitionTo !== undefined)
-      e.addAttribute(new Attribute('transition.to', String(dynamics.transitionTo)));
-    if (dynamics.curvature !== undefined)
-      e.addAttribute(
-        new Attribute('curvature', String(DynamicsMap.clampCurvature(dynamics.curvature, discard))),
-      );
-    if (dynamics.protraction !== undefined)
-      e.addAttribute(
-        new Attribute(
-          'protraction',
-          String(DynamicsMap.clampProtraction(dynamics.protraction, discard)),
-        ),
-      );
-    if (dynamics.subNoteDynamics === true) e.addAttribute(new Attribute('subNoteDynamics', 'true'));
-    if (dynamics.id !== undefined)
-      e.addAttribute(new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', dynamics.id));
-    return this.insertElement({ key: dynamics.date, value: e }, false);
-  }
-
-  /**
-   * Curvature is a fraction of the segment's own extent, so only `[0, 1]` denotes anything; a
-   * value outside it is corrected and reported rather than let through into the Bézier's
-   * control points. Both guards run wherever a curve parameter enters or leaves the map —
-   * {@link DynamicsMap.getDynamicsDataOf} on the way in, {@link DynamicsMap.addDynamics} and
-   * {@link DynamicsMap.addDynamicsFromData} on the way out — so an out-of-range value can
-   * neither be written to a document nor read back out of one.
-   */
-  private static clampCurvature(curvature: number, report: Report): number {
-    if (curvature < 0.0) {
-      report(`Invalid curvature value: ${String(curvature)} < 0.0. Setting it to 0.0.`);
-      return 0.0;
-    }
-    if (curvature > 1.0) {
-      report(`Invalid curvature value: ${String(curvature)} > 1.0. Setting it to 1.0.`);
-      return 1.0;
-    }
-    return curvature;
-  }
-
-  /** Protraction skews the curve towards one end; `[-1, 1]`. See {@link clampCurvature}. */
-  private static clampProtraction(protraction: number, report: Report): number {
-    if (protraction < -1.0) {
-      report(`Invalid protraction value: ${String(protraction)} < -1.0. Setting it to -1.0.`);
-      return -1.0;
-    }
-    if (protraction > 1.0) {
-      report(`Invalid protraction value: ${String(protraction)} > 1.0. Setting it to 1.0.`);
-      return 1.0;
-    }
-    return protraction;
+    return this.addInstruction(DYNAMICS, dynamics);
   }
 
   getDynamicsDataAt(date: number): Dynamics | null {
@@ -161,30 +170,29 @@ export class DynamicsMap extends GenericMap {
    *
    * The two curve parameters are read only in the transition branch: a constant
    * instruction has no curve for them to shape. Each is clamped to its valid range on the
-   * way in (see {@link DynamicsMap.clampCurvature}).
+   * way in (see {@link clampCurvature}).
    *
    * What the declared shape leaves out, {@link resolveDynamics} fills in — an absent
    * `transition.to` becomes a target equal to `volume`, and absent curve parameters become
    * 0.0.
    */
   getDynamicsDataOf(index: number, report: Report = discard): Dynamics | null {
-    const i = this.resolveEntryIndex(index, 'dynamics');
+    const i = this.resolveEntryIndex(index, DYNAMICS.localName);
     if (i < 0) return null;
     const entry = this.entryAt(i);
     const e = entry.value;
+    const a = DYNAMICS.attributes;
 
-    const volAtt = attribute('volume', e);
-    if (volAtt === null) return null;
-    const volumeString = volAtt.getValue();
+    const volumeString = attributeTextOf(e, a.volume.name);
+    if (volumeString === null) return null;
     const style = this.getStyle('dynamics', this.findStyleNameAt(i));
 
-    const ttAtt = attribute('transition.to', e);
-    const transitionToString = ttAtt === null ? null : ttAtt.getValue();
-    const sndAtt = attribute('subNoteDynamics', e);
+    const transitionToString = attributeTextOf(e, a.transitionTo.name);
+    const subNoteDynamics = attributeTextOf(e, a.subNoteDynamics.name);
 
     return resolveDynamics({
       startDate: entry.key,
-      endDate: this.nextDateOfType(i, 'dynamics'),
+      endDate: this.nextDateOfType(i, DYNAMICS.localName),
       volumeString,
       volume: numericDynamicsValue(volumeString, style, report),
       transitionToString,
@@ -195,23 +203,23 @@ export class DynamicsMap extends GenericMap {
       curvature:
         transitionToString === null
           ? null
-          : mapPresent(attribute('curvature', e), (a) =>
-              DynamicsMap.clampCurvature(parseFloat(a.getValue()), report),
+          : mapPresent(attributeTextOf(e, a.curvature.name), (text) =>
+              clampCurvature(parseFloat(text), report),
             ),
       protraction:
         transitionToString === null
           ? null
-          : mapPresent(attribute('protraction', e), (a) =>
-              DynamicsMap.clampProtraction(parseFloat(a.getValue()), report),
+          : mapPresent(attributeTextOf(e, a.protraction.name), (text) =>
+              clampProtraction(parseFloat(text), report),
             ),
-      subNoteDynamics: sndAtt !== null && sndAtt.getValue() === 'true',
+      subNoteDynamics: subNoteDynamics !== null && a.subNoteDynamics.codec.decode(subNoteDynamics),
     });
   }
 
   /**
    * The dynamics instruction at `index` as the options that would write it — the document as it
    * stands, with nothing resolved and nothing defaulted. Null if the entry is not a
-   * `<dynamics>`, or carries no `@volume`, which is the one {@link addDynamics} requires.
+   * `<dynamics>`, or lacks `@date` or `@volume`, which {@link addDynamics} requires.
    *
    * The complement of {@link getDynamicsDataOf}, not a variant of it: that one answers what the
    * renderer will do, this one what the document says. An absent `@curvature` and
@@ -223,64 +231,20 @@ export class DynamicsMap extends GenericMap {
    * write one, so the clamp holds on every path out.
    */
   getDynamicsOptionsOf(index: number): AddDynamicsOptions | null {
-    const i = this.resolveEntryIndex(index, 'dynamics');
-    if (i < 0) return null;
-
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const volume = readNumberOrString(e, 'volume');
-    if (volume === undefined) return null;
-
-    return {
-      date: readNumber(e, 'date') ?? entry.key,
-      volume,
-      transitionTo: readNumberOrString(e, 'transition.to'),
-      curvature: readNumber(e, 'curvature'),
-      protraction: readNumber(e, 'protraction'),
-      subNoteDynamics: readBoolean(e, 'subNoteDynamics'),
-      id: readId(e),
-    };
+    return this.instructionOptionsOf(index, DYNAMICS);
   }
 
   /**
    * Patch the `<dynamics>` at `index` in place: a field the patch omits is left alone, one it
-   * carries as `undefined` has its attribute removed, anything else is written.
-   *
-   * `curvature` and `protraction` are clamped exactly as {@link addDynamics} clamps them, so
-   * this is not a way past {@link clampCurvature}'s invariant.
-   *
-   * `subNoteDynamics: false` writes `subNoteDynamics="false"`, which {@link addDynamics} would
-   * spell by omitting the attribute. The two render alike; pass `undefined` to get the bytes.
-   *
-   * Patching `@date` re-keys and re-sorts the map, which is the one thing writing the attribute
-   * alone would not do — {@link GenericMap.elements} keys on the date read when the element was
-   * added, and a stale key makes every later lookup answer from the wrong position.
+   * carries as `undefined` has its attribute removed, anything else is written as
+   * {@link addDynamics} writes it — `curvature` and `protraction` clamped, `subNoteDynamics:
+   * false` as no attribute. Patching `date` re-sorts the map
+   * ({@link GenericMap.updateInstructionAt}).
    *
    * @returns false if the entry is not a `<dynamics>`, in which case nothing was written.
    */
   updateDynamicsAt(index: number, patch: Partial<AddDynamicsOptions>): boolean {
-    const i = this.resolveEntryIndex(index, 'dynamics');
-    if (i < 0) return false;
-
-    const clamped: { -readonly [K in keyof AddDynamicsOptions]?: AddDynamicsOptions[K] } = {
-      ...patch,
-    };
-    if (clamped.curvature !== undefined)
-      clamped.curvature = DynamicsMap.clampCurvature(clamped.curvature, discard);
-    if (clamped.protraction !== undefined)
-      clamped.protraction = DynamicsMap.clampProtraction(clamped.protraction, discard);
-
-    const e = this.entryAt(i).value;
-    patchAttribute(e, clamped, 'date');
-    patchAttribute(e, clamped, 'volume');
-    patchAttribute(e, clamped, 'transitionTo', 'transition.to');
-    patchAttribute(e, clamped, 'curvature');
-    patchAttribute(e, clamped, 'protraction');
-    patchAttribute(e, clamped, 'subNoteDynamics');
-    patchAttribute(e, clamped, 'id', 'xml:id');
-
-    if ('date' in clamped) this.sort();
-    return true;
+    return this.updateInstructionAt(index, DYNAMICS, patch);
   }
 
   /**

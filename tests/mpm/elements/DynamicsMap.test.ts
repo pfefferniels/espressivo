@@ -177,6 +177,38 @@ describe('DynamicsMap', () => {
       expect(elem.getAttributeValue('subNoteDynamics')).toBe('true');
     });
 
+    /**
+     * The whole element, byte for byte: no fixture writes a `<dynamics>`, so this pins the
+     * attribute order, the number spelling and the clamp `addDynamics` writes (RULE T4).
+     */
+    it('should write every attribute in serialization order', () => {
+      const map = DynamicsMap.createDynamicsMap();
+      const write = (subNoteDynamics: boolean): string =>
+        map
+          .getElement(
+            map.addDynamics({
+              id: 'dyn-1',
+              subNoteDynamics,
+              protraction: -0.25,
+              curvature: 5,
+              transitionTo: 100,
+              volume: 'f',
+              date: 720,
+            }),
+          )!
+          .toXML();
+
+      expect(write(true)).toBe(
+        '<dynamics xmlns="http://www.cemfi.de/mpm/ns/1.0" date="720" volume="f" ' +
+          'transition.to="100" curvature="1" protraction="-0.25" subNoteDynamics="true" ' +
+          'xml:id="dyn-1" />',
+      );
+      expect(write(false)).toBe(
+        '<dynamics xmlns="http://www.cemfi.de/mpm/ns/1.0" date="720" volume="f" ' +
+          'transition.to="100" curvature="1" protraction="-0.25" xml:id="dyn-1" />',
+      );
+    });
+
     it('should maintain sorted order when adding out of order', () => {
       const map = DynamicsMap.createDynamicsMap();
       map.addDynamics({ date: 960, volume: '100' });
@@ -1233,15 +1265,18 @@ describe('getDynamicsOptionsOf / updateDynamicsAt', () => {
     expect(map.getElement(0)?.getAttributeValue('protraction')).toBe('1');
   });
 
-  it('spells subNoteDynamics="false" where addDynamics would omit the attribute', () => {
+  // One codec writes `@subNoteDynamics` for both surfaces, so a patch spells false the way
+  // `addDynamics` does: by leaving the attribute out.
+  it('spells subNoteDynamics false as no attribute, as addDynamics does', () => {
     const map = makeMap();
     map.addDynamics({ date: 0, volume: 60, subNoteDynamics: true });
 
     map.updateDynamicsAt(0, { subNoteDynamics: false });
-    expect(map.getElement(0)?.getAttributeValue('subNoteDynamics')).toBe('false');
-    // Same meaning to the renderer, so re-adding what is read drops it again.
+    expect(map.getElement(0)?.getAttribute('subNoteDynamics')).toBeNull();
     expect(map.getDynamicsDataOf(0)?.subNoteDynamics).toBe(false);
 
+    map.updateDynamicsAt(0, { subNoteDynamics: true });
+    expect(map.getElement(0)?.getAttributeValue('subNoteDynamics')).toBe('true');
     map.updateDynamicsAt(0, { subNoteDynamics: undefined });
     expect(map.getElement(0)?.getAttribute('subNoteDynamics')).toBeNull();
   });

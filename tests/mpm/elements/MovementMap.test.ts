@@ -819,10 +819,22 @@ describe('MovementMap', () => {
           }),
         )!
         .toXML();
-      expect(xml).toContain('controller="soft"');
-      // Attribute order is byte-visible in the serialized MPM.
-      expect(xml.indexOf('protraction=')).toBeLessThan(xml.indexOf('controller='));
-      expect(xml.indexOf('controller=')).toBeLessThan(xml.indexOf('xml:id='));
+      // The whole element, byte for byte: no fixture writes a `<movement>`, so this pins the
+      // attribute order and number spelling `addMovement` writes (RULE T4).
+      expect(xml).toBe(
+        '<movement xmlns="http://www.cemfi.de/mpm/ns/1.0" date="0" position="0.2" ' +
+          'transition.to="0.9" curvature="0.8" protraction="0.5" controller="soft" ' +
+          'xml:id="mov-1" />',
+      );
+    });
+
+    it('addMovement writes the sustain controller where none is given', () => {
+      const map = MovementMap.createMovementMap()!;
+      const xml = map.getElement(map.addMovement({ date: 720, position: norm(1) }))!.toXML();
+      expect(xml).toBe(
+        '<movement xmlns="http://www.cemfi.de/mpm/ns/1.0" date="720" position="1" ' +
+          'controller="sustain" />',
+      );
     });
 
     it('getMovementDataOf parses curvature, protraction and controller back out', () => {

@@ -1,0 +1,177 @@
+import type { Element } from './XomTypes.js';
+import { attributeTextOf, newAttribute, setAttributeText } from './attributes.js';
+import { fromEntriesExact, identity, mapValues } from '../prelude/index.js';
+
+/**
+ * Attribute tables: each attribute of an element kind named once, with the codec that spells its
+ * value, and the kind's writer, options reader and patcher derived from that one table.
+ *
+ * A table is a record over the fields of an options type `O`, one row per field. Its type is
+ * total over `O`, so a field without a row or a row without a field does not compile, and it
+ * checks each row against its field: the codec against the field's type, `required` against the
+ * field's optionality.
+ *
+ * The derived functions hold the law of `attributes.ts`, asserted with
+ * `tests/support/optionsRoundTrip.ts`: for any element {@link writeAttributes} produced,
+ * {@link writeAttributes} applied to what {@link readAttributes} answers produces the same
+ * element, byte for byte.
+ */
+
+// [knowledge] A table's key order is the order its attributes are written in, and attribute
+// order is byte-visible. `Object.keys` enumerates the string keys of an ordinary object in the
+// order they were created, array-index keys excepted (ECMAScript OrdinaryOwnPropertyKeys); no
+// field name is an array index. Reordering two rows of a table reorders the serialized
+// attributes of every element written from it.
+
+/**
+ * How a value is spelled as attribute text, and read back from it.
+ *
+ * `decode` inverts `encode` on every text `encode` produces: `encode(decode(encode(v)))` is
+ * `encode(v)`. A text no encoder produced, such as `720.0` read with {@link NUMBER_CODEC}, may
+ * come back spelled differently.
+ */
+export interface AttributeCodec<V> {
+  /**
+   * The attribute text `value` is written as, or undefined for a value spelled by the
+   * attribute's absence: nothing is written, and a patch removes the attribute.
+   */
+  readonly encode: (value: V) => string | undefined;
+  /** The value `text` stands for. Total: a malformed number decodes to `NaN`. */
+  readonly decode: (text: string) => V;
+}
+
+/** A number, written as `String` spells it (`720`, `0.25`) and read with `parseFloat`. */
+export const NUMBER_CODEC: AttributeCodec<number> = { encode: String, decode: parseFloat };
+
+/** Text, verbatim both ways. */
+export const STRING_CODEC: AttributeCodec<string> = { encode: identity, decode: identity };
+
+/** A flag, written `true` or `false`; any text other than `true` decodes to false. */
+export const BOOLEAN_CODEC: AttributeCodec<boolean> = {
+  encode: String,
+  decode: (text) => text === 'true',
+};
+
+/**
+ * A flag whose absence means false: `true` is written `true`, and `false` as no attribute. Read
+ * back, `true` is true, any other text false, and no attribute `undefined`.
+ */
+export const TRUE_OR_ABSENT_CODEC: AttributeCodec<boolean> = {
+  encode: (value) => (value ? 'true' : undefined),
+  decode: (text) => text === 'true',
+};
+
+/**
+ * A number or a name, such as `@bpm="120"` or `@bpm="Allegro"`.
+ *
+ * A text decodes to a number only where writing that number back reproduces the text, so `"120"`
+ * is 120 while `"Allegro"`, `"120.0"` and `"1e2"` stay strings. That makes `decode` an exact
+ * inverse of `encode` on every text, not only on those `encode` produces: a document's spelling
+ * survives a round trip.
+ */
+export const NUMBER_OR_STRING_CODEC: AttributeCodec<number | string> = {
+  encode: String,
+  decode: (text) => {
+    const value = parseFloat(text);
+    return Number.isFinite(value) && String(value) === text ? value : text;
+  },
+};
+
+/**
+ * One row of an {@link AttributeTable}: the attribute a field is written to and how.
+ *
+ * @typeParam V the field's type, without `undefined`.
+ * @typeParam R `true` where the options type requires the field.
+ */
+export interface AttributeField<V, R extends boolean = boolean> {
+  /** The attribute's qualified name. `xml:id` is written in the XML namespace. */
+  readonly name: string;
+  readonly codec: AttributeCodec<V>;
+  /** Whether {@link readAttributes} refuses an element that does not carry the attribute. */
+  readonly required: R;
+  /**
+   * The value {@link writeAttributes} writes where the options leave the field undefined, for an
+   * attribute every element it writes carries. Reading and patching do not apply it: an element
+   * without the attribute reads as `undefined`, and a patch carrying `undefined` removes it.
+   */
+  readonly writeDefault?: V;
+}
+
+/** True where `K` is a required field of `O`. */
+type IsRequired<O, K extends keyof O> = Partial<Pick<O, K>> extends Pick<O, K> ? false : true;
+
+/**
+ * The attributes an options type `O` is written to: a row per field, in write order (see the
+ * note at the head of this module).
+ */
+export type AttributeTable<O> = {
+  readonly [K in keyof O]-?: AttributeField<NonNullable<O[K]>, IsRequired<O, K>>;
+};
+
+/** The fields of `table`, in the order they are written. O(fields). */
+function fieldsOf<O>(table: AttributeTable<O>): readonly (keyof O & string)[] {
+  // `Object.keys` is typed `string[]` whatever it is given. A table's keys are exactly
+  // `keyof O`, which the mapped type above makes total, and every one is a field name.
+  return Object.keys(table) as (keyof O & string)[];
+}
+
+/**
+ * Append the attributes `options` spells to `element`, in `table` order. A field `options`
+ * leaves undefined is written as its row's `writeDefault`, or not at all where the row has none;
+ * a value its codec spells by absence is not written either.
+ *
+ * Precondition: `element` carries none of the table's attributes; a fresh element does not.
+ * Postcondition: `element` gains one attribute per field written, after any it already had.
+ * O(fields).
+ */
+export function writeAttributes<O>(element: Element, table: AttributeTable<O>, options: O): void {
+  for (const key of fieldsOf(table)) {
+    const field = table[key];
+    const value = options[key] ?? field.writeDefault;
+    if (value == null) continue;
+    const text = field.codec.encode(value);
+    if (text !== undefined) element.addAttribute(newAttribute(field.name, text));
+  }
+}
+
+/**
+ * What `element` says in the terms of `O`: every field of `table` decoded from its attribute,
+ * and `undefined` where the attribute is absent. Null where a required attribute is absent.
+ *
+ * Every key of `O` is present in the answer, an absent attribute's included, so the answer used
+ * as a patch ({@link patchAttributes}) removes what the element does not carry. Attributes the
+ * table does not name are not read. O(fields × attributes of `element`).
+ */
+export function readAttributes<O>(element: Element, table: AttributeTable<O>): O | null {
+  const fields = fieldsOf(table);
+  const texts = fromEntriesExact(fields, (key) => attributeTextOf(element, table[key].name));
+  if (fields.some((key) => table[key].required && texts[key] === null)) return null;
+  const options = mapValues(texts, (text, key) =>
+    text === null ? undefined : table[key].codec.decode(text),
+  );
+  // Sound: `options` has a key per field of `O`, holding the field's own decoded type, and
+  // `undefined` only under a field the guard above found optional.
+  return options as O;
+}
+
+/**
+ * Patch `element` in place: a field the patch does not carry leaves its attribute alone, one it
+ * carries as `undefined` removes the attribute, and any other value is encoded and written, or
+ * removes the attribute where its codec spells the value by absence.
+ *
+ * An existing attribute keeps its position and a new one is appended, in `table` order
+ * ({@link setAttributeText}); attributes the table does not name are untouched.
+ * O(fields × attributes of `element`).
+ */
+export function patchAttributes<O>(
+  element: Element,
+  table: AttributeTable<O>,
+  patch: Partial<O>,
+): void {
+  for (const key of fieldsOf(table)) {
+    if (!(key in patch)) continue;
+    const value = patch[key];
+    const field = table[key];
+    setAttributeText(element, field.name, value == null ? undefined : field.codec.encode(value));
+  }
+}
