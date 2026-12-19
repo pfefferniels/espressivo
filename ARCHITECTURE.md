@@ -40,8 +40,9 @@ up. A module imports from its own directory and from the layers named for it, no
   `src/units.ts`, which imports nothing (RULE U1). Leaves import only leaves.
 - read: `src/mpm/read/`, the raw MPM readers: parse and serialize, performances and
   environments, the date-stable map view and its `<style>` scope, style-def and level
-  resolution, attribute reads, the ornament frame, and the MSM facts an MPM reader corresponds
-  against. Imports leaves and `src/mpm/names.ts`.
+  resolution, attribute reads, the v3 temporal values, the ornament frame, the performed
+  ornament children, the ornament note pool, MSM-part-to-MPM-part matching, and the MSM facts an
+  MPM reader corresponds against. Imports leaves and `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
 - msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above.
 - mpm: `src/mpm/`. Imports leaves, read, midi and msm.
