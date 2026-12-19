@@ -69,7 +69,7 @@ describe('mpmTree', () => {
     });
 
     it('keeps the LAST of two maps of the same type, and deletes neither', () => {
-      // Dated.addMap removes the earlier map's element from the document (Dated.ts:93);
+      // Dated.addMap removes the earlier map's element from the document;
       // the view keeps the renderer's choice without performing the deletion.
       const text = performanceDocument(
         globalEnvironment('', '<tempoMap id="first"/><tempoMap id="second"/>'),

@@ -45,7 +45,7 @@ const MPM_NS = 'http://www.cemfi.de/mpm/ns/1.0';
 
 // The deleted implementations, restated character for character.
 
-/** `src/msm/Msm.ts:28` as it stood before the merge. */
+/** `Msm.getAttribute`, restated. */
 function msmGetAttribute(name: string, ofThis: Element): Attribute | null {
   let a = ofThis.getAttribute(name);
   if (a !== null) return a;
@@ -59,14 +59,14 @@ function msmGetAttribute(name: string, ofThis: Element): Attribute | null {
   return null;
 }
 
-/** `src/msm/Msm.ts:48` as it stood before the merge. */
+/** `Msm.getAttributeValue`, restated. */
 function msmGetAttributeValue(name: string, ofThis: Element): string {
   const a = msmGetAttribute(name, ofThis);
   if (a === null) return '';
   return a.getValue();
 }
 
-/** `src/msm/Msm.ts:54` as it stood before the merge. */
+/** `Msm.getFirstChildElement`, restated. */
 function msmGetFirstChildElement(name: string, ofThis: Element): Element | null {
   if (name.length === 0) return null;
 
@@ -76,13 +76,13 @@ function msmGetFirstChildElement(name: string, ofThis: Element): Element | null 
   return null;
 }
 
-/** `src/msm/Msm.ts:63` as it stood before the merge. */
+/** `Msm.getAllChildElements`, restated. */
 function msmGetAllChildElements(name: string, ofThis: Element): Element[] {
   if (name.length === 0) return [];
   return ofThis.getChildElements(name).toArray();
 }
 
-/** `src/msm/Msm.ts:79` as it stood before the merge. */
+/** `Msm.getNextSiblingElement`, restated. */
 function msmGetNextSiblingElement(
   nameOrElement: string | Element,
   ofThis?: Element,
@@ -118,7 +118,7 @@ function msmGetNextSiblingElement(
   }
 }
 
-/** `src/msm/Msm.ts:134` as it stood before the merge, minus its `return null!` line. */
+/** `Msm.cloneElement`, restated minus its `return null!` line. */
 function msmCloneElement(e: Element): Element {
   const clone = e.copy();
   while (clone.getChildCount() > 0) {
@@ -127,14 +127,14 @@ function msmCloneElement(e: Element): Element {
   return clone;
 }
 
-/** `src/msm/Msm.ts:163` as it stood before the merge, with the uuid drawn by the caller. */
+/** `Msm.addUUID`, restated with the uuid drawn by the caller. */
 function msmAddUUIDWith(toThis: Element, uuid: string): string {
   const a = new Attribute('xml:id', XML_NS, uuid);
   toThis.addAttribute(a);
   return uuid;
 }
 
-/** `src/msm/Msm.ts:144` — the one that is NOT equivalent, kept in the shipped file. */
+/** `Msm.getFilenameWithoutExtension`: the one that is NOT equivalent, kept in the shipped file. */
 function msmGetFilenameWithoutExtension(filename: string): string {
   const i = filename.lastIndexOf('.');
   if (i === 0) return filename;

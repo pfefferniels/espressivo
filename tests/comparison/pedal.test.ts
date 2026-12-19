@@ -341,7 +341,7 @@ describe('the reading rules the design states', () => {
     ).toBe(true);
   });
 
-  it('clamps an out-of-range position rather than refusing it (EventMaker.ts:536)', () => {
+  it('clamps an out-of-range position rather than refusing it (createControlChange)', () => {
     const curve = curveFor(
       '<movement date="0.0" position="1.7" transition.to="-0.4"/>' +
         '<movement date="720.0" position="0.0"/>',

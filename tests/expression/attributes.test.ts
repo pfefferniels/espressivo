@@ -52,7 +52,7 @@ describe('attributes', () => {
     });
 
     it('is why addAttribute is banned: that path MOVES the attribute to the end', () => {
-      // The contrast this helper exists for (XomTypes.ts:492-500). Not a claim about the
+      // The contrast this helper exists for (`Element.addAttribute`). Not a claim about the
       // engine — a pin on the behaviour that would silently rewrite the fixture bytes.
       const tempo = parseMpmRoot(TEMPO);
       tempo.addAttribute(new Attribute('bpm', '240'));

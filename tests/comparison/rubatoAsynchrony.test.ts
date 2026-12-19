@@ -143,7 +143,7 @@ describe('rubato: the neutral parametrization is EXACTLY zero', () => {
   });
 });
 
-describe('rubato: clamps run before evaluation (RubatoMap.ts:136-141)', () => {
+describe('rubato: clamps run before evaluation (resolveRubato)', () => {
   it('resets an inverted window to the full frame, performing no warp', () => {
     // The bounds must NOT sum to 1: with ls=0.8/ee=0.2 the unclamped warp is
     // 0.5*L*(ee + ls - 1) = 0 at the midpoint, so a probe there passes whether or not the reset

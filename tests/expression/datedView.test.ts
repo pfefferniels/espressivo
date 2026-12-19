@@ -22,7 +22,7 @@ function viewIds(text: string): string[] {
 /**
  * The same map read through the real `GenericMap`, which is the behaviour the view exists to
  * reproduce. It is given its own parse because `GenericMap.parseData` REWRITES the tree it
- * is handed (`sortXml`, GenericMap.ts:157).
+ * is handed (`GenericMap.sortXml`).
  */
 function genericMapIds(text: string): string[] {
   const parsed = okValue(GenericMap.createGenericMap(parseMpmRoot(text)));

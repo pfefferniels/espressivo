@@ -153,10 +153,9 @@ export class MovementMap extends GenericMap {
       position = inherited;
     } else position = parseFloat(positionText);
 
-    // Parsed since 2026-08-08 (MovementMap.java:182-192). Previously the shape and the
-    // target controller written into a `<movement>` were ignored on the way back out, so
-    // every rendered movement used the defaults (curvature 0.4, protraction 0, controller
-    // "sustain") regardless of the XML.
+    // [knowledge] curvature, protraction and controller are read from the element, as Java's
+    // getMovementDataOf reads them; resolveMovement supplies the defaults (curvature 0.4,
+    // protraction 0, controller "sustain") only where the element is silent.
     return resolveMovement({
       startDate: entry.key,
       endDate: this.nextDateOfType(i, MOVEMENT.localName),
@@ -178,8 +177,8 @@ export class MovementMap extends GenericMap {
    * The null return is a deliberate divergence: for a preceding `<movement>` with no
    * `transition.to` Java dereferences null and aborts the whole render, and leaving the
    * position at 0 instead would silently place the movement at "fully released". So this
-   * reports "no position available" and {@link getMovementDataOf} logs and skips just that
-   * movement (ARCHITECTURE.md RULE E1, logs-and-returns-null). PARITY.md §1, P2.
+   * reports "no position available" and {@link getMovementDataOf} reports and skips just that
+   * movement (ARCHITECTURE.md RULE E1). PARITY.md §1, P2.
    */
   private getPreviousPosition(index: number): number | null {
     for (let j = index - 1; j >= 0; --j) {

@@ -6,7 +6,7 @@
  * reading of the renderer rather than the renderer.
  *
  * The renderer class is constructed on a `copy()`: parsing an `accentuationPatternDef` adds
- * `length="4"` and reorders its children (`AccentuationPatternDef.ts:36-40`, `:192-199`), the
+ * `length="4"` and reorders its children (`AccentuationPatternDef.parseData`), the
  * mutation the design forbids on a caller's document and the reason the comparison reader reads the
  * element raw.
  */

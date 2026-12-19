@@ -81,9 +81,9 @@ describe('dynamics curve: constants, neutrals and levels', () => {
   });
 
   it('treats a <dynamics> with no @volume as a SKIP performing velocity 100', () => {
-    // getEndDate scans for the next element named dynamics regardless of whether it parses, so
-    // the volume-less element ends the previous span; the render then pins every note in the
-    // gap to velocity 100 (DynamicsMap.ts:251-253). Reading it instead as "the previous span
+    // GenericMap.nextDateOfType scans for the next element named dynamics regardless of whether it
+    // parses, so the volume-less element ends the previous span; the render then pins every note in
+    // the gap to velocity 100 (defaultVelocities). Reading it instead as "the previous span
     // continues" is wrong by |ln 60 − ln 100| = 0.511 nepers across the gap.
     const curve = curveFor(
       '<dynamics date="0.0" volume="40"/><dynamics date="720.0"/><dynamics date="1440.0" volume="90"/>',

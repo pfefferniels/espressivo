@@ -255,7 +255,7 @@ describe('styleScope', () => {
     });
 
     it('does not let an INVALID duplicate displace the valid def before it', () => {
-      // parseDefs `continue`s past a rejected def without assigning it (GenericStyle.ts:62-63).
+      // parseDefs `continue`s past a rejected def without assigning it (`GenericStyle.parseDefs`).
       const global = defsIn(
         '<dynamicsDef name="f" value="97"/><dynamicsDef name="f" value="loud"/>',
       );

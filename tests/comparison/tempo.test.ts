@@ -63,7 +63,7 @@ describe('tempo curve: the degenerate table', () => {
   });
 
   it('performs meanTempoAt <= 0 as a constant at TRANSITION.TO, not at bpm', () => {
-    // TempoMap.ts:144-151 reassigns bpm := transitionTo, so reading the row as "collapses to a
+    // TempoMap.getTempoDataOf reassigns bpm := transitionTo, so reading the row as "collapses to a
     // constant [at bpm]" is wrong by a factor of two here.
     const curve = curveFor(tempo('transition.to="120" meanTempoAt="0"'));
     expect(quarterBpmAt(curve, 0)).toBe(120);
