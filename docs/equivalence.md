@@ -121,9 +121,9 @@ any reference fixture:
    were regenerated from it.
 3. **`Msm.getMinimalPPQ` was repaired toward Java**, which uses integer division where the port
    had used float division.
-4. **Both spellings of the two `Mpm.isInNamespace` typos are accepted** — the corrections as well
-   as Java's `'accentuation '` and `'dynamcisGradient'`, so the vocabulary is a superset of the
-   reference's.
+4. **Both spellings of the two `Mpm.isInNamespace` typos are accepted** by `isMpmElementName` —
+   the corrections as well as Java's `'accentuation '` and `'dynamcisGradient'`, so the
+   vocabulary is a superset of the reference's.
 5. **Malformed numeric attributes skip the def** instead of yielding one whose value is `NaN`,
    matching what `Double.parseDouble` plus Java's factory `catch` already did.
 6. **A movement that cannot inherit a position is skipped**, where Java throws a

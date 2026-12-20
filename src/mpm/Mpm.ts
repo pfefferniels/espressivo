@@ -109,88 +109,9 @@ export class Mpm {
     );
   }
 
-  /**
-   * Whether the given name is in the Mpm namespace. Every case is empty and falls through to
-   * the single `return true`: the switch is a membership table, not a dispatch.
-   *
-   * Mirrors `Mpm.java:193-255` case for case and in the same order, with three additions, so
-   * the table is a superset of the reference's and rejects nothing the reference accepts:
-   *
-   * - `'accentuation'` and `'dynamicsGradient'`, the correct spellings of two names the
-   *   reference misspells (Mpm.java:214, :218). The misspellings stay alongside them, since a
-   *   document written by Java meico may legitimately carry them. See PARITY.md, "Fixed bugs".
-   * - `note`, the pool child an MPM v3 `<ornament>` may carry, which the spec
-   *   puts in the MPM namespace. No v2 document has an `<ornament>` with children at all, so
-   *   no previous answer changes.
-   */
+  /** Whether the given name is in the Mpm namespace, as `isMpmElementName` answers. */
   isInNamespace(elementName: string): boolean {
-    switch (elementName) {
-      case 'mpm':
-
-      // falls through — metadata environment
-      case 'metadata':
-      case 'author':
-      case 'comment':
-      case 'relatedResources':
-      case 'resource':
-
-      // falls through — performance, global/part and header environment
-      case 'performance':
-      case 'global':
-      case 'part':
-      case 'header':
-      case 'styleDef':
-      case Mpm.ARTICULATION_STYLE:
-      case 'articulationDef':
-      case Mpm.DYNAMICS_STYLE:
-      case 'dynamicsDef':
-      case Mpm.METRICAL_ACCENTUATION_STYLE:
-      case 'accentuationPatternDef':
-      case 'accentuation ': // Mpm.java:214's trailing space, kept for Java-written files
-      case 'accentuation':
-      case Mpm.ORNAMENTATION_STYLE:
-      case 'ornamentDef':
-      case 'temporalSpread':
-      case 'dynamcisGradient': // Mpm.java:218's misspelling, kept for Java-written files
-      case 'dynamicsGradient':
-      case Mpm.RUBATO_STYLE:
-      case 'rubatoDef':
-      case Mpm.TEMPO_STYLE:
-      case 'tempoDef':
-
-      // falls through — dated environment
-      case 'dated':
-      case 'style':
-      case Mpm.ARTICULATION_MAP:
-      case 'articulation':
-      case Mpm.ASYNCHRONY_MAP:
-      case 'asynchrony':
-      case Mpm.DYNAMICS_MAP:
-      case 'dynamics':
-      case Mpm.IMPRECISION_MAP:
-      case Mpm.IMPRECISION_MAP_DYNAMICS:
-      case Mpm.IMPRECISION_MAP_TIMING:
-      case Mpm.IMPRECISION_MAP_TONEDURATION:
-      case Mpm.IMPRECISION_MAP_TUNING:
-      case 'distribution.uniform':
-      case 'distribution.gaussian':
-      case 'distribution.triangular':
-      case 'distribution.correlated.brownianNoise':
-      case 'distribution.correlated.compensatingTriangle':
-      case 'distribution.list':
-      case 'measurement':
-      case Mpm.METRICAL_ACCENTUATION_MAP:
-      case 'accentuationPattern':
-      case Mpm.ORNAMENTATION_MAP:
-      case 'ornament':
-      case 'note':
-      case Mpm.RUBATO_MAP:
-      case 'rubato':
-      case Mpm.TEMPO_MAP:
-      case 'tempo':
-        return true;
-    }
-    return false;
+    return names.isMpmElementName(elementName);
   }
 
   /**

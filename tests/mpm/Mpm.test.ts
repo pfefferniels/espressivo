@@ -79,58 +79,6 @@ describe('Mpm', () => {
     });
   });
 
-  describe('isInNamespace', () => {
-    it('should recognize MPM element names', () => {
-      const mpm = Mpm.createMpm();
-      expect(mpm.isInNamespace('mpm')).toBe(true);
-      expect(mpm.isInNamespace('performance')).toBe(true);
-      expect(mpm.isInNamespace('global')).toBe(true);
-      expect(mpm.isInNamespace('part')).toBe(true);
-      expect(mpm.isInNamespace('header')).toBe(true);
-      expect(mpm.isInNamespace('dated')).toBe(true);
-      expect(mpm.isInNamespace('tempoMap')).toBe(true);
-      expect(mpm.isInNamespace('dynamicsMap')).toBe(true);
-      expect(mpm.isInNamespace('tempo')).toBe(true);
-      expect(mpm.isInNamespace('dynamics')).toBe(true);
-    });
-
-    it('should reject non-MPM element names', () => {
-      const mpm = Mpm.createMpm();
-      expect(mpm.isInNamespace('nonExistentElement')).toBe(false);
-      expect(mpm.isInNamespace('div')).toBe(false);
-      expect(mpm.isInNamespace('score')).toBe(false);
-      expect(mpm.isInNamespace('')).toBe(false);
-    });
-
-    // MPM v3 gives an `<ornament>` a pool of `<note>` children (PARITY.md §6.2 D1, spec
-    // `note.xml`), so `note` is MPM vocabulary. `score` above stays MSM-only.
-    it('should recognize the MPM v3 ornament pool note', () => {
-      const mpm = Mpm.createMpm();
-      expect(mpm.isInNamespace('note')).toBe(true);
-    });
-
-    // Two names in the Java vocabulary are typos: a trailing space in 'accentuation '
-    // (Mpm.java:214) and 'dynamcisGradient' for dynamicsGradient (Mpm.java:218). This
-    // vocabulary accepts the corrections and keeps accepting the misspellings, making it a
-    // superset of the reference's: dropping either misspelling would reject a name a
-    // Java-written MPM may legitimately carry. See PARITY.md, "Fixed bugs".
-    it('accepts the corrected spellings and keeps accepting the two Java typos', () => {
-      const mpm = Mpm.createMpm();
-      expect(mpm.isInNamespace('accentuation ')).toBe(true);
-      expect(mpm.isInNamespace('accentuation')).toBe(true);
-      expect(mpm.isInNamespace('dynamcisGradient')).toBe(true);
-      expect(mpm.isInNamespace('dynamicsGradient')).toBe(true);
-    });
-
-    it('still rejects near-misses of the two corrected names', () => {
-      const mpm = Mpm.createMpm();
-      expect(mpm.isInNamespace('accentuation  ')).toBe(false);
-      expect(mpm.isInNamespace(' accentuation')).toBe(false);
-      expect(mpm.isInNamespace('dynamicsGradiant')).toBe(false);
-      expect(mpm.isInNamespace('dynamcisGradients')).toBe(false);
-    });
-  });
-
   describe('addPerformance', () => {
     it('should add a performance object with getXml', () => {
       const mpm = Mpm.createMpm();

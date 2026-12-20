@@ -224,12 +224,12 @@ Java static at its default**, or the references stop matching.
 
 ### The two Java typos in `Mpm.isInNamespace` are now accepted in both spellings
 
-|             |                                                    |
-| ----------- | -------------------------------------------------- |
-| Item        | `TD2`                                              |
-| Java        | `Mpm.java:214` and `Mpm.java:218`                  |
-| TypeScript  | `src/mpm/Mpm.ts`, the `isInNamespace` switch       |
-| Guard tests | `tests/mpm/Mpm.test.ts`, the `isInNamespace` block |
+|             |                                               |
+| ----------- | --------------------------------------------- |
+| Item        | `TD2`                                         |
+| Java        | `Mpm.java:214` and `Mpm.java:218`             |
+| TypeScript  | `src/mpm/names.ts`, `isMpmElementName`        |
+| Guard tests | `tests/mpm/names.test.ts`, `isMpmElementName` |
 
 `Mpm.java:214` has `'accentuation '` **with a trailing space** and `Mpm.java:218` misspells
 `dynamicsGradient` as `'dynamcisGradient'`, so the reference rejects both correct spellings.
@@ -242,7 +242,7 @@ the reference's, so no name the reference accepts is rejected here; the only beh
 is that two names the reference wrongly rejected are now recognized. Deleting either typo would
 be a regression, and a comment at each case label says so.
 
-**Why the byte-probe is not the interesting evidence here.** `isInNamespace` has **zero callers
+**Why the byte-probe is not the interesting evidence here.** `isMpmElementName` has **zero callers
 in `src/`** — it is a public utility for consumers of the library, and nothing in the MEI/MSM ⇒
 MIDI pipeline consults it. The probe hash is unchanged, necessarily. Two tests carry the weight
 instead: one asserts all four spellings are accepted, the other that near-misses
@@ -1317,8 +1317,8 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   name, and the transformer phase indexes only `note` and `rest`, so every lookup returns null,
   both transformers are skipped, and the generated elements never reach MIDI export either —
   a seven-note cluster stacked on one instant, silent. `note` is also now accepted by
-  `Mpm.isInNamespace`, which was already a deliberate superset of Java's vocabulary (§1).
-  _Pinned:_ `tests/mpm/elements/maps/data/OrnamentNote.test.ts`, `tests/mpm/Mpm.test.ts`.
+  `isMpmElementName`, which was already a deliberate superset of Java's vocabulary (§1).
+  _Pinned:_ `tests/mpm/elements/maps/data/OrnamentNote.test.ts`, `tests/mpm/names.test.ts`.
 - **D3 — unit suffixes are parsed, and a suffix-less value still reads.** This is the reference's
   worst defect, and it is worth stating at full strength: `frameLength="80%"` — the spec's own
   spelling — reaches a bare `Double.parseDouble`, whose `NumberFormatException` propagates out of
