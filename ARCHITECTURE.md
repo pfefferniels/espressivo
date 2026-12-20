@@ -127,7 +127,10 @@ while vitest, which does not tree-shake, stays green. -->
 RULE M5 (XomTypes stays XOM). `src/xml/XomTypes.ts` keeps its name and XOM's Java method names and
 is not wrapped behind a slimmer interface. Its attribute order, namespace-declaration placement and
 escaping tables decide the serialized bytes (its header lists them), and the XOM names keep the
-transliterated call sites in `src/mei/`, `src/msm/` and `src/mpm/` comparable with the Java.
+transliterated call sites in `src/mei/`, `src/msm/` and `src/mpm/` comparable with the Java. The
+text writer of `src/xml/layout.ts` writes a document without a tree through the same functions
+(`escapeAttributeValue`, `escapeTextValue`, `elementDeclaration`, `attributeDeclaration`), and both
+parse through `parseDocument`, so each byte rule is stated once.
 
 RULE M6 (`VERSION` is meico's). `VERSION` in `src/version.ts` names the meico release whose
 behaviour is reproduced; it is not synced to `package.json`'s `version`, which versions the package.
@@ -395,7 +398,9 @@ and no inheritance or incidental data structures. In order:
    document as meico does, and each of its readings reads its element as a record through the record layer's
    readers. The MSM record is `src/msm/record/`, by the same rules: `readMsm` returns a `Result`
    of the record and its layout, and `writeMsm` writes a record through the layout, a new element
-   right before its record successor or last in its container. It models every attribute a reader
+   right before its record successor or last in its container. Neither builds an element tree:
+   `readMsm` walks the parser's DOM once, into the record and the layout of every element in the
+   form it is written in (`src/xml/layout.ts`), and `writeMsm` writes text from the two. It models every attribute a reader
    of MSM reads, found as meico's readers of it find it, by the one rule the MPM record follows
    too (`src/xml/attributeLookup.ts`, PARITY.md §13), and written back under the name it was read
    under; a map holds every element child as an entry, of one table for all kinds.

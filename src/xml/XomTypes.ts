@@ -36,7 +36,12 @@
  * side-by-side comparison with the Java original readable. This file stays internals-only.
  */
 
-import { DOMParser, XMLSerializer, type Document as DomDocument } from '@xmldom/xmldom';
+import {
+  DOMParser,
+  XMLSerializer,
+  type Document as DomDocument,
+  type Element as DomElement,
+} from '@xmldom/xmldom';
 import xpath from 'xpath';
 import { elementAt } from '../prelude/seq.js';
 
@@ -264,19 +269,10 @@ export class Attribute extends XomNode {
 
   /**
    * Serialize as `name="value"`, without a leading space — {@link Element.toXML}
-   * supplies the separator.
-   *
-   * Byte-critical: the escape set is `&`, `<`, `"` in exactly that order (`&` first,
-   * so the ampersands introduced by the later replacements are not re-escaped). `>`
-   * and `'` are intentionally left raw. Do not extend or reorder this chain.
+   * supplies the separator. The value is escaped by {@link escapeAttributeValue}.
    */
   toXML(): string {
-    const name = this.getQualifiedName();
-    const escapedValue = this._value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/"/g, '&quot;');
-    return `${name}="${escapedValue}"`;
+    return `${this.getQualifiedName()}="${escapeAttributeValue(this._value)}"`;
   }
 
   copy(): Attribute {
@@ -325,13 +321,9 @@ export class Text extends XomNode {
     (this._domNode as globalThis.Text).data = value;
   }
 
-  /**
-   * Byte-critical: text content escapes `&`, `<`, `>` (again `&` first), and leaves
-   * both quote characters raw — a different set from {@link Attribute.toXML}. The
-   * asymmetry is deliberate; do not unify the two.
-   */
+  /** Serialize as the text escaped by {@link escapeTextValue}. */
   toXML(): string {
-    return this._value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return escapeTextValue(this._value);
   }
 
   copy(): Text {
@@ -1008,29 +1000,12 @@ export class Element extends XomNode {
    * @param inheritedDefault the default namespace in scope at this element, `''` at the root
    */
   toXML(inheritedDefault = ''): string {
-    let xml = `<${this.getQualifiedName()}`;
-    let defaultForChildren = inheritedDefault;
-
-    if (this._namespacePrefix) {
-      if (this._namespaceURI) {
-        xml += ` xmlns:${this._namespacePrefix}="${this._namespaceURI}"`;
-      }
-    } else if (this._namespaceURI !== inheritedDefault) {
-      xml += ` xmlns="${this._namespaceURI}"`;
-      defaultForChildren = this._namespaceURI;
-    }
+    const prefix = this._namespacePrefix;
+    let xml = `<${this.getQualifiedName()}${elementDeclaration(prefix, this._namespaceURI, inheritedDefault)}`;
+    const defaultForChildren = childDefaultNamespace(prefix, this._namespaceURI, inheritedDefault);
 
     for (const attr of this._attributes) {
-      xml += ` ${attr.toXML()}`;
-      // A prefixed attribute carries its own namespace declaration.
-      if (
-        attr.getNamespacePrefix() &&
-        attr.getNamespaceURI() &&
-        attr.getNamespacePrefix() !== this._namespacePrefix &&
-        attr.getNamespacePrefix() !== 'xml'
-      ) {
-        xml += ` xmlns:${attr.getNamespacePrefix()}="${attr.getNamespaceURI()}"`;
-      }
+      xml += ` ${attr.toXML()}${attributeDeclaration(attr.getNamespacePrefix(), attr.getNamespaceURI(), prefix)}`;
     }
 
     if (this._children.length === 0) {
@@ -1106,6 +1081,73 @@ export class Document {
 }
 
 /**
+ * `value` as an attribute value is written: `&`, `<` and `"` escaped, in exactly that order (`&`
+ * first, so the ampersands the later replacements introduce are not escaped again). `>` and `'`
+ * are left raw. Byte-critical: do not extend or reorder the chain. O(value).
+ */
+export function escapeAttributeValue(value: string): string {
+  // [knowledge] Most values are numbers and names with nothing to escape: one test skips the
+  // three replacements, each of which copies the string.
+  if (!ATTRIBUTE_SPECIALS.test(value)) return value;
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+}
+
+const ATTRIBUTE_SPECIALS = /[&<"]/;
+
+/**
+ * `value` as text content is written: `&`, `<` and `>` escaped, `&` first, and both quote
+ * characters left raw: a different set from {@link escapeAttributeValue}, deliberately. O(value).
+ */
+export function escapeTextValue(value: string): string {
+  if (!TEXT_SPECIALS.test(value)) return value;
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+const TEXT_SPECIALS = /[&<>]/;
+
+/**
+ * The namespace declaration an element in `namespaceURI` named with `prefix` writes after its
+ * name, where the default namespace in scope is `inheritedDefault`, with its leading space: a
+ * prefixed element declares its prefix, an unprefixed one declares the default namespace where
+ * it differs from the one it inherits (`xmlns=""` undeclares it), and otherwise nothing. O(1).
+ */
+export function elementDeclaration(
+  prefix: string,
+  namespaceURI: string,
+  inheritedDefault: string,
+): string {
+  if (prefix) return namespaceURI ? ` xmlns:${prefix}="${namespaceURI}"` : '';
+  return namespaceURI === inheritedDefault ? '' : ` xmlns="${namespaceURI}"`;
+}
+
+/**
+ * The default namespace the children of such an element inherit: its own where it has no
+ * prefix, the one it inherits otherwise. O(1).
+ */
+export function childDefaultNamespace(
+  prefix: string,
+  namespaceURI: string,
+  inheritedDefault: string,
+): string {
+  return prefix ? inheritedDefault : namespaceURI;
+}
+
+/**
+ * The namespace declaration written right after an attribute named with `prefix` in
+ * `namespaceURI`, on an element named with `elementPrefix`, with its leading space: a prefixed
+ * attribute declares its prefix unless the element's own prefix or `xml` is that prefix. O(1).
+ */
+export function attributeDeclaration(
+  prefix: string,
+  namespaceURI: string,
+  elementPrefix: string,
+): string {
+  return prefix && namespaceURI && prefix !== elementPrefix && prefix !== 'xml'
+    ? ` xmlns:${prefix}="${namespaceURI}"`
+    : '';
+}
+
+/**
  * Split a qualified name into its prefix and local part, as `name.split(':')` taking elements
  * 0 and 1 does.
  *
@@ -1165,40 +1207,52 @@ function stripByteOrderMark(xml: string): string {
 }
 
 /**
- * XML parser — XOM's `Builder`. Parses a string with `@xmldom/xmldom` and hands the
- * result to {@link Element.wrap}, which is where the DOM stops being authoritative.
+ * The DOM `xml` parses to, and the XML declaration it is written back with: the parse every
+ * document in the port goes through, the class layer's ({@link Builder}) and the record
+ * adapters' (`xml/layout.ts`) alike. Input normalization therefore belongs here and nowhere
+ * else: anything applied further up would cover one path and miss the others.
  *
- * This is the one choke point every document in the port passes through — the `Mei`, `Msm`
- * and `Mpm` constructors, and the record adapters `mpm/record/xml.ts` and `msm/record/xml.ts`,
- * which deliberately bypass those classes. Input normalization
- * therefore belongs here and nowhere else: anything applied further up would cover one path and
- * miss the others.
+ * The declaration is the source's own, so the document writes back as it arrived, or XOM's
+ * default for a source with none, which is also what a constructed document gets.
+ *
+ * @throws {ParsingException} the parser reports an error, or the document has no root element
+ * @throws the `ParseError` of `@xmldom/xmldom` for a fatal parser error
+ */
+export function parseDocument(xml: string): {
+  readonly root: DomElement;
+  readonly declaration: string;
+} {
+  const parser = new DOMParser();
+  const dom = parser.parseFromString(stripByteOrderMark(xml), 'text/xml');
+
+  const errorNode = dom.getElementsByTagName('parsererror');
+  // `.item(0)` is typed `Element | null` whichever way the index flags are set; `[0]` is
+  // not, so the null test here is honest under both.
+  const firstError = errorNode.item(0);
+  if (firstError !== null) {
+    throw new ParsingException(`XML parsing error: ${firstError.textContent || 'Unknown error'}`);
+  }
+
+  const rootElement = dom.documentElement;
+  if (!rootElement) {
+    throw new ParsingException('No root element found');
+  }
+
+  const declared = XML_DECLARATION_PATTERN.exec(stripByteOrderMark(xml));
+  return {
+    root: rootElement,
+    declaration: declared === null ? XML_DECLARATION : declared[0].trimStart(),
+  };
+}
+
+/**
+ * XML parser — XOM's `Builder`. Parses a string with {@link parseDocument} and hands the
+ * result to {@link Element.wrap}, which is where the DOM stops being authoritative.
  */
 export class Builder {
   build(xml: string): Document {
-    const parser = new DOMParser();
-    const dom = parser.parseFromString(stripByteOrderMark(xml), 'text/xml');
-
-    const errorNode = dom.getElementsByTagName('parsererror');
-    // `.item(0)` is typed `Element | null` whichever way the index flags are set; `[0]` is
-    // not, so the null test here is honest under both.
-    const firstError = errorNode.item(0);
-    if (firstError !== null) {
-      throw new ParsingException(`XML parsing error: ${firstError.textContent || 'Unknown error'}`);
-    }
-
-    const rootElement = dom.documentElement;
-    if (!rootElement) {
-      throw new ParsingException('No root element found');
-    }
-
-    // Carry the source's own declaration so the document writes back as it arrived. A source
-    // with no declaration gets XOM's default, which is also what a constructed document gets.
-    const declared = XML_DECLARATION_PATTERN.exec(stripByteOrderMark(xml));
-    return new Document(
-      Element.wrap(rootElement as unknown as globalThis.Element),
-      declared === null ? XML_DECLARATION : declared[0].trimStart(),
-    );
+    const { root, declaration } = parseDocument(xml);
+    return new Document(Element.wrap(root as unknown as globalThis.Element), declaration);
   }
 }
 

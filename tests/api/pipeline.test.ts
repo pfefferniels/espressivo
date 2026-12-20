@@ -21,7 +21,7 @@ import {
 } from '../../src/api/index.js';
 import type { MovementDocuments, PerformanceData, PerformOptions } from '../../src/api/index.js';
 import { elementAt } from '../../src/prelude/index.js';
-import { Element } from '../../src/xml/XomTypes.js';
+import { DOMParser, Element } from '../../src/xml/XomTypes.js';
 import {
   EmptyDocumentError,
   InvalidOptionError,
@@ -871,25 +871,36 @@ describe('facade: one read of the MSM text', () => {
     '<global><header /><dated><dynamicsMap><dynamics date="0.0" volume="80" />' +
     '</dynamicsMap></dated></global></performance></mpm>';
 
-  /** How many times `run` reads the attributes of a `<note>` element. */
-  function noteReads(run: () => unknown): number {
+  /**
+   * How `run` reads the MSM: how many times it parses an MSM text, and how many times it reads
+   * the attributes of a `<note>` element of a tree.
+   */
+  function msmReads(run: () => unknown): { readonly parses: number; readonly treeReads: number } {
+    const parses = vi.spyOn(DOMParser.prototype, 'parseFromString');
     const reads = vi.spyOn(Element.prototype, 'getAttributeList');
     try {
       run();
-      return (reads.mock.contexts as Element[]).filter((e) => e.getLocalName() === 'note').length;
+      return {
+        parses: parses.mock.calls.filter(([text]) => text.includes('<msm')).length,
+        treeReads: (reads.mock.contexts as Element[]).filter((e) => e.getLocalName() === 'note')
+          .length,
+      };
     } finally {
+      parses.mockRestore();
       reads.mockRestore();
     }
   }
 
+  const ONCE = { parses: 1, treeReads: 0 };
+
   it('reads each score note once to perform it and write the MSM back', () => {
-    expect(noteReads(() => performMsm({ msm: msmWith(NOTES), mpm: MPM_DYNAMICS }))).toBe(2);
+    expect(msmReads(() => performMsm({ msm: msmWith(NOTES), mpm: MPM_DYNAMICS }))).toEqual(ONCE);
   });
 
   it('reads each score note once to perform it into expressive MIDI or data', () => {
     const input = { msm: msmWith(NOTES), mpm: MPM_DYNAMICS };
-    expect(noteReads(() => renderExpressiveMidi(input))).toBe(2);
-    expect(noteReads(() => performMsmToData(input))).toBe(2);
+    expect(msmReads(() => renderExpressiveMidi(input))).toEqual(ONCE);
+    expect(msmReads(() => performMsmToData(input))).toEqual(ONCE);
   });
 });
 

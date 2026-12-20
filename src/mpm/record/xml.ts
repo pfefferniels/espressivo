@@ -104,6 +104,24 @@ function slotElements(element: Element, slot: Slot): readonly [Element, Schema][
   return found;
 }
 
+/** An attribute of a tree as the lookup of `attributeLookup.ts` scans it. */
+interface AttributeView {
+  readonly localName: string;
+  readonly namespaceURI: string;
+  readonly qualifiedName: string;
+  readonly attribute: Attribute;
+}
+
+/** The attributes of `element`, in order, as the lookup scans them. O(attributes). */
+function attributeViews(element: Element): readonly AttributeView[] {
+  return element.getAttributeList().map((attribute) => ({
+    localName: attribute.getLocalName(),
+    namespaceURI: attribute.getNamespaceURI(),
+    qualifiedName: attribute.getQualifiedName(),
+    attribute,
+  }));
+}
+
 /** What one {@link readMpm} call gathers beside the record. */
 interface Reading {
   readonly refOf: ReadonlyMap<Element, NodeRef>;
@@ -121,15 +139,15 @@ function readNode(element: Element, schema: Schema, reading: Reading): NodePrope
   const node: Record<string, unknown> = { kind: schema.kind, ref };
   if (schema.localName === null) node['localName'] = element.getLocalName();
   const { rows, lookups } = lookupsOf(schema.fields);
-  const found: (Attribute | undefined)[] = [];
-  scanAttributes(element, lookups, (index, attribute) => {
-    found[index] = attribute;
+  const found: (AttributeView | undefined)[] = [];
+  scanAttributes(attributeViews(element), element.getNamespaceURI(), lookups, (index, view) => {
+    found[index] = view;
   });
   for (const [index, [key, row]] of rows.entries()) {
     const attribute = found[index];
-    node[key] = decodeField(row.codec, attribute?.getValue() ?? null);
+    node[key] = decodeField(row.codec, attribute?.attribute.getValue() ?? null);
     if (attribute === undefined) continue;
-    element.removeAttribute(attribute);
+    element.removeAttribute(attribute.attribute);
     if (ref !== null && !writtenAs(attribute, row.name))
       reading.names.set(
         ref,

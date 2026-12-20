@@ -27,6 +27,12 @@ const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
  */
 export type AttributeLookup = 'priority' | 'exact' | 'anyNamespace';
 
+/** What a lookup needs of an attribute: its local name, and its namespace, `''` for none. */
+export interface LookupAttribute {
+  readonly localName: string;
+  readonly namespaceURI: string;
+}
+
 /** What a lookup needs of a row: its qualified name and, where not `priority`, its lookup. */
 export interface LookupRow {
   readonly name: string;
@@ -101,10 +107,10 @@ function rankOf(candidate: Candidate, namespace: string, own: string): number | 
 }
 
 /** An attribute a row may read, held until the whole element has been scanned. */
-interface Pending {
+interface Pending<A> {
   readonly candidate: Candidate;
   readonly rank: number;
-  readonly attribute: Attribute;
+  readonly attribute: A;
 }
 
 /** True where `candidate` reads an attribute in `namespace` before any other it may read. */
@@ -120,49 +126,48 @@ function isFirstChoice(candidate: Candidate, namespace: string): boolean {
 }
 
 /**
- * Call `found` once for each row of `lookups` that finds an attribute on `element`, with the
- * attribute it reads: the best its lookup ranks, the first the element carries among equals.
- * The rows are reported in no particular order. Reads `element` and writes nothing.
- * O(attributes × rows of a local name).
+ * Call `found` once for each row of `lookups` that finds an attribute among `attributes`, the
+ * attributes of an element in the namespace `own` (`''` for none), in document order: the best
+ * its lookup ranks, the first among equals. The rows are reported in no particular order. Writes
+ * nothing. O(attributes × rows of a local name).
  */
-export function scanAttributes(
-  element: Element,
+export function scanAttributes<A extends LookupAttribute>(
+  attributes: readonly A[],
+  own: string,
   lookups: RowLookups,
-  found: (row: number, attribute: Attribute) => void,
+  found: (row: number, attribute: A) => void,
 ): void {
   // [knowledge] An attribute a row reads before any other is reported at once: one in no
   // namespace, or the one an `exact` row names. That is every attribute of a document meico
   // wrote, and keeps the scan one map lookup an attribute; only another namespace waits for the
   // whole scan.
-  let pending: Pending[] | null = null;
-  let own: string | null = null;
-  for (const attribute of element.getAttributeList()) {
-    const candidates = lookups.byLocalName.get(attribute.getLocalName());
+  let pending: Pending<A>[] | null = null;
+  for (const attribute of attributes) {
+    const candidates = lookups.byLocalName.get(attribute.localName);
     if (candidates === undefined) continue;
-    const namespace = attribute.getNamespaceURI();
+    const namespace = attribute.namespaceURI;
     for (const candidate of candidates) {
       if (isFirstChoice(candidate, namespace)) {
         if (!candidate.claimed.has(namespace)) found(candidate.row, attribute);
         continue;
       }
-      own ??= element.getNamespaceURI();
       const rank = rankOf(candidate, namespace, own);
       if (rank !== null) (pending ??= []).push({ candidate, rank, attribute });
     }
   }
-  if (pending !== null) reportPending(element, pending, found);
+  if (pending !== null) reportPending(attributes, pending, found);
 }
 
 /**
- * Report, per row of `pending`, its best attribute, unless the row found its first choice, which
- * {@link scanAttributes} has reported.
+ * Report, per row of `pending`, its best attribute, unless the row found its first choice among
+ * `attributes`, which {@link scanAttributes} has reported.
  */
-function reportPending(
-  element: Element,
-  pending: readonly Pending[],
-  found: (row: number, attribute: Attribute) => void,
+function reportPending<A extends LookupAttribute>(
+  attributes: readonly A[],
+  pending: readonly Pending<A>[],
+  found: (row: number, attribute: A) => void,
 ): void {
-  const best = new Map<number, Pending>();
+  const best = new Map<number, Pending<A>>();
   for (const hit of pending) {
     const held = best.get(hit.candidate.row);
     if (held === undefined || hit.rank < held.rank) best.set(hit.candidate.row, hit);
@@ -170,21 +175,26 @@ function reportPending(
   for (const { candidate, attribute } of best.values()) {
     // Only a `priority` row has a first choice that ranks above what it pends: its local name in
     // no namespace, unless another row names that exactly.
-    const firstChoice =
-      candidate.lookup === 'priority' && !candidate.claimed.has('')
-        ? element.getAttribute(attribute.getLocalName(), '')
-        : null;
-    if (firstChoice === null) found(candidate.row, attribute);
+    const hasFirstChoice =
+      candidate.lookup === 'priority' &&
+      !candidate.claimed.has('') &&
+      attributes.some((a) => a.localName === attribute.localName && a.namespaceURI === '');
+    if (!hasFirstChoice) found(candidate.row, attribute);
   }
 }
 
 /**
- * The attribute of `element` the row `row` reads, or null: {@link scanAttributes} for one row
- * read alone, with no other row to claim an attribute. O(attributes).
+ * The attribute among `attributes`, those of an element in the namespace `own`, that the row
+ * `row` reads, or null: {@link scanAttributes} for one row read alone, with no other row to claim
+ * an attribute. O(attributes).
  */
-export function findAttribute(element: Element, row: LookupRow): Attribute | null {
-  let attribute: Attribute | null = null;
-  scanAttributes(element, rowLookups([row]), (_, found) => {
+export function findAttribute<A extends LookupAttribute>(
+  attributes: readonly A[],
+  own: string,
+  row: LookupRow,
+): A | null {
+  let attribute: A | null = null;
+  scanAttributes(attributes, own, rowLookups([row]), (_, found) => {
     attribute = found;
   });
   return attribute;
@@ -196,23 +206,24 @@ export interface AttributeName {
   readonly namespaceURI: string;
 }
 
-/** The name `attribute` carries. O(1). */
-export function attributeNameOf(attribute: Attribute): AttributeName {
-  return {
-    qualifiedName: attribute.getQualifiedName(),
-    namespaceURI: attribute.getNamespaceURI(),
-  };
+/** The name `attribute` carries, apart from the attribute. O(1). */
+export function attributeNameOf(attribute: AttributeName): AttributeName {
+  return { qualifiedName: attribute.qualifiedName, namespaceURI: attribute.namespaceURI };
 }
 
 /**
  * True where `attribute` carries the name a row named `rowName` writes it under (`newAttribute`).
  * O(1).
  */
-export function writtenAs(attribute: Attribute, rowName: string): boolean {
+export function writtenAs(attribute: AttributeName, rowName: string): boolean {
   return (
-    attribute.getQualifiedName() === rowName &&
-    attribute.getNamespaceURI() === newAttributeNamespace(rowName)
+    attribute.qualifiedName === rowName && attribute.namespaceURI === newAttributeNamespace(rowName)
   );
+}
+
+/** The name a row named `rowName` writes its field under (`newAttribute`). O(1). */
+export function rowAttributeName(rowName: string): AttributeName {
+  return { qualifiedName: rowName, namespaceURI: newAttributeNamespace(rowName) };
 }
 
 /** The attribute `name="text"`, in the namespace `name` carries. O(text). */

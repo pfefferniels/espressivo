@@ -9,7 +9,7 @@ import {
   type MsmRead,
 } from '../../../src/msm/record/xml.js';
 import type { MsmEntryRecord, MsmMapRecord, MsmRecord } from '../../../src/msm/record/document.js';
-import { Builder, Element } from '../../../src/xml/XomTypes.js';
+import { Builder, DOMParser, Element } from '../../../src/xml/XomTypes.js';
 import { xmlValueDifference } from '../../support/xmlValues.js';
 
 /** Every `.msm` file under `directory`, by path relative to the repository root. */
@@ -305,7 +305,7 @@ describe('writeMsm', () => {
     );
   });
 
-  it('places the children of each container in one pass, looking up none by position', () => {
+  it('writes from the record and the layout alone, parsing nothing and building no tree', () => {
     const { record, layout } = read(PRETTY);
     const [n1, n2] = scoreOf(record).entries;
     const volumes = Array.from({ length: 100 }, (_, date) => entry('volume', { date, value: 100 }));
@@ -314,17 +314,41 @@ describe('writeMsm', () => {
       'channelVolumeMap',
       { kind: 'map', ref: null, localName: 'channelVolumeMap', entries: volumes },
     );
-    const lookups = vi.spyOn(Element.prototype, 'indexOf');
-    const inserts = vi.spyOn(Element.prototype, 'insertChild');
+    const parses = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    const trees = vi.spyOn(Element.prototype, 'toXML');
+    let written: string;
     try {
-      const written = read(writeMsm(edited, layout)).record;
-      expect(written.parts[0]!.dated!.maps[1]!.entries).toHaveLength(100);
-      expect(lookups).not.toHaveBeenCalled();
-      expect(inserts).not.toHaveBeenCalled();
+      written = writeMsm(edited, layout);
+      expect(parses).not.toHaveBeenCalled();
+      expect(trees).not.toHaveBeenCalled();
     } finally {
-      lookups.mockRestore();
-      inserts.mockRestore();
+      parses.mockRestore();
+      trees.mockRestore();
     }
+    expect(read(written).record.parts[0]!.dated!.maps[1]!.entries).toHaveLength(100);
+  });
+
+  it('writes what the tree serializer writes of every node the record leaves as read', () => {
+    // Fields in table order and codec spelling, so that only the layout decides the bytes: names
+    // and namespace declarations, escaped text and attribute values, empty elements.
+    const text =
+      '<msm xmlns="urn:m" xmlns:x="urn:x" x:k="a &amp; &lt;b&gt; &quot;c&quot;" title="t">' +
+      '<head><x:i x:v="1">a &gt; b &amp; c &lt; d "e"<j /></x:i><y xmlns="urn:y"><z xmlns="" /></y></head>' +
+      '<global><dated><o:m xmlns:o="urn:o" o:a="1" x:b="2"><o:e /></o:m></dated></global>' +
+      '<part x:p="&#9;" name="p" number="1" midi.channel="0" midi.port="0"><dated>' +
+      '<score><note x:mark="&gt;" date="0" /><x:note date="1"><n /></x:note></score></dated></part></msm>';
+    const { record, layout } = read(text);
+    expect(writeMsm(record, layout)).toBe(new Builder().build(text).getRootElement().toXML());
+  });
+
+  it('writes a new element in no namespace where a default namespace is in scope', () => {
+    const text =
+      '<msm xmlns="urn:m"><part name="p" number="1" midi.channel="0" midi.port="0"><dated>' +
+      '<score><note date="0" /></score></dated></part></msm>';
+    const { record, layout } = read(text);
+    const added = entry('rest', { date: 1, children: [entry('mark', {})] });
+    const written = writeMsm(withScore(record, [...scoreOf(record).entries, added]), layout);
+    expect(written).toContain('<note date="0" /><rest xmlns="" date="1"><mark /></rest></score>');
   });
 
   it('reads back what it wrote', () => {

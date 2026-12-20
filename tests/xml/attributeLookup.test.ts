@@ -3,31 +3,39 @@
  * priority, the first among equals, and an attribute one row names exactly belonging to that row.
  */
 import { describe, expect, it } from 'vitest';
-import { Builder, type Attribute, type Element } from '../../src/xml/XomTypes.js';
 import {
   findAttribute,
   rowLookups,
   scanAttributes,
   type LookupRow,
 } from '../../src/xml/attributeLookup.js';
+import {
+  attributesOf,
+  namespaceOf,
+  parseLaidOut,
+  type DomElement,
+  type ParsedAttribute,
+} from '../../src/xml/layout.js';
 
 /** The root of `<e …attributes/>`, with `x` bound to a foreign namespace and `o` to its own. */
-function element(attributes: string, namespace = ''): Element {
+function element(attributes: string, namespace = ''): DomElement {
   const own = namespace === '' ? '' : ` xmlns="${namespace}" xmlns:o="${namespace}"`;
-  return new Builder().build(`<e xmlns:x="urn:x"${own} ${attributes}/>`).getRootElement();
+  const parsed = parseLaidOut(`<e xmlns:x="urn:x"${own} ${attributes}/>`);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  return parsed.value;
 }
 
 /** The qualified name and value of what `row` finds on `e`, or null. */
-function found(e: Element, row: LookupRow): string | null {
-  const attribute = findAttribute(e, row);
-  return attribute === null ? null : `${attribute.getQualifiedName()}=${attribute.getValue()}`;
+function found(e: DomElement, row: LookupRow): string | null {
+  const attribute = findAttribute(attributesOf(e), namespaceOf(e), row);
+  return attribute === null ? null : `${attribute.qualifiedName}=${attribute.value}`;
 }
 
 /** Per row of `rows`, what a scan of `e` reports for it, `-` where nothing. */
-function scanned(e: Element, rows: readonly LookupRow[]): string[] {
-  const hits: (Attribute | undefined)[] = [];
+function scanned(e: DomElement, rows: readonly LookupRow[]): string[] {
+  const hits: (ParsedAttribute | undefined)[] = [];
   let reports = 0;
-  scanAttributes(e, rowLookups(rows), (row, attribute) => {
+  scanAttributes(attributesOf(e), namespaceOf(e), rowLookups(rows), (row, attribute) => {
     reports += 1;
     expect(hits[row]).toBeUndefined();
     hits[row] = attribute;
@@ -35,7 +43,7 @@ function scanned(e: Element, rows: readonly LookupRow[]): string[] {
   expect(reports).toBe(hits.filter((hit) => hit !== undefined).length);
   return rows.map((_, index) => {
     const hit = hits[index];
-    return hit === undefined ? '-' : `${hit.getQualifiedName()}=${hit.getValue()}`;
+    return hit === undefined ? '-' : `${hit.qualifiedName}=${hit.value}`;
   });
 }
 
