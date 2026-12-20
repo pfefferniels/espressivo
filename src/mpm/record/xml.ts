@@ -447,7 +447,7 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
 
 /**
  * Write `record` as text through `layout`, the layout {@link readMpm} returned with the record
- * this one was edited from.
+ * this one was edited from, or as a new document where there is no layout.
  *
  * Every field is written from the record, in its codec's spelling (`writtenText`), after the
  * element's unmodelled attributes and in table order, under the name it was read under; a
@@ -459,16 +459,29 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
  * predecessor in the record, or first in its container where it has none. A laid-out node the
  * record moves is moved likewise.
  *
+ * With no layout, every node is a new one: the document is the root element alone, in the MPM
+ * namespace, every element written as meico writes a new element of its kind.
+ *
  * Preconditions: every ref in `record` is one the layout read, on a node of the kind read, and
- * none occurs twice; no node the record keeps was read inside the element of one it removes, as
- * a map nested in an entry of another is. A new distribution carries only the fields of its own
- * family's table.
+ * none occurs twice; with no layout, every ref is null. No node the record keeps was read inside
+ * the element of one it removes, as a map nested in an entry of another is. A new distribution
+ * carries only the fields of its own family's table.
  * Postcondition: read again, the text reads as `record`, refs aside, where each field holds a
- * value its codec decodes from its own encoding. O(text + nodes × fields).
+ * value its codec decodes from its own encoding, and a new node's null field whose row has a
+ * `writeDefault` holds that default. O(text + nodes × fields).
  */
-export function writeMpm(record: MpmRecord, layout: MpmLayout): string {
+export function writeMpm(record: MpmRecord, layout?: MpmLayout): string {
+  // Sound: a record is a tree of nodes, as `writtenTree` states.
+  if (layout === undefined)
+    return createElement(record as unknown as NodeProperties, ROOT, NEW_DOCUMENT).toXML();
   return writtenTree(record, layout).root.toXML();
 }
+
+/** What {@link createElement} writes a document with no layout through: no element read. */
+const NEW_DOCUMENT: Fill = {
+  order: [],
+  layout: { skeleton: '', names: new Map(), slots: new Map() },
+};
 
 /** The tree {@link writeMpm} serializes, and the skeleton's elements in document order. */
 function writtenTree(

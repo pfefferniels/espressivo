@@ -8,8 +8,10 @@ import type {
   MapRecord,
   MpmRecord,
   OrnamentRecord,
+  PerformanceRecord,
   TempoRecord,
 } from '../../../src/mpm/record/document.js';
+import { SCHEMA_OF_KIND } from '../../../src/mpm/record/schema.js';
 import { xmlValueDifference } from '../../support/xmlValues.js';
 
 /** Every `.mpm` file under `tests/`, by path relative to the repository root. */
@@ -352,4 +354,136 @@ describe('writeMpm', () => {
     const [rereadFirst] = entriesOf(read(written).record) as [TempoRecord];
     expect(rereadFirst).toMatchObject({ bpm: 96, date: 0, beatLength: 0.25, id: 't1' });
   });
+});
+
+/**
+ * `value` as a new document's record reads back: every null field of a node whose row has a
+ * `writeDefault` holding that default, at any depth.
+ */
+function withWriteDefaults(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withWriteDefaults);
+  if (typeof value !== 'object' || value === null) return value;
+  const node = value as Readonly<Record<string, unknown>>;
+  const schema = typeof node['kind'] === 'string' ? SCHEMA_OF_KIND.get(node['kind']) : undefined;
+  const localName = typeof node['localName'] === 'string' ? node['localName'] : node['kind'];
+  const rows = schema?.writeFields?.(String(localName)) ?? schema?.fields ?? {};
+  return Object.fromEntries(
+    Object.entries(node).map(([key, field]) => {
+      const row = rows[key];
+      if (field === null && row?.writeDefault !== undefined) return [key, row.writeDefault];
+      return [key, withWriteDefaults(field)];
+    }),
+  );
+}
+
+/** A performance built from literals: a global tempo map and a part with an ornament style. */
+const AUTHORED: PerformanceRecord = {
+  kind: 'performance',
+  ref: null,
+  name: 'authored',
+  pulsesPerQuarter: 720,
+  id: null,
+  global: {
+    kind: 'global',
+    ref: null,
+    header: null,
+    dated: {
+      kind: 'dated',
+      ref: null,
+      maps: [
+        {
+          kind: 'map',
+          ref: null,
+          localName: 'tempoMap',
+          maps: [],
+          entries: [
+            {
+              kind: 'tempo',
+              ref: null,
+              date: 0,
+              bpm: 120,
+              transitionTo: null,
+              meanTempoAt: null,
+              beatLength: 0.25,
+              id: 't0',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  parts: [],
+};
+
+describe('writeMpm with no layout', () => {
+  it('writes a record built from literals as a new document, each element as meico writes it', () => {
+    const record: MpmRecord = {
+      kind: 'mpm',
+      ref: null,
+      localName: 'mpm',
+      performances: [AUTHORED],
+    };
+    expect(writeMpm(record)).toBe(
+      `<mpm xmlns="${NS}"><performance name="authored" pulsesPerQuarter="720"><global><dated>` +
+        '<tempoMap><tempo date="0" bpm="120" beatLength="0.25" xml:id="t0" /></tempoMap>' +
+        '</dated></global></performance></mpm>',
+    );
+  });
+
+  it('writes a null field with a write default as that default', () => {
+    const ornament = entriesOf(
+      read(
+        `<mpm xmlns="${NS}"><performance name="p"><global><dated><ornamentationMap>` +
+          '<ornament date="0" name.ref="trill"/></ornamentationMap></dated></global></performance></mpm>',
+      ).record,
+    )[0] as OrnamentRecord;
+    const record = readMpmRecord(
+      writeMpm({
+        kind: 'mpm',
+        ref: null,
+        localName: 'mpm',
+        performances: [
+          {
+            ...AUTHORED,
+            global: {
+              kind: 'global',
+              ref: null,
+              header: null,
+              dated: {
+                kind: 'dated',
+                ref: null,
+                maps: [
+                  {
+                    kind: 'map',
+                    ref: null,
+                    localName: 'ornamentationMap',
+                    maps: [],
+                    entries: [{ ...ornament, ref: null }],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      }),
+    );
+    if (!record.ok) throw new Error(record.error.message);
+    expect(ornament.scale).toBeNull();
+    expect((entriesOf(record.value)[0] as OrnamentRecord).scale).toBe(
+      SCHEMA_OF_KIND.get('ornament')?.fields['scale']?.writeDefault,
+    );
+  });
+
+  it.each(mpmFilesUnder('tests'))(
+    'writes the record of %s, read without its layout, as a text that reads back alike',
+    (path) => {
+      const alone = readMpmRecord(readFileSync(path, 'utf8'));
+      if (!alone.ok) throw new Error(alone.error.message);
+      const written = writeMpm(alone.value);
+      const again = readMpmRecord(written);
+      if (!again.ok) throw new Error(again.error.message);
+      expect(again.value).toEqual(withWriteDefaults(alone.value));
+      expect(writeMpm(again.value)).toBe(written);
+    },
+  );
 });

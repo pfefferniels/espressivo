@@ -377,7 +377,8 @@ and no inheritance or incidental data structures. In order:
    each element's attributes in table order. The MPM record is `src/mpm/record/`: `readMpm`
    returns a `Result` of the record and its layout, holding an attribute whose text its codec
    does not read as a `Malformed` field, and `writeMpm` writes a record through the layout, every
-   field from the record and new elements as meico writes them. `readMpm` reads the parser's DOM,
+   field from the record and new elements as meico writes them, or with no layout as a new
+   document. `readMpm` reads the parser's DOM,
    and writes the document without the attributes its fields are read from as the layout's
    skeleton, with the text writer of `src/xml/layout.ts`; `readMpmRecord` reads the record
    alone. `tests/mpm/record/xml.test.ts` holds the value round trip over every MPM document
