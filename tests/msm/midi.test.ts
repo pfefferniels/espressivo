@@ -217,7 +217,7 @@ describe('the readings PARITY.md §13 records', () => {
 
   it('quotes an entry in a diagnostic as the record holds it', () => {
     const msm = record(
-      msmWith('<note pitchname="c" date="480" duration="720" midi.pitch="60"><lyrics/></note>'),
+      msmWith('<note staff="1" date="480" duration="720" midi.pitch="60"><lyrics/></note>'),
     );
     const reports: string[] = [];
     exportExpressiveMidi(msm, { onDiagnostic: collectInto(reports) });

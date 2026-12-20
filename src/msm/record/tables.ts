@@ -62,6 +62,12 @@ export const ENTRY_TABLE = {
   dateEnd: NUMBER('date.end', 'exact'),
   duration: NUMBER('duration', 'exact'),
   midiPitch: NUMBER('midi.pitch'),
+  // [knowledge] A note's spelling is modelled although no reader computes with it: a note an
+  // ornament generates copies its principal's element (`copyOf`) less the fields it clears, and
+  // a note a third above its principal is not spelled as it. Held as text, as written.
+  pitchname: STRING('pitchname'),
+  accidentals: STRING('accidentals'),
+  octave: STRING('octave'),
   numerator: NUMBER('numerator', 'exact'),
   denominator: INTEGER('denominator', 'exact'),
   value: NUMBER('value'),

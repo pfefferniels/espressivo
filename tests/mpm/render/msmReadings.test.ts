@@ -82,15 +82,30 @@ describe('an entry the record does not find', () => {
 });
 
 describe('a generated note', () => {
-  it("inherits its principal's fields and the attributes the record does not model", () => {
+  const PRINCIPAL =
+    '<note xml:id="P" date="2880.0" midi.pitch="64.0" pitchname="x" accidentals="0.0" ' +
+    'octave="3.0" duration="1440.0" />';
+
+  /** The notes `atend-ms` generates with its principal written as `principal`, as written. */
+  function generated(principal: string): string[] {
     const [msm, mpm] = ['msm', 'mpm'].map((ext) => fixture(`fixtures-v3/atend-ms.${ext}`));
-    const tagged = edited(msm!, '<note xml:id="P"', '<note staff="1" velocity="90" xml:id="P"');
-    const generated = [...performMsm({ msm: tagged, mpm: mpm! }).matchAll(/<note [^>]*>/g)]
+    const performed = performMsm({ msm: edited(msm!, PRINCIPAL, principal), mpm: mpm! });
+    return [...performed.matchAll(/<note [^>]*?(?:\/>|>[^<]*<\/note>)/g)]
       .map(([note]) => note)
       .filter((note) => note.includes('ornament.generated'));
-    expect(generated).toHaveLength(3);
-    // meico copies the principal's element, so every generated note keeps its `@staff`
-    expect(generated.filter((note) => note.includes('staff="1"'))).toHaveLength(3);
+  }
+
+  it("is given no @date.end by its principal's xml:date.end, which it carries", () => {
+    const notes = generated(PRINCIPAL.replace('<note ', '<note xml:date.end="7" '));
+    expect(notes).toHaveLength(3);
+    expect(notes.filter((note) => note.includes(' xml:date.end="7"'))).toHaveLength(3);
+    expect(notes.filter((note) => / date\.end="/.test(note))).toEqual([]);
+  });
+
+  it("carries its principal's text", () => {
+    const notes = generated(PRINCIPAL.replace(' />', '>sung</note>'));
+    expect(notes).toHaveLength(3);
+    expect(notes.filter((note) => note.endsWith('>sung</note>'))).toHaveLength(3);
   });
 });
 

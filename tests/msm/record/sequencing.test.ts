@@ -118,7 +118,7 @@ describe('resolveSequencingMaps: one map played through a sequencingMap', () => 
     it('writes the map and every copy as the entry it copies is written, under its own fields', () => {
       const text = document(
         `<sequencingMap>${REPEAT}</sequencingMap>`,
-        '<score someAttribute="someValue"><note date="0.0" duration="720" pitchname="c" ' +
+        '<score someAttribute="someValue"><note date="0.0" duration="720" staff="1" ' +
           'xml:id="n1"><lyrics verse="1">la &amp; li</lyrics></note>' +
           '<mei:note xmlns:mei="http://www.music-encoding.org/ns/mei" date="720" dur="4"/>' +
           '<note date="1440" duration="720" xml:id="n3"/></score>',
@@ -137,10 +137,10 @@ describe('resolveSequencingMaps: one map played through a sequencingMap', () => 
       // A field is written after the attributes the record does not model, in its own spelling.
       const mei = 'xmlns:mei="http://www.music-encoding.org/ns/mei"';
       expect(writeMsm(msm, read.value.layout)).toContain(
-        '<score someAttribute="someValue"><note pitchname="c" date="0" duration="720" ' +
+        '<score someAttribute="someValue"><note staff="1" date="0" duration="720" ' +
           'xml:id="n1"><lyrics verse="1">la &amp; li</lyrics></note>' +
           `<mei:note ${mei} dur="4" date="720" />` +
-          '<note pitchname="c" date="1440" duration="720" xml:id="meico_repetition_1_n1">' +
+          '<note staff="1" date="1440" duration="720" xml:id="meico_repetition_1_n1">' +
           '<lyrics verse="1">la &amp; li</lyrics></note>' +
           `<mei:note ${mei} dur="4" date="2160" />` +
           '<note date="2880" duration="720" xml:id="n3" /></score>',

@@ -456,9 +456,10 @@ and no inheritance or incidental data structures. In order:
    once, however many slots it writes (`Revision`). Pass one of the ornaments that make notes,
    `applyOrnaments` (`src/mpm/render/ornaments.ts`), runs on the entries of each score it
    ornaments (`OrnamentScore`), the global ones before the parts are read and a part's own
-   between its passes: a generated note is a copy of its principal's entry (`copyOf`), which the
-   table indexes where `GenericMap` inserts it and `writeMsm` writes as its principal's element
-   is written, with the copy's fields.
+   between its passes: a generated note is a copy of its principal's entry (`copyOf`) with no
+   children and the fields that make it that note cleared, which the table indexes where
+   `GenericMap` inserts it and `writeMsm` writes as its principal's element is written, with the
+   copy's fields.
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
    `leastCostMonotonePath` in `src/comparison/monotonePath.ts`. A document is prepared once

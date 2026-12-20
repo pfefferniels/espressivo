@@ -223,7 +223,7 @@ describe('madeMsm', () => {
                       tree('note', [
                         attribute('xml:id', 'n1', XML),
                         attribute('date', '0.0'),
-                        attribute('pitchname', 'c'),
+                        attribute('staff', '1'),
                         attribute('duration', 'x'),
                         attribute('layer', '1'),
                       ]),
@@ -247,7 +247,7 @@ describe('madeMsm', () => {
       children: [],
     });
     expect(writeMsm(made.record, made.layout)).toContain(
-      '<note pitchname="c" layer="1" date="0" duration="x" xml:id="n1" />',
+      '<note staff="1" layer="1" date="0" duration="x" xml:id="n1" />',
     );
   });
 

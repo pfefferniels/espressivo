@@ -48,7 +48,7 @@ function written(msm: MsmRecord, layout: MsmRead['layout']): string {
 }
 
 const NOTE =
-  '<note pitchname="c" date="0" xml:id="n">\n  <lyrics verse="1">la &amp; li</lyrics>' +
+  '<note staff="1" date="0" xml:id="n">\n  <lyrics verse="1">la &amp; li</lyrics>' +
   '<lyrics verse="2">lo</lyrics>\n</note>';
 
 describe('writeMsm: an entry that copies one read', () => {
@@ -57,7 +57,7 @@ describe('writeMsm: an entry that copies one read', () => {
     const [note] = scoreOf(record).entries as [MsmEntryRecord];
     const copied = withScore(record, [note, copyOf(note, { date: 720, xmlId: 'm' })]);
     expect(written(copied, layout)).toBe(
-      `${NOTE}<note pitchname="c" date="720" xml:id="m">\n  <lyrics verse="1">la &amp; li</lyrics>` +
+      `${NOTE}<note staff="1" date="720" xml:id="m">\n  <lyrics verse="1">la &amp; li</lyrics>` +
         '<lyrics verse="2">lo</lyrics>\n</note>',
     );
   });
@@ -79,7 +79,7 @@ describe('writeMsm: an entry that copies one read', () => {
     // The original first: the places its children took are not the copy's.
     const after = withScore(record, [note, { ...copyOf(note), children: [copyOf(second)] }]);
     expect(written(after, layout)).toBe(
-      `${NOTE}<note pitchname="c" date="0" xml:id="n">\n  <lyrics verse="2">lo</lyrics>\n</note>`,
+      `${NOTE}<note staff="1" date="0" xml:id="n">\n  <lyrics verse="2">lo</lyrics>\n</note>`,
     );
     // The copy first: the places its children took are not the original's.
     const before = withScore(record, [
@@ -87,8 +87,8 @@ describe('writeMsm: an entry that copies one read', () => {
       { ...note, children: [second, first] },
     ]);
     expect(written(before, layout)).toBe(
-      '<note pitchname="c" date="0" xml:id="n">\n  <lyrics verse="2">lo</lyrics>\n</note>' +
-        '<note pitchname="c" date="0" xml:id="n">\n  <lyrics verse="2">lo</lyrics>' +
+      '<note staff="1" date="0" xml:id="n">\n  <lyrics verse="2">lo</lyrics>\n</note>' +
+        '<note staff="1" date="0" xml:id="n">\n  <lyrics verse="2">lo</lyrics>' +
         '<lyrics verse="1">la &amp; li</lyrics>\n</note>',
     );
   });

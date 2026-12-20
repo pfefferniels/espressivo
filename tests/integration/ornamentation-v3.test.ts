@@ -164,17 +164,20 @@ function readNote(note: Element): NoteRecord {
   };
 }
 
-/** Every `<note>` of every part's `<score>` of the MSM `xml`, in document order. */
-function scoreNotes(xml: string): NoteRecord[] {
+/** Every `<note>` element of every part's `<score>` of the MSM `xml`, in document order. */
+function scoreNoteElements(xml: string): Element[] {
   return rootOf(xml)
     .getChildElements('part')
     .toArray()
     .flatMap((part) => {
       const dated = firstChildElement('dated', part);
       const score = dated === null ? null : firstChildElement('score', dated);
-      return score === null ? [] : score.getChildElements('note').toArray().map(readNote);
+      return score === null ? [] : score.getChildElements('note').toArray();
     });
 }
+
+/** Every `<note>` of every part's `<score>` of the MSM `xml`, in document order. */
+const scoreNotes = (xml: string): NoteRecord[] => scoreNoteElements(xml).map(readNote);
 
 /**
  * Perform a fixture and hand back what the assertions need.
@@ -1482,6 +1485,76 @@ describe('performing twice gives the same document', () => {
       expect(second).not.toBe(first);
       expect(first.match(/meico_[0-9a-f-]{36}/g)).toHaveLength(3);
       expect(canonicalise(first)).toContain('generated-1');
+    },
+    TIMEOUT,
+  );
+});
+
+// ---------------------------------------------------------------------------------------
+// what a generated note inherits
+// ---------------------------------------------------------------------------------------
+
+describe('a generated note is its principal, less what makes it that note (PARITY.md §6.3)', () => {
+  /** The principal of `atend-ms`, as the fixture writes it. */
+  const PRINCIPAL =
+    '<note xml:id="P" date="2880.0" midi.pitch="64.0" pitchname="x" accidentals="0.0" ' +
+    'octave="3.0" duration="1440.0" />';
+
+  /** The score notes of `atend-ms` performed with its principal written as `principal`. */
+  function scoreWith(principal: string): Element[] {
+    const { msmText, performance } = load('atend-ms');
+    expect(msmText.split(PRINCIPAL)).toHaveLength(2);
+    return scoreNoteElements(
+      performed(msmReadOf(msmText.replace(PRINCIPAL, principal)), performance),
+    );
+  }
+
+  /** Of `notes`, the ones an ornament generated. */
+  const generatedOf = (notes: readonly Element[]): Element[] =>
+    notes.filter((note) => note.getAttributeValue('ornament.generated') === 'true');
+
+  /** The value of `name` on each of `notes`. */
+  const valuesOf = (notes: readonly Element[], name: string): (string | null)[] =>
+    notes.map((note) => note.getAttributeValue(name));
+
+  it(
+    'carries every attribute of its principal the record does not model',
+    () => {
+      const generated = generatedOf(scoreWith(PRINCIPAL.replace('<note ', '<note staff="1" ')));
+      expect(generated).toHaveLength(3);
+      expect(valuesOf(generated, 'staff')).toEqual(['1', '1', '1']);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "carries none of its principal's spelling: a note a third above it is not that note",
+    () => {
+      const notes = scoreWith(PRINCIPAL);
+      const generated = generatedOf(notes);
+      expect(generated).toHaveLength(3);
+      for (const name of ['pitchname', 'accidentals', 'octave'])
+        expect(valuesOf(generated, name)).toEqual([null, null, null]);
+      // the score note no ornament names keeps its own
+      const kept = notes.filter((note) => note.getAttributeValue('xml:id') === 'pre');
+      expect(['pitchname', 'accidentals', 'octave'].map((name) => valuesOf(kept, name))).toEqual([
+        ['x'],
+        ['0.0'],
+        ['3.0'],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'carries none of the markers an earlier render left on a principal read back from its output',
+    () => {
+      const stale = 'ornament.carved="true" ornament.ref="stale" ornament.date.offset="7"';
+      const generated = generatedOf(scoreWith(PRINCIPAL.replace('<note ', `<note ${stale} `)));
+      expect(generated).toHaveLength(3);
+      expect(valuesOf(generated, 'ornament.carved')).toEqual([null, null, null]);
+      expect(valuesOf(generated, 'ornament.date.offset')).toEqual([null, null, null]);
+      expect(valuesOf(generated, 'ornament.ref')).toEqual(['ornMsEnd', 'ornMsEnd', 'ornMsEnd']);
     },
     TIMEOUT,
   );

@@ -74,19 +74,21 @@ import {
 /**
  * Fields a generated note does **not** inherit from its principal.
  *
- * A generated note is a copy of its principal ({@link copiedEntry}) with these fields cleared,
- * so that everything the pipeline has already decided about that note carries over, as meico's
- * `principal.copy()` carries it. Of the fields an MSM note carries at this point in the
+ * A generated note is its principal's entry with these fields cleared and no children, written
+ * as a copy of the principal's element (`copyOf`), so that everything the pipeline has already
+ * decided about that note carries over. Of the fields an MSM note carries at this point in the
  * pipeline, `modified` and `velocity` are the two that survive, and `ornament.dynamics`, where an
- * ornament over score notes has shaded the principal (below). What the record does not model
- * (`pitchname`, `accidentals`, `octave`, `staff`) and the principal's children every generated
- * note carries too: it is written as the principal's element is.
+ * ornament over score notes has shaded the principal (below); of what the record does not model,
+ * every attribute (`staff`, say) survives too. Every attribute named here is a field, so the copy
+ * cannot carry one past this list (PARITY.md §6.3).
  *
  * Why each of the others goes:
  * - `id` and `xml:id`: every generated note draws its own `xml:id`; the principal's is then
  *   re-assigned to one of them deliberately (see {@link assignPrincipalId}).
  * - `date`, `duration`, `date.end` and their `.perf` twins: the layout computes them.
  * - `midi.pitch`: the expansion resolved it.
+ * - `pitchname`, `accidentals` and `octave`: the principal's spelling. A note a third above it
+ *   is not that note, and the expansion resolves a pitch, not a spelling.
  * - `milliseconds.*`: do not exist yet in the symbolic phase; cleared so that performing an
  *   already-augmented MSM a second time cannot smuggle stale times in.
  * - `ornament.*`: markers a *previous* ornament left on the principal. Inheriting them would
@@ -116,6 +118,9 @@ const NOT_INHERITED: Partial<EntryFields> = {
   durationPerf: null,
   dateEndPerf: null,
   midiPitch: null,
+  pitchname: null,
+  accidentals: null,
+  octave: null,
   millisecondsDate: null,
   millisecondsDateEnd: null,
   ornamentDateOffset: null,
@@ -1014,15 +1019,16 @@ function createChords(
 /**
  * One generated MSM `<note>`.
  *
- * The principal's entry with {@link NOT_INHERITED} cleared and no children, or an empty note
- * where there is no principal. What is written over it: the identity (`xml:id`, drawn from the
- * codebase's own generator so that the equivalence suites' first-occurrence canonicalisation
- * stays meaningful), the symbolic position (`date`, `midi.pitch`, `duration`, and `date.end`
- * when the principal had one), the performance position (the three `.perf` attributes, only when
- * the principal already carries them: the global ornamentation stage runs before `date.perf`
- * exists, and inventing it there would hide the note from `seedPerformance` in
- * src/mpm/render/performedNotes.ts), and the provenance family (below). Each number is the field
- * its text as `String` spells it reads as (`writtenNumber`).
+ * The principal's entry with {@link NOT_INHERITED} cleared and no children, copying the element
+ * the principal is or copies (`copyOf`) so that `writeMsm` writes it with what the record does
+ * not model, or an empty note where there is no principal. What is written over it: the
+ * identity (`xml:id`, drawn from the codebase's own generator so that the equivalence suites'
+ * first-occurrence canonicalisation stays meaningful), the symbolic position (`date`,
+ * `midi.pitch`, `duration`, and `date.end` when the principal had one), the performance position
+ * (the three `.perf` attributes, only when the principal already carries them: the global
+ * ornamentation stage runs before `date.perf` exists, and inventing it there would hide the note
+ * from `seedPerformance` in src/mpm/render/performedNotes.ts), and the provenance family
+ * (below). Each number is the field its text as `String` spells it reads as (`writtenNumber`).
  *
  * A pitch may be fractional: MSM carries microtonal `midi.pitch` and only the MIDI export
  * rounds, which is what makes `interval.chromatic="0.5"` a quarter tone rather than an error.
@@ -1045,20 +1051,6 @@ function createChords(
  *
  * O(fields of the entry table).
  */
-/**
- * A copy of `entry` and of its children at any depth: each with no ref, copying the node it is or
- * copies, so that `writeMsm` writes it as that node's element is written, with what the record
- * does not model. O(subtree).
- */
-function copiedEntry(entry: MsmEntryRecord): MsmEntryRecord {
-  return {
-    ...entry,
-    ref: null,
-    copyOf: entry.ref ?? entry.copyOf,
-    children: entry.children.map(copiedEntry),
-  };
-}
-
 function createNote(
   planned: PlannedNote,
   date: number,
@@ -1068,7 +1060,14 @@ function createNote(
   ornament: PreparedOrnament,
 ): ScoreEntry {
   const base: MsmEntryRecord =
-    principal === null ? msmEntry('note', {}) : copiedEntry(principal.entry);
+    principal === null
+      ? msmEntry('note', {})
+      : {
+          ...principal.entry,
+          ref: null,
+          copyOf: principal.entry.ref ?? principal.entry.copyOf,
+          children: [],
+        };
   return new ScoreEntry({
     ...base,
     ...NOT_INHERITED,

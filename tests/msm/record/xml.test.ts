@@ -62,8 +62,8 @@ const PRETTY =
   '      </timeSignatureMap>\n    </dated>\n  </global>\n' +
   '  <part name="p" number="1" midi.channel="0" midi.port="0">\n    <header/>\n    <dated>\n' +
   '      <score>\n' +
-  '        <note xml:id="n1" date="0.0" duration="720.0" midi.pitch="60.0" pitchname="c"/>\n' +
-  '        <note xml:id="n2" date="720.0" duration="720.0" midi.pitch="62.0" pitchname="d"/>\n' +
+  '        <note xml:id="n1" date="0.0" duration="720.0" midi.pitch="60.0" staff="1"/>\n' +
+  '        <note xml:id="n2" date="720.0" duration="720.0" midi.pitch="62.0" staff="2"/>\n' +
   '      </score>\n    </dated>\n  </part>\n</msm>';
 
 describe('readMsm then writeMsm, unedited', () => {
@@ -208,8 +208,8 @@ describe('writeMsm', () => {
   it('writes every field in its codec spelling after the unmodelled attributes', () => {
     const { record, layout } = read(PRETTY);
     const written = writeMsm(record, layout);
-    expect(written).toContain('<note pitchname="c" date="0" duration="720" midi.pitch="60"');
-    expect(written).toContain('\n        <note pitchname="d"');
+    expect(written).toContain('<note staff="1" date="0" duration="720" midi.pitch="60"');
+    expect(written).toContain('\n        <note staff="2"');
     expect(xmlValueDifference(PRETTY, written)).toBeNull();
   });
 
@@ -248,7 +248,7 @@ describe('writeMsm', () => {
     const { record, layout } = read(PRETTY);
     const written = writeMsm(withScore(record, [scoreOf(record).entries[1]!]), layout);
     expect(written).not.toContain('n1');
-    expect(written).toContain('\n        \n        <note pitchname="d"');
+    expect(written).toContain('\n        \n        <note staff="2"');
   });
 
   it('writes an added entry right before its successor, and last where it has none', () => {
@@ -257,7 +257,7 @@ describe('writeMsm', () => {
     const added = entry('rest', { date: 360, duration: 360 });
     const last = entry('note', { date: 1440, duration: 720, midiPitch: 64, xmlId: 'n3' });
     const written = writeMsm(withScore(record, [n1!, added, n2!, last]), layout);
-    expect(written).toContain('/>\n        <rest date="360" duration="360" /><note pitchname="d"');
+    expect(written).toContain('/>\n        <rest date="360" duration="360" /><note staff="2"');
     expect(written).toContain(
       '\n      <note date="1440" duration="720" midi.pitch="64" xml:id="n3" /></score>',
     );
