@@ -10,7 +10,7 @@ import {
   partIdentity,
   type PartIdentity,
 } from '../../../src/mpm/read/parts.js';
-import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { rootOf } from '../../support/xom.js';
 import { Part } from '../../../src/mpm/elements/Part.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 import type { Element } from '../../../src/xml/XomTypes.js';
@@ -22,7 +22,7 @@ import {
 } from '../../support/partCorrespondence.js';
 
 function part(attributes: string): Element {
-  return parseMpmRoot(`<part xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
+  return rootOf(`<part xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
 }
 
 describe('partIdentity — the renderer’s reading of @number and @name', () => {
@@ -73,7 +73,7 @@ describe('isRenderableMpmPart — Part.fromXml’s refusal rule', () => {
     ['two <header>', '<header/><header><tempoStyles/></header>'],
     ['a map in the <header>', '<header><tempoMap/></header>'],
   ])('parses a renderable part with %s', (_, children) => {
-    const xml = parseMpmRoot(
+    const xml = rootOf(
       `<part xmlns="${MPM_NAMESPACE}" number="1" midi.channel="0" midi.port="0">${children}</part>`,
     );
     expect(isRenderableMpmPart(xml)).toBe(true);
@@ -109,10 +109,10 @@ describe('correspondingPart', () => {
   });
 
   it.each(PART_CASES)('picks the part the renderer performs: $name', (c) => {
-    const mpm = parseMpmRoot(partCaseMpm(c));
+    const mpm = rootOf(partCaseMpm(c));
     const performance = mpm.getChildElements().get(0);
     const candidates = performance.getChildElements('part').toArray();
-    const msmPart = parseMpmRoot(partCaseMsm(c)).getChildElements('part').get(0);
+    const msmPart = rootOf(partCaseMsm(c)).getChildElements('part').get(0);
     const picked = correspondingPart(
       partIdentity(msmPart),
       candidates.filter(isRenderableMpmPart),

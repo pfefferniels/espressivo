@@ -9,7 +9,13 @@
  */
 import { groupBy } from '../prelude/index.js';
 import { MOVEMENT_MAP } from '../mpm/names.js';
-import { presentNumber } from '../mpm/read/attributes.js';
+import type {
+  DynamicsRecord,
+  InstructionRecord,
+  MovementRecord,
+  TempoRecord,
+} from '../mpm/record/document.js';
+import { resolveLevel, type LevelDomain, type PerformanceView } from '../mpm/record/view.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -29,18 +35,17 @@ import {
   type RegistryRow,
 } from './registry.js';
 import { instructionSiteRef } from './siteRef.js';
-import { resolveLevel, type LevelDomain } from '../mpm/read/styleScope.js';
 import {
   instructionsOf,
+  isPresent,
+  numberAt,
   planScalar,
   requireRow,
   scalarSiteFindings,
+  textAt,
   type InstructionSite,
   type PlanContext,
 } from './walk.js';
-import type { AttributeReader } from '../mpm/read/attributes.js';
-import type { PerformanceView } from '../mpm/read/mpmTree.js';
-import type { Element } from '../xml/XomTypes.js';
 
 /**
  * The level the renderer invents when a level string resolves to nothing: `numericBpmValue`
@@ -52,12 +57,12 @@ import type { Element } from '../xml/XomTypes.js';
  */
 const RENDERER_UNRESOLVED_LEVEL = 100;
 
-/** One scalar site of `row` on `element`, through the gate. */
-function planSite(context: PlanContext, row: RegistryRow, element: Element, site: InstructionSite) {
+/** One scalar site of `row` on the site's instruction, through the gate. */
+function planSite(context: PlanContext, row: RegistryRow, site: InstructionSite): Findings {
   return scalarSiteFindings(
     row,
-    planScalar(context.read, row, element, context.factor),
-    instructionSiteRef(site.environment, site.mapName, site.entry, row.attribute),
+    planScalar(row, site.instruction, context.factor),
+    instructionSiteRef(context.sites, site.environment, site.mapName, site.entry, row.attribute),
   );
 }
 
@@ -77,11 +82,16 @@ export function planTempoShape(context: PlanContext): Findings {
   const row = requireRow('tempo', 'meanTempoAt');
   return combineAll(
     instructionsOf(context.performance, LEVEL_MAPS.tempo, 'tempo').map((site) => {
-      const { read } = context;
-      const element = site.entry.element;
-      if (read(element, row.attribute) === null) return NO_FINDINGS;
-      const siteRef = instructionSiteRef(site.environment, site.mapName, site.entry, row.attribute);
-      if (read(element, TEMPO_BEAT_LENGTH_ATTRIBUTE) === null) {
+      const tempo = site.instruction;
+      if (!isPresent(tempo, row.attribute)) return NO_FINDINGS;
+      const siteRef = instructionSiteRef(
+        context.sites,
+        site.environment,
+        site.mapName,
+        site.entry,
+        row.attribute,
+      );
+      if (!isPresent(tempo, TEMPO_BEAT_LENGTH_ATTRIBUTE)) {
         return combine(
           counted('inert'),
           noted(
@@ -92,21 +102,21 @@ export function planTempoShape(context: PlanContext): Findings {
           ),
         );
       }
-      if (isConstantLevel(read, context.performance, 'tempo', site)) {
+      if (isConstantLevel(context.performance, 'tempo', site)) {
         return combine(
           counted('inert'),
           noted(
             'constant-instruction',
             'tempoShape',
             siteRef,
-            read(element, TRANSITION_TO_ATTRIBUTE) === null
+            !isPresent(tempo, TRANSITION_TO_ATTRIBUTE)
               ? 'without @transition.to there is no transition whose mean position this could move'
               : 'the two endpoints resolve to the same tempo, so the renderer deletes the ' +
                   'transition at parse and never reads @meanTempoAt',
           ),
         );
       }
-      return combine(PRESENT, planSite(context, row, element, site));
+      return combine(PRESENT, planSite(context, row, site));
     }),
   );
 }
@@ -125,11 +135,9 @@ export function planDynamicsShape(context: PlanContext): Findings {
   const rows = rowsOf('dynamicsShape');
   return combineAll(
     instructionsOf(context.performance, LEVEL_MAPS.dynamics, 'dynamics').map((site) => {
-      const { read } = context;
-      const element = site.entry.element;
-      const present = rows.filter((row) => read(element, row.attribute) !== null);
+      const present = rows.filter((row) => isPresent(site.instruction, row.attribute));
       if (present.length === 0) return NO_FINDINGS;
-      const constant = isConstantLevel(read, context.performance, 'dynamics', site);
+      const constant = isConstantLevel(context.performance, 'dynamics', site);
       return combine(
         PRESENT,
         ...present.map((row) =>
@@ -139,11 +147,17 @@ export function planDynamicsShape(context: PlanContext): Findings {
                 noted(
                   'constant-instruction',
                   'dynamicsShape',
-                  instructionSiteRef(site.environment, site.mapName, site.entry, row.attribute),
+                  instructionSiteRef(
+                    context.sites,
+                    site.environment,
+                    site.mapName,
+                    site.entry,
+                    row.attribute,
+                  ),
                   'the renderer force-zeroes the curve parameters on a constant instruction',
                 ),
               )
-            : planSite(context, row, element, site),
+            : planSite(context, row, site),
         ),
       );
     }),
@@ -161,14 +175,13 @@ export function planDynamicsShape(context: PlanContext): Findings {
  * engine would write curve parameters the renderer never consults.
  */
 function isConstantLevel(
-  read: AttributeReader,
   performance: PerformanceView,
   domain: LevelDomain,
-  site: InstructionSite,
+  site: InstructionSite<TempoRecord | DynamicsRecord>,
 ): boolean {
-  const element = site.entry.element;
-  const target = read(element, TRANSITION_TO_ATTRIBUTE);
-  const level = read(element, LEVEL_ATTRIBUTES[domain]);
+  const instruction: InstructionRecord = site.instruction;
+  const target = textAt(instruction, TRANSITION_TO_ATTRIBUTE);
+  const level = textAt(instruction, LEVEL_ATTRIBUTES[domain]);
   if (target === null || level === null) return true;
   const rendered = (text: string): number => {
     const reading = resolveLevel(
@@ -177,7 +190,6 @@ function isConstantLevel(
       site.styleName,
       site.environment,
       performance.global,
-      read,
     );
     return reading.kind === 'unresolvable' ? RENDERER_UNRESOLVED_LEVEL : reading.value;
   };
@@ -194,12 +206,18 @@ function isConstantLevel(
 export function reportSubNoteDynamics(context: PlanContext): Findings {
   return combineAll(
     instructionsOf(context.performance, LEVEL_MAPS.dynamics, 'dynamics').map(
-      ({ environment, mapName, entry }) =>
-        context.read(entry.element, SUB_NOTE_DYNAMICS_ATTRIBUTE) === 'true'
+      ({ environment, mapName, entry, instruction }) =>
+        instruction.subNoteDynamics === true
           ? noted(
               'sub-note-dynamics',
               'dynamics',
-              instructionSiteRef(environment, mapName, entry, SUB_NOTE_DYNAMICS_ATTRIBUTE),
+              instructionSiteRef(
+                context.sites,
+                environment,
+                mapName,
+                entry,
+                SUB_NOTE_DYNAMICS_ATTRIBUTE,
+              ),
               'this instruction renders as CC 7 curve points, which fitVelocities never scans and ' +
                 'the MIDI writer hard-clips: the velocityRange clamp does not bound what is heard here',
             )
@@ -230,21 +248,27 @@ export function planPedalShape(context: PlanContext): Findings {
   return combineAll(
     [...byMap.values()].flatMap((movements) =>
       movements.map((site, index) => {
-        const element = site.entry.element;
-        const present = rows.filter((row) => context.read(element, row.attribute) !== null);
+        const movement = site.instruction;
+        const present = rows.filter((row) => isPresent(movement, row.attribute));
         if (present.length === 0) return NO_FINDINGS;
-        const inert = movementInertReason(context.read, element, index === movements.length - 1);
+        const inert = movementInertReason(movement, index === movements.length - 1);
         return combine(
           PRESENT,
           ...present.map((row) =>
             inert === null
-              ? planSite(context, row, element, site)
+              ? planSite(context, row, site)
               : combine(
                   counted('inert'),
                   noted(
                     'movement-inert',
                     'pedalShape',
-                    instructionSiteRef(site.environment, MOVEMENT_MAP, site.entry, row.attribute),
+                    instructionSiteRef(
+                      context.sites,
+                      site.environment,
+                      MOVEMENT_MAP,
+                      site.entry,
+                      row.attribute,
+                    ),
                     inert,
                   ),
                 ),
@@ -256,25 +280,21 @@ export function planPedalShape(context: PlanContext): Findings {
 }
 
 /** Why a movement's curve is unobservable, or null when it is rendered and observable. */
-function movementInertReason(
-  read: AttributeReader,
-  element: Element,
-  isLast: boolean,
-): string | null {
+function movementInertReason(movement: MovementRecord, isLast: boolean): string | null {
   if (isLast) {
     return (
       'the last movement of a map is never rendered — a movement is a transition TOWARDS ' +
       'the next one'
     );
   }
-  const target = presentNumber(read, element, TRANSITION_TO_ATTRIBUTE);
+  const target = numberAt(movement, TRANSITION_TO_ATTRIBUTE);
   if (target === null) {
     return (
       'without @transition.to a movement renders as a degenerate three-event stack, on ' +
       'which the curve parameters do nothing'
     );
   }
-  const position = presentNumber(read, element, 'position');
+  const position = numberAt(movement, 'position');
   if (position !== null && position === target) {
     return 'a flat segment (@transition.to === @position) makes both curve parameters unobservable';
   }

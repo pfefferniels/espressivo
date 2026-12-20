@@ -2,7 +2,6 @@ import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { head, isNonEmpty } from '../../../../prelude/index.js';
-import { readParsed } from '../../../read/attributes.js';
 import { readGradientEndpoints } from '../../../read/ornament.js';
 
 /**
@@ -22,7 +21,7 @@ export class DynamicsGradient {
   constructor(xml?: Element) {
     if (xml === undefined) return;
     this.xml = xml;
-    const { from, to } = readGradientEndpoints(readParsed, xml);
+    const { from, to } = readGradientEndpoints(xml);
     this.transitionFrom = from;
     this.transitionTo = to;
     const idAtt = attribute('id', xml);

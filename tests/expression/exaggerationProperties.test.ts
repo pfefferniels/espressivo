@@ -2,8 +2,9 @@
  * the properties, in the forms the design says they can honestly take.
  *
  * - P1 identity is a byte claim, made against the canonical baseline
- *   `serialize(parse(t))`, never against the input: `Element.wrap` drops `xmlns` at parse, so
- *   strict `input == output` is unreachable for every MPM whatever the applier does.
+ *   `writeMpm(readMpm(t))`, never against the input: `writeMpm` writes every modelled value in
+ *   its codec's spelling and every attribute in table order, so strict `input == output` is
+ *   unreachable for most MPM whatever the applier does.
  * - P2 composition is a numeric claim with an epsilon, made only where nothing clamped. Under
  *   clamping it genuinely breaks — the computed center stops being the image of the input
  *   population — and the remedy is an output rather than a proof: the reported center, passed
@@ -12,12 +13,6 @@
  *   deliberately hostile XML, because that is the only place it can fail.
  */
 import { describe, expect, it } from 'vitest';
-import { applyExaggeration } from '../../src/expression/applier.js';
-import {
-  canonicalBaseline,
-  parseMpmRoot,
-  serializeMpmRoot,
-} from '../../src/mpm/read/mpmDocument.js';
 import {
   EXPRESSION_DIMENSIONS,
   rowFor,
@@ -26,7 +21,7 @@ import {
 } from '../../src/expression/registry.js';
 import type { ReportNoteKind } from '../../src/expression/report.js';
 import { parseTemporalText } from '../../src/mpm/read/temporalValue.js';
-import { exaggerate, globalDocument, numberAt, textAt } from './applierFixtures.js';
+import { canonicalText, exaggerate, globalDocument, numberAt, textAt } from './applierFixtures.js';
 import { elementAt } from '../../src/prelude/index.js';
 
 /**
@@ -37,10 +32,9 @@ import { elementAt } from '../../src/prelude/index.js';
  * than over one map. One value, `curvature="0.990"`, sits close to its bound, so the conditioned
  * tolerance's amplification term is load-bearing here too.
  *
- * Many values are spelled non-canonically on purpose (`"0.30"`, `"1.40"`, `"-22.0"`). A value
- * whose text differs from `String(Number(v))` is rewritten by any transform that touches it,
- * even one returning the number unchanged; canonically spelled values would let the two byte
- * assertions below pass with the `s === 1` short-circuit deleted.
+ * Many values are spelled non-canonically on purpose (`"0.30"`, `"1.40"`, `"-22.0"`): the
+ * identity is a claim about values, so each of those spellings must read as the number it
+ * spells, come back in its codec's spelling, and count as no write.
  */
 const EVERY_DIMENSION = globalDocument(
   '<dynamicsStyles><styleDef name="D"><dynamicsDef id="dp" name="p" value="40"/>' +
@@ -146,19 +140,19 @@ function numericPart(text: string): { readonly value: number; readonly suffix: s
 describe('P1 identity', () => {
   it('an empty factors record reproduces the canonical baseline byte for byte', () => {
     const { xml, report } = exaggerate(EVERY_DIMENSION, {});
-    expect(xml).toBe(canonicalBaseline(EVERY_DIMENSION));
+    expect(xml).toBe(canonicalText(EVERY_DIMENSION));
     expect(report.totalWrites).toBe(0);
   });
 
   it('every dimension explicitly at 1 reproduces it too — the predicate that exercises the engine', () => {
     const { xml, report } = exaggerate(EVERY_DIMENSION, uniformFactors(1));
-    expect(xml).toBe(canonicalBaseline(EVERY_DIMENSION));
+    expect(xml).toBe(canonicalText(EVERY_DIMENSION));
     expect(report.totalWrites).toBe(0);
   });
 
   it('holds over a v3 frame, which a real factor demonstrably does rewrite', () => {
     // Anti-vacuity for the two byte assertions above: the fixture's v3 spread is not inert, so
-    // its bytes surviving `s = 1` is the short-circuit working rather than the engine never
+    // its values surviving `s = 1` is the identity holding rather than the engine never
     // reaching it.
     const { root } = exaggerate(EVERY_DIMENSION, { ornamentSpread: 2 });
     expect(textAt(root, 'v3spread', 'frame.offset')).toBe('-44ms');
@@ -200,15 +194,14 @@ describe('P2 composition on the clamp-free subdomain', () => {
     text: string,
     factor: number,
   ): { readonly text: string; readonly clamps: number; readonly writes: number } {
-    const root = parseMpmRoot(text);
-    const report = applyExaggeration(root, uniformFactors(factor));
+    const { xml, report } = exaggerate(text, uniformFactors(factor));
     const clamps = EXPRESSION_DIMENSIONS.reduce(
       (sum, dimension) =>
         sum +
         elementAt(report.performances, 0, 'the report’s performances').dimensions[dimension].clamps,
       0,
     );
-    return { text: serializeMpmRoot(root), clamps, writes: report.totalWrites };
+    return { text: xml, clamps, writes: report.totalWrites };
   }
 
   it('applies s twice to within the bound-conditioned tolerance of applying s² once', () => {
@@ -300,27 +293,25 @@ describe('P2 under clamping — the center is an output, not a proof', () => {
   const PRODUCT = STEP * STEP;
   const CENTER = exaggerate(LADDER, { dynamics: STEP }).performance.centers.dynamics!;
 
-  function applyTo(text: string, factor: number, center?: number): string {
-    const root = parseMpmRoot(text);
-    applyExaggeration(
-      root,
+  function applyTo(text: string, factor: number, center?: number) {
+    return exaggerate(
+      text,
       { dynamics: factor },
       center === undefined ? {} : { center: { dynamics: center } },
     );
-    return serializeMpmRoot(root);
   }
 
   it('breaks composition when each application recomputes its own center', () => {
-    const once = parseMpmRoot(applyTo(LADDER, PRODUCT));
-    const twice = parseMpmRoot(applyTo(applyTo(LADDER, STEP), STEP));
+    const once = applyTo(LADDER, PRODUCT).root;
+    const twice = applyTo(applyTo(LADDER, STEP).xml, STEP).root;
     // The clamped `ff` re-enters the second run's population at the ceiling rather than at its
     // true value, which moves the center and therefore every other level.
     expect(numberAt(twice, 'dp', 'value')).not.toBeCloseTo(numberAt(once, 'dp', 'value'), 6);
   });
 
   it('restores it exactly once the reported center is passed back', () => {
-    const once = parseMpmRoot(applyTo(LADDER, PRODUCT, CENTER));
-    const twice = parseMpmRoot(applyTo(applyTo(LADDER, STEP, CENTER), STEP, CENTER));
+    const once = applyTo(LADDER, PRODUCT, CENTER).root;
+    const twice = applyTo(applyTo(LADDER, STEP, CENTER).xml, STEP, CENTER).root;
     for (const id of ['dp', 'df']) {
       const composed = numberAt(twice, id, 'value');
       const direct = numberAt(once, id, 'value');
@@ -330,7 +321,7 @@ describe('P2 under clamping — the center is an output, not a proof', () => {
 
   it('cannot restore a level the ceiling already swallowed', () => {
     // Re-injecting the center fixes the center, not the clamp.
-    const twice = parseMpmRoot(applyTo(applyTo(LADDER, STEP, CENTER), STEP, CENTER));
+    const twice = applyTo(applyTo(LADDER, STEP, CENTER).xml, STEP, CENTER).root;
     expect(numberAt(twice, 'dff', 'value')).toBe(127);
   });
 });
@@ -430,7 +421,7 @@ describe('the engine never writes a non-finite value', () => {
   const FACTOR_SWEEP = [0, 0.25, 1.5, 3, 40];
 
   it.each(FACTOR_SWEEP)('writes only finite values at s = %s', (factor) => {
-    const before = collectAttributes(canonicalBaseline(ADVERSARIAL));
+    const before = collectAttributes(canonicalText(ADVERSARIAL));
     const { xml, report } = exaggerate(ADVERSARIAL, uniformFactors(factor));
     const after = collectAttributes(xml);
 
@@ -451,7 +442,7 @@ describe('the engine never writes a non-finite value', () => {
   });
 
   it.each(FACTOR_SWEEP)('never touches a @date at s = %s', (factor) => {
-    const before = collectAttributes(canonicalBaseline(ADVERSARIAL));
+    const before = collectAttributes(canonicalText(ADVERSARIAL));
     const { xml } = exaggerate(ADVERSARIAL, uniformFactors(factor));
     for (const [key, value] of collectAttributes(xml)) {
       if (!key.endsWith('@date')) continue;
@@ -489,11 +480,9 @@ describe('the engine never writes a non-finite value', () => {
 
   it('leaves every element and attribute in place — nothing is created or deleted', () => {
     const { xml } = exaggerate(ADVERSARIAL, uniformFactors(2));
-    expect(collectAttributes(xml).size).toBe(
-      collectAttributes(canonicalBaseline(ADVERSARIAL)).size,
-    );
+    expect(collectAttributes(xml).size).toBe(collectAttributes(canonicalText(ADVERSARIAL)).size);
     expect(xml.match(/<[a-zA-Z]/g)?.length).toBe(
-      canonicalBaseline(ADVERSARIAL).match(/<[a-zA-Z]/g)?.length,
+      canonicalText(ADVERSARIAL).match(/<[a-zA-Z]/g)?.length,
     );
   });
 

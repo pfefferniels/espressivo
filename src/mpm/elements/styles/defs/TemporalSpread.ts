@@ -10,7 +10,6 @@ import {
   readPerformedFrame,
   type FrameFormat,
 } from '../../../read/frame.js';
-import { readParsed } from '../../../read/attributes.js';
 import { readSpreadIntensity } from '../../../read/ornament.js';
 
 /**
@@ -153,7 +152,7 @@ export class TemporalSpread {
       this.frameLengthValue = frame.length;
     }
 
-    this.intensity = readSpreadIntensity(readParsed, xml);
+    this.intensity = readSpreadIntensity(xml);
     const noteoffAtt = attribute('noteoff.shift', xml);
     if (noteoffAtt !== null) {
       switch (noteoffAtt.getValue()) {

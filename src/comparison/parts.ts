@@ -32,7 +32,11 @@
 import { elementAt, filterMap, partitionWith } from '../prelude/index.js';
 import type { MapRecord, PartRecord } from '../mpm/record/document.js';
 import { isMalformed } from '../mpm/record/fields.js';
-import type { EnvironmentView, PerformanceView } from '../mpm/record/view.js';
+import {
+  isRenderablePart,
+  type EnvironmentView,
+  type PerformanceView,
+} from '../mpm/record/view.js';
 import { mapViewOf, type OrderedMapView } from './mapView.js';
 
 /**
@@ -72,16 +76,6 @@ function readPartNumber(part: PartRecord): number | null {
   if (number === null) return null;
   const parsed = isMalformed(number) ? parseInt(number.malformed) : number;
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-/**
- * Whether the renderer renders `part`: it carries `@number`, `@midi.channel` and `@midi.port`,
- * none of them empty (`isRenderableMpmPart`'s rule). O(1).
- */
-function isRenderablePart(part: PartRecord): boolean {
-  return [part.number, part.midiChannel, part.midiPort].every(
-    (field) => field !== null && !(isMalformed(field) && field.malformed === ''),
-  );
 }
 
 /**

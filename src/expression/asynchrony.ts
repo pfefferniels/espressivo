@@ -7,6 +7,7 @@ import { NO_FINDINGS, combineAll, type Findings } from './findings.js';
 import { instructionSiteRef } from './siteRef.js';
 import {
   instructionsOf,
+  isPresent,
   planScalar,
   requireRow,
   scalarSiteFindings,
@@ -15,17 +16,17 @@ import {
 
 /** Plan the asynchrony dimension over every `<asynchrony>` carrying an offset. */
 export function planAsynchrony(context: PlanContext): Findings {
-  const { read, factor } = context;
+  const { sites, factor } = context;
   const row = requireRow('asynchrony', 'milliseconds.offset');
   return combineAll(
     instructionsOf(context.performance, ASYNCHRONY_MAP, 'asynchrony').map(
-      ({ environment, mapName, entry }) =>
-        read(entry.element, row.attribute) === null
+      ({ environment, mapName, entry, instruction }) =>
+        !isPresent(instruction, row.attribute)
           ? NO_FINDINGS
           : scalarSiteFindings(
               row,
-              planScalar(read, row, entry.element, factor),
-              instructionSiteRef(environment, mapName, entry, row.attribute),
+              planScalar(row, instruction, factor),
+              instructionSiteRef(sites, environment, mapName, entry, row.attribute),
             ),
     ),
   );

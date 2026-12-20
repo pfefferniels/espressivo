@@ -15,7 +15,7 @@
  */
 import type { Element } from '../../xml/XomTypes.js';
 import { isNonEmpty, last } from '../../prelude/index.js';
-import type { AttributeReader } from './attributes.js';
+import { readAttributeValue } from './attributes.js';
 
 /** The two transformer children an `<ornamentDef>` can carry, by local name. */
 export type OrnamentTransformerName = 'temporalSpread' | 'dynamicsGradient';
@@ -41,8 +41,8 @@ export function performedTransformer(
 export const ABSENT_ORNAMENT_SCALE = 0.0;
 
 /** `<ornament>@scale` as the renderer reads it: `parseFloat` of the text, or 0.0 where absent. */
-export function readOrnamentScale(read: AttributeReader, ornament: Element): number {
-  const text = read(ornament, 'scale');
+export function readOrnamentScale(ornament: Element): number {
+  const text = readAttributeValue(ornament, 'scale');
   return text === null ? ABSENT_ORNAMENT_SCALE : parseFloat(text);
 }
 
@@ -57,9 +57,9 @@ export interface GradientEndpoints {
  * text; `@transition.from` absent is 0.0 and `@transition.to` absent is `@transition.from`, so a
  * gradient carrying only `transition.from="-20"` is flat at −20.
  */
-export function readGradientEndpoints(read: AttributeReader, gradient: Element): GradientEndpoints {
-  const fromText = read(gradient, 'transition.from');
-  const toText = read(gradient, 'transition.to');
+export function readGradientEndpoints(gradient: Element): GradientEndpoints {
+  const fromText = readAttributeValue(gradient, 'transition.from');
+  const toText = readAttributeValue(gradient, 'transition.to');
   const from = fromText === null ? 0.0 : parseFloat(fromText);
   return { from, to: toText === null ? from : parseFloat(toText) };
 }
@@ -68,8 +68,8 @@ export function readGradientEndpoints(read: AttributeReader, gradient: Element):
  * A `<temporalSpread>`'s `@intensity` as `TemporalSpread` reads it: `parseFloat` of the text, or
  * 1.0, even spacing, where absent.
  */
-export function readSpreadIntensity(read: AttributeReader, spread: Element): number {
-  const text = read(spread, 'intensity');
+export function readSpreadIntensity(spread: Element): number {
+  const text = readAttributeValue(spread, 'intensity');
   return text === null ? 1.0 : parseFloat(text);
 }
 

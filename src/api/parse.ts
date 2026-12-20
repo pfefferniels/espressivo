@@ -1,10 +1,11 @@
 /**
- * The two input guards every facade parse goes through (RULE E2).
+ * The input guards every facade parse goes through (RULE E2), and the MPM reader built on them.
  *
- * They live apart from {@link module:api/pipeline} because three entry points share them, and
+ * They live apart from {@link module:api/pipeline} because several entry points share them, and
  * the whole value of {@link parseOrThrow} is that *every* construction of a document goes
  * through it. Two copies would make that sentence false the moment one of them was fixed.
  */
+import { readMpm, type MpmRead } from '../mpm/record/xml.js';
 import { ParseError } from './errors.js';
 import type { XmlText } from './types.js';
 
@@ -51,4 +52,24 @@ export function parseOrThrow<T>(kind: DocumentKind, parse: () => T): T {
       { cause },
     );
   }
+}
+
+/**
+ * An MPM document read into its record and layout, with `role` (`'MPM'`, `'MPM a'`, …) naming
+ * the document in every message: the text guard of {@link requireXmlText}, the parser's own
+ * message as {@link parseOrThrow} words it, and a root other than `<mpm>` refused.
+ *
+ * @throws {ParseError} the text is not XML text, is not well-formed, or has another root
+ */
+export function readMpmText(role: string, text: XmlText): MpmRead {
+  requireXmlText(role as DocumentKind, text);
+  const read = readMpm(text);
+  if (!read.ok)
+    throw new ParseError(`${role}: ${read.error.message}`.replace(/\s+/g, ' '), {
+      cause: read.error,
+    });
+  const rootName = read.value.record.localName;
+  if (rootName !== 'mpm')
+    throw new ParseError(`${role}: expected a <mpm> root element, found <${rootName}>`);
+  return read.value;
 }

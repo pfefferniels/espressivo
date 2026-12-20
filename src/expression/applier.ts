@@ -1,18 +1,16 @@
 /**
- * The engine: a run planned over a parsed MPM tree as edits plus the report that describes
- * them, and one composition that writes them.
+ * The engine: a run planned over an MPM record as edits plus the report that describes them,
+ * and one composition that applies them.
  *
  * {@link planExaggeration} never writes. Per performance it folds the fifteen dimension
- * planners in run order, each reading the document as amended by the edits planned before it —
+ * planners in run order, each reading the record as amended by the edits planned before it —
  * the shape dimensions decide constancy on the levels the level dimensions planned, and the
  * estimates measure the values the run leaves. Every count in the report is derived from the
- * planned edits, so `writes` and `totalWrites` cannot disagree with what `applyEdits` writes.
+ * planned edits, so `writes` and `totalWrites` cannot disagree with what `applyEdits` applies.
  *
- * A dimension whose factor is 1 is not walked. Not because the transforms would be wrong —
- * they return the input bit for bit at `s = 1` — but because the edit would be: an attribute
- * reading `"1.0"` transforms to the number 1 and spells back as `"1"`, a byte change with no
- * numeric change. So P1's identity guarantee lives at the dimension level, and such a dimension
- * is reported `skipped` with an `identity-factor` note rather than `absent`.
+ * A dimension whose factor is 1 is not walked, and is reported `skipped` with an
+ * `identity-factor` note rather than `absent`: the transforms return their input bit for bit at
+ * `s = 1`, so walking it would plan no edit, and the report says the caller asked for nothing.
  *
  * The engine never creates an attribute, deletes one, reorders children, writes a non-finite
  * value or `@date`, or repairs an out-of-domain input. The first four are properties of
@@ -27,17 +25,18 @@ import {
   unwrapOrElse,
   type Result,
 } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
+import type { MpmRecord } from '../mpm/record/document.js';
+import { performancesOf, type PerformanceView } from '../mpm/record/view.js';
+import { documentElements, type DocumentElement, type MpmRead } from '../mpm/record/xml.js';
+import { elementAt } from '../prelude/index.js';
 import { planAccentuation } from './accentuation.js';
 import { planArticulation } from './articulation.js';
 import { planAsynchrony } from './asynchrony.js';
 import { amend, applyEdits, type Edit, type EngineFault } from './edits.js';
-import { readParsed, type AttributeReader } from '../mpm/read/attributes.js';
 import { estimatesFromMsm } from './estimates.js';
 import { combine, dimensionReport, noted, type Findings } from './findings.js';
 import { planImprecision, reportInertTuningDomain } from './imprecision.js';
 import { planLevelDimension, type LevelPlan } from './levels.js';
-import { readPerformances, type PerformanceView } from '../mpm/read/mpmTree.js';
 import type { MsmFacts } from '../mpm/read/msmFacts.js';
 import {
   IDENTITY_FACTOR,
@@ -58,6 +57,7 @@ import {
   type SiteState,
 } from './report.js';
 import { planRubato } from './rubato.js';
+import { documentSites, type DocumentSites } from './siteRef.js';
 import {
   planDynamicsShape,
   planPedalShape,
@@ -72,15 +72,32 @@ export interface ExaggerationPlan {
   readonly report: ExaggerationReport;
 }
 
+/** The document a run plans over: its record as read, and where each of its elements sits. */
+export interface ExpressionDocument {
+  readonly record: MpmRecord;
+  readonly sites: DocumentSites;
+}
+
+/**
+ * The {@link ExpressionDocument} of `record`, whose elements `documentElements` lists as
+ * `elements`. O(elements).
+ */
+export function expressionDocument(
+  record: MpmRecord,
+  elements: readonly DocumentElement[],
+): ExpressionDocument {
+  return { record, sites: documentSites(elements) };
+}
+
 /**
  * The performances `selector` names: all of them when null, by `@name` for a string and by
  * index for a number. Matching nothing yields none, which plans an empty run.
  */
 export function selectPerformances(
-  root: Element,
+  record: MpmRecord,
   selector: string | number | null,
 ): readonly PerformanceView[] {
-  const performances = readPerformances(root);
+  const performances = performancesOf(record);
   if (selector === null) return performances;
   return typeof selector === 'number'
     ? performances.filter((performance) => performance.index === selector)
@@ -88,16 +105,18 @@ export function selectPerformances(
 }
 
 /**
- * Plan `run` over `performances`.
+ * Plan `run` over `performances`, views of `document.record` (`selectPerformances`).
  *
- * With `msm` the report's MSM-dependent estimates are measured on the document as the edits
+ * With `msm` the report's MSM-dependent estimates are measured on the record as the edits
  * leave it; without, they are null. Fails only with an engine fault, a broken invariant of the
  * engine's own (see `rubato.ts`), never with a document condition.
  *
  * Postconditions: no two edits address the same attribute, and `report.totalWrites ===
- * edits.length`. Complexity: O(sites + edits) per performance beyond style resolution.
+ * edits.length`. Complexity: O(sites + edits) per dimension and performance beyond style
+ * resolution, and O(nodes) per dimension that plans an edit.
  */
 export function planExaggeration(
+  document: ExpressionDocument,
   performances: readonly PerformanceView[],
   run: ResolvedRun,
   msm: MsmFacts | null,
@@ -107,7 +126,7 @@ export function planExaggeration(
     ok([]),
     (plans, performance) =>
       andThen(plans, (done) =>
-        mapOk(planPerformance(performance, run, msm), (plan) => [...done, plan]),
+        mapOk(planPerformance(document, performance.index, run, msm), (plan) => [...done, plan]),
       ),
   );
   return mapOk(planned, (plans) => {
@@ -124,26 +143,34 @@ export function planExaggeration(
 }
 
 /**
- * Plan and write the factors into every selected performance of `root`, in place.
+ * Plan the factors over every selected performance of the document `read` holds, and apply
+ * them.
  *
  * The interior's own entry point, for callers with no facade to translate for them: an
  * unknown key, a non-finite factor, a factor outside its dimension's s-domain or an invalid
  * option throws, and so does an engine fault.
  *
- * @param root the `<mpm>` element of a tree parsed by `mpmDocument.parseMpmRoot`. Mutated.
  * @param factors a missing key is 1, the identity.
+ * @returns the edited record, which `writeMpm` writes through `read.layout`, and the report.
  */
 export function applyExaggeration(
-  root: Element,
+  read: MpmRead,
   factors: ExaggerationFactors,
   options: ExaggerateOptions = {},
-): ExaggerationReport {
+): { readonly record: MpmRecord; readonly report: ExaggerationReport } {
   const run = unwrapOrElse(resolveRun(factors, options), (refusal): never => {
     throw new Error(refusal);
   });
-  const performances = selectPerformances(root, run.options.performance);
-  const written = andThen(planExaggeration(performances, run, null), (plan) =>
-    mapOk(applyEdits(plan.edits), () => plan.report),
+  const performances = selectPerformances(read.record, run.options.performance);
+  const written = andThen(
+    planExaggeration(
+      expressionDocument(read.record, documentElements(read.record, read.layout)),
+      performances,
+      run,
+      null,
+    ),
+    (plan) =>
+      mapOk(applyEdits(read.record, plan.edits), (record) => ({ record, report: plan.report })),
   );
   return unwrapOrElse(written, (fault): never => {
     throw new Error(fault);
@@ -179,8 +206,8 @@ function sites(plan: (context: PlanContext) => Findings): DimensionPlanner {
 }
 
 function levels(domain: 'tempo' | 'dynamics'): DimensionPlanner {
-  return ({ performance, factor, options, read }) => {
-    const level = planLevelDimension(domain, performance, factor, options, read);
+  return ({ performance, factor, options, sites }) => {
+    const level = planLevelDimension(domain, performance, factor, options, sites);
     return ok({ findings: level.findings, verdict: level.verdict, level, rubatoMaxS: null });
   };
 }
@@ -219,59 +246,66 @@ const RUN_ORDER: readonly (readonly [ExpressionDimension, DimensionPlanner])[] =
 /** The plan of a dimension whose factor is the identity: not walked, and reported `skipped`. */
 function notWalked(dimension: ExpressionDimension): DimensionPlan {
   return {
-    findings: noted(
-      'identity-factor',
-      dimension,
-      null,
-      's = 1: the dimension was not walked, which is what makes the identity byte-exact',
-    ),
+    findings: noted('identity-factor', dimension, null, 's = 1: the dimension was not walked'),
     verdict: 'skipped',
     level: null,
     rubatoMaxS: null,
   };
 }
 
-/** The fold's state: the document as planned so far, and each dimension's plan. */
+/** The fold's state: the record as planned so far, and each dimension's plan. */
 interface Planned {
-  readonly read: AttributeReader;
+  readonly record: MpmRecord;
   readonly dimensions: ReadonlyMap<ExpressionDimension, DimensionPlan>;
 }
 
+/** The performance at `index` of `record`. Precondition: the record has one there. */
+function performanceAt(record: MpmRecord, index: number): PerformanceView {
+  return elementAt(performancesOf(record), index, 'the performance planned');
+}
+
 /**
- * All fifteen dimensions over one performance, then the two report-only notes and the
- * estimates. Notes are in run order, which is walk order within each dimension.
+ * All fifteen dimensions over the performance at `index`, then the two report-only notes and
+ * the estimates. Notes are in run order, which is walk order within each dimension.
  */
 function planPerformance(
-  performance: PerformanceView,
+  document: ExpressionDocument,
+  index: number,
   run: ResolvedRun,
   msm: MsmFacts | null,
 ): Result<PerformancePlan, EngineFault> {
+  const { sites } = document;
   const planned = foldl<(typeof RUN_ORDER)[number], Result<Planned, EngineFault>>(
     RUN_ORDER,
-    ok({ read: readParsed, dimensions: new Map() }),
+    ok({ record: document.record, dimensions: new Map() }),
     (state, [dimension, plan]) =>
-      andThen(state, ({ read, dimensions }) => {
+      andThen(state, ({ record, dimensions }) => {
         const factor = run.factors[dimension];
         const outcome =
           factor === IDENTITY_FACTOR
             ? ok(notWalked(dimension))
-            : plan({ performance, factor, options: run.options, read });
+            : plan({
+                performance: performanceAt(record, index),
+                factor,
+                options: run.options,
+                sites,
+              });
         return mapOk(outcome, (dimensionPlan) => ({
-          read: amend(read, dimensionPlan.findings.edits),
+          record: amend(record, dimensionPlan.findings.edits),
           dimensions: new Map([...dimensions, [dimension, dimensionPlan]]),
         }));
       }),
   );
-  return mapOk(planned, ({ read, dimensions }) =>
-    performancePlan(performance, run, msm, read, dimensions),
+  return mapOk(planned, ({ record, dimensions }) =>
+    performancePlan(performanceAt(record, index), sites, run, msm, dimensions),
   );
 }
 
 function performancePlan(
   performance: PerformanceView,
+  sites: DocumentSites,
   run: ResolvedRun,
   msm: MsmFacts | null,
-  read: AttributeReader,
   dimensions: ReadonlyMap<ExpressionDimension, DimensionPlan>,
 ): PerformancePlan {
   const planOf = (dimension: ExpressionDimension): DimensionPlan => {
@@ -280,8 +314,8 @@ function performancePlan(
     return plan;
   };
   const reportOnly = combine(
-    reportInertTuningDomain(performance),
-    reportSubNoteDynamics({ performance, factor: IDENTITY_FACTOR, options: run.options, read }),
+    reportInertTuningDomain(performance, sites),
+    reportSubNoteDynamics({ performance, factor: IDENTITY_FACTOR, options: run.options, sites }),
   );
   const findings = combine(
     ...RUN_ORDER.map(([dimension]) => planOf(dimension).findings),
@@ -310,7 +344,7 @@ function performancePlan(
       estimates:
         msm === null
           ? estimatesWithoutMsm(accentuationRan)
-          : estimatesFromMsm(performance, msm, accentuationRan, read),
+          : estimatesFromMsm(performance, msm, accentuationRan),
       notes: findings.notes,
       totalWrites: findings.edits.length,
     },

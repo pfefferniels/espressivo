@@ -7,11 +7,11 @@ import {
   parseOrnamentRepetitions,
   readOrnamentNotePool,
 } from '../../../src/mpm/read/ornamentPool.js';
-import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { rootOf } from '../../support/xom.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 
 function ornament(children: string) {
-  return parseMpmRoot(`<ornament xmlns="${MPM_NAMESPACE}" date="0.0">${children}</ornament>`);
+  return rootOf(`<ornament xmlns="${MPM_NAMESPACE}" date="0.0">${children}</ornament>`);
 }
 
 describe('readOrnamentNotePool', () => {

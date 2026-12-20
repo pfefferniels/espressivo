@@ -269,8 +269,8 @@ describe('spotlightMpm: the spotlit instruction does not move while the backgrou
         dimensions: ['ornamentSpread', 'ornamentSpacing', 'ornamentDynamics'],
       },
     ]);
-    expect(mpm).toContain('frame.start="-22.0" frameLength="44.0"');
-    expect(mpm).toContain('transition.from="-1.0" transition.to="1.0"');
+    expect(mpm).toContain('frame.start="-22" frameLength="44"');
+    expect(mpm).toContain('transition.from="-1" transition.to="1"');
   });
 
   it('…and spotlighting its <tempo> instead damps all three, an element away', () => {
@@ -291,7 +291,7 @@ describe('spotlightMpm: the spotlit instruction does not move while the backgrou
     expect(startTagAt(mpm, 'pickImprecisionDuration')).toBe(
       startTagAt(canonicalMpm(TONEDURATION), 'pickImprecisionDuration'),
     );
-    expect(mpm).toContain('limit.lower="-8.0" limit.upper="8.0"');
+    expect(mpm).toContain('limit.lower="-8" limit.upper="8"');
     expect(mpm).toContain('limit.lower="-2.5" limit.upper="2.5"');
   });
 });

@@ -3,8 +3,8 @@
  * TRANSFORMED document.
  *
  * `report.ts` declares the four fields and ships them null; this fills them in when a caller
- * supplies `options.msm`. Nothing here decides a transform: these walks read the document as
- * the planned edits leave it, through an {@link AttributeReader}. Reading the output means the
+ * supplies `options.msm`. Nothing here decides a transform: these walks read the record as the
+ * planned edits leave it. Reading the output means the
  * estimates are about the values a caller will render, and that this module holds no copy of
  * the transform arithmetic that could drift from the engine's.
  *
@@ -34,20 +34,31 @@
  * and flags cliff risk rather than a bound".
  */
 import { filterMap, head, isNonEmpty, last } from '../prelude/index.js';
-import { readParsed, type AttributeReader } from '../mpm/read/attributes.js';
+import { FRAME_LENGTH_ATTRIBUTE, usedFrameBounds, type FrameBound } from '../mpm/read/frame.js';
+import { correspondingPart } from '../mpm/read/parts.js';
+import type {
+  ArticulationDefRecord,
+  ArticulationRecord,
+  DistributionRecord,
+  InstructionRecord,
+  MapRecord,
+  RecordNode,
+  StyleDefRecord,
+  TemporalSpreadRecord,
+} from '../mpm/record/document.js';
+import { frameOf, performedSpreadOf } from '../mpm/record/ornament.js';
 import {
-  FRAME_LENGTH_ATTRIBUTE,
-  readFrame,
-  usedFrameBounds,
-  type FrameBound,
-} from '../mpm/read/frame.js';
-import { performedTransformer } from '../mpm/read/ornament.js';
-import { correspondingPart, isRenderableMpmPart, partIdentity } from '../mpm/read/parts.js';
+  environmentsOf,
+  isRenderablePart,
+  localNameOf,
+  orderedEntriesOf,
+  partIdentityOf,
+  type EnvironmentView,
+  type PerformanceView,
+} from '../mpm/record/view.js';
 import {
   NOTEOFF_SHIFT_ATTRIBUTE,
-  ORNAMENT_DEF_ELEMENT,
   ORNAMENT_STYLE_COLLECTION,
-  TEMPORAL_SPREAD_ELEMENT,
   TRANSITION_TO_ATTRIBUTE,
   DISTRIBUTION_ELEMENTS,
   DISTRIBUTION_LIST_ELEMENT,
@@ -55,8 +66,7 @@ import {
   IMPRECISION_DIMENSION_MAPS,
   imprecisionGroupAttributes,
 } from './registry.js';
-import { orderedEntries } from '../mpm/read/datedView.js';
-import { environmentsOf, type MpmEnvironment, type PerformanceView } from '../mpm/read/mpmTree.js';
+import { isPresent, numberAt } from './walk.js';
 import {
   shortestNoteInMilliseconds,
   shortestNoteInTicks,
@@ -66,11 +76,6 @@ import {
 import type { MsmDependentEstimates } from './report.js';
 import type { TemporalDomain } from '../mpm/read/temporalValue.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE, DYNAMICS_MAP } from '../mpm/names.js';
-import type { Element } from '../xml/XomTypes.js';
-
-/** `<articulationDef>` and inline `<articulation>` carry the same twelve modifiers. */
-const ARTICULATION_DEF_ELEMENT = 'articulationDef';
-const ARTICULATION_ELEMENT = 'articulation';
 
 /** the two millisecond levers — the pair the pass-two commit guard compares. */
 const ARTICULATION_DELAY_MS = 'absoluteDelayMs';
@@ -110,23 +115,22 @@ function riskAgainst(magnitude: number, length: number | null): Risk {
 /**
  * The estimates for one performance, given the score.
  *
- * @param performance the performance's structure; element identity only, values come from `read`.
+ * @param performance the performance as the run leaves it: read from the record the planned
+ *   edits amend.
  * @param accentuationRan whether the `accentuation` dimension was walked, which is what
  *   {@link MsmDependentEstimates.beatsUnverifiable} reports on.
- * @param read the document as the run leaves it: the parsed tree amended by the planned edits.
  */
 export function estimatesFromMsm(
   performance: PerformanceView,
   facts: MsmFacts,
   accentuationRan: boolean,
-  read: AttributeReader = readParsed,
 ): MsmDependentEstimates {
   const milliseconds = shortestNoteInMilliseconds(facts);
   return {
-    unreachableLevels: unreachableLevels(read, performance, facts),
-    articulationCommitCliffs: articulationCommitCliffs(read, performance, milliseconds),
-    ornamentSpreadCliffs: ornamentSpreadCliffs(read, performance, facts, milliseconds),
-    imprecisionDurationCliffs: imprecisionDurationCliffs(read, performance, milliseconds),
+    unreachableLevels: unreachableLevels(performance, facts),
+    articulationCommitCliffs: articulationCommitCliffs(performance, milliseconds),
+    ornamentSpreadCliffs: ornamentSpreadCliffs(performance, facts, milliseconds),
+    imprecisionDurationCliffs: imprecisionDurationCliffs(performance, milliseconds),
     // Unchanged by the MSM, deliberately: the flag reports how `velocityCoefficients` was
     // computed, and that number is the planner's — computed over the def's own `@beat`
     // anchors, without an MSM to name the beats the score reaches. Flipping the flag here
@@ -158,11 +162,7 @@ export function estimatesFromMsm(
  * every note. Always a number, never null: both facts are symbolic,
  * and every MSM has them.
  */
-function unreachableLevels(
-  read: AttributeReader,
-  performance: PerformanceView,
-  facts: MsmFacts,
-): number {
+function unreachableLevels(performance: PerformanceView, facts: MsmFacts): number {
   return facts.parts
     .map((part) => {
       const dated = part.notes.filter((note) => Number.isFinite(note.date));
@@ -170,16 +170,15 @@ function unreachableLevels(
       const instructions =
         map === null
           ? []
-          : orderedEntries(map).filter(
+          : orderedEntriesOf(map).filter(
               (entry) =>
-                entry.element.getLocalName() === 'dynamics' &&
-                read(entry.element, 'volume') !== null,
+                entry.instruction.kind === 'dynamics' && isPresent(entry.instruction, 'volume'),
             );
       if (!isNonEmpty(instructions)) return dated.length;
 
       const firstDate = head(instructions).date;
       const lastEntry = last(instructions);
-      const unterminated = read(lastEntry.element, TRANSITION_TO_ATTRIBUTE) !== null;
+      const unterminated = isPresent(lastEntry.instruction, TRANSITION_TO_ATTRIBUTE);
       return dated.filter(
         (note) => note.date < firstDate || (unterminated && note.date >= lastEntry.date),
       ).length;
@@ -194,7 +193,7 @@ function unreachableLevels(
  * — `Performance.resolvePartMaps` hands the global map only to
  * the parts that have none.
  */
-function governingDynamicsMap(performance: PerformanceView, part: MsmPart): Element | null {
+function governingDynamicsMap(performance: PerformanceView, part: MsmPart): MapRecord | null {
   const local = correspondingEnvironment(performance, part)?.maps.get(DYNAMICS_MAP);
   return local ?? performance.global.maps.get(DYNAMICS_MAP) ?? null;
 }
@@ -207,11 +206,17 @@ function governingDynamicsMap(performance: PerformanceView, part: MsmPart): Elem
 function correspondingEnvironment(
   performance: PerformanceView,
   part: MsmPart,
-): MpmEnvironment | null {
-  return correspondingPart(
-    part.identity,
-    performance.parts.filter((environment) => isRenderableMpmPart(environment.element)),
-    (environment) => partIdentity(environment.element),
+): EnvironmentView | null {
+  return (
+    correspondingPart(
+      part.identity,
+      filterMap(performance.parts, (environment) =>
+        environment.part !== null && isRenderablePart(environment.part)
+          ? { environment, part: environment.part }
+          : null,
+      ),
+      ({ part: candidate }) => partIdentityOf(candidate),
+    )?.environment ?? null
   );
 }
 
@@ -229,28 +234,33 @@ function correspondingEnvironment(
  * `delay − change` reaches the note's rendered length.
  */
 function articulationCommitCliffs(
-  read: AttributeReader,
   performance: PerformanceView,
   millisecondNoteLength: number | null,
 ): number | null {
   return riskCount(
     articulationSites(performance).map((site) => {
-      const delay = numberOrNull(read, site, ARTICULATION_DELAY_MS);
-      const change = numberOrNull(read, site, ARTICULATION_DURATION_CHANGE_MS);
+      const delay = finiteNumberAt(site, ARTICULATION_DELAY_MS);
+      const change = finiteNumberAt(site, ARTICULATION_DURATION_CHANGE_MS);
       if (delay === null && change === null) return null;
       return riskAgainst((delay ?? 0) - (change ?? 0), millisecondNoteLength);
     }),
   );
 }
 
-function articulationSites(performance: PerformanceView): readonly Element[] {
+function articulationSites(
+  performance: PerformanceView,
+): readonly (ArticulationDefRecord | ArticulationRecord)[] {
   return environmentsOf(performance).flatMap((environment) => {
     const map = environment.maps.get(ARTICULATION_MAP);
     return [
       ...styleDefsOf(environment, ARTICULATION_STYLE).flatMap((styleDef) =>
-        styleDef.getChildElements(ARTICULATION_DEF_ELEMENT).toArray(),
+        styleDef.defs.filter((def) => def.kind === 'articulationDef'),
       ),
-      ...(map === undefined ? [] : map.getChildElements(ARTICULATION_ELEMENT).toArray()),
+      ...(map === undefined
+        ? []
+        : map.entries.filter(
+            (entry): entry is ArticulationRecord => entry.kind === 'articulation',
+          )),
     ];
   });
 }
@@ -276,7 +286,6 @@ function articulationSites(performance: PerformanceView): readonly Element[] {
  * its offset is dropped.
  */
 function ornamentSpreadCliffs(
-  read: AttributeReader,
   performance: PerformanceView,
   facts: MsmFacts,
   millisecondNoteLength: number | null,
@@ -286,13 +295,13 @@ function ornamentSpreadCliffs(
     // is converted to the frame's grid — `performance ÷ msm`, not the other way round. The two
     // are equal in every fixture of this corpus, which is exactly why the direction has to be
     // reasoned about rather than observed.
-    ticks: scaleOrNull(shortestNoteInTicks(facts), performancePpq(read, performance) / facts.ppq),
+    ticks: scaleOrNull(shortestNoteInTicks(facts), performancePpq(performance) / facts.ppq),
     milliseconds: millisecondNoteLength,
     relative: RELATIVE_NOTE_LENGTH,
   };
   return riskCount(
     temporalSpreads(performance).map((spread) =>
-      read(spread, NOTEOFF_SHIFT_ATTRIBUTE) === null ? spreadRisk(read, spread, lengths) : null,
+      isPresent(spread, NOTEOFF_SHIFT_ATTRIBUTE) ? null : spreadRisk(spread, lengths),
     ),
   );
 }
@@ -307,11 +316,10 @@ function ornamentSpreadCliffs(
  * `[offset, offset + length]`, so a verdict from the other bound alone would be a guess.
  */
 function spreadRisk(
-  read: AttributeReader,
-  spread: Element,
+  spread: TemporalSpreadRecord,
   lengths: Readonly<Record<TemporalDomain, number | null>>,
 ): Risk | null {
-  const frame = readFrame(read, spread);
+  const frame = frameOf(spread);
   if (!frame.ok) return 'undecidable';
   const bounds = usedFrameBounds(frame.value);
   if (bounds.length === 0) return null;
@@ -337,18 +345,18 @@ function performedMagnitude(bound: FrameBound): number {
 }
 
 /** The `<temporalSpread>` each `<ornamentDef>` of the performance performs, in walk order. */
-function temporalSpreads(performance: PerformanceView): readonly Element[] {
+function temporalSpreads(performance: PerformanceView): readonly TemporalSpreadRecord[] {
   return environmentsOf(performance).flatMap((environment) =>
     styleDefsOf(environment, ORNAMENT_STYLE_COLLECTION).flatMap((styleDef) =>
-      filterMap(styleDef.getChildElements(ORNAMENT_DEF_ELEMENT).toArray(), (ornamentDef) =>
-        performedTransformer(ornamentDef, TEMPORAL_SPREAD_ELEMENT),
+      filterMap(styleDef.defs, (def) =>
+        def.kind === 'ornamentDef' ? performedSpreadOf(def) : null,
       ),
     ),
   );
 }
 
-function performancePpq(read: AttributeReader, performance: PerformanceView): number {
-  const declared = numberOrNull(read, performance.element, 'pulsesPerQuarter');
+function performancePpq(performance: PerformanceView): number {
+  const declared = finiteNumberAt(performance.performance, 'pulsesPerQuarter');
   return declared !== null && declared > 0 ? declared : DEFAULT_PERFORMANCE_PPQ;
 }
 
@@ -374,7 +382,6 @@ function scaleOrNull(value: number | null, factor: number): number | null {
  * set the transform scaled together.
  */
 function imprecisionDurationCliffs(
-  read: AttributeReader,
   performance: PerformanceView,
   millisecondNoteLength: number | null,
 ): number | null {
@@ -384,12 +391,13 @@ function imprecisionDurationCliffs(
     environmentsOf(performance).flatMap((environment) => {
       const map = environment.maps.get(mapName);
       if (map === undefined) return [];
-      return map
-        .getChildElements()
-        .toArray()
-        .filter((distribution) => DISTRIBUTION_ELEMENTS.includes(distribution.getLocalName()))
+      return map.entries
+        .filter(
+          (entry: InstructionRecord): entry is DistributionRecord =>
+            entry.kind === 'distribution' && DISTRIBUTION_ELEMENTS.includes(localNameOf(entry)),
+        )
         .map((distribution) => {
-          const widest = widestDrawableValue(read, distribution);
+          const widest = widestDrawableValue(distribution);
           return widest === null ? null : riskAgainst(widest, millisecondNoteLength);
         });
     }),
@@ -400,20 +408,19 @@ function imprecisionDurationCliffs(
  * The largest magnitude one distribution can contribute — the maximum over its atomic group,
  * plus the `<measurement>` values of a `distribution.list`, whose whole list is the group.
  */
-function widestDrawableValue(read: AttributeReader, distribution: Element): number | null {
-  const localName = distribution.getLocalName();
-  const magnitudesOf = (element: Element, groupElement: string): readonly number[] =>
+function widestDrawableValue(distribution: DistributionRecord): number | null {
+  const localName = distribution.localName;
+  const magnitudesOf = (node: RecordNode, groupElement: string): readonly number[] =>
     imprecisionGroupAttributes('imprecisionDuration', groupElement).flatMap((name) => {
-      const value = numberOrNull(read, element, name);
+      const value = finiteNumberAt(node, name);
       return value === null ? [] : [Math.abs(value)];
     });
   const magnitudes = [
     ...magnitudesOf(distribution, localName),
     ...(localName === DISTRIBUTION_LIST_ELEMENT
-      ? distribution
-          .getChildElements(MEASUREMENT_ELEMENT)
-          .toArray()
-          .flatMap((measurement) => magnitudesOf(measurement, MEASUREMENT_ELEMENT))
+      ? distribution.measurements.flatMap((measurement) =>
+          magnitudesOf(measurement, MEASUREMENT_ELEMENT),
+        )
       : []),
   ];
   return magnitudes.length === 0 ? null : Math.max(...magnitudes);
@@ -423,9 +430,12 @@ function widestDrawableValue(read: AttributeReader, distribution: Element): numb
 // Shared readers
 // ---------------------------------------------------------------------------
 
-function styleDefsOf(environment: MpmEnvironment, collectionName: string): readonly Element[] {
+function styleDefsOf(
+  environment: EnvironmentView,
+  collectionName: string,
+): readonly StyleDefRecord[] {
   const collection = environment.styleCollections.get(collectionName);
-  return collection === undefined ? [] : collection.getChildElements('styleDef').toArray();
+  return collection === undefined ? [] : collection.styleDefs;
 }
 
 /**
@@ -435,9 +445,7 @@ function styleDefsOf(environment: MpmEnvironment, collectionName: string): reado
  * "is there a magnitude to compare", and a `@limit.upper="wide"` supplies one no more than a
  * missing attribute does.
  */
-function numberOrNull(read: AttributeReader, element: Element, name: string): number | null {
-  const text = read(element, name);
-  if (text === null) return null;
-  const value = parseFloat(text);
-  return Number.isFinite(value) ? value : null;
+function finiteNumberAt(node: RecordNode, attribute: string): number | null {
+  const value = numberAt(node, attribute);
+  return value !== null && Number.isFinite(value) ? value : null;
 }

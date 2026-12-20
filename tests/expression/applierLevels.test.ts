@@ -6,8 +6,8 @@
  * `x^s·μ^(1−s)` passes an epsilon comparison while giving up P2 (composition to ~1 ULP).
  */
 import { describe, expect, it } from 'vitest';
-import { canonicalBaseline } from '../../src/mpm/read/mpmDocument.js';
 import {
+  canonicalText,
   exaggerate,
   globalDocument,
   logAroundCenter,
@@ -192,7 +192,7 @@ describe('applyExaggeration — the exact-center branches (R-W2-5/#9)', () => {
     const { xml, performance } = exaggerate(ALL_EQUAL, { dynamics: 2.5 });
     expect(performance.centers.dynamics).toBe(60);
     expect(performance.totalWrites).toBe(0);
-    expect(xml).toBe(canonicalBaseline(ALL_EQUAL));
+    expect(xml).toBe(canonicalText(ALL_EQUAL));
   });
 
   it('writes nothing for a single-level map, which is its own center', () => {
@@ -203,7 +203,7 @@ describe('applyExaggeration — the exact-center branches (R-W2-5/#9)', () => {
     const { xml, performance } = exaggerate(SINGLE, { tempo: 0.4 });
     expect(performance.centers.tempo).toBe(97.3);
     expect(performance.totalWrites).toBe(0);
-    expect(xml).toBe(canonicalBaseline(SINGLE));
+    expect(xml).toBe(canonicalText(SINGLE));
   });
 
   it('holds for named levels too, where the def is the whole population', () => {
@@ -218,7 +218,7 @@ describe('applyExaggeration — the exact-center branches (R-W2-5/#9)', () => {
     const { xml, performance } = exaggerate(NAMED_CONSTANT, { dynamics: 3 });
     expect(performance.centers.dynamics).toBe(48);
     expect(performance.totalWrites).toBe(0);
-    expect(xml).toBe(canonicalBaseline(NAMED_CONSTANT));
+    expect(xml).toBe(canonicalText(NAMED_CONSTANT));
   });
 });
 
@@ -388,14 +388,17 @@ describe('applyExaggeration — gesture scope', () => {
 describe('applyExaggeration — the s === 1 short-circuit', () => {
   const DOCUMENT = globalDocument(
     '',
-    '<dynamicsMap><dynamics id="m1" date="0.0" volume="60.0" transition.to="90"/></dynamicsMap>',
+    '<dynamicsMap><dynamics id="m1" date="0" volume="60" transition.to="90"/>' +
+      '<dynamics id="bad" date="4" volume="-5"/></dynamicsMap>',
   );
 
-  it('does not walk the dimension, so a respelled value stays respelled', () => {
-    // `60.0` parses to 60 and spells back as `60`, so a transform-then-write at s = 1 would
-    // change bytes without changing any number. The short-circuit is what stops that.
+  it('does not walk the dimension, so it finds nothing a walk would', () => {
+    expect(noteKinds(exaggerate(DOCUMENT, { dynamics: 2 }).performance)).toContain(
+      'out-of-domain-input',
+    );
     const { root, performance } = exaggerate(DOCUMENT, { dynamics: 1 });
-    expect(textAt(root, 'm1', 'volume')).toBe('60.0');
+    expect(noteKinds(performance)).toEqual([]);
+    expect(numberAt(root, 'm1', 'volume')).toBe(60);
     expect(performance.totalWrites).toBe(0);
     expect(performance.dimensions.dynamics.state).toBe('skipped');
     expect(performance.notes.some((note) => note.kind === 'identity-factor')).toBe(true);
@@ -410,7 +413,7 @@ describe('applyExaggeration — the s === 1 short-circuit', () => {
 });
 
 describe('applyExaggeration — performance selection', () => {
-  const TWO = canonicalBaseline(
+  const TWO = canonicalText(
     globalDocument(
       '',
       '<dynamicsMap><dynamics id="a" date="0.0" volume="60"/></dynamicsMap>',

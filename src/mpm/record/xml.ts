@@ -345,6 +345,14 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
  * value its codec decodes from its own encoding. O(text + nodes × fields).
  */
 export function writeMpm(record: MpmRecord, layout: MpmLayout): string {
+  return writtenTree(record, layout).root.toXML();
+}
+
+/** The tree {@link writeMpm} serializes, and the skeleton's elements in document order. */
+function writtenTree(
+  record: MpmRecord,
+  layout: MpmLayout,
+): { readonly root: Element; readonly order: readonly Element[] } {
   const fields = layout[LAYOUT];
   const parsed = parseWithRefs(fields.skeleton);
   // The skeleton is a tree's serialization; parsing is deterministic.
@@ -357,5 +365,50 @@ export function writeMpm(record: MpmRecord, layout: MpmLayout): string {
   for (const ref of fields.slots.keys())
     if (!kept.has(ref)) elementAt(order, ref, 'the layout of a record node').detach();
   writeNode(root, ROOT, record as unknown as NodeProperties, { order, layout: fields });
-  return root.toXML();
+  return { root, order };
+}
+
+/** One element of the document {@link writeMpm} writes, as plain data. */
+export interface DocumentElement {
+  /** The ref of the element as read; null for an element the record adds. */
+  readonly ref: NodeRef | null;
+  readonly localName: string;
+  /** The position of the element's parent in the same list; null for the root. */
+  readonly parent: number | null;
+  /** The position among the parent's element children; 0 for the root. */
+  readonly index: number;
+  /**
+   * `@id` in no namespace, the element's own or the XML namespace, in that priority, as the
+   * three-namespace lookup of `xml/tree.ts` finds it; null where the element carries none.
+   */
+  readonly id: string | null;
+}
+
+/**
+ * Every element of the document `writeMpm(record, layout)` writes, the root first, in document
+ * order, each after its parent. Preconditions: those of {@link writeMpm}.
+ * O(text + nodes × fields).
+ */
+export function documentElements(record: MpmRecord, layout: MpmLayout): readonly DocumentElement[] {
+  const { root, order } = writtenTree(record, layout);
+  const refOf = new Map(order.map((element, index) => [element, nodeRef(index)] as const));
+  const elements: DocumentElement[] = [];
+  const visit = (element: Element, parent: number | null, index: number): void => {
+    const position = elements.length;
+    elements.push({
+      ref: refOf.get(element) ?? null,
+      localName: element.getLocalName(),
+      parent,
+      index,
+      id: attributeOf(element, 'id')?.getValue() ?? null,
+    });
+    element
+      .getChildElements()
+      .toArray()
+      .forEach((child, childIndex) => {
+        visit(child, position, childIndex);
+      });
+  };
+  visit(root, null, 0);
+  return elements;
 }

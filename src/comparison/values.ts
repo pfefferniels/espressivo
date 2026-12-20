@@ -98,10 +98,10 @@ export interface ResolvedComparisonLevel {
 /**
  * Resolve a `@bpm` / `@volume` / `@transition.to` level the way the renderer resolves it.
  *
- * Style lookup must be delegated to `styleScope` (the second shadowing rule): a part header
- * declaring `styleDef name="A"` hides the global `"A"` entirely while leaving `"B"` visible, and
- * a direct header scan gets that wrong in a way that changes a rendered velocity rather than
- * merely a lookup path (the header of `styleScope.ts`).
+ * Style lookup must be delegated to the record view's `resolveLevel` (the second shadowing rule):
+ * a part header declaring `styleDef name="A"` hides the global `"A"` entirely while leaving `"B"`
+ * visible, and a direct header scan gets that wrong in a way that changes a rendered velocity
+ * rather than merely a lookup path.
  *
  * A `def` whose own `@value` is non-finite is left as it is rather than promoted to the default:
  * the renderer found a def and used its number, and `NaN` is what it used. Inventing 100.0 here

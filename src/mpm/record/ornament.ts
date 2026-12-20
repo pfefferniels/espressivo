@@ -7,14 +7,32 @@
  * renderer still reads directly; `tests/mpm/record/ornament.test.ts` holds the two to one answer
  * over every ornament under `tests/`, so a rule changed in one must change in both.
  */
-import { discard, isNonEmpty, last, type Report } from '../../prelude/index.js';
+import {
+  discard,
+  err,
+  filterMap,
+  isNonEmpty,
+  last,
+  mapOk,
+  ok,
+  traverse,
+  type Report,
+  type Result,
+} from '../../prelude/index.js';
 import {
   clampV3FrameLength,
   DEFAULT_V3_FRAME_LENGTH,
   DEFAULT_V3_FRAME_OFFSET,
+  FRAME_LENGTH_ATTRIBUTE,
+  FRAME_OFFSET_ATTRIBUTE,
+  FRAME_START_ATTRIBUTE,
+  malformedV3Bound,
   V2_ABSENT_BOUND,
   V3_UNIT_SUFFIX,
+  type Frame,
+  type FrameBound,
   type FrameFormat,
+  type FrameRefusal,
   type PerformedFrame,
 } from '../read/frame.js';
 import { ABSENT_ORNAMENT_SCALE, type GradientEndpoints } from '../read/ornament.js';
@@ -144,10 +162,12 @@ function performedV3Bound(
   field: Field<TemporalText>,
 ): TemporalValue | null {
   if (field === null || isMalformed(field) || !Number.isFinite(field.value)) return null;
-  return {
-    value: field.value,
-    domain: field.suffix === '' ? legacyDomainOf(spread) : domainOfSuffix(field.suffix),
-  };
+  return { value: field.value, domain: v3DomainOf(spread, field.suffix) };
+}
+
+/** The domain of a v3 bound written with `suffix` (`resolveTemporalDomain`). */
+function v3DomainOf(spread: TemporalSpreadRecord, suffix: TemporalText['suffix']): TemporalDomain {
+  return suffix === '' ? legacyDomainOf(spread) : domainOfSuffix(suffix);
 }
 
 /** A v2 bound under `parseFloat`, null where absent. O(text). */
@@ -179,4 +199,47 @@ export function performedFrameOf(spread: TemporalSpreadRecord): PerformedFrame {
     offset: offset ?? DEFAULT_V3_FRAME_OFFSET,
     length: length === null ? DEFAULT_V3_FRAME_LENGTH : clampV3FrameLength(length, discard),
   };
+}
+
+/**
+ * `spread`'s frame as written ({@link Frame}): each bound it carries, offset first, a v2 bound under
+ * `parseFloat` in the element's one domain, a v3 bound with its suffix and the domain the
+ * suffix, else the legacy `@time.unit`, names. Refuses a v3 value outside the v3 grammar, naming
+ * the first such attribute. O(text).
+ */
+export function frameOf(spread: TemporalSpreadRecord): Result<Frame, FrameRefusal> {
+  if (frameFormatOf(spread) === 'v2') {
+    const domain = spread.timeUnit === 'milliseconds' ? 'milliseconds' : 'ticks';
+    return ok({
+      format: 'v2',
+      bounds: filterMap(
+        [
+          [FRAME_START_ATTRIBUTE, v2Bound(spread.frameStart)],
+          [FRAME_LENGTH_ATTRIBUTE, v2Bound(spread.frameLength)],
+        ] as const,
+        ([attribute, value]) =>
+          value === null ? null : { attribute, value, suffix: '' as const, domain },
+      ),
+    });
+  }
+  const present = filterMap(
+    [
+      spread.frameOffset === null
+        ? ([FRAME_START_ATTRIBUTE, spread.frameStart] as const)
+        : ([FRAME_OFFSET_ATTRIBUTE, spread.frameOffset] as const),
+      [FRAME_LENGTH_ATTRIBUTE, spread.frameLength] as const,
+    ],
+    ([attribute, field]) => (field === null ? null : { attribute, field }),
+  );
+  const bounds = traverse(present, ({ attribute, field }): Result<FrameBound, FrameRefusal> =>
+    isMalformed(field)
+      ? err(malformedV3Bound(attribute, field.malformed))
+      : ok({
+          attribute,
+          value: field.value,
+          suffix: field.suffix,
+          domain: v3DomainOf(spread, field.suffix),
+        }),
+  );
+  return mapOk(bounds, (values) => ({ format: 'v3' as const, bounds: values }));
 }

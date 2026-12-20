@@ -52,7 +52,6 @@ import {
   PerformanceSelectorInvalidError,
 } from '../comparison/errors.js';
 import { parseMsmRoot, readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
-import { readMpm, type MpmRead } from '../mpm/record/xml.js';
 import {
   COMPARISON_DIMENSIONS,
   COMPARISON_JND_KEYS,
@@ -76,7 +75,7 @@ import {
   ParseError,
   PerformanceNotFoundError,
 } from './errors.js';
-import { parseOrThrow, requireXmlText } from './parse.js';
+import { parseOrThrow, readMpmText, requireXmlText } from './parse.js';
 import type { XmlText } from './types.js';
 import {
   accepted,
@@ -304,8 +303,8 @@ export function compareMpm(options: CompareMpmOptions): ComparisonResult {
 
   // the parse order: `a`, then `b`, then `msm`, so the first failure reported is the
   // earliest one — and each carries its own role, which a single interior parse could not say.
-  const rootA = parseMpmDocument('MPM a', options.a);
-  const rootB = options.b === undefined ? undefined : parseMpmDocument('MPM b', options.b);
+  const rootA = readMpmText('MPM a', options.a);
+  const rootB = options.b === undefined ? undefined : readMpmText('MPM b', options.b);
   const msm = options.msm === undefined ? null : parseMsmDocument(options.msm);
 
   const report = run({
@@ -356,8 +355,8 @@ export function compareMpm(options: CompareMpmOptions): ComparisonResult {
 export function diffMpm(options: DiffMpmOptions): DiffResult {
   orInvalidOption(checkDiffOptions(options));
 
-  const rootA = parseMpmDocument('MPM a', options.a);
-  const rootB = options.b === undefined ? undefined : parseMpmDocument('MPM b', options.b);
+  const rootA = readMpmText('MPM a', options.a);
+  const rootB = options.b === undefined ? undefined : readMpmText('MPM b', options.b);
   const msm = options.msm === undefined ? null : parseMsmDocument(options.msm);
 
   const report = runDiff({
@@ -409,7 +408,7 @@ export function compareMpmCorpus(options: CompareCorpusOptions): CorpusResult {
   orInvalidOption(checkCorpusOptions(options));
 
   const items = options.items.map((item, index) => ({
-    document: parseMpmDocument(`MPM items[${String(index)}]`, item.mpm),
+    document: readMpmText(`MPM items[${String(index)}]`, item.mpm),
     performance: item.performance,
     label: item.label,
   }));
@@ -536,23 +535,6 @@ function parseDocument(
 /** The MSM `text` as the facts the comparison reads, parsed and checked by {@link parseDocument}. */
 function parseMsmDocument(text: XmlText): MsmFacts {
   return readMsmFacts(parseDocument('MSM', text, parseMsmRoot, 'msm'));
-}
-
-/**
- * An MPM document read into its record and layout, with the document's ROLE in the message:
- * {@link parseDocument}'s checks and messages, through `readMpm`.
- */
-function parseMpmDocument(role: string, text: XmlText): MpmRead {
-  requireXmlText(role as 'MPM', text);
-  const read = readMpm(text);
-  if (!read.ok)
-    throw new ParseError(`${role}: ${read.error.message}`.replace(/\s+/g, ' '), {
-      cause: read.error,
-    });
-  const rootName = read.value.record.localName;
-  if (rootName !== 'mpm')
-    throw new ParseError(`${role}: expected a <mpm> root element, found <${rootName}>`);
-  return read.value;
 }
 
 // ---------------------------------------------------------------------------

@@ -10,9 +10,8 @@
  * `absoluteVelocityChange` (included), so exaggerating it renders "more staccato" as "softer",
  * never "shorter". Such a site is `partial`, never `transformed`.
  */
-import type { Element } from '../xml/XomTypes.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE } from '../mpm/names.js';
-import { readNumber, type AttributeReader } from '../mpm/read/attributes.js';
+import type { ArticulationDefRecord, ArticulationRecord } from '../mpm/record/document.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -28,7 +27,14 @@ import {
 import { EXCLUDED_ARTICULATION_LEVERS, rowsOf, type RegistryRow } from './registry.js';
 import { INLINE_DURATION_PRECEDENCE } from '../mpm/read/articulation.js';
 import { instructionSiteRef, siteRefOf, type SiteRef } from './siteRef.js';
-import { defsOf, instructionsOf, planScalar, type PlanContext } from './walk.js';
+import {
+  defsOf,
+  instructionsOf,
+  isPresent,
+  planScalar,
+  readNumber,
+  type PlanContext,
+} from './walk.js';
 
 /** The gain neutral, against which an inline `@absoluteDurationChange` counts as set. */
 const GAIN_NEUTRAL = 0;
@@ -42,13 +48,13 @@ export function planArticulation(context: PlanContext): Findings {
   const defs = defsOf(context.performance, ARTICULATION_STYLE, 'articulationDef').map(
     ({ environment, container, styleDef, def }) =>
       planSite(context, rows, def, (attribute) =>
-        siteRefOf(environment, container, styleDef, def, attribute),
+        siteRefOf(context.sites, environment, container, styleDef, def, attribute),
       ),
   );
   const inline = instructionsOf(context.performance, ARTICULATION_MAP, 'articulation').map(
-    ({ environment, mapName, entry }) =>
-      planSite(context, rows, entry.element, (attribute) =>
-        instructionSiteRef(environment, mapName, entry, attribute),
+    ({ environment, mapName, entry, instruction }) =>
+      planSite(context, rows, instruction, (attribute) =>
+        instructionSiteRef(context.sites, environment, mapName, entry, attribute),
       ),
   );
   // The four velocity-touching dimensions report coefficients whenever they run, so a caller
@@ -68,12 +74,12 @@ export function planArticulation(context: PlanContext): Findings {
 function planSite(
   context: PlanContext,
   rows: readonly RegistryRow[],
-  element: Element,
+  node: ArticulationRecord | ArticulationDefRecord,
   siteFor: (attribute: string) => SiteRef,
 ): Findings {
-  const { read, factor } = context;
-  const present = rows.filter((row) => read(element, row.attribute) !== null);
-  const excluded = EXCLUDED_ARTICULATION_LEVERS.filter((lever) => read(element, lever) !== null);
+  const { factor } = context;
+  const present = rows.filter((row) => isPresent(node, row.attribute));
+  const excluded = EXCLUDED_ARTICULATION_LEVERS.filter((lever) => isPresent(node, lever));
   if (present.length === 0 && excluded.length === 0) return NO_FINDINGS;
 
   const exclusionNotes = combineAll(
@@ -89,8 +95,7 @@ function planSite(
   );
   if (present.length === 0) return combine(PRESENT, exclusionNotes, counted('skipped'));
 
-  const winner =
-    element.getLocalName() === 'articulation' ? inlineDurationWinner(read, element) : null;
+  const winner = node.kind === 'articulation' ? inlineDurationWinner(node) : null;
   const components = present.map((row) => {
     const site = siteFor(row.attribute);
     if (winner !== null && row.attribute !== winner && isDurationLever(row.attribute)) {
@@ -110,7 +115,7 @@ function planSite(
         refused: false,
       };
     }
-    const planned = planScalar(read, row, element, factor);
+    const planned = planScalar(row, node, factor);
     return planned.ok
       ? { row, value: planned.value.value, findings: edited(planned.value.edit), refused: false }
       : {
@@ -157,12 +162,12 @@ function planSite(
  * The inline duration attribute that wins, or null when none is set to a non-neutral value.
  * The renderer's guards are exact float equality against each attribute's own neutral.
  */
-function inlineDurationWinner(read: AttributeReader, element: Element): string | null {
+function inlineDurationWinner(articulation: ArticulationRecord): string | null {
   return (
     INLINE_DURATION_PRECEDENCE.find((attribute) => {
-      if (read(element, attribute) === null) return false;
+      if (!isPresent(articulation, attribute)) return false;
       const neutral = attribute === 'relativeDuration' ? RATIO_NEUTRAL : GAIN_NEUTRAL;
-      return readNumber(read, element, attribute) !== neutral;
+      return readNumber(articulation, attribute) !== neutral;
     }) ?? null
   );
 }

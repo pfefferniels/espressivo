@@ -12,7 +12,7 @@
  * into `"44ticks"`), while the expression transform puts the author's own suffix bytes back.
  */
 import { describe, expect, it } from 'vitest';
-import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { rootOf } from '../../support/xom.js';
 import {
   detectFrameFormat,
   resolveTemporalDomain,
@@ -24,14 +24,14 @@ import {
   parseTemporalValueLenient,
   parseTemporalValueStrict,
 } from '../../../src/mpm/read/temporalValue.js';
-import { formatTemporalText } from '../../../src/expression/attributes.js';
+import { TEMPORAL_SPREAD_TABLE } from '../../../src/mpm/record/tables.js';
 import { TemporalSpread } from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 import type { Element } from '../../../src/xml/XomTypes.js';
 
 /** A bare `<temporalSpread>` document, for the element-level readers. */
 function spread(attributes: string): Element {
-  return parseMpmRoot(`<temporalSpread xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
+  return rootOf(`<temporalSpread xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
 }
 
 /**
@@ -217,7 +217,10 @@ describe('temporalValue — generation detection, pinned against TemporalSpread'
   });
 });
 
-describe('temporalValue — serialization keeps the author’s spelling', () => {
+/** How the record writes a temporal value: its number's spelling, then the suffix it was read with. */
+const encodeTemporal = TEMPORAL_SPREAD_TABLE.attributes.frameOffset.codec.encode;
+
+describe('temporalValue — a written value keeps the author’s unit', () => {
   it.each([
     ['360ticks', 2, '720ticks'],
     ['80%', 1.5, '120%'],
@@ -229,24 +232,24 @@ describe('temporalValue — serialization keeps the author’s spelling', () => 
     ['0.0%', 3, '0%'],
   ])('scales %j by %d into %j', (text, factor, expected) => {
     const parsed = parseTemporalText(text)!;
-    expect(formatTemporalText({ ...parsed, value: parsed.value * factor })).toBe(expected);
+    expect(encodeTemporal({ ...parsed, value: parsed.value * factor })).toBe(expected);
   });
 
   it('writes a negative-scaled-to-zero offset as an unsigned 0, keeping its unit', () => {
     // `s · x` is -0 for a negative x at s = 0; the transform normalizes the sign, and this is
     // the spelling that reaches the document either way.
     const parsed = parseTemporalText('-22.0ms')!;
-    expect(formatTemporalText({ ...parsed, value: parsed.value * 0 })).toBe('0ms');
-    expect(formatTemporalText({ ...parsed, value: 0 })).toBe('0ms');
+    expect(encodeTemporal({ ...parsed, value: parsed.value * 0 })).toBe('0ms');
+    expect(encodeTemporal({ ...parsed, value: 0 })).toBe('0ms');
   });
 
   it('diverges from the renderer’s formatter exactly where the design says it does', () => {
-    // Same number, same domain, two jobs: the renderer writes canonical v3, this engine writes
-    // back what it found. A suffix-less value is the whole case.
-    expect(formatTemporalText({ value: 88, suffix: '' })).toBe('88');
+    // Same number, same domain, two jobs: the renderer writes canonical v3, the record writes
+    // back the unit it found. A suffix-less value is the whole case.
+    expect(encodeTemporal({ value: 88, suffix: '' })).toBe('88');
     expect(formatTemporalValue({ value: 88, domain: 'ticks' })).toBe('88ticks');
     // Where the author did write a suffix the two agree: spelling, not meaning.
-    expect(formatTemporalText({ value: 120, suffix: '%' })).toBe('120%');
+    expect(encodeTemporal({ value: 120, suffix: '%' })).toBe('120%');
     expect(formatTemporalValue({ value: 120, domain: 'relative' })).toBe('120%');
   });
 
@@ -255,9 +258,7 @@ describe('temporalValue — serialization keeps the author’s spelling', () => 
       const parsed = parseTemporalText(text);
       if (parsed === null) continue;
       // Only the number's spelling may normalize (`-22.0` → `-22`), never the unit's.
-      expect(formatTemporalText(parsed).replace(/^[-0-9.]+/, '')).toBe(
-        text.replace(/^[-0-9.]+/, ''),
-      );
+      expect(encodeTemporal(parsed)?.replace(/^[-0-9.]+/, '')).toBe(text.replace(/^[-0-9.]+/, ''));
     }
   });
 });

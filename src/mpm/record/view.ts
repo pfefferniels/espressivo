@@ -3,9 +3,9 @@
  * map's entries in the order the renderer walks them, the `<style>` in scope at each, and the
  * style definitions and levels a name resolves to.
  *
- * Each function is the rule of its raw reader in `src/mpm/read/` (`mpmTree.ts`, `datedView.ts`,
- * `styleScope.ts`) over record nodes: it finds what that reader finds, in the same order, and
- * reads each attribute by the rule that reader applies to its text (`read.ts`).
+ * Each function is a rule the renderer's classes apply (`Performance`, `GenericMap`, the style
+ * and def classes) over record nodes: it finds what the renderer finds, in the same order, and
+ * reads each attribute by the rule the renderer applies to its text (`read.ts`).
  */
 import { DYNAMICS_STYLE, TEMPO_STYLE } from '../names.js';
 import { elementAt, filterMap, optionAt, scanl } from '../../prelude/index.js';
@@ -79,7 +79,7 @@ function environmentOf(
 
 /**
  * The performances of `record`, in document order, each with its environments, as
- * `readPerformances` reads a document. O(nodes).
+ * the renderer reads a document. O(nodes).
  */
 export function performancesOf(record: MpmRecord): readonly PerformanceView[] {
   return record.performances.map((performance, index) => ({
@@ -109,7 +109,7 @@ export interface OrderedEntry {
 /**
  * The entries of `map` the renderer walks, in its order: every element child with a `@date`,
  * a `<style>` only with a `@name.ref`, sorted stably by date with each entry after every entry
- * dated at or before it, and a NaN date in front of all — `orderedEntries`' rule.
+ * dated at or before it, and a NaN date in front of all — `GenericMap.parseData`'s insertion.
  * O(entries²).
  */
 export function orderedEntriesOf(map: MapRecord): readonly OrderedEntry[] {
@@ -282,6 +282,16 @@ export function partIdentityOf(part: PartRecord): PartIdentity {
     number: number === null ? NaN : isMalformed(number) ? parseInt(number.malformed) : number,
     name: part.name ?? '',
   };
+}
+
+/**
+ * Whether the renderer renders `part`: it carries `@number`, `@midi.channel` and `@midi.port`,
+ * none of them empty (`isRenderableMpmPart`'s rule). O(1).
+ */
+export function isRenderablePart(part: PartRecord): boolean {
+  return [part.number, part.midiChannel, part.midiPort].every(
+    (field) => field !== null && !(isMalformed(field) && field.malformed === ''),
+  );
 }
 
 /**

@@ -11,7 +11,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import { applyExaggeration } from '../../src/expression/applier.js';
-import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
 import {
   DEFAULT_MIN_RUBATO_WINDOW,
   DEFAULT_SCOPE,
@@ -23,7 +22,7 @@ import {
 } from '../../src/expression/options.js';
 import type { Result } from '../../src/prelude/index.js';
 import { EXPRESSION_DIMENSIONS, type ExaggerationFactors } from '../../src/expression/registry.js';
-import { globalDocument } from './applierFixtures.js';
+import { globalDocument, readDocument } from './applierFixtures.js';
 
 const DOCUMENT = globalDocument(
   '',
@@ -32,7 +31,7 @@ const DOCUMENT = globalDocument(
 
 /** The applier's own entry point, so the rejections are proven where a caller meets them. */
 function run(factors: ExaggerationFactors, options?: ExaggerateOptions): void {
-  applyExaggeration(parseMpmRoot(DOCUMENT), factors, options);
+  applyExaggeration(readDocument(DOCUMENT), factors, options);
 }
 
 /**

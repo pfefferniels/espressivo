@@ -286,8 +286,8 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
      * `canonicalMpm` is called on the same text as `exaggerateMpm` — it is the oracle every
      * identity claim in this file compares against — so the two have to agree on the failure
      * path as exactly as they agree on the success path. Exporting the interior
-     * `canonicalBaseline` verbatim would not: it parses with a bare `Builder` and hands back
-     * `@xmldom/xmldom`'s own `ParseError`, a class that is not a `MeicoError` at all.
+     * `writeMpm(readMpm(t))` verbatim would not: its read answers a parse failure as a value,
+     * not as a `MeicoError` at all.
      */
     describe('canonicalMpm agrees with exaggerateMpm on every rejection', () => {
       const inputs: readonly (readonly [string, unknown])[] = [
@@ -941,22 +941,24 @@ describe('plans the <ornamentDef> child the renderer performs, and leaves the re
   it.each([
     [
       'ornamentSpread',
-      '<temporalSpread frame.start="-20.0" frameLength="40.0"/>',
-      '<temporalSpread frame.start="-10.0" frameLength="20.0"/>',
-      'frame.start="-20.0" frameLength="40.0"',
+      '<temporalSpread frame.start="-30" frameLength="60"/>',
+      '<temporalSpread frame.start="-10" frameLength="20"/>',
+      'frame.start="-30" frameLength="60"',
     ],
     [
       'ornamentSpacing',
-      '<temporalSpread frame.start="-20.0" frameLength="40.0" intensity="2.0"/>',
-      '<temporalSpread frame.start="-10.0" frameLength="20.0" intensity="3.0"/>',
-      'intensity="2.0"',
+      '<temporalSpread frame.start="-20" frameLength="40" intensity="2"/>',
+      '<temporalSpread frame.start="-10" frameLength="20" intensity="3"/>',
+      'frame.start="-20" frameLength="40" intensity="2"',
     ],
     [
       'ornamentDynamics',
-      '<dynamicsGradient transition.from="-0.2" transition.to="0.2"/>',
+      '<dynamicsGradient transition.from="-0.3" transition.to="0.3"/>',
       '<dynamicsGradient transition.from="-0.1" transition.to="0.1"/>',
-      'transition.from="-0.2" transition.to="0.2"',
+      'transition.from="-0.3" transition.to="0.3"',
     ],
+    // [knowledge] Each dead child's values differ from what s = 2 makes of the live one, so
+    // finding the dead text in the output can only mean the dead child was left alone.
   ] as const)('%s', (dimension, dead, live, deadBytes) => {
     const result = run(dead + live, { [dimension]: 2 });
     const report = soleReportOf(result);

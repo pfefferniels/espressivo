@@ -552,7 +552,7 @@ decision either side made about BOMs.
 
 **Where the fix goes, and why not higher up.** In `Builder.build`, which is the one choke point
 every document passes through: the `Mei`, `Msm` and `Mpm` constructors, and the raw parses in
-`src/mpm/read/mpmDocument.ts` and `src/mpm/read/msmFacts.ts`, which deliberately bypass those
+`src/mpm/record/xml.ts` and `src/mpm/read/msmFacts.ts`, which deliberately bypass those
 classes. The obvious alternative, `src/api/parse.ts`, cannot do it:
 `parseOrThrow` receives an already-bound `() => parse(text)` closure and never sees the text, so
 normalising there would have meant changing its signature and would still have covered only the
@@ -1986,8 +1986,9 @@ is unchanged, and it goes red when the shared reader is broken, so the renderer 
 through it. None of the inputs below occurs in a reference fixture; each is pinned by a test that
 fails on the reader it replaced.
 
-The frame of a `<temporalSpread>` is read by `readFrame` (as written) and `readPerformedFrame`
-(as performed), the transformer an `<ornamentDef>` performs by `performedTransformer`. A v3
+The frame of a `<temporalSpread>` is read by the record's `frameOf` (as written) and by
+`readPerformedFrame` (as performed), the transformer an `<ornamentDef>` performs by
+`performedTransformer`. A v3
 offset is used only on its frame's clock (`v3OffsetOnFrameClock`, which `resolveFrame` decides
 by): milliseconds for a millisecond `frameLength`, ticks for a tick or `%` one. The renderer
 drops an offset off that clock to 0; the comparison reads it as 0 (`PerformedSpread.startDomain`

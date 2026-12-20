@@ -1,15 +1,16 @@
 /**
- * The ornament frame — `<temporalSpread>`'s offset and length — read the one way the renderer,
- * the expression transform and the comparison all read it.
+ * The ornament frame — `<temporalSpread>`'s offset and length — read from the element the way
+ * the renderer and the comparison read it, and the two views of a frame the record's readings
+ * share (`src/mpm/record/ornament.ts`).
  *
- * One reading, two views of it. {@link readFrame} is the frame as written: which attribute
- * carries each bound, its number, its unit bytes and the clock the renderer counts it on; the
- * expression transform scales it and measures it. {@link readPerformedFrame} is the frame the
- * renderer performs: an absent v3 bound defaulted, a malformed or non-finite one reported and
+ * A {@link Frame} is the frame as written: which attribute carries each bound, its number, its
+ * unit bytes and the clock the renderer counts it on; the expression transform scales it and
+ * measures it, reading it from the record (`frameOf`). {@link readPerformedFrame} is the frame
+ * the renderer performs: an absent v3 bound defaulted, a malformed or non-finite one reported and
  * defaulted, a negative length clamped to 0; `TemporalSpread` is built from it and the
- * comparison prices it. Both rest on the same generation detection ({@link detectFrameFormat}),
- * the same offset alias ({@link v3FrameOffsetAttribute}), the same grammar (`temporalValue.ts`)
- * and the same domain rules ({@link v2FrameDomain}, {@link resolveTemporalDomain}).
+ * comparison prices it. It rests on the generation detection ({@link detectFrameFormat}), the
+ * offset alias ({@link v3FrameOffsetAttribute}), the grammar (`temporalValue.ts`) and the domain
+ * rules ({@link v2FrameDomain}, {@link resolveTemporalDomain}) the record's readings mirror.
  *
  * The generation is detected per element, because one performance may hold both. A v2 frame
  * reads as bare doubles under `parseFloat`, the renderer's own v2 reading, lenience included. A
@@ -19,17 +20,8 @@
  */
 import type { Element } from '../../xml/XomTypes.js';
 import { attribute, requireAttribute } from '../../xml/tree.js';
-import {
-  discard,
-  err,
-  filterMap,
-  mapOk,
-  ok,
-  traverse,
-  type Report,
-  type Result,
-} from '../../prelude/index.js';
-import { readParsed, type AttributeReader } from './attributes.js';
+import { discard, type Report } from '../../prelude/index.js';
+import { readAttributeValue } from './attributes.js';
 import {
   domainOfSuffix,
   formatTemporalValue,
@@ -175,15 +167,11 @@ type WrittenFrame =
       readonly length: WrittenV3Bound | null;
     };
 
-/**
- * The one reading both views are built on. The format and the attribute carrying the v3 offset
- * depend only on which attributes are present and on their suffixes, so they are decided on the
- * element itself; the values come through `read`.
- */
-function readWrittenFrame(read: AttributeReader, spread: Element): WrittenFrame {
+/** The reading the performed frame is built on. */
+function readWrittenFrame(spread: Element): WrittenFrame {
   if (detectFrameFormat(spread) === 'v2') {
     const v2Bound = (name: string): number | null => {
-      const text = read(spread, name);
+      const text = readAttributeValue(spread, name);
       return text === null ? null : parseFloat(text);
     };
     return {
@@ -194,7 +182,7 @@ function readWrittenFrame(read: AttributeReader, spread: Element): WrittenFrame 
   }
   const v3Bound = (name: string | null): WrittenV3Bound | null => {
     if (name === null) return null;
-    const text = read(spread, name);
+    const text = readAttributeValue(spread, name);
     return text === null ? null : { attribute: name, text, temporal: parseTemporalText(text) };
   };
   return {
@@ -231,49 +219,15 @@ export interface FrameRefusal {
   readonly detail: string;
 }
 
-/**
- * Read `spread`'s frame as written, through `read`.
- *
- * An absent bound is not a bound. Each bound carries the domain the renderer counts it on: a v2
- * bound the element's {@link v2FrameDomain}, a v3 bound its own suffix's, else the legacy
- * fallback. Refuses a v3 value outside the v3 grammar, naming the first such attribute, offset
- * before length.
- */
-export function readFrame(read: AttributeReader, spread: Element): Result<Frame, FrameRefusal> {
-  const written = readWrittenFrame(read, spread);
-  if (written.format === 'v2') {
-    const domain = v2FrameDomain(spread);
-    return ok({
-      format: 'v2',
-      bounds: filterMap(
-        [
-          [FRAME_START_ATTRIBUTE, written.offset],
-          [FRAME_LENGTH_ATTRIBUTE, written.length],
-        ] as const,
-        ([attribute, value]) =>
-          value === null ? null : { attribute, value, suffix: '' as const, domain },
-      ),
-    });
-  }
-  const present = filterMap([written.offset, written.length], (bound) => bound);
-  const bounds = traverse(present, (bound): Result<FrameBound, FrameRefusal> => {
-    const { attribute, text, temporal } = bound;
-    return temporal === null
-      ? err({
-          attribute,
-          detail:
-            `@${attribute} = ${JSON.stringify(text)} is no MPM v3 temporal value (a decimal ` +
-            'number, optionally suffixed ms, % or ticks), so the renderer ignores it and ' +
-            'applies its default',
-        })
-      : ok({
-          attribute,
-          value: temporal.value,
-          suffix: temporal.suffix,
-          domain: resolveTemporalDomain(temporal.suffix, spread),
-        });
-  });
-  return mapOk(bounds, (values) => ({ format: 'v3' as const, bounds: values }));
+/** The refusal of a v3 frame value `text` outside the v3 grammar, on `attribute`. */
+export function malformedV3Bound(attribute: string, text: string): FrameRefusal {
+  return {
+    attribute,
+    detail:
+      `@${attribute} = ${JSON.stringify(text)} is no MPM v3 temporal value (a decimal ` +
+      'number, optionally suffixed ms, % or ticks), so the renderer ignores it and ' +
+      'applies its default',
+  };
 }
 
 /**
@@ -405,7 +359,7 @@ export function usedFrameBounds(frame: Frame): readonly FrameBound[] {
  * clamped length — the order `TemporalSpread`'s constructor has always reported in.
  */
 export function readPerformedFrame(spread: Element, report: Report = discard): PerformedFrame {
-  const written = readWrittenFrame(readParsed, spread);
+  const written = readWrittenFrame(spread);
   if (written.format === 'v2') {
     return {
       format: 'v2',

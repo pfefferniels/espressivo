@@ -33,7 +33,6 @@ import {
 } from './ornamentInstantiation.js';
 import { listedUnisonChords, unisonChords } from './unisons.js';
 import { parseOrnamentRepetitions } from '../../read/ornamentPool.js';
-import { readParsed } from '../../read/attributes.js';
 import { noteOrderList, readNoteOrderText, readOrnamentScale } from '../../read/ornament.js';
 import { NUMBER_CODEC, absentAt, readAttributes } from '../../../xml/attributeTable.js';
 import type { OrnamentNote } from './data/OrnamentNote.js';
@@ -286,7 +285,7 @@ export class OrnamentationMap extends GenericMap {
     return {
       xmlId: idAtt === null ? null : idAtt.getValue(),
       date: entry.key,
-      scale: readOrnamentScale(readParsed, xml),
+      scale: readOrnamentScale(xml),
       ornamentDefName,
       ornamentDef,
       noteOrder: OrnamentationMap.readNoteOrder(xml),
@@ -559,7 +558,7 @@ export class OrnamentationMap extends GenericMap {
       const od: Ornament = {
         xmlId: idAtt === null ? null : idAtt.getValue(),
         date: entry.key,
-        scale: readOrnamentScale(readParsed, ornamentXml),
+        scale: readOrnamentScale(ornamentXml),
         ornamentDefName,
         ornamentDef,
         noteOrder,
