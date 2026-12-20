@@ -91,7 +91,7 @@ export const INTEGER_CODEC: AttributeCodec<number> = {
 };
 
 /** Text, verbatim both ways. */
-export const STRING_CODEC: AttributeCodec<string> = { encode: identity, decode: identity };
+export const STRING_CODEC: AttributeCodec<string> = { encode: String, decode: identity };
 
 /**
  * A flag, written `true` or `false`; any text other than `true` decodes to false, and only the

@@ -80,6 +80,10 @@ export function writtenText<V>(codec: AttributeCodec<V>, field: Field<V>): strin
   if (isMalformed(field)) return field.malformed;
   // Sound: as in `encodeField`.
   const value = field as V;
+  // [knowledge] A codec that encodes as `String` writes every value as the fallback below does,
+  // so its round trip cannot change the text. Skipping it is most of the cost of writing a field
+  // of a number, an integer or a name.
+  if (codec.encode === String) return String(value);
   const text = codec.encode(value);
   if (text !== undefined && sameField(codec, decodeField(codec, text), field)) return text;
   return typeof value === 'object' ? text : String(value);
