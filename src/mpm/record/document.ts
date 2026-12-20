@@ -173,6 +173,8 @@ export interface StyleCollectionRecord {
   readonly ref: NodeRef | null;
   readonly localName: string;
   readonly styleDefs: readonly StyleDefRecord[];
+  /** The style collections found among its descendants, not inside one another. */
+  readonly styleCollections: readonly StyleCollectionRecord[];
 }
 
 /** A map, such as `<tempoMap>`, named by `localName`, and its element children. */
@@ -180,17 +182,23 @@ export interface MapRecord {
   readonly kind: 'map';
   readonly ref: NodeRef | null;
   readonly localName: string;
+  /** Its element children but the maps among them. */
   readonly entries: readonly InstructionRecord[];
+  /** The maps found among its descendants, not inside one another. */
+  readonly maps: readonly MapRecord[];
 }
 
-/** A `<header>`: the style collections under it, in document order. */
+/**
+ * A `<header>`: the style collections found among its descendants, not inside one another, in
+ * document order.
+ */
 export interface HeaderRecord {
   readonly kind: 'header';
   readonly ref: NodeRef | null;
   readonly styleCollections: readonly StyleCollectionRecord[];
 }
 
-/** A `<dated>`: the maps under it, in document order. */
+/** A `<dated>`: the maps found among its descendants, not inside one another, in document order. */
 export interface DatedRecord {
   readonly kind: 'dated';
   readonly ref: NodeRef | null;

@@ -38,9 +38,15 @@ export interface EnvironmentView {
   readonly partIndex: number | null;
   /** The part; null for the global environment. */
   readonly part: PartRecord | null;
-  /** The last map of each local name: `'tempoMap'`, `'imprecisionMap.timing'`, … */
+  /**
+   * The last map of each local name, a map nested in another included: `'tempoMap'`,
+   * `'imprecisionMap.timing'`, …
+   */
   readonly maps: ReadonlyMap<string, MapRecord>;
-  /** The last style collection of each local name: `'tempoStyles'`, `'dynamicsStyles'`, … */
+  /**
+   * The last style collection of each local name, a collection nested in another included:
+   * `'tempoStyles'`, `'dynamicsStyles'`, …
+   */
   readonly styleCollections: ReadonlyMap<string, StyleCollectionRecord>;
 }
 
@@ -63,7 +69,26 @@ function lastByLocalName<T extends { readonly localName: string }>(
   return new Map(nodes.map((node) => [node.localName, node] as const));
 }
 
-/** The environment a global or a part holds. O(maps + collections). */
+/** `maps` and the maps nested in each, in document order. O(maps). */
+function withNestedMaps(maps: readonly MapRecord[]): readonly MapRecord[] {
+  return maps.flatMap((map) => [map, ...withNestedMaps(map.maps)]);
+}
+
+/** `collections` and the collections nested in each, in document order. O(collections). */
+function withNestedCollections(
+  collections: readonly StyleCollectionRecord[],
+): readonly StyleCollectionRecord[] {
+  return collections.flatMap((collection) => [
+    collection,
+    ...withNestedCollections(collection.styleCollections),
+  ]);
+}
+
+/**
+ * The environment a global or a part holds: its maps and style collections as the renderer
+ * indexes them, every one of each local name in document order, the last kept.
+ * O(maps + collections).
+ */
 function environmentOf(
   scope: EnvironmentScope,
   partIndex: number | null,
@@ -74,8 +99,10 @@ function environmentOf(
     scope,
     partIndex,
     part,
-    maps: lastByLocalName(environment?.dated?.maps ?? []),
-    styleCollections: lastByLocalName(environment?.header?.styleCollections ?? []),
+    maps: lastByLocalName(withNestedMaps(environment?.dated?.maps ?? [])),
+    styleCollections: lastByLocalName(
+      withNestedCollections(environment?.header?.styleCollections ?? []),
+    ),
   };
 }
 

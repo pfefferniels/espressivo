@@ -178,6 +178,73 @@ describe('performancesOf', () => {
     expect(writeMpm(record, layout)).toContain('xml:id="first"');
   });
 
+  describe('a map nested in another', () => {
+    const NESTED = performanceDocument(
+      globalEnvironment(
+        '',
+        '<tempoMap><tempo xml:id="outer" date="0" bpm="60" beatLength="0.25"/>' +
+          '<dynamicsMap><dynamics xml:id="d" date="0" volume="30"/></dynamicsMap>' +
+          '<tempo xml:id="later" date="720" bpm="90" beatLength="0.25">' +
+          '<tempoMap><tempo xml:id="inner" date="0" bpm="120" beatLength="0.25"/></tempoMap>' +
+          '</tempo></tempoMap>',
+      ),
+    );
+
+    /** The renderer's own index of the global maps: each local name, and its entries' ids. */
+    function datedIndex(text: string): Record<string, string[]> {
+      const dated = new Mpm(text).getPerformance(0)?.getGlobal()?.getDated();
+      if (dated === undefined || dated === null) throw new Error('no global <dated>');
+      return Object.fromEntries(
+        [...dated.getAllMaps()].map(([name, map]) => [
+          name,
+          map.getAllElements().map((kv) => attribute('id', kv.value)?.getValue() ?? '?'),
+        ]),
+      );
+    }
+
+    it('is a map of its own, wherever it sits, the last of a local name kept, as `Dated` reads it', () => {
+      const { global } = soleOf(NESTED);
+      const view = Object.fromEntries(
+        [...global.maps].map(([name, map]) => [name, orderedEntriesOf(map).map(idOf)]),
+      );
+      expect(view).toEqual({ tempoMap: ['inner'], dynamicsMap: ['d'] });
+      expect(view).toEqual(datedIndex(NESTED));
+    });
+
+    it('is no entry of the outer map, and is written back where it was', () => {
+      const { record, layout } = okValue(readMpm(NESTED));
+      const outer = elementAt(
+        record.performances[0]?.global?.dated?.maps ?? [],
+        0,
+        'the outer map',
+      );
+      expect(outer.entries.map((entry) => entry.kind)).toEqual(['tempo', 'tempo']);
+      expect(outer.maps.map((map) => map.localName)).toEqual(['dynamicsMap', 'tempoMap']);
+      const written = writeMpm(record, layout);
+      expect(okValue(readMpm(written)).record).toEqual(record);
+      expect(written).toContain(
+        '<tempo date="720" bpm="90" beatLength="0.25" xml:id="later"><tempoMap>',
+      );
+    });
+  });
+
+  it('indexes a style collection nested in another as a collection of its own, as `Header` does', () => {
+    const text = performanceDocument(
+      globalEnvironment(
+        '<tempoStyles><styleDef name="S"><dynamicsStyles><styleDef name="D"/></dynamicsStyles>' +
+          '<tempoDef name="t" value="80"/></styleDef></tempoStyles>',
+        '',
+      ),
+    );
+    const { global } = soleOf(text);
+    expect([...global.styleCollections.keys()]).toEqual([TEMPO_STYLE, DYNAMICS_STYLE]);
+    expect(
+      global.styleCollections.get(TEMPO_STYLE)?.styleDefs[0]?.defs.map((def) => def.kind),
+    ).toEqual(['tempoDef']);
+    const header = new Mpm(text).getPerformance(0)?.getGlobal()?.getHeader();
+    expect([...(header?.getAllStyleTypes().keys() ?? [])]).toEqual([TEMPO_STYLE, DYNAMICS_STYLE]);
+  });
+
   it('yields no maps when the environment has no <dated>', () => {
     expect(soleOf(performanceDocument('<global><header/></global>')).global.maps.size).toBe(0);
   });

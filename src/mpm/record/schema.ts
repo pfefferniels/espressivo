@@ -101,9 +101,29 @@ function firstNamed(key: string, localName: string, schema: Schema): Slot {
   };
 }
 
-/** A slot holding every element child, each read with the schema `bySchema` picks. */
-function allChildren(key: string, bySchema: (localName: string) => Schema): Slot {
+/**
+ * A slot holding every element child but those `bySchema` answers null for, each read with the
+ * schema it picks.
+ */
+function allChildren(key: string, bySchema: (localName: string) => Schema | null): Slot {
   return { key, single: false, descendants: false, select: bySchema };
+}
+
+/**
+ * A slot holding the elements named as `isNamed` says found among the descendants, not
+ * descending into one found, each read with the schema `schema` answers.
+ */
+function namedAmongDescendants(
+  key: string,
+  isNamed: (localName: string) => boolean,
+  schema: () => Schema,
+): Slot {
+  return {
+    key,
+    single: false,
+    descendants: true,
+    select: (localName) => (isNamed(localName) ? schema() : null),
+  };
 }
 
 const UNMODELLED: Schema = {
@@ -149,8 +169,9 @@ const INSTRUCTIONS: ReadonlyMap<string, Schema> = new Map(
   ].map((schema) => [schema.kind, schema] as const),
 );
 
-/** The schema of a map's element child named `localName`. */
-function instructionSchema(localName: string): Schema {
+/** The schema of a map's element child named `localName`; null for a map nested in it. */
+function instructionSchema(localName: string): Schema | null {
+  if (isMapName(localName)) return null;
   if (localName.startsWith('distribution.')) return DISTRIBUTION;
   return INSTRUCTIONS.get(localName) ?? UNMODELLED;
 }
@@ -172,45 +193,43 @@ const DEFS: ReadonlyMap<string, Schema> = new Map(
   ].map((schema) => [schema.kind, schema] as const),
 );
 
+// [knowledge] Maps and style collections are found among all descendants of their `<dated>` and
+// `<header>`, inside one another too, because the renderer's `Dated` and `Header` index every
+// element whose name makes it one wherever it sits: a map nested in another map is a map of its
+// own and no entry of the outer one, and a style collection nested in another is a collection of
+// its own. Each element still belongs to one record node: the outer node holds the nested one in
+// a slot of its own, and its entries or definitions leave it out.
+const MAPS: Slot = namedAmongDescendants('maps', isMapName, () => MAP);
+
+const STYLE_COLLECTIONS: Slot = namedAmongDescendants(
+  'styleCollections',
+  isStyleCollectionName,
+  () => STYLE_COLLECTION,
+);
+
 const MAP: Schema = {
   kind: 'map',
   fields: NO_FIELDS,
   localName: null,
-  slots: [allChildren('entries', instructionSchema)],
+  slots: [allChildren('entries', instructionSchema), MAPS],
 };
 
 const STYLE_DEF = leaf('styleDef', STYLE_DEF_TABLE.attributes, [
-  allChildren('defs', (localName) => DEFS.get(localName) ?? UNMODELLED),
+  allChildren('defs', (localName) =>
+    isStyleCollectionName(localName) ? null : (DEFS.get(localName) ?? UNMODELLED),
+  ),
 ]);
 
 const STYLE_COLLECTION: Schema = {
   kind: 'styleCollection',
   fields: NO_FIELDS,
   localName: null,
-  slots: [childrenNamed('styleDefs', 'styleDef', STYLE_DEF)],
+  slots: [childrenNamed('styleDefs', 'styleDef', STYLE_DEF), STYLE_COLLECTIONS],
 };
 
-// [knowledge] Maps and style collections are found among all descendants of their `<dated>`
-// and `<header>`, as the renderer and the raw readers find them, but not inside one another:
-// every element belongs to at most one record node, so a map nested in a map is content of the
-// outer one, kept in the layout, where the raw readers would also index the inner one.
-const HEADER = leaf('header', NO_FIELDS, [
-  {
-    key: 'styleCollections',
-    single: false,
-    descendants: true,
-    select: (localName) => (isStyleCollectionName(localName) ? STYLE_COLLECTION : null),
-  },
-]);
+const HEADER = leaf('header', NO_FIELDS, [STYLE_COLLECTIONS]);
 
-const DATED = leaf('dated', NO_FIELDS, [
-  {
-    key: 'maps',
-    single: false,
-    descendants: true,
-    select: (localName) => (isMapName(localName) ? MAP : null),
-  },
-]);
+const DATED = leaf('dated', NO_FIELDS, [MAPS]);
 
 /** The slots of a global or a part environment. */
 const ENVIRONMENT_SLOTS: readonly Slot[] = [

@@ -378,10 +378,9 @@ and no inheritance or incidental data structures. In order:
    (`applyEdits` in `src/expression/edits.ts`), and the facade writes the result once with
    `writeMpm`; an edit is due only where the value changes. Remaining: the renderer, which reads
    and writes MPM through the `Mpm` class family and `src/mpm/read/`; and MSM, which has no
-   record. A map nested in another
-   map, which no schema-valid document has, is the outer map's content in the record and a map of
-   its own to the renderer's `Dated`; the renderer's reading binds (RULE E1) once it reads
-   records.
+   record. A map nested in another map, or a style collection in another, which no schema-valid
+   document has, is one of its own in the record, as the renderer's `Dated` and `Header` index it
+   (RULE E1).
 2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
    (`src/mpm/read/`), and the renderer reads through it; the expression transform and the
    comparison read the record, through `src/mpm/record/`, and the comparison imports the

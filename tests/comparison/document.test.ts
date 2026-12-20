@@ -369,9 +369,7 @@ describe('scopes, matching and map resolution', () => {
     expect(resolved?.entries).toHaveLength(0);
   });
 
-  it('reads a map nested in another map as the outer map’s content, not as a map', () => {
-    // The record gives each element one node (src/mpm/record/schema.ts); `Dated` would also
-    // index the inner map, which no schema-valid document nests.
+  it('reads a map nested in another map as a map of its own, as the renderer does', () => {
     const text =
       '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
       '<global><header/><dated><tempoMap><tempo date="0.0" bpm="90" beatLength="0.25"/>' +
@@ -380,8 +378,9 @@ describe('scopes, matching and map resolution', () => {
 
     const scopes = readScopes(solePerformance(text));
     const global = elementAt(scopes, 0, 'the document’s scopes');
-    expect([...global.maps.keys()]).toEqual(['tempoMap']);
+    expect([...global.maps.keys()]).toEqual(['tempoMap', 'dynamicsMap']);
     expect(global.views.get('tempoMap')?.entries).toHaveLength(1);
+    expect(global.views.get('dynamicsMap')?.entries).toHaveLength(1);
   });
 
   it('inherits the global map wholesale where the part declares none', () => {

@@ -394,7 +394,9 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
  * record moves is moved likewise.
  *
  * Preconditions: every ref in `record` is one the layout read, on a node of the kind read, and
- * none occurs twice. A new distribution carries only the fields of its own family's table.
+ * none occurs twice; no node the record keeps was read inside the element of one it removes, as
+ * a map nested in an entry of another is. A new distribution carries only the fields of its own
+ * family's table.
  * Postcondition: read again, the text reads as `record`, refs aside, where each field holds a
  * value its codec decodes from its own encoding. O(text + nodes × fields).
  */
