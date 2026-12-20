@@ -206,18 +206,18 @@ RULE C2 (no static-only classes). A class with only static members is a module o
 RULE C3 (instruction data are records). An MPM instruction's data is a `readonly` record in
 `src/mpm/elements/maps/data/`, read by its map's `get<X>DataOf` and written from an `Add<X>Options`
 object. A kind's attribute table (`src/mpm/record/tables.ts`, over the codecs and derived functions
-of `src/xml/attributeTable.ts`) names each attribute once, with its codec and write order; `add<X>`, `get<X>OptionsOf` and `update<X>At` derive from it, and
-`get<X>DataOf` takes its names and decoders from it, except the two readers the render passes
-share, ornamentation's and imprecision's `parseDistribution`. A row states what absence means: a
-`writeDefault` written for an undefined field, a `readDefault` an absent attribute reads as and a
-patch to `undefined` writes, and a codec that spells one value by absence (`absentAt`). Child
-content, an ornament's note pool and a distribution list's measurements, is written and read
-beside the table on the same element, and no patch reaches it. Ornamentation's v2 writer has a
-table of its own, built from the v3 table's rows. Imprecision has a table per distribution
-family and options discriminated by `kind`; its positional `addDistribution*` writers wrap
-`addDistribution`. Arithmetic shared between instruction kinds lives in pure modules there
-(`bezier.ts`, `noteOrder.ts`, `ornamentExpansion.ts`): no XML, no class, no state, no logging;
-diagnostics are returned.
+of `src/xml/attributeTable.ts`) names each attribute once, with its codec and write order; `add<X>`,
+`get<X>OptionsOf` and `update<X>At` derive from it, and `get<X>DataOf` takes its names and decoders
+from it, except the two readers the render passes share, ornamentation's and imprecision's
+`parseDistribution`. A row states what absence means: a `writeDefault` written for an undefined
+field, a `readDefault` an absent attribute reads as and a patch to `undefined` writes, and a codec
+that spells one value by absence (`absentAt`). Child content, an ornament's note pool and a
+distribution list's measurements, is written and read beside the table on the same element, and no
+patch reaches it. Ornamentation's v2 writer has a table of its own, built from the v3 table's rows.
+Imprecision has a table per distribution family and options discriminated by `kind`; its positional
+`addDistribution*` writers wrap `addDistribution`. Arithmetic shared between instruction kinds lives
+in pure modules there (`bezier.ts`, `noteOrder.ts`, `ornamentExpansion.ts`): no XML, no class, no
+state, no logging; diagnostics are returned.
 
 ### 3.5 Mutation
 
@@ -369,7 +369,10 @@ and no inheritance or incidental data structures. In order:
    reads each MPM text once with `readMpm` and the MSM into its facts, and `src/comparison/`
    imports no `src/xml/` module but its errors. Remaining: the expression transform, which plans
    and applies its edits on the parsed tree; the renderer, which reads and writes MPM through the
-   `Mpm` class family and `src/mpm/read/`; and MSM, which has no record.
+   `Mpm` class family and `src/mpm/read/`; and MSM, which has no record. A map nested in another
+   map, which no schema-valid document has, is the outer map's content in the record and a map of
+   its own to the renderer's `Dated`; the renderer's reading binds (RULE E1) once it reads
+   records.
 2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
    (`src/mpm/read/`), and the renderer and expression read through it; the comparison reads the
    record, through `src/mpm/record/`, and imports the expression layer for the forward
