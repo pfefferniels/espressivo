@@ -1,9 +1,9 @@
 {
   "--noUncheckedIndexedAccess": {
-    "tests/integration": 120,
+    "tests/integration": 118,
     "tests/mei": 10,
     "tests/midi": 45,
-    "tests/mpm/elements": 70,
+    "tests/mpm/elements": 68,
     "tests/mpm/elements/maps": 33,
     "tests/mpm/elements/maps/data": 14,
     "tests/mpm/elements/metadata": 6,
