@@ -38,6 +38,46 @@ function written(options: Probe): Element {
   return e;
 }
 
+describe('NUMBER_CODEC', () => {
+  const WELL_FORMED: readonly (readonly [string, boolean])[] = [
+    ['720', true],
+    ['720.0', true],
+    ['-5e-1', true],
+    ['.5', true],
+    ['5.', true],
+    ['+0', true],
+    ['1e308', true],
+    ['1e309', false],
+    ['9'.repeat(308), true],
+    // 309 characters: past the length that is finite by its shape alone, either way
+    [`1${'0'.repeat(308)}`, true],
+    [`-${'9'.repeat(308)}`, true],
+    ['9'.repeat(309), false],
+    ['1e400', false],
+    [' 720', false],
+    ['720 ', false],
+    ['NaN', false],
+    ['Infinity', false],
+    ['', false],
+    ['.', false],
+    ['+', false],
+    ['1e', false],
+    ['1.2.3', false],
+  ];
+
+  /** The text as a test title: quoted, a long one by its head and length. */
+  const titled = (text: string): string =>
+    text.length > 12 ? `${text.slice(0, 4)}… (${String(text.length)} characters)` : `'${text}'`;
+
+  it.each(WELL_FORMED.map(([text, is]) => [titled(text), text, is] as const))(
+    'is well formed on %s exactly where it is a finite decimal',
+    (_title, text, is) => {
+      expect(NUMBER_CODEC.wellFormed?.(text)).toBe(is);
+      if (is) expect(Number.isFinite(NUMBER_CODEC.decode(text))).toBe(true);
+    },
+  );
+});
+
 describe('writeAttributes', () => {
   it('writes the defined fields in table order, xml:id in the XML namespace', () => {
     const e = written({ at: 720, level: 0.25, target: 'Presto', id: 'p1' });

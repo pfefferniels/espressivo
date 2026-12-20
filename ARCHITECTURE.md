@@ -54,8 +54,8 @@ up. A module imports from its own directory and from the layers named for it, no
 - record: `src/mpm/record/`, an MPM document as an immutable value (`document.ts`), the attribute
   tables of every element kind it models (`tables.ts`), its XML adapter (`readMpm` and `writeMpm`
   in `xml.ts`), and the readings of a record: performances, environments, the date-stable map
-  view and style and level resolution (`view.ts`), fields by XML name (`schema.ts`) and the ornament readings (`ornament.ts`). Imports leaves, read and
-  `src/mpm/names.ts`.
+  view and style and level resolution (`view.ts`), fields by XML name (`schema.ts`) and the
+  ornament readings (`ornament.ts`). Imports leaves, read and `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
 - msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above. The MSM
   record, `src/msm/record/` (the document as a value in `document.ts`, its attribute tables in
@@ -377,12 +377,12 @@ and no inheritance or incidental data structures. In order:
    inherit it, and every instruction kind writes, reads and patches its attributes through the
    table the record reads it with (RULE C3); the ornament and distribution data readers the
    render passes share still name theirs by hand. The comparison reads records only: the facade
-   reads each MPM text once with `readMpm` and the MSM text once with `readMsm`, into its facts
-   (`readMsmFacts` in `src/mpm/read/msmFacts.ts`, over the record), and `src/comparison/`
+   reads each MPM text once with `readMpm` and the MSM text once with `readMsmRecord`, into its
+   facts (`readMsmFacts` in `src/mpm/read/msmFacts.ts`, over the record), and `src/comparison/`
    imports no `src/xml/` module but its errors and no `src/msm/` module. So does the expression
    transform: the facade reads the MPM text once with `readMpm` and the MSM text once with
-   `readMsm`, the transform plans its edits as values (a node's `NodeRef`, an attribute, a value)
-   on the record, amends the record with them by path copy
+   `readMsmRecord`, the transform plans its edits as values (a node's `NodeRef`, an attribute, a
+   value) on the record, amends the record with them by path copy
    (`applyEdits` in `src/expression/edits.ts`), and the facade writes the result once with
    `writeMpm`; an edit is due only where the value changes. So does the renderer: the facade
    reads the MPM text once with `readMpm`, and `perform` (`src/mpm/render/perform.ts`) renders a

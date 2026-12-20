@@ -13,9 +13,9 @@
  * the XML namespace. An attribute of the same local name in another namespace is the layout's.
  */
 import type { AttributeCodec } from '../../xml/attributeTable.js';
-import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
+import { Builder, Element } from '../../xml/XomTypes.js';
 import { newAttribute, newAttributeNamespace } from '../../xml/attributes.js';
-import { elementAt, err, ok, type Result } from '../../prelude/index.js';
+import { elementAt, err, groupBy, ok, type Result } from '../../prelude/index.js';
 import {
   decodeField,
   encodeField,
@@ -42,31 +42,48 @@ interface ErasedRow {
 /** An attribute table with its value types erased. */
 type Rows = Readonly<Record<string, ErasedRow>>;
 
-/** The key {@link attributeKey} gives the attribute a row reads: its namespace and local name. */
-function rowKey(name: string): string {
-  const namespace = newAttributeNamespace(name);
-  return `${namespace} ${namespace === '' ? name : name.slice(name.indexOf(':') + 1)}`;
-}
+/** A table's rows by the attribute each reads: by namespace, then by local name. */
+type RowsByName = ReadonlyMap<string, ReadonlyMap<string, readonly [string, ErasedRow]>>;
 
-/** The key of `attribute` among a table's {@link rowKey}s. */
-function attributeKey(attribute: Attribute): string {
-  return `${attribute.getNamespaceURI()} ${attribute.getLocalName()}`;
-}
-
-/** Per attribute key, the field a table reads the attribute into, and its row. */
-type FieldIndex = ReadonlyMap<string, readonly [string, ErasedRow]>;
-
-const FIELD_INDEXES = new Map<Rows, FieldIndex>();
-
-/** The {@link FieldIndex} of `rows`, built once per table. O(rows) the first time, O(1) after. */
-function fieldIndexOf(rows: Rows): FieldIndex {
-  const known = FIELD_INDEXES.get(rows);
-  if (known !== undefined) return known;
-  const index: FieldIndex = new Map(
-    Object.entries(rows).map(([key, row]) => [rowKey(row.name), [key, row]] as const),
+/** The rows of `rows` by the namespace and local name of the attribute each reads. O(rows). */
+function rowsByName(rows: Rows): RowsByName {
+  const named = Object.entries(rows).map(([key, row]) => {
+    const namespace = newAttributeNamespace(row.name);
+    const localName = namespace === '' ? row.name : row.name.slice(row.name.indexOf(':') + 1);
+    return { namespace, localName, field: [key, row] as const };
+  });
+  return new Map(
+    [...groupBy(named, (row) => row.namespace)].map(([namespace, group]) => [
+      namespace,
+      new Map(group.map((row) => [row.localName, row.field] as const)),
+    ]),
   );
-  FIELD_INDEXES.set(rows, index);
-  return index;
+}
+
+/**
+ * How a table reads an element into a node: the rows by the attribute each reads, and the
+ * node's template, every field null.
+ */
+interface TableRead {
+  readonly rows: RowsByName;
+  readonly template: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The {@link TableRead} of `rows` for nodes shaped as `shape` makes them from the fields an
+ * element without attributes holds. O(rows).
+ */
+function tableRead(
+  rows: Rows,
+  shape: (absent: Readonly<Record<string, null>>) => Readonly<Record<string, unknown>>,
+): TableRead {
+  return {
+    rows: rowsByName(rows),
+    // [knowledge] Built whole and copied by spread, never key by key: V8 turns an object that
+    // gains more than a dozen properties by computed-key stores into a hash table, which makes a
+    // node several times slower to build and to read.
+    template: shape(Object.fromEntries(Object.keys(rows).map((key) => [key, null] as const))),
+  };
 }
 
 /** Sound: every table of `tables.ts` is a record of rows, each with a name and a codec. */
@@ -78,27 +95,64 @@ function rowsOf(table: object): Rows {
 type Node =
   MsmRecord | MsmGlobalRecord | MsmPartRecord | MsmDatedRecord | MsmMapRecord | MsmEntryRecord;
 
-/** What one read gathers beside the record: each element's ref, empty for an unplaced read. */
+const MSM_READ = tableRead(rowsOf(MSM_TABLE), (absent) => ({
+  kind: 'msm',
+  ref: null,
+  localName: '',
+  ...absent,
+  global: null,
+  parts: [],
+}));
+
+const PART_READ = tableRead(rowsOf(PART_TABLE), (absent) => ({
+  kind: 'part',
+  ref: null,
+  ...absent,
+  dated: null,
+}));
+
+const ENTRY_READS = new Map<Rows, TableRead>();
+
+/** The {@link TableRead} of an entry named `localName`, built once per table. */
+function entryRead(localName: string): TableRead {
+  const rows = rowsOf(entryTable(localName));
+  const known = ENTRY_READS.get(rows);
+  if (known !== undefined) return known;
+  const read = tableRead(rows, (absent) => ({
+    kind: 'entry',
+    ref: null,
+    localName: '',
+    ...absent,
+    children: [],
+  }));
+  ENTRY_READS.set(rows, read);
+  return read;
+}
+
+/** How one read goes: each element's ref, empty for an unplaced read, and what it takes. */
 interface Reading {
   readonly refOf: ReadonlyMap<Element, NodeRef>;
+  /** Whether every attribute a field is read from is taken out of its element, for a layout. */
+  readonly take: boolean;
 }
 
 /**
- * The fields `element` holds under `rows`, each null where it carries no such attribute. Every
- * attribute a field is read from is taken out of `element`. O(attributes + rows).
+ * A new node of `read`'s template holding every field `element` carries an attribute for, for
+ * the caller to complete; every attribute a field is read from is taken out of `element` where
+ * `take` holds. O(attributes + rows).
  */
-function readFields(element: Element, rows: Rows): Record<string, unknown> {
-  const index = fieldIndexOf(rows);
-  const fields: Record<string, unknown> = {};
-  for (const key of Object.keys(rows)) fields[key] = null;
+function readNode(element: Element, read: TableRead, take: boolean): Record<string, unknown> {
+  // [knowledge] One spread of the template, then a store per property: a second spread in the
+  // same literal copies key by key and cost a third of reading a score note.
+  const node: Record<string, unknown> = { ...read.template };
   for (const attribute of element.getAttributeList()) {
-    const found = index.get(attributeKey(attribute));
+    const found = read.rows.get(attribute.getNamespaceURI())?.get(attribute.getLocalName());
     if (found === undefined) continue;
     const [key, row] = found;
-    fields[key] = decodeField(row.codec, attribute.getValue());
-    element.removeAttribute(attribute);
+    node[key] = decodeField(row.codec, attribute.getValue());
+    if (take) element.removeAttribute(attribute);
   }
-  return fields;
+  return node;
 }
 
 /** The element children of `element`, in document order. */
@@ -117,16 +171,12 @@ function refOf(element: Element, reading: Reading): NodeRef | null {
 
 function readEntry(element: Element, reading: Reading): MsmEntryRecord {
   const localName = element.getLocalName();
-  const ref = refOf(element, reading);
-  const fields = readFields(element, rowsOf(entryTable(localName)));
-  // Sound: `readFields` gives a field per row of the entry table, which `MsmEntryRecord` holds.
-  return {
-    kind: 'entry',
-    ref,
-    localName,
-    ...fields,
-    children: childElements(element).map((child) => readEntry(child, reading)),
-  } as unknown as MsmEntryRecord;
+  const node = readNode(element, entryRead(localName), reading.take);
+  node['ref'] = refOf(element, reading);
+  node['localName'] = localName;
+  node['children'] = childElements(element).map((child) => readEntry(child, reading));
+  // Sound: the entry template holds a field per row of the entry table, as `MsmEntryRecord` does.
+  return node as unknown as MsmEntryRecord;
 }
 
 function readMap(element: Element, reading: Reading): MsmMapRecord {
@@ -157,30 +207,22 @@ function readGlobal(element: Element | null, reading: Reading): MsmGlobalRecord 
 }
 
 function readPart(element: Element, reading: Reading): MsmPartRecord {
-  const ref = refOf(element, reading);
-  const fields = readFields(element, rowsOf(PART_TABLE));
-  // Sound: `readFields` gives a field per row of the part table, which `MsmPartRecord` holds.
-  return {
-    kind: 'part',
-    ref,
-    ...fields,
-    dated: readDated(firstChild(element, 'dated'), reading),
-  } as unknown as MsmPartRecord;
+  const node = readNode(element, PART_READ, reading.take);
+  node['ref'] = refOf(element, reading);
+  node['dated'] = readDated(firstChild(element, 'dated'), reading);
+  // Sound: the part template holds a field per row of the part table, as `MsmPartRecord` does.
+  return node as unknown as MsmPartRecord;
 }
 
-/** The record `root` reads as; every attribute a field is read from is taken out of it. */
+/** The record `root` reads as, under `reading`. */
 function readRoot(root: Element, reading: Reading): MsmRecord {
-  const ref = refOf(root, reading);
-  const fields = readFields(root, rowsOf(MSM_TABLE));
-  // Sound: `readFields` gives a field per row of the root table, which `MsmRecord` holds.
-  return {
-    kind: 'msm',
-    ref,
-    localName: root.getLocalName(),
-    ...fields,
-    global: readGlobal(firstChild(root, 'global'), reading),
-    parts: childElements(root, 'part').map((part) => readPart(part, reading)),
-  } as unknown as MsmRecord;
+  const node = readNode(root, MSM_READ, reading.take);
+  node['ref'] = refOf(root, reading);
+  node['localName'] = root.getLocalName();
+  node['global'] = readGlobal(firstChild(root, 'global'), reading);
+  node['parts'] = childElements(root, 'part').map((part) => readPart(part, reading));
+  // Sound: the root template holds a field per row of the root table, as `MsmRecord` does.
+  return node as unknown as MsmRecord;
 }
 
 /** Why {@link readMsm} has no record for a text. */
@@ -285,10 +327,21 @@ export function readMsm(text: string): Result<MsmRead, MsmReadError> {
   const { root, order } = parsed.value;
   const record = readRoot(root, {
     refOf: new Map(order.map((element, index) => [element, nodeRef(index)] as const)),
+    take: true,
   });
   const nodes: NodeRef[] = [];
   refsOf(record, nodes);
   return ok({ record, layout: { [LAYOUT]: { skeleton: root.toXML(), nodes } } });
+}
+
+/**
+ * The record {@link readMsm} reads `text` as, every ref null, without the layout: for a reader
+ * that never writes the document back. O(text).
+ */
+export function readMsmRecord(text: string): Result<MsmRecord, MsmReadError> {
+  const parsed = parse(text);
+  if (!parsed.ok) return parsed;
+  return ok(readMsmElement(parsed.value.root));
 }
 
 /**
@@ -297,7 +350,7 @@ export function readMsm(text: string): Result<MsmRead, MsmReadError> {
  * O(subtree).
  */
 export function readMsmElement(root: Element): MsmRecord {
-  return readRoot(root.copy(), { refOf: new Map() });
+  return readRoot(root, { refOf: new Map(), take: false });
 }
 
 /** The rows `node`'s fields are written with; null for a node that holds none. */

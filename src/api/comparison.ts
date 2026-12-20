@@ -508,7 +508,7 @@ function translate(cause: unknown): Error {
 
 /** The MSM `text` as the facts the comparison reads, read once into its record. */
 function parseMsmDocument(text: XmlText): MsmFacts {
-  return readMsmFacts(readMsmText(text).record);
+  return readMsmFacts(readMsmText(text));
 }
 
 // ---------------------------------------------------------------------------

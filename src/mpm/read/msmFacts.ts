@@ -7,8 +7,8 @@
  * matches on, and — when the MSM has already been through a render — each note's millisecond
  * extent.
  *
- * It reads the MSM record (`readMsm` in `src/msm/record/xml.ts`), which the facade reads the
- * text into once; no element and no attribute text reaches it.
+ * It reads the MSM record (`readMsmRecord` in `src/msm/record/xml.ts`), which the facade reads
+ * the text into once; no element and no attribute text reaches it.
  *
  * ## Ticks and milliseconds are different questions, and only one is always answerable
  *

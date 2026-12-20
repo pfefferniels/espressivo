@@ -259,7 +259,7 @@ export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): Exagger
  * constructor runs the def parsers eagerly, so merely *parsing* a document rewrites it.
  */
 function readMsmFactsText(msm: XmlText): MsmFacts {
-  return readMsmFacts(readMsmText(msm).record);
+  return readMsmFacts(readMsmText(msm));
 }
 
 /**

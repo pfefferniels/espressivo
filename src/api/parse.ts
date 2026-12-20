@@ -7,7 +7,8 @@
  * through it. Two copies would make that sentence false the moment one of them was fixed.
  */
 import { readMpm, type MpmRead } from '../mpm/record/xml.js';
-import { readMsm, type MsmRead } from '../msm/record/xml.js';
+import type { MsmRecord } from '../msm/record/document.js';
+import { readMsmRecord } from '../msm/record/xml.js';
 import { ParseError } from './errors.js';
 import type { XmlText } from './types.js';
 
@@ -77,19 +78,20 @@ export function readMpmText(role: string, text: XmlText): MpmRead {
 }
 
 /**
- * An MSM document read into its record and layout, with the messages of {@link readMpmText}: the
- * text guard, the parser's own message, and a root other than `<msm>` refused.
+ * An MSM document read into its record, with the messages of {@link readMpmText}: the text guard,
+ * the parser's own message, and a root other than `<msm>` refused. No facade writes an MSM
+ * record back, so none needs its layout.
  *
  * @throws {ParseError} the text is not XML text, is not well-formed, or has another root
  */
-export function readMsmText(text: XmlText): MsmRead {
+export function readMsmText(text: XmlText): MsmRecord {
   requireXmlText('MSM', text);
-  const read = readMsm(text);
+  const read = readMsmRecord(text);
   if (!read.ok)
     throw new ParseError(`MSM: ${read.error.message}`.replace(/\s+/g, ' '), {
       cause: read.error,
     });
-  const rootName = read.value.record.localName;
+  const rootName = read.value.localName;
   if (rootName !== 'msm')
     throw new ParseError(`MSM: expected a <msm> root element, found <${rootName}>`);
   return read.value;

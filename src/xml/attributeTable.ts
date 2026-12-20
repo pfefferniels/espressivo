@@ -58,6 +58,9 @@ export interface AttributeCodec<V> {
 // spelling to be read leniently.
 const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
+/** {@link DECIMAL} without the exponent. */
+const PLAIN_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
 /**
  * A number, written as `String` spells it (`720`, `0.25`) and read with `parseFloat`. Well
  * formed where the text is a finite decimal: `720.0` and `-5e-1` are, `1e400`, ` 720` and `NaN`
@@ -66,7 +69,13 @@ const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 export const NUMBER_CODEC: AttributeCodec<number> = {
   encode: String,
   decode: parseFloat,
-  wellFormed: (text) => DECIMAL.test(text) && Number.isFinite(parseFloat(text)),
+  // [knowledge] A decimal without an exponent in at most 308 characters is below 10^308, so
+  // finite: only a longer text or one with an exponent pays the `parseFloat` that decides it.
+  // Every field a record reads is checked here, and a second `parseFloat` per number was the
+  // largest share of reading a performed MSM.
+  wellFormed: (text) =>
+    (text.length <= 308 && PLAIN_DECIMAL.test(text)) ||
+    (DECIMAL.test(text) && Number.isFinite(parseFloat(text))),
 };
 
 /**
