@@ -245,8 +245,10 @@ stays mutable.
 RULE I5 (no mutable statics). No non-`readonly` static field exists in `src/`. A knob that would be a
 mutable static is a `RenderOptions` field (RULE F8).
 
-RULE I6 (no allocation in hot loops). Rendering inner loops do not allocate per iteration for the
-sake of immutability. `npm run bench:check` measures it; a measured win is not traded for style.
+RULE I6 (clean first, cost measured). `npm run bench:check` measures rendering before and after
+any change to a rendering path. A clean design is preferred over the last few percent of render
+time; a change that costs more than that, or makes work grow faster than its input, needs another
+design.
 
 ### 3.6 Errors
 
