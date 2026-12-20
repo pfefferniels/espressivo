@@ -47,7 +47,7 @@ export interface AddDynamicsOptions {
 
 /**
  * The `<dynamics>` element: each attribute named once, in the order
- * {@link DynamicsMap.addDynamics} writes them (`DYNAMICS_TABLE`). That order is byte-visible.
+ * {@link DynamicsMap.addDynamics} writes them (`DYNAMICS_TABLE`).
  *
  * The curve parameters are clamped when written and read back as written, so a document saying
  * `curvature="5"` reports so through {@link DynamicsMap.getDynamicsOptionsOf}.
@@ -266,7 +266,7 @@ export class DynamicsMap extends GenericMap {
       ) {
         const volE = new Element('volume', chanVolMap.getXml().getNamespaceURI());
         volE.addAttribute(new Attribute('date', String(dd.startDate)));
-        volE.addAttribute(new Attribute('value', '100.0'));
+        volE.addAttribute(new Attribute('value', '100'));
         volE.addAttribute(new Attribute('mandatory', 'true'));
         chanVolMap.addElement(volE);
       }

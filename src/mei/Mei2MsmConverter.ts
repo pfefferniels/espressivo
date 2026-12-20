@@ -57,23 +57,23 @@ import {
  * so that reading either one against a key-signature table needs no mental step.
  */
 const CIRCLE_OF_FIFTHS_SHARPWARD = [
-  ['5.0', 'F'],
-  ['0.0', 'C'],
-  ['7.0', 'G'],
-  ['2.0', 'D'],
-  ['9.0', 'A'],
-  ['4.0', 'E'],
-  ['11.0', 'B'],
+  [5, 'F'],
+  [0, 'C'],
+  [7, 'G'],
+  [2, 'D'],
+  [9, 'A'],
+  [4, 'E'],
+  [11, 'B'],
 ] as const;
 
 const CIRCLE_OF_FIFTHS_FLATWARD = [
-  ['11.0', 'B'],
-  ['4.0', 'E'],
-  ['9.0', 'A'],
-  ['2.0', 'D'],
-  ['7.0', 'G'],
-  ['0.0', 'C'],
-  ['5.0', 'F'],
+  [11, 'B'],
+  [4, 'E'],
+  [9, 'A'],
+  [2, 'D'],
+  [7, 'G'],
+  [0, 'C'],
+  [5, 'F'],
 ] as const;
 
 /**
@@ -113,34 +113,13 @@ interface PendingMeasureEnd {
   readonly beat: string;
 }
 
-/**
- * A running clock of the walk: the tick it has reached, and the text an MSM date read from it
- * is written as.
- *
- * Invariant: `text` is `String(ticks)`, except in {@link OPENING_CLOCK}.
- */
-interface Clock {
-  readonly ticks: number;
-  readonly text: string;
-}
-
-/** the clock standing at `ticks` */
-function clockAt(ticks: number): Clock {
-  return { ticks, text: String(ticks) };
-}
+/** The clock of a part opened outside any measure, and of the walk before any movement. */
+const OPENING_TICK = 0;
 
 /** the greatest tick among `clocks`, or `floor` if none is greater. O(n). */
-function latestTick(floor: number, clocks: Iterable<Clock>): number {
-  return foldl(clocks, floor, (latest, clock) => (latest < clock.ticks ? clock.ticks : latest));
+function latestTick(floor: number, clocks: Iterable<number>): number {
+  return foldl(clocks, floor, (latest, tick) => (latest < tick ? tick : latest));
 }
-
-/**
- * The clock of a part opened outside any measure, and of the walk before any movement.
- *
- * [knowledge] Its text is the reference's `"0.0"`, not `String(0)`: a part's opening
- * `timeSignature` and `keySignature` are dated from it, and those dates are compared as text.
- */
-const OPENING_CLOCK: Clock = { ticks: 0, text: '0.0' };
 
 /**
  * The movement being converted: the MSM being filled, the `meiHead` `work` this `mdiv` claims,
@@ -169,10 +148,10 @@ interface MovementContext {
    * `endid` and `plist` resolve against; see {@link notesAndChordsById}
    */
   readonly notesAndChords: ReadonlyMap<string, Element>;
-  /** each MSM part's running clock */
-  readonly clocks: Map<Element, Clock>;
-  /** the clock each walked MEI `layer` ended at; see {@link Mei2MsmConverter.processLayer} */
-  readonly layerEnds: Map<Element, Clock>;
+  /** each MSM part's running clock, in ticks */
+  readonly clocks: Map<Element, number>;
+  /** the tick each walked MEI `layer` ended at; see {@link Mei2MsmConverter.processLayer} */
+  readonly layerEnds: Map<Element, number>;
   /**
    * MSM span entries waiting for the element their `endid` names, by that `endid`, in the order
    * they were met; see {@link Mei2MsmConverter.checkEndid}
@@ -366,21 +345,21 @@ function markers(sequencingMap: Element, accepts: (message: string) => boolean):
   });
 }
 
-/** the clock of `part`, a part of the movement `ctx` is in; see {@link MovementContext} */
-function partClock(ctx: WalkContext, part: Element): Clock {
+/** the tick `part`, a part of the movement `ctx` is in, has reached ({@link MovementContext}) */
+function partClock(ctx: WalkContext, part: Element): number {
   const clock = requireMovement(ctx).clocks.get(part);
   if (clock === undefined) throw new MissingNodeError('an MSM part without a clock');
   return clock;
 }
 
 /** set the clock of `part`, a part of the movement `ctx` is in */
-function setPartClock(ctx: WalkContext, part: Element, clock: Clock): void {
-  requireMovement(ctx).clocks.set(part, clock);
+function setPartClock(ctx: WalkContext, part: Element, ticks: number): void {
+  requireMovement(ctx).clocks.set(part, ticks);
 }
 
 /** move the clock of `part` forward by `ticks` */
 function advancePartClock(ctx: WalkContext, part: Element, ticks: number): void {
-  setPartClock(ctx, part, clockAt(partClock(ctx, part).ticks + ticks));
+  setPartClock(ctx, part, partClock(ctx, part) + ticks);
 }
 
 /**
@@ -591,9 +570,9 @@ export function convertMei(
  *   {@link WalkContext.movement}: built once per `mdiv` and read by everything below it. It holds
  *   all the state of the walk through that `mdiv` — the parts' clocks and the work deferred
  *   because MEI refers forward — so nothing of one movement can reach the next.
- * - Each part's running clock is a {@link Clock} in {@link MovementContext.clocks}, advanced
+ * - Each part's running clock is a tick in {@link MovementContext.clocks}, advanced
  *   by `processNote`/`processChord`/`processRest` and reconciled per measure and per layer.
- *   {@link currentClock} is the one reader.
+ *   {@link getMidiTime} is the one reader.
  * - What stays a field belongs to the whole conversion: the settings, the preprocessed copy of
  *   the MEI, the tick grid, and the movements made so far.
  *
@@ -1250,7 +1229,7 @@ export class Mei2MsmConverter {
 
     let part: Element;
     if (s !== null) {
-      setPartClock(ctx, s, this.currentClock(ctx));
+      setPartClock(ctx, s, this.getMidiTime(ctx));
       part = s;
     } else {
       this.report(
@@ -1324,7 +1303,7 @@ export class Mei2MsmConverter {
       const siblingEnds = filterMap(allChildElements(requireParentElement(layer), 'layer'), (l) =>
         normalize(layerEnds.get(l)),
       );
-      setPartClock(ctx, part, clockAt(latestTick(end.ticks, siblingEnds)));
+      setPartClock(ctx, part, latestTick(end, siblingEnds));
     }
   }
 
@@ -1606,12 +1585,12 @@ export class Mei2MsmConverter {
       const tsMap = requireDatedMap(part, 'timeSignatureMap');
       const ts = lastTimeSignature(tsMap);
       const defaultDuration = ts === null ? defaultGlobalMeasureDuration : this.measureLengthOf(ts);
-      const actual = partClock(ctx, part).ticks - startDate;
+      const actual = partClock(ctx, part) - startDate;
       const duration =
         actual === defaultDuration || (actual < defaultDuration && metcon)
           ? defaultDuration
           : actual;
-      setPartClock(ctx, part, clockAt(duration + startDate));
+      setPartClock(ctx, part, duration + startDate);
       return { tsMap, ts, defaultDuration, duration };
     });
     const longestDuration = foldl(filled, 0.0, (longest, { duration }) =>
@@ -1926,7 +1905,7 @@ export class Mei2MsmConverter {
       part.addAttribute(partId);
     }
 
-    setPartClock(ctx, part, ctx.measureStart !== null ? clockAt(ctx.measureStart) : OPENING_CLOCK);
+    setPartClock(ctx, part, ctx.measureStart ?? OPENING_TICK);
     requireMovement(ctx).msm.appendChild(part);
 
     return part;
@@ -2082,9 +2061,9 @@ export class Mei2MsmConverter {
           accidCount > 0 ? CIRCLE_OF_FIFTHS_SHARPWARD : CIRCLE_OF_FIFTHS_FLATWARD;
         for (const [midiPitch, pitchName] of circleOfFifths.slice(0, Math.abs(accidCount))) {
           const accidental = new Element('accidental');
-          accidental.addAttribute(new Attribute('midi.pitch', midiPitch));
+          accidental.addAttribute(new Attribute('midi.pitch', String(midiPitch)));
           accidental.addAttribute(new Attribute('pitchname', pitchName));
-          accidental.addAttribute(new Attribute('value', accidCount > 0 ? '1.0' : '-1.0'));
+          accidental.addAttribute(new Attribute('value', String(Math.sign(accidCount))));
           accidentals.push(accidental);
         }
       }
@@ -2212,10 +2191,10 @@ export class Mei2MsmConverter {
       // not `advancePartClock`: the tuplet's own duration replaces whatever its contents
       // advanced the clock to, rather than adding to it.
       const part = requirePart(ctx);
-      const opening = partClock(ctx, part).ticks;
+      const opening = partClock(ctx, part);
       this.convertElement(tuplet, ctx);
       const dur = this.computeDuration(tuplet, ctx);
-      setPartClock(ctx, part, clockAt(opening + dur));
+      setPartClock(ctx, part, opening + dur);
       return true;
     }
     return false;
@@ -2373,7 +2352,7 @@ export class Mei2MsmConverter {
       return;
     }
 
-    const currentDate = partClock(ctx, ctx.part).ticks;
+    const currentDate = partClock(ctx, ctx.part);
     const startDate = currentDate - timeframe;
     const layer = Mei.getLayerId(ctx.layer);
     const els: Element[] = [];
@@ -2399,7 +2378,7 @@ export class Mei2MsmConverter {
       addToMap(el, partDatedMap(ctx, 'score'));
     }
 
-    setPartClock(ctx, ctx.part, clockAt(currentDate + timeframe));
+    setPartClock(ctx, ctx.part, currentDate + timeframe);
   }
 
   private processMeasureRest(mRest: Element, ctx: WalkContext): void {
@@ -2672,7 +2651,7 @@ export class Mei2MsmConverter {
     const dur = this.computeDuration(note, ctx);
     s.addAttribute(new Attribute('duration', String(dur)));
 
-    if (ctx.chord === null) setPartClock(ctx, ctx.part, clockAt(date + dur));
+    if (ctx.chord === null) setPartClock(ctx, ctx.part, date + dur);
 
     // read back by `resolveGraceGroups`
     note.addAttribute(new Attribute('pnum', String(pitch)));
@@ -2738,29 +2717,21 @@ export class Mei2MsmConverter {
    *
    * There is no single counter. The answer is taken from the innermost context that has
    * one, in this order: the MSM part being filled, else the current measure's start, else the
-   * latest clock across all parts of the movement, else {@link OPENING_CLOCK}. The fallback
+   * latest clock across all parts of the movement, else {@link OPENING_TICK}. The fallback
    * chain is what lets global events (a `scoreDef`, a `section`) get a date without a part.
    *
    * O(parts) outside any part and measure, O(1) otherwise.
    */
-  protected currentClock(ctx: WalkContext): Clock {
-    if (ctx.part !== null) return partClock(ctx, ctx.part);
-    if (ctx.measureStart !== null) return clockAt(ctx.measureStart);
-    if (ctx.movement === null) return OPENING_CLOCK;
-    return clockAt(latestTick(0.0, ctx.movement.clocks.values()));
-  }
-
-  /** the tick of {@link currentClock} */
   protected getMidiTime(ctx: WalkContext): number {
-    return this.currentClock(ctx).ticks;
+    if (ctx.part !== null) return partClock(ctx, ctx.part);
+    if (ctx.measureStart !== null) return ctx.measureStart;
+    if (ctx.movement === null) return OPENING_TICK;
+    return latestTick(OPENING_TICK, ctx.movement.clocks.values());
   }
 
-  /**
-   * The text of {@link currentClock}, for an MSM date. Not `String(getMidiTime(ctx))`, which
-   * would spell the opening clock `"0"`.
-   */
+  /** {@link getMidiTime} as an MSM date writes it. */
   protected getMidiTimeAsString(ctx: WalkContext): string {
-    return this.currentClock(ctx).text;
+    return String(this.getMidiTime(ctx));
   }
 
   /** one measure in ticks under the time signature in force; `4 * ppq` is a whole note */

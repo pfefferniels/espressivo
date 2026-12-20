@@ -1149,9 +1149,9 @@ describe('DynamicsMap', () => {
           .getAllElements()
           .map((e) => [e.value.getLocalName(), e.value.getAttributeValue('velocity')]),
       ).toEqual([
-        ['note', '100.0'],
+        ['note', '100'],
         ['rest', null],
-        ['note', '100.0'],
+        ['note', '100'],
       ]);
     });
   });

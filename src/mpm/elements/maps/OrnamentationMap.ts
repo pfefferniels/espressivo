@@ -89,9 +89,9 @@ export type OrnamentPatch = Partial<OrnamentAttributes>;
 
 /**
  * The `<ornament>` element as {@link OrnamentationMap.addOrnamentV3} writes it: each attribute
- * named once, in the order written, which is byte-visible (see that method for why the order
- * extends v2's). `scale` is always written and an absent one reads as the spec default;
- * `noteid`, `note.order`, `repetitions` and `xml:id` are omitted at their empty values.
+ * named once, in the order written (see that method for why the order extends v2's). `scale`
+ * is always written and an absent one reads as the spec default; `noteid`, `note.order`,
+ * `repetitions` and `xml:id` are omitted at their empty values.
  */
 const ORNAMENT: InstructionCodec<OrnamentAttributes> = ORNAMENT_TABLE;
 
@@ -208,9 +208,8 @@ export class OrnamentationMap extends GenericMap {
    *
    * Attribute order extends the v2 order rather than the spec exemplum's (`ornament.xml:66-72`
    * leads with `noteid`): `date` and `name.ref` stay in front so a v2 and a v3 ornament read
-   * alike in a diff, and each new attribute sits next to the one it qualifies. Order is
-   * byte-visible; no Java reference writes these attributes, so nothing
-   * external binds the choice. The `ORNAMENT` table holds it.
+   * alike in a diff, and each new attribute sits next to the one it qualifies. The `ORNAMENT`
+   * table holds it.
    *
    * The note pool follows the attributes as `<note>` children, in the given order.
    *

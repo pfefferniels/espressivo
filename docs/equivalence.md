@@ -79,7 +79,9 @@ numbers, as the same number. Two things a byte comparison would see are not part
 repository owner's decision: a number's spelling (Java's `Double.toString` writes `720.0` and
 `1.0E-4`, JavaScript's `String` writes `720` and `0.0001`), and the order of an element's
 attributes. Both are artefacts of the Java implementation that no reader of an MSM or MPM can
-observe. MIDI is compared exactly.
+observe, and espressivo writes neither as meico does: its numbers are written as `String` writes
+them and its attributes in the order its own code adds them ([PARITY.md](../PARITY.md), "Numbers
+and attribute order are written as JavaScript writes them"). MIDI is compared exactly.
 
 Beyond that, the suites forgive two things, both genuinely incomparable: generated UUIDs,
 canonicalised by first occurrence, and, in `cross-validation`, file paths. The imprecision fixtures of

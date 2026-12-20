@@ -33,7 +33,7 @@ export interface AddAsynchronyOptions {
 
 /**
  * The `<asynchrony>` element: each attribute named once, in the order
- * {@link AsynchronyMap.addAsynchrony} writes them. That order is byte-visible.
+ * {@link AsynchronyMap.addAsynchrony} writes them.
  */
 const ASYNCHRONY: InstructionCodec<AddAsynchronyOptions> = ASYNCHRONY_TABLE;
 

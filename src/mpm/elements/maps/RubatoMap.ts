@@ -34,7 +34,7 @@ export interface AddRubatoOptions extends RubatoDeclaration {
 
 /**
  * The `<rubato>` element: each attribute named once, in the order {@link RubatoMap.addRubato}
- * writes them. That order is byte-visible.
+ * writes them.
  */
 const RUBATO: InstructionCodec<AddRubatoOptions> = RUBATO_TABLE;
 

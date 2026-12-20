@@ -3,10 +3,8 @@ import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import { TempoMap } from '../../../src/mpm/elements/maps/TempoMap.js';
 import {
-  computed,
   readPerformedNote,
   seedPerformance,
-  spelledAs,
   type PerformedNote,
 } from '../../../src/mpm/render/performedNotes.js';
 
@@ -27,21 +25,16 @@ function tempoMap(...tempi: { date: number; bpm: string }[]): TempoMap {
 }
 
 describe('TempoMap.renderTempo without a tempo map', () => {
-  it('copies the performed dates as spelled, appending a missing end from the duration', () => {
+  it('copies the performed dates, making a missing end from the duration', () => {
     const [ended, lasting] = TempoMap.renderTempo(
       [seeded(0, { 'date.end': '77.0', duration: '100' }), seeded(100, { duration: '50.0' })],
       PPQ,
       null,
     );
-    expect(ended?.millisecondsDate).toEqual(spelledAs('0'));
-    expect(ended?.millisecondsDateEnd).toEqual(spelledAs('77.0'));
-    expect(lasting?.dateEndPerf).toEqual(computed(150));
-    expect(lasting?.millisecondsDateEnd).toEqual(computed(150));
-    expect(lasting?.appended.slice(-3)).toEqual([
-      'millisecondsDate',
-      'dateEndPerf',
-      'millisecondsDateEnd',
-    ]);
+    expect(ended?.millisecondsDate).toEqual(0);
+    expect(ended?.millisecondsDateEnd).toEqual(77);
+    expect(lasting?.dateEndPerf).toEqual(150);
+    expect(lasting?.millisecondsDateEnd).toEqual(150);
   });
 });
 
@@ -51,9 +44,9 @@ describe('TempoMap.renderTempo with an empty tempo map', () => {
       TempoMap.renderTempo([seeded(720, { 'date.end': '7200', duration: '360' })], PPQ, tempoMap()),
       0,
     );
-    expect(row.millisecondsDate).toEqual(computed(600));
-    expect(row.millisecondsDateEnd).toEqual(computed(900));
-    expect(row.dateEndPerf).toEqual(spelledAs('7200'));
+    expect(row.millisecondsDate).toEqual(600);
+    expect(row.millisecondsDateEnd).toEqual(900);
+    expect(row.dateEndPerf).toEqual(7200);
   });
 });
 
@@ -65,11 +58,11 @@ describe('TempoMap.renderTempo', () => {
       PPQ,
       tempoMap({ date: 0, bpm: '100' }, { date: 720, bpm: '60' }),
     );
-    expect(crossing?.millisecondsDate).toEqual(computed(0));
-    expect(crossing?.millisecondsDateEnd).toEqual(computed(600 + 1000));
+    expect(crossing?.millisecondsDate).toEqual(0);
+    expect(crossing?.millisecondsDateEnd).toEqual(600 + 1000);
     // resolved in the first span although an end past it was queued in front of it
-    expect(inside?.millisecondsDate).toEqual(computed(300));
-    expect(inside?.millisecondsDateEnd).toEqual(computed(450));
+    expect(inside?.millisecondsDate).toEqual(300);
+    expect(inside?.millisecondsDateEnd).toEqual(450);
   });
 
   it('reads no instruction past the last row, and reports only what it reads', () => {

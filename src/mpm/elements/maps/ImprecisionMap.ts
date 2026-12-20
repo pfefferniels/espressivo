@@ -28,11 +28,9 @@ import {
 import { writeAttributes } from '../../../xml/attributeTable.js';
 import { deriveSeed } from '../../RenderOptions.js';
 import {
-  computed,
   readPerformedNotes,
   doneAll,
-  reviseAll,
-  spelledAs,
+  revise,
   writePerformedNotes,
   type PerformedNotes,
   type Revision,
@@ -171,7 +169,7 @@ export type DistributionPatch = {
 
 /**
  * Each family's element (`DISTRIBUTION_TABLES`): its attributes named once, in the order
- * written, which is byte-visible and meico's. Total over {@link DistributionKind}.
+ * written, which is meico's. Total over {@link DistributionKind}.
  */
 const DISTRIBUTION: {
   readonly [K in DistributionKind]: InstructionCodec<DistributionAttributes<K>>;
@@ -779,8 +777,7 @@ export class ImprecisionMap extends GenericMap {
   /**
    * Perturb the rows of `notes` according to this map's domain and distributions: the timing
    * domain moves `milliseconds.date` and `milliseconds.date.end`, tone duration the end alone,
-   * dynamics `velocity`, and tuning `tuning.offset`, which a row without one gets, appended as
-   * `0.0`, before its offset is drawn.
+   * dynamics `velocity`, and tuning `tuning.offset`, drawn from 0 for a row without one.
    *
    * Offsets are **collected first and applied last**, and that two-phase structure is
    * required rather than stylistic: `shakeOffsets`/`shakeTimingOffsets` need to see all the
@@ -805,8 +802,8 @@ export class ImprecisionMap extends GenericMap {
    * correspond to a specific number of draws from the sequence. Every call takes the next
    * stream ordinal from `ctx` (RULE F7), whether or not it draws.
    *
-   * Postcondition: the rows of `notes`, in order, with only the domain's slots and `appended`
-   * changed. O(entries + rows), plus the providers' draws.
+   * Postcondition: the rows of `notes`, in order, with only the domain's slots changed.
+   * O(entries + rows), plus the providers' draws.
    */
   renderImprecision(
     notes: PerformedNotes,
@@ -834,8 +831,8 @@ export class ImprecisionMap extends GenericMap {
         return notes;
     }
 
-    // One revision a row: a tuning offset is appended before its drawn value is written.
-    const out = reviseAll(notes);
+    // One revision a row, which the drawn offsets are written through.
+    const out = notes.map(revise);
     const pendingDurations: { endDate: number; msDateEnd: number; row: number }[] = [];
     const offsets: Offsets = new Map();
     let row = 0;
@@ -895,7 +892,7 @@ export class ImprecisionMap extends GenericMap {
 
         switch (domain) {
           case ImprecisionMap.TIMING: {
-            msDate = msDateAtt.value;
+            msDate = msDateAtt;
             offset = {
               key: random.getValue(msDate / timingBasisMs),
               row,
@@ -905,13 +902,13 @@ export class ImprecisionMap extends GenericMap {
 
             const msEndAtt = note.millisecondsDateEnd;
             if (msEndAtt !== null)
-              pendingDurations.push({ endDate: msEndAtt.value, msDateEnd: msEndAtt.value, row });
+              pendingDurations.push({ endDate: msEndAtt, msDateEnd: msEndAtt, row });
             break;
           }
           case ImprecisionMap.TONEDURATION: {
             const msEndAtt = note.millisecondsDateEnd;
             if (msEndAtt === null) continue;
-            msDate = msEndAtt.value;
+            msDate = msEndAtt;
             offset = {
               key: random.getValue(msDate / timingBasisMs),
               row,
@@ -922,24 +919,21 @@ export class ImprecisionMap extends GenericMap {
           }
           case ImprecisionMap.DYNAMICS: {
             if (note.velocity === null) continue;
-            msDate = msDateAtt.value;
+            msDate = msDateAtt;
             offset = {
               key: random.getValue(msDate / timingBasisMs),
               row,
               slot: 'velocity',
-              base: note.velocity.value,
+              base: note.velocity,
             };
             break;
           }
           case ImprecisionMap.TUNING: {
-            msDate = msDateAtt.value;
+            msDate = msDateAtt;
             const index = msDate / timingBasisMs;
-            let tuning = note.tuningOffset;
-            if (tuning === null) {
-              tuning = spelledAs('0.0');
-              revision.append('tuningOffset', tuning);
-            }
-            offset = { key: random.getValue(index), row, slot: 'tuningOffset', base: tuning.value };
+            // An entry without a tuning offset is in tune, and its offset is drawn from 0.
+            const tuning = note.tuningOffset === null ? 0 : note.tuningOffset;
+            offset = { key: random.getValue(index), row, slot: 'tuningOffset', base: tuning };
             break;
           }
           default:
@@ -1105,7 +1099,7 @@ export class ImprecisionMap extends GenericMap {
   }
 
   /**
-   * Apply the collected offsets to the slots they were paired with, each in place. In the timing
+   * Apply the collected offsets to the slots they were paired with. In the timing
    * domain the result is floored at 0 — a negative offset on an early note must not produce a
    * negative timestamp — while the other domains are left unclamped, so velocity and tuning may
    * legitimately leave their nominal ranges here and be clamped later by the MIDI export.
@@ -1121,7 +1115,7 @@ export class ImprecisionMap extends GenericMap {
           domain === ImprecisionMap.TIMING
             ? Math.max(0.0, entry.base + entry.key)
             : entry.base + entry.key;
-        elementAt(rows, entry.row, 'offset row').set(entry.slot, computed(value));
+        elementAt(rows, entry.row, 'offset row').set(entry.slot, value);
       }
     }
   }

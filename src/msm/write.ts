@@ -7,17 +7,17 @@ import { MeicoError } from '../xml/errors.js';
  * Building the elements an MSM document is made of, and reading two of them back.
  *
  * MSM has no schema, so the vocabulary here is exactly what the format already carries: the
- * element names, the attribute names, and — because MSM is compared byte for byte — the order
- * each element writes its attributes in. Nothing is invented, and an attribute no options type
+ * element names and the attribute names. Nothing is invented, and an attribute no options type
  * names is never written.
  *
- * **The attribute order is per element, not one convention.** `<note>` and `<rest>` put
- * `xml:id` first; `<pedal>` and `<section>` put it third, after the attributes that identify
- * the entry; `<timeSignature>` puts it last; `<programChange>` has none. Each factory's
- * docstring states its own order, and the tests assert it.
+ * Each element writes its attributes in meico's order for it, which differs per element:
+ * `<note>` and `<rest>` put `xml:id` first, `<pedal>` and `<section>` third, `<timeSignature>`
+ * last, and `<programChange>` has none. Each factory's docstring states its order. Equivalence
+ * with meico does not compare attribute order (`docs/equivalence.md`); the order is kept so that a
+ * document written here reads like meico's.
  *
- * Values are written with `String(value)`, so `60` serialises as `"60"`. A Java-generated MSM
- * spells the same number `"60.0"`; the two documents mean the same thing and are not byte-equal.
+ * Values are written with `String(value)`, so `60` serialises as `"60"` where a Java-generated
+ * MSM writes `"60.0"`: the same value, which is what equivalence compares.
  */
 
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';

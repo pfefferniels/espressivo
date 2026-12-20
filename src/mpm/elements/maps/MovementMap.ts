@@ -39,8 +39,8 @@ export interface AddMovementOptions {
 
 /**
  * The `<movement>` element: each attribute named once, in the order
- * {@link MovementMap.addMovement} writes them. That order is byte-visible; `controller` goes
- * after `protraction` and before `xml:id` (MovementMap.java:120-121).
+ * {@link MovementMap.addMovement} writes them. `controller` goes after
+ * `protraction` and before `xml:id` (MovementMap.java:120-121).
  */
 const MOVEMENT: InstructionCodec<AddMovementOptions> = MOVEMENT_TABLE;
 

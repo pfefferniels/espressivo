@@ -6,22 +6,17 @@ import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
 import {
-  computed,
   doneAll,
   readPerformedNotes,
   readSeededPerformedNotes,
   readTimeSignatures,
   revise,
-  reviseAll,
   seedPerformance,
-  spelledAs,
-  withAppended,
-  withRemoved,
-  withValue,
   writePerformedNotes,
   type PerformedNote,
 } from '../../../src/mpm/render/performedNotes.js';
-import { DEFAULT_VELOCITY } from '../../../src/mpm/render/velocity.js';
+import { firstXmlDifference } from '../../support/xmlByValue.js';
+import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
 
 /** An element named `name` carrying `attributes` in the order given. */
 function element(name: string, attributes: Record<string, string>): Element {
@@ -35,19 +30,6 @@ function mapOf(type: string, elements: Element[]): GenericMap {
   elements.forEach((e) => map.addElement(e));
   return map;
 }
-
-describe('computed and spelledAs', () => {
-  it('spells a computed number as String does and reads a spelled one verbatim', () => {
-    expect(computed(63.5)).toEqual({ value: 63.5, text: '63.5' });
-    expect(computed(100)).toEqual({ value: 100, text: '100' });
-    expect(spelledAs('720.0')).toEqual({ value: 720, text: '720.0' });
-  });
-
-  it('keeps parseFloat(text) equal to value for -0', () => {
-    const zero = computed(-0);
-    expect(Object.is(parseFloat(zero.text), zero.value)).toBe(true);
-  });
-});
 
 /** The slots no entry below carries. */
 const UNCARRIED = {
@@ -77,7 +59,7 @@ describe('readPerformedNotes', () => {
     expect(readPerformedNotes(null)).toEqual([]);
   });
 
-  it("reads a note's ornament markers, the duration as spelled and the shift by presence", () => {
+  it("reads a note's ornament markers by value and the shift by presence", () => {
     const note = element('note', {
       date: '0',
       'ornament.dynamics': '-4',
@@ -93,7 +75,7 @@ describe('readPerformedNotes', () => {
     expect(noteRow?.ornament).toEqual({
       dynamics: -4,
       dateOffset: -22,
-      duration: { value: 44, text: '44.0' },
+      duration: 44,
       noteoffShift: true,
       millisecondsDateOffset: 40,
       millisecondsFromEndOffset: -100,
@@ -102,7 +84,7 @@ describe('readPerformedNotes', () => {
     expect(restRow?.ornament).toBe(null);
   });
 
-  it('reads one row per entry in date order, each attribute as the entry spells it', () => {
+  it('reads one row per entry in date order, each number by parseFloat', () => {
     const late = element('note', {
       date: '720',
       duration: '360.0',
@@ -131,50 +113,41 @@ describe('readPerformedNotes', () => {
         id: null,
         isNote: true,
         date: 0,
-        dateText: '0.0',
-        duration: { value: 360, text: '360.0' },
-        dateEnd: { value: 360, text: '360.0' },
+        duration: 360,
+        dateEnd: 360,
         pitch: null,
         anchorDate: 720,
         ornament: NO_MARKERS,
         datePerf: null,
-        durationPerf: { value: 100, text: '1e2' },
-        dateEndPerf: { value: -3, text: '-3' },
+        durationPerf: 100,
+        dateEndPerf: -3,
         modified: null,
         velocity: null,
         ...UNCARRIED,
-        // `duration.perf` and `date.end.perf`, the second and third slots.
-        carried: 0b110,
-        appended: [],
       },
       {
         element: rest,
         id: null,
         isNote: false,
         date: 360,
-        dateText: '360.0',
-        duration: { value: 360, text: '360' },
+        duration: 360,
         dateEnd: null,
         pitch: null,
         anchorDate: null,
         ornament: null,
-        datePerf: { value: 5, text: '5' },
+        datePerf: 5,
         durationPerf: null,
         dateEndPerf: null,
         modified: 'x y',
         velocity: null,
         ...UNCARRIED,
-        // `date.perf` and `modified`.
-        carried: 0b1001,
-        appended: [],
       },
       {
         element: late,
         id: 'n1',
         isNote: true,
         date: 720,
-        dateText: '720',
-        duration: { value: 360, text: '360.0' },
+        duration: 360,
         dateEnd: null,
         pitch: null,
         anchorDate: null,
@@ -183,11 +156,8 @@ describe('readPerformedNotes', () => {
         durationPerf: null,
         dateEndPerf: null,
         modified: null,
-        velocity: { value: 77.5, text: '77.50' },
+        velocity: 77.5,
         ...UNCARRIED,
-        // `velocity`.
-        carried: 0b10000,
-        appended: [],
       },
     ]);
   });
@@ -205,16 +175,15 @@ describe('seedPerformance', () => {
     expect(seedPerformance([])).toEqual([]);
   });
 
-  it('seeds the performance attributes from the symbolic ones, keeping their spelling', () => {
+  it('seeds the performance attributes from the symbolic ones', () => {
     const e = element('note', { date: '0.0', duration: '360', 'date.end': '360.0', velocity: '9' });
     const [seeded] = seedPerformance(readPerformedNotes(mapOf('score', [e])));
     expect(seeded).toMatchObject({
-      datePerf: { value: 0, text: '0.0' },
-      durationPerf: { value: 360, text: '360' },
-      dateEndPerf: { value: 360, text: '360.0' },
+      datePerf: 0,
+      durationPerf: 360,
+      dateEndPerf: 360,
       modified: '',
-      velocity: { value: 9, text: '9' },
-      appended: ['datePerf', 'durationPerf', 'dateEndPerf', 'modified'],
+      velocity: 9,
     });
   });
 
@@ -222,12 +191,7 @@ describe('seedPerformance', () => {
     const [seeded] = seedPerformance(
       readPerformedNotes(mapOf('score', [element('rest', { date: '7' })])),
     );
-    expect(seeded).toMatchObject({
-      datePerf: { value: 7, text: '7' },
-      durationPerf: null,
-      dateEndPerf: null,
-      appended: ['datePerf', 'modified'],
-    });
+    expect(seeded).toMatchObject({ datePerf: 7, durationPerf: null, dateEndPerf: null });
   });
 });
 
@@ -251,7 +215,7 @@ describe('readSeededPerformedNotes', () => {
   });
 });
 
-describe('revise and reviseAll', () => {
+describe('revise', () => {
   const seeded = readSeededPerformedNotes(
     mapOf('score', [
       element('note', { date: '0', duration: '1' }),
@@ -263,187 +227,96 @@ describe('revise and reviseAll', () => {
 
   it('hands back a row nothing edited as it is', () => {
     expect(revise(first).done()).toBe(first);
-    expect(doneAll(reviseAll(seeded))).toEqual(seeded);
-    doneAll(reviseAll(seeded)).forEach((row, i) => expect(row).toBe(at(seeded, i)));
+    doneAll(seeded.map(revise)).forEach((row, i) => expect(row).toBe(at(seeded, i)));
   });
 
   it('applies every edit to one copy, and writes no row it has handed out', () => {
     const revision = revise(first);
-    const once = revision.set('durationPerf', computed(2)).append('velocity', computed(3)).done();
-    expect(once).toMatchObject({ durationPerf: computed(2), velocity: computed(3) });
-    const twice = revision.set('velocity', computed(4)).done();
-    expect(once.velocity).toEqual(computed(3));
-    expect(twice).toMatchObject({ durationPerf: computed(2), velocity: computed(4) });
-    expect(first).toMatchObject({ durationPerf: first.duration, velocity: null });
-  });
-
-  it('keeps the append order of a row whose edits do not change it', () => {
-    expect(revise(first).set('durationPerf', computed(2)).done().appended).toBe(first.appended);
-  });
-
-  it('appends where the row has no value and writes in place where it has one', () => {
-    const appended = revise(first).setOrAppend('velocity', computed(1)).done();
-    expect(appended.appended).toEqual([...first.appended, 'velocity']);
-    const inPlace = revise(appended).setOrAppend('velocity', computed(2)).done();
-    expect(inPlace.appended).toBe(appended.appended);
-  });
-
-  // RULE T3: a pass that appends a slot to every row makes one order for each order it started
-  // from, rather than one a row.
-  it('makes one append order per distinct order and slot in a pass', () => {
-    const rows = doneAll(reviseAll(seeded).map((out) => out.append('velocity', computed(1))));
-    expect(new Set(rows.map((row) => row.appended)).size).toBe(
-      new Set(seeded.map((row) => row.appended)).size,
-    );
-    expect(at(rows, 0).appended).toBe(at(rows, 1).appended);
-    expect(at(rows, 0).appended).toEqual(['datePerf', 'durationPerf', 'modified', 'velocity']);
-    expect(at(rows, 2).appended).toEqual(['datePerf', 'modified', 'velocity']);
-  });
-
-  it('makes the right order for each row however many distinct orders a pass meets', () => {
-    const slots = ['velocity', 'detuneCents', 'detuneHz', 'tuningOffset'] as const;
-    // Twelve rows whose orders all differ, more than a pass keeps for reuse.
-    const rows = Array.from({ length: 12 }, (_, i) =>
-      slots
-        .filter((_, bit) => (i & (1 << bit)) !== 0)
-        .reduce((row, slot) => withAppended(row, slot, computed(i)), first),
-    );
-    const edited = doneAll(reviseAll(rows).map((out) => out.append('detuneCents', computed(0))));
-    edited.forEach((row, i) =>
-      expect(row.appended).toEqual([
-        ...at(rows, i).appended.filter((slot) => slot !== 'detuneCents'),
-        'detuneCents',
-      ]),
-    );
-  });
-});
-
-describe('withValue, withAppended and withRemoved', () => {
-  const seeded = at(
-    seedPerformance(
-      readPerformedNotes(
-        mapOf('score', [element('note', { date: '0', duration: '1', velocity: '64' })]),
-      ),
-    ),
-    0,
-  );
-
-  it('writes in place: the value changes and the slot keeps its position', () => {
-    const out = withValue(seeded, 'durationPerf', computed(2));
-    expect(out.durationPerf).toEqual(computed(2));
-    expect(out.appended).toEqual(seeded.appended);
-  });
-
-  it('appends: the slot moves behind every other, whether it was appended before or not', () => {
-    const velocity = withAppended(seeded, 'velocity', computed(80));
-    expect(velocity.appended).toEqual(['datePerf', 'durationPerf', 'modified', 'velocity']);
-    expect(withAppended(velocity, 'datePerf', computed(3)).appended).toEqual([
-      'durationPerf',
-      'modified',
-      'velocity',
-      'datePerf',
-    ]);
-  });
-
-  it('removes: the slot is null and no longer appended', () => {
-    const out = withRemoved(seeded, 'durationPerf');
-    expect(out.durationPerf).toBeNull();
-    expect(out.appended).toEqual(['datePerf', 'modified']);
+    const once = revision.set('durationPerf', 2).set('velocity', 3).done();
+    expect(once).toMatchObject({ durationPerf: 2, velocity: 3 });
+    const twice = revision.set('velocity', 4).remove('durationPerf').done();
+    expect(once).toMatchObject({ durationPerf: 2, velocity: 3 });
+    expect(twice).toMatchObject({ durationPerf: null, velocity: 4 });
+    expect(first).toMatchObject({ durationPerf: 1, velocity: null });
   });
 
   it('writes nothing to the row it was given', () => {
-    const frozen = Object.freeze({ ...seeded });
-    withAppended(
-      withValue(withRemoved(frozen, 'modified'), 'datePerf', computed(1)),
-      'velocity',
-      computed(1),
-    );
-    expect(frozen).toEqual(seeded);
+    const frozen = Object.freeze({ ...first });
+    revise(frozen).remove('modified').set('datePerf', 1).set('velocity', 1).done();
+    expect(frozen).toEqual(first);
   });
 });
 
 describe('writePerformedNotes', () => {
+  /** The attributes of `e` by name, in no particular order. */
+  function attributesOf(e: Element): Record<string, string> {
+    return Object.fromEntries(
+      Array.from(e.toXML().matchAll(/([\w.:-]+)="([^"]*)"/g), ([, name, value]) => [name, value]),
+    );
+  }
+
   /** A one-entry score holding `attributes`, read, seeded, edited, written back. */
   function written(
     attributes: Record<string, string>,
     edit: (note: PerformedNote) => PerformedNote = (note) => note,
-  ): string {
+  ): Record<string, string> {
     const e = element('note', attributes);
     writePerformedNotes(seedPerformance(readPerformedNotes(mapOf('score', [e]))).map(edit));
-    return e.toXML();
+    return attributesOf(e);
   }
 
-  // The order and spelling below are those the tree passes leave: the seeding appends date.perf,
-  // duration.perf and date.end.perf, then modified, and the dynamics pass then appends velocity.
-  it('appends the seeded attributes in their order, each spelled as the score spells it', () => {
-    expect(written({ date: '0.0', duration: '360', 'date.end': '360.0' })).toBe(
-      '<note date="0.0" duration="360" date.end="360.0" date.perf="0.0" duration.perf="360" ' +
-        'date.end.perf="360.0" modified="" />',
-    );
+  it('writes the seeded attributes, each number as String writes it', () => {
+    expect(written({ date: '0.0', duration: '360', 'date.end': '360.0' })).toEqual({
+      date: '0.0',
+      duration: '360',
+      'date.end': '360.0',
+      'date.perf': '0',
+      'duration.perf': '360',
+      'date.end.perf': '360',
+      modified: '',
+    });
   });
 
-  it('appends a velocity a pass gave after modified, spelled as the row spells it', () => {
+  it('writes a value a pass gave, where the score carried the attribute or not', () => {
     expect(
-      written({ date: '0.0' }, (note) => withAppended(note, 'velocity', DEFAULT_VELOCITY)),
-    ).toBe('<note date="0.0" date.perf="0.0" modified="" velocity="100.0" />');
+      written({ date: '0.0' }, (note) => revise(note).set('velocity', 63.5).done()),
+    ).toMatchObject({ velocity: '63.5' });
     expect(
-      written({ date: '0', velocity: '64' }, (note) =>
-        withAppended(note, 'velocity', computed(63.5)),
-      ),
-    ).toBe('<note date="0" date.perf="0" modified="" velocity="63.5" />');
+      written({ date: '0', velocity: '64' }, (note) => revise(note).set('velocity', 1e-7).done()),
+    ).toMatchObject({ velocity: '1e-7' });
   });
 
-  it('writes a velocity the score brought through in place', () => {
+  it('writes the seeded values over the attributes the score carried', () => {
+    expect(written({ date: '0', modified: 'x', 'date.perf': '5', 'midi.pitch': '60' })).toEqual({
+      date: '0',
+      'midi.pitch': '60',
+      'date.perf': '0',
+      modified: '',
+    });
+  });
+
+  it('removes a slot the row no longer holds, seeded or read', () => {
     expect(
-      written({ date: '0', velocity: '64', duration: '1' }, (note) =>
-        withValue(note, 'velocity', computed(66.5)),
-      ),
-    ).toBe(
-      '<note date="0" velocity="66.5" duration="1" date.perf="0" duration.perf="1" modified="" />',
-    );
-    expect(written({ date: '0', velocity: '64.0' })).toBe(
-      '<note date="0" velocity="64.0" date.perf="0" modified="" />',
-    );
-  });
-
-  it('moves seeded attributes the score already carried to the end', () => {
-    expect(written({ date: '0', modified: 'x', 'date.perf': '5', 'midi.pitch': '60' })).toBe(
-      '<note date="0" midi.pitch="60" date.perf="0" modified="" />',
-    );
-  });
-
-  // The appends replay in the row's order, whatever the slots' order in the table: an append
-  // moves a slot behind one appended after it. Writing the appended slots in the table's own
-  // order instead would put velocity before date.perf here.
-  it('replays the appends in the order of their last append', () => {
-    expect(
-      written({ date: '0', duration: '1' }, (note) =>
-        withAppended(
-          withAppended(withAppended(note, 'velocity', computed(1)), 'datePerf', computed(2)),
-          'durationPerf',
-          computed(3),
-        ),
-      ),
-    ).toBe(
-      '<note date="0" duration="1" modified="" velocity="1" date.perf="2" duration.perf="3" />',
-    );
-  });
-
-  it('removes a slot the row no longer holds, appended or read', () => {
-    expect(written({ date: '0', duration: '1' }, (note) => withRemoved(note, 'durationPerf'))).toBe(
-      '<note date="0" duration="1" date.perf="0" modified="" />',
-    );
+      written({ date: '0', duration: '1' }, (note) => revise(note).remove('durationPerf').done()),
+    ).not.toHaveProperty('duration.perf');
     const e = element('note', { date: '0', velocity: '5', 'midi.pitch': '60' });
     writePerformedNotes(
-      readPerformedNotes(mapOf('score', [e])).map((n) => withRemoved(n, 'velocity')),
+      readPerformedNotes(mapOf('score', [e])).map((n) => revise(n).remove('velocity').done()),
     );
-    expect(e.toXML()).toBe('<note date="0" midi.pitch="60" />');
+    expect(attributesOf(e)).toEqual({ date: '0', 'midi.pitch': '60' });
   });
 
-  it('writes nothing for a row as it was read', () => {
+  it('writes a row as it was read back to the same values', () => {
     const e = element('note', { 'date.perf': '1.0', date: '0', modified: 'a', velocity: '7' });
+    const before = e.toXML();
     writePerformedNotes(readPerformedNotes(mapOf('score', [e])));
-    expect(e.toXML()).toBe('<note date.perf="1.0" date="0" modified="a" velocity="7" />');
+    expect(firstXmlDifference(e.toXML(), before)).toBeNull();
+  });
+
+  it('writes what every other attribute of the element says unchanged', () => {
+    const e = element('note', { 'xml:id': 'n', date: '0.0', 'midi.pitch': '60.0', foo: 'bar' });
+    writePerformedNotes(seedPerformance(readPerformedNotes(mapOf('score', [e]))));
+    expect(attributesOf(e)).toMatchObject({ 'xml:id': 'n', 'midi.pitch': '60.0', foo: 'bar' });
   });
 });
 
@@ -466,24 +339,23 @@ describe('the attribute work of reading a table and writing it back', () => {
     );
   }
 
-  it('scans each entry once to read it, and none to write back a score that carried no slot', () => {
-    const map = score({});
+  it('scans each entry once to read it and once to write it back, and looks up nothing', () => {
+    const map = score({ velocity: '64' });
     const scans = vi.spyOn(Element.prototype, 'findAttributesByNamespacePriority');
     const lookups = vi.spyOn(Element.prototype, 'findAttributeByNamespacePriority');
     const seeded = readSeededPerformedNotes(map);
     expect(scans).toHaveBeenCalledTimes(5);
-    const adds = vi.spyOn(Element.prototype, 'addAttribute');
     writePerformedNotes(seeded);
-    expect(scans).toHaveBeenCalledTimes(5);
+    expect(scans).toHaveBeenCalledTimes(5 + 5);
     expect(lookups).not.toHaveBeenCalled();
-    expect(adds).toHaveBeenCalledTimes(seeded.reduce((n, row) => n + row.appended.length, 0));
   });
 
-  it('scans an entry once more to write back a slot it carried in place', () => {
-    const map = score({ velocity: '64' });
-    const scans = vi.spyOn(Element.prototype, 'findAttributesByNamespacePriority');
-    writePerformedNotes(readSeededPerformedNotes(map));
-    expect(scans).toHaveBeenCalledTimes(5 + 1);
+  it('adds each slot an entry did not carry once, and writes a carried one in place', () => {
+    const seeded = readSeededPerformedNotes(score({ velocity: '64', 'date.perf': '9' }));
+    const adds = vi.spyOn(Element.prototype, 'addAttribute');
+    writePerformedNotes(seeded);
+    // `date.perf`, `duration.perf` and `modified` on each entry, less the carried `date.perf`.
+    expect(adds).toHaveBeenCalledTimes(5 * 3 - 1);
   });
 });
 
@@ -502,12 +374,11 @@ describe('readTimeSignatures', () => {
 });
 
 /**
- * The performed notes of whole renders, byte for byte, as the tree passes wrote them before the
- * loudness passes moved onto a table. The gate's XML comparison reads numbers with a tolerance, so
- * a velocity the write-back spelled `100` rather than `100.0`, or a source velocity it moved, would
- * pass it; these would not.
+ * The performed notes of whole renders, each compared by value with what the tree passes write:
+ * every note given the default velocity or a computed one, a rest keeping its own, and score
+ * velocities accented where they stand.
  */
-describe('the part render writes its table back as the tree passes would have', () => {
+describe('the part render writes its table back', () => {
   const MSM =
     '<msm title="t" pulsesPerQuarter="720"><global><dated><timeSignatureMap>' +
     '<timeSignature date="0.0" numerator="3" denominator="4"/></timeSignatureMap></dated></global>' +
@@ -528,39 +399,38 @@ describe('the part render writes its table back as the tree passes would have', 
 
   function performedNotes(mpmText: string): string[] {
     const performance = at(new Mpm(mpmText).getAllPerformances(), 0, 'performance');
-    const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
-    const found = xml.match(/<(note|rest) [^>]*\/>/g);
-    if (found === null) throw new Error('the performed MSM holds no note or rest');
-    return found;
+    return performedEntries(performance.perform(new Msm(MSM)).getRootElement().toXML());
   }
 
   const TIMING = (end: number): string =>
     `date.end.perf="${String(end)}" milliseconds.date.end="${String(end)}"`;
 
-  it('with no dynamics: every note at 100.0, a rest keeping its own velocity in place', () => {
-    expect(performedNotes(mpm(''))).toEqual([
-      '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="360.0" modified="" velocity="100.0" milliseconds.date="0.0" ' +
-        `${TIMING(360)} />`,
-      '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" date.perf="360.0" duration.perf="360.0" modified="" velocity="100.0" milliseconds.date="360.0" ' +
-        `${TIMING(720)} />`,
-      '<rest xml:id="r" date="720.0" duration="360.0" velocity="50" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720.0" ' +
-        `${TIMING(1080)} />`,
-      '<note xml:id="c" date="720" duration="720" date.end="1440" midi.pitch="64" date.perf="720" duration.perf="720" date.end.perf="1440" modified="" velocity="100.0" milliseconds.date="720" milliseconds.date.end="1440" />',
-      '<note xml:id="f" date="1440.0" duration="720.0" midi.pitch="69.0" date.perf="1440.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="1440.0" ' +
-        `${TIMING(2160)} />`,
-    ]);
+  it('with no dynamics: every note at 100, a rest keeping its own velocity', () => {
+    expect(
+      firstEntryDifference(performedNotes(mpm('')), [
+        '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="360.0" modified="" velocity="100.0" milliseconds.date="0.0" ' +
+          `${TIMING(360)} />`,
+        '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" date.perf="360.0" duration.perf="360.0" modified="" velocity="100.0" milliseconds.date="360.0" ' +
+          `${TIMING(720)} />`,
+        '<rest xml:id="r" date="720.0" duration="360.0" velocity="50" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720.0" ' +
+          `${TIMING(1080)} />`,
+        '<note xml:id="c" date="720" duration="720" date.end="1440" midi.pitch="64" date.perf="720" duration.perf="720" date.end.perf="1440" modified="" velocity="100.0" milliseconds.date="720" milliseconds.date.end="1440" />',
+        '<note xml:id="f" date="1440.0" duration="720.0" midi.pitch="69.0" date.perf="1440.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="1440.0" ' +
+          `${TIMING(2160)} />`,
+      ]),
+    ).toBeNull();
   });
 
-  it('with dynamics: computed velocities spelled by String, the default before the first', () => {
+  it('with dynamics: computed velocities, the default before the first', () => {
     const dynamics =
       '<dynamicsMap><dynamics date="360.0" volume="60" transition.to="90"/>' +
       '<dynamics date="1440.0" volume="40"/></dynamicsMap>';
-    expect(performedNotes(mpm(dynamics)).map((n) => /velocity="[^"]*"/.exec(n)?.[0])).toEqual([
-      'velocity="100.0"',
-      'velocity="60"',
-      'velocity="50"',
-      'velocity="69.98956561088562"',
-      'velocity="40"',
+    expect(performedNotes(mpm(dynamics)).map((n) => /velocity="([^"]*)"/.exec(n)?.[1])).toEqual([
+      '100',
+      '60',
+      '50',
+      '69.98956561088562',
+      '40',
     ]);
   });
 
@@ -576,16 +446,18 @@ describe('the part render writes its table back as the tree passes would have', 
       '<accentuation beat="1" value="1" transition.from="1" transition.to="0"/>' +
       '<accentuation beat="2" value="-0.5" transition.from="-0.5" transition.to="0.25"/>' +
       '</accentuationPatternDef></styleDef></metricalAccentuationStyles></styles>';
-    expect(performedNotes(mpm(dated, header))).toEqual([
-      '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="360.0" modified="" milliseconds.date="0.0" ' +
-        `${TIMING(360)} />`,
-      '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" velocity="79" date.perf="360.0" duration.perf="360.0" modified="" milliseconds.date="360.0" ' +
-        `${TIMING(720)} />`,
-      '<rest xml:id="r" date="720.0" duration="360.0" velocity="48.5" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720.0" ' +
-        `${TIMING(1080)} />`,
-      '<note xml:id="c" date="720" duration="720" date.end="1440" midi.pitch="64" date.perf="720" duration.perf="720" date.end.perf="1440" modified="" velocity="98.5" milliseconds.date="720" milliseconds.date.end="1440" />',
-      '<note xml:id="f" date="1440.0" duration="720.0" midi.pitch="69.0" date.perf="1440.0" duration.perf="720.0" modified="" velocity="39.625" milliseconds.date="1440.0" ' +
-        `${TIMING(2160)} />`,
-    ]);
+    expect(
+      firstEntryDifference(performedNotes(mpm(dated, header)), [
+        '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="360.0" modified="" milliseconds.date="0.0" ' +
+          `${TIMING(360)} />`,
+        '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" velocity="79" date.perf="360.0" duration.perf="360.0" modified="" milliseconds.date="360.0" ' +
+          `${TIMING(720)} />`,
+        '<rest xml:id="r" date="720.0" duration="360.0" velocity="48.5" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720.0" ' +
+          `${TIMING(1080)} />`,
+        '<note xml:id="c" date="720" duration="720" date.end="1440" midi.pitch="64" date.perf="720" duration.perf="720" date.end.perf="1440" modified="" velocity="98.5" milliseconds.date="720" milliseconds.date.end="1440" />',
+        '<note xml:id="f" date="1440.0" duration="720.0" midi.pitch="69.0" date.perf="1440.0" duration.perf="720.0" modified="" velocity="39.625" milliseconds.date="1440.0" ' +
+          `${TIMING(2160)} />`,
+      ]),
+    ).toBeNull();
   });
 });

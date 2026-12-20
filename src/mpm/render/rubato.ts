@@ -1,6 +1,6 @@
 import { elementAt } from '../../prelude/index.js';
 import { rubatoAt, type Rubato } from '../elements/maps/data/rubato.js';
-import { computed, doneAll, reviseAll, type PerformedNotes } from './performedNotes.js';
+import { doneAll, revise, type PerformedNotes } from './performedNotes.js';
 
 /**
  * Rubato over a table of performed notes: the performed dates of every entry under a rubato
@@ -25,15 +25,15 @@ interface PendingEnd {
  * or past its one frame where it does not loop. A row's onset is warped by the instruction it
  * starts under; its end is warped by the first instruction, from that one on, whose span holds it,
  * and is left as it is once an end falls past a span, since the pending ends are drained as a
- * prefix. A row with a `duration.perf` but no `date.end.perf` gets one, appended, from its symbolic
- * date and that duration.
+ * prefix. A row with a `duration.perf` but no `date.end.perf` gets one from its symbolic date and
+ * that duration.
  *
  * Postcondition: the rows of `notes`, in order, with only `datePerf` and `dateEndPerf` changed.
  * O(rows + rubatos).
  */
 export function rubatoNotes(notes: PerformedNotes, rubatos: readonly Rubato[]): PerformedNotes {
   // One revision a row: a row's onset and end may be warped by different instructions.
-  const out = reviseAll(notes);
+  const out = notes.map(revise);
   const pending: PendingEnd[] = [];
   let row = 0;
   for (const rd of rubatos) {
@@ -44,14 +44,13 @@ export function rubatoNotes(notes: PerformedNotes, rubatos: readonly Rubato[]): 
       if (note.date >= rd.endDate || (!rd.loop && note.date >= rd.startDate + rd.frameLength))
         break;
 
-      if (note.datePerf !== null)
-        revision.set('datePerf', computed(rubatoAt(rd, note.datePerf.value)));
+      if (note.datePerf !== null) revision.set('datePerf', rubatoAt(rd, note.datePerf));
 
       if (note.dateEndPerf !== null) {
-        pending.push({ row, endDate: note.dateEndPerf.value });
+        pending.push({ row, endDate: note.dateEndPerf });
       } else if (note.durationPerf !== null) {
-        const endDate = note.date + note.durationPerf.value;
-        revision.append('dateEndPerf', computed(endDate));
+        const endDate = note.date + note.durationPerf;
+        revision.set('dateEndPerf', endDate);
         pending.push({ row, endDate });
       }
     }
@@ -62,7 +61,7 @@ export function rubatoNotes(notes: PerformedNotes, rubatos: readonly Rubato[]): 
     for (const { row: end, endDate } of pending) {
       if (endDate >= rd.endDate || (!rd.loop && endDate >= rd.startDate + rd.frameLength)) break;
       if (endDate >= rd.startDate)
-        elementAt(out, end, 'performed note').set('dateEndPerf', computed(rubatoAt(rd, endDate)));
+        elementAt(out, end, 'performed note').set('dateEndPerf', rubatoAt(rd, endDate));
       ++drained;
     }
     if (drained > 0) pending.splice(0, drained);

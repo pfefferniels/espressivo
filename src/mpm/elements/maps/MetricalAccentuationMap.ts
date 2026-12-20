@@ -44,8 +44,7 @@ export interface AddAccentuationPatternOptions {
 
 /**
  * The `<accentuationPattern>` element: each attribute named once, in the order
- * {@link MetricalAccentuationMap.addAccentuationPattern} writes them. That order is
- * byte-visible.
+ * {@link MetricalAccentuationMap.addAccentuationPattern} writes them.
  */
 const ACCENTUATION_PATTERN: InstructionCodec<AddAccentuationPatternOptions> =
   ACCENTUATION_PATTERN_TABLE;

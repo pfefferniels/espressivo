@@ -76,7 +76,7 @@ export interface AddArticulationOptions {
 
 /**
  * The `<articulation>` element: each attribute named once, in the order
- * {@link ArticulationMap.addArticulation} writes them. That order is byte-visible.
+ * {@link ArticulationMap.addArticulation} writes them.
  */
 const ARTICULATION: InstructionCodec<AddArticulationOptions> = ARTICULATION_TABLE;
 

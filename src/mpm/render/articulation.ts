@@ -4,11 +4,9 @@ import type { KeyValue } from '../../supplementary/KeyValue.js';
 import type { Articulation } from '../elements/maps/data/articulation.js';
 import type { ArticulationDef } from '../elements/styles/defs/ArticulationDef.js';
 import {
-  computed,
   doneAll,
   modifiedBy,
   revise,
-  reviseAll,
   type PerformedNote,
   type PerformedNotes,
   type Revision,
@@ -23,8 +21,7 @@ import {
  * RENDERING MATH. Each function of the symbolic half is meico's `ArticulationDef.articulateNote`,
  * `ArticulationData.articulateNote` and `ArticulationMap.renderArticulationToMap` statement for
  * statement: which value a step reads, the one before the previous step wrote or the one it
- * wrote, and which attribute it appends in which order, are what decide the bytes, so the steps
- * keep the reference's order.
+ * wrote, decides every value, so the steps keep the reference's order.
  */
 
 /** A row after an articulation, and whether its `date.perf` moved. */
@@ -46,7 +43,7 @@ function shortened(duration: number, change: number): number {
 /**
  * `note` articulated by `def` alone: its duration set, scaled and shifted, each step on what the
  * previous one wrote; its onset delayed; its velocity set, scaled and shifted likewise; and the
- * millisecond modifiers and the detuning appended. `absoluteDurationMs` stands in for the whole
+ * millisecond modifiers and the detuning set. `absoluteDurationMs` stands in for the whole
  * tick-domain duration branch. Records nothing in `modified`.
  *
  * Postcondition: `dateChanged` exactly when an `absoluteDelay` moved a `date.perf`. O(slots).
@@ -64,62 +61,59 @@ function articulateByDef(def: ArticulationDef, out: Revision): boolean {
   if (out.row.durationPerf !== null) {
     const absoluteDurationMs = def.getAbsoluteDurationMs();
     if (absoluteDurationMs !== null) {
-      out.append('articulationAbsoluteDurationMs', computed(absoluteDurationMs));
+      out.set('articulationAbsoluteDurationMs', absoluteDurationMs);
     } else {
       const absoluteDuration = def.getAbsoluteDuration();
-      if (absoluteDuration !== null) out.set('durationPerf', computed(absoluteDuration));
+      if (absoluteDuration !== null) out.set('durationPerf', absoluteDuration);
       const relativeDuration = def.getRelativeDuration();
-      if (relativeDuration !== 1.0)
-        out.set('durationPerf', computed(durationOf(out.row) * relativeDuration));
+      if (relativeDuration !== 1.0) out.set('durationPerf', durationOf(out.row) * relativeDuration);
       const absoluteDurationChange = def.getAbsoluteDurationChange();
       if (absoluteDurationChange !== 0.0) {
         const dur = durationOf(out.row);
-        if (dur > 0.0) out.set('durationPerf', computed(shortened(dur, absoluteDurationChange)));
+        if (dur > 0.0) out.set('durationPerf', shortened(dur, absoluteDurationChange));
       }
     }
     const absoluteDurationChangeMs = def.getAbsoluteDurationChangeMs();
     if (absoluteDurationChangeMs !== 0.0)
-      out.append('articulationAbsoluteDurationChangeMs', computed(absoluteDurationChangeMs));
+      out.set('articulationAbsoluteDurationChangeMs', absoluteDurationChangeMs);
   }
 
   if (out.row.datePerf !== null) {
     const absoluteDelay = def.getAbsoluteDelay();
     if (absoluteDelay !== 0.0) {
-      out.set('datePerf', computed(out.row.datePerf.value + absoluteDelay));
+      out.set('datePerf', out.row.datePerf + absoluteDelay);
       dateChanged = true;
     }
     const absoluteDelayMs = def.getAbsoluteDelayMs();
-    if (absoluteDelayMs !== 0.0)
-      out.append('articulationAbsoluteDelayMs', computed(absoluteDelayMs));
+    if (absoluteDelayMs !== 0.0) out.set('articulationAbsoluteDelayMs', absoluteDelayMs);
   }
 
   if (out.row.velocity !== null) {
     const absoluteVelocity = def.getAbsoluteVelocity();
-    if (absoluteVelocity !== null) out.set('velocity', computed(absoluteVelocity));
+    if (absoluteVelocity !== null) out.set('velocity', absoluteVelocity);
     const relativeVelocity = def.getRelativeVelocity();
-    if (relativeVelocity !== 1.0)
-      out.set('velocity', computed(velocityOf(out.row) * relativeVelocity));
+    if (relativeVelocity !== 1.0) out.set('velocity', velocityOf(out.row) * relativeVelocity);
     const absoluteVelocityChange = def.getAbsoluteVelocityChange();
     if (absoluteVelocityChange !== 0.0)
-      out.set('velocity', computed(velocityOf(out.row) + absoluteVelocityChange));
+      out.set('velocity', velocityOf(out.row) + absoluteVelocityChange);
   }
 
   const detuneCents = def.getDetuneCents();
-  if (detuneCents !== 0.0) out.append('detuneCents', computed(detuneCents));
+  if (detuneCents !== 0.0) out.set('detuneCents', detuneCents);
   const detuneHz = def.getDetuneHz();
-  if (detuneHz !== 0.0) out.append('detuneHz', computed(detuneHz));
+  if (detuneHz !== 0.0) out.set('detuneHz', detuneHz);
 
   return dateChanged;
 }
 
 /** `duration.perf` of a row known to carry one. */
 function durationOf(note: PerformedNote): number {
-  return note.durationPerf === null ? NaN : note.durationPerf.value;
+  return note.durationPerf ?? NaN;
 }
 
 /** `velocity` of a row known to carry one. */
 function velocityOf(note: PerformedNote): number {
-  return note.velocity === null ? NaN : note.velocity.value;
+  return note.velocity ?? NaN;
 }
 
 /**
@@ -147,28 +141,28 @@ function articulateBy(articulation: Articulation, out: Revision): boolean {
 
   if (out.row.datePerf !== null) {
     if (articulation.absoluteDelay !== 0.0) {
-      out.set('datePerf', computed(out.row.datePerf.value + articulation.absoluteDelay));
+      out.set('datePerf', out.row.datePerf + articulation.absoluteDelay);
       modifiedBy(out, xmlId);
       dateChanged = true;
     }
     if (articulation.absoluteDelayMs !== 0.0) {
-      out.append('articulationAbsoluteDelayMs', computed(articulation.absoluteDelayMs));
+      out.set('articulationAbsoluteDelayMs', articulation.absoluteDelayMs);
       modifiedBy(out, xmlId);
     }
   }
 
   if (out.row.durationPerf !== null) {
-    const duration = out.row.durationPerf.value;
+    const duration = out.row.durationPerf;
     if (articulation.absoluteDurationMs !== null) {
-      out.append('articulationAbsoluteDurationMs', computed(articulation.absoluteDurationMs));
+      out.set('articulationAbsoluteDurationMs', articulation.absoluteDurationMs);
       modifiedBy(out, xmlId);
     } else {
       if (articulation.absoluteDuration !== null) {
-        out.set('durationPerf', computed(articulation.absoluteDuration));
+        out.set('durationPerf', articulation.absoluteDuration);
         modifiedBy(out, xmlId);
       }
       if (articulation.relativeDuration !== 1.0) {
-        out.set('durationPerf', computed(duration * articulation.relativeDuration));
+        out.set('durationPerf', duration * articulation.relativeDuration);
         modifiedBy(out, xmlId);
       }
       // DELIBERATE DIVERGENCE #1 — PARITY.md, TD1.
@@ -190,40 +184,37 @@ function articulateBy(articulation: Articulation, out: Revision): boolean {
       // outside the guard would announce a modification that did not happen.
       if (articulation.absoluteDurationChange !== 0.0 && duration > 0.0) {
         const durNew = shortened(duration, articulation.absoluteDurationChange);
-        out.set('durationPerf', computed(durNew));
+        out.set('durationPerf', durNew);
         modifiedBy(out, xmlId);
       }
     }
     if (articulation.absoluteDurationChangeMs !== 0.0) {
-      out.append(
-        'articulationAbsoluteDurationChangeMs',
-        computed(articulation.absoluteDurationChangeMs),
-      );
+      out.set('articulationAbsoluteDurationChangeMs', articulation.absoluteDurationChangeMs);
       modifiedBy(out, xmlId);
     }
   }
 
   if (out.row.velocity !== null) {
     if (articulation.absoluteVelocity !== null) {
-      out.set('velocity', computed(articulation.absoluteVelocity));
+      out.set('velocity', articulation.absoluteVelocity);
       modifiedBy(out, xmlId);
     }
     if (articulation.relativeVelocity !== 1.0) {
-      out.set('velocity', computed(velocityOf(out.row) * articulation.relativeVelocity));
+      out.set('velocity', velocityOf(out.row) * articulation.relativeVelocity);
       modifiedBy(out, xmlId);
     }
     if (articulation.absoluteVelocityChange !== 0.0) {
-      out.set('velocity', computed(velocityOf(out.row) + articulation.absoluteVelocityChange));
+      out.set('velocity', velocityOf(out.row) + articulation.absoluteVelocityChange);
       modifiedBy(out, xmlId);
     }
   }
 
   if (articulation.detuneCents !== 0.0) {
-    out.append('detuneCents', computed(articulation.detuneCents));
+    out.set('detuneCents', articulation.detuneCents);
     modifiedBy(out, xmlId);
   }
   if (articulation.detuneHz !== 0.0) {
-    out.append('detuneHz', computed(articulation.detuneHz));
+    out.set('detuneHz', articulation.detuneHz);
     modifiedBy(out, xmlId);
   }
 
@@ -255,7 +246,7 @@ export function articulate(
   defaults: readonly KeyValue<number, ArticulationDef | null>[],
 ): ArticulatedNotes {
   // One revision a row, for all of a note's articulations, each reading what the last wrote.
-  const out = reviseAll(notes);
+  const out = notes.map(revise);
   let timingChanged = false;
   let defaultIndex = 0;
   for (const articulated of out) {
@@ -287,13 +278,13 @@ export function articulate(
  * onset and the duration change shifting the end, an end applied only where the row has one. The
  * new dates are kept only if the end, where there is one, still falls after the onset: a modifier
  * that would invert or zero a duration is dropped wholesale, start and end both keeping their old
- * values. Kept dates are written in place and spelled as `String` spells them, changed or not.
+ * values.
  *
  * RENDERING MATH. Mirrors meico's `ArticulationMap.renderArticulationToMap_millisecondModifiers`
  * statement for statement.
  *
- * Postcondition: `note` with only `millisecondsDate`, `millisecondsDateEnd`, the three
- * `articulation*Ms` slots and `appended` changed. O(slots).
+ * Postcondition: `note` with only `millisecondsDate`, `millisecondsDateEnd` and the three
+ * `articulation*Ms` slots changed. O(slots).
  */
 export function articulatedInMilliseconds(note: PerformedNote): PerformedNote {
   return articulateInMilliseconds(revise(note)).done();
@@ -304,26 +295,26 @@ function articulateInMilliseconds(out: Revision): Revision {
   const note = out.row;
   const { millisecondsDate, millisecondsDateEnd } = note;
   if (millisecondsDate === null) return out;
-  let dateNew = millisecondsDate.value;
-  let endNew = millisecondsDateEnd === null ? null : millisecondsDateEnd.value;
+  let dateNew = millisecondsDate;
+  let endNew = millisecondsDateEnd;
   const delay = note.articulationAbsoluteDelayMs;
   if (delay !== null) {
-    dateNew += delay.value;
+    dateNew += delay;
     out.remove('articulationAbsoluteDelayMs');
   }
   const duration = note.articulationAbsoluteDurationMs;
   if (duration !== null) {
-    if (endNew !== null) endNew = dateNew + duration.value;
+    if (endNew !== null) endNew = dateNew + duration;
     out.remove('articulationAbsoluteDurationMs');
   }
   const change = note.articulationAbsoluteDurationChangeMs;
   if (change !== null) {
-    if (endNew !== null) endNew += change.value;
+    if (endNew !== null) endNew += change;
     out.remove('articulationAbsoluteDurationChangeMs');
   }
   if (endNew !== null && !(dateNew < endNew)) return out;
-  out.set('millisecondsDate', computed(dateNew));
-  if (endNew !== null) out.set('millisecondsDateEnd', computed(endNew));
+  out.set('millisecondsDate', dateNew);
+  if (endNew !== null) out.set('millisecondsDateEnd', endNew);
   return out;
 }
 
@@ -333,5 +324,5 @@ function articulateInMilliseconds(out: Revision): Revision {
  * Postcondition: the rows of `notes`, in order, each as that function leaves it. O(rows).
  */
 export function articulateMilliseconds(notes: PerformedNotes): PerformedNotes {
-  return doneAll(reviseAll(notes).map(articulateInMilliseconds));
+  return doneAll(notes.map(revise).map(articulateInMilliseconds));
 }

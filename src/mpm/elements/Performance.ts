@@ -832,9 +832,8 @@ export class Performance extends AbstractXmlSubtree {
    * map's where the reference renders it; and {@link writePart} writes them back onto the clone,
    * once. A part's own ornaments run their first pass on the score's elements, and the score's
    * table is written before it and read back after ({@link renderPartOrnamentation}). Every other
-   * pass reads and writes nothing but the tables, so the elements are untouched between a read and
-   * the next write-back, which is what lets the write-back reproduce the attribute order the tree
-   * passes would have left ({@link writePerformedNotes}).
+   * pass reads and writes nothing but the tables, so nothing writes an element between a read and
+   * the next write-back, which would write over it ({@link writePerformedNotes}).
    *
    * The chain returns nothing. Everything it produced is in the clone's XML.
    */

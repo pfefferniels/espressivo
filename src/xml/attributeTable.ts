@@ -17,11 +17,11 @@ import { fromEntriesExact, identity, mapValues } from '../prelude/index.js';
  * element, byte for byte.
  */
 
-// [knowledge] A table's key order is the order its attributes are written in, and attribute
-// order is byte-visible. `Object.keys` enumerates the string keys of an ordinary object in the
-// order they were created, array-index keys excepted (ECMAScript OrdinaryOwnPropertyKeys); no
-// field name is an array index. Reordering two rows of a table reorders the serialized
-// attributes of every element written from it.
+// [knowledge] A table's key order is the order its attributes are written in: `Object.keys`
+// enumerates the string keys of an ordinary object in the order they were created, array-index
+// keys excepted (ECMAScript OrdinaryOwnPropertyKeys), and no field name is an array index.
+// Reordering two rows reorders the serialized attributes of every element written from the
+// table, which equivalence with meico does not compare (`docs/equivalence.md`).
 
 /**
  * How a value is spelled as attribute text, and read back from it.

@@ -1023,8 +1023,7 @@ function createChords(
  * ## The provenance family
  *
  * Written last, after every musical attribute, in the fixed order `generated`, `ref`, `source`,
- * `slot`, `pass`, `anchor`. Attribute order is byte-visible and no Java reference writes any of
- * these, so nothing external binds the choice. All six are v3-only:
+ * `slot`, `pass`, `anchor`. All six are v3-only:
  *
  * - `ornament.generated="true"` — this note did not exist in the score.
  * - `ornament.ref` — the `<ornament>`'s `xml:id`, when it has one.

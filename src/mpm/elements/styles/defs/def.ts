@@ -14,11 +14,9 @@ import type { TempoDef } from './TempoDef.js';
  * The arms are classes and not the immutable records the rest of this tree parses XML into,
  * because they are not *readings* of a document but **editors of one**. `RubatoDef` writes
  * three defaulted attributes back onto the caller's element while parsing; `ArticulationDef`
- * has twelve setters whose write order is byte-visible (`addAttribute` is remove-then-append in
- * XomTypes, so re-setting an existing attribute moves it to the end of the serialized list —
- * the sibling defs use in-place `setValue` and do not); `AccentuationPatternDef` re-inserts
- * children to keep them sorted; `OrnamentDef.setAlignment` adds or removes an attribute
- * depending on the value. A record would have to be rebuilt into the live tree on every one of
+ * has twelve setters that add or replace attributes on its element; `AccentuationPatternDef`
+ * re-inserts children to keep them sorted; `OrnamentDef.setAlignment` adds or removes an
+ * attribute depending on the value. A record would have to be rebuilt into the live tree on every one of
  * those, and the tree is the single source of truth (`AbstractXmlSubtree`).
  *
  * The discriminant earns its keep in `Style<'generic'>` — the fallback for a `…Styles`

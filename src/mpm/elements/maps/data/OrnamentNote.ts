@@ -85,8 +85,7 @@ export class OrnamentNote {
    * that a note with no pitch attribute at all decays to, so that the round trip is stable
    * (state in, same state out). No parity is at stake: this element is new in v3 and no Java
    * reference writes it — the reference writes `ornamentNote`, which no spec release defines.
-   * Attribute order is fixed because it is byte-visible, and the spec's own
-   * exempla (`note.xml:60-70`) write it this way.
+   * Attributes are written in the order of the spec's own exempla (`note.xml:60-70`).
    */
   generateXML(): Element {
     const note = new Element('note', MPM_NAMESPACE);

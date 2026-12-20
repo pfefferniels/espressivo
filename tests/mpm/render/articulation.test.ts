@@ -10,11 +10,12 @@ import {
 } from '../../../src/mpm/elements/maps/data/articulation.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
+import { firstXmlDifference } from '../../support/xmlByValue.js';
+import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
 import {
-  computed,
   readPerformedNotes,
+  revise,
   seedPerformance,
-  withAppended,
   writePerformedNotes,
   type PerformedNote,
 } from '../../../src/mpm/render/performedNotes.js';
@@ -24,13 +25,15 @@ import {
   articulatedByDef,
 } from '../../../src/mpm/render/articulation.js';
 
-/** A seeded row of one `<note>` carrying `attributes`, with a velocity a pass appended. */
+/** A seeded row of one `<note>` carrying `attributes`, with a velocity a pass gave. */
 function seeded(attributes: Record<string, string>): PerformedNote {
   const e = new Element('note');
   Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
   const map = okValue(GenericMap.createGenericMap('score'));
   map.addElement(e);
-  return withAppended(at(seedPerformance(readPerformedNotes(map)), 0), 'velocity', computed(60));
+  return revise(at(seedPerformance(readPerformedNotes(map)), 0))
+    .set('velocity', 60)
+    .done();
 }
 
 function def(attributes: Record<string, string>): ArticulationDef {
@@ -67,12 +70,12 @@ describe('articulatedByDef', () => {
       note,
     );
     // 300 * 0.5 = 150, and 150 - 200 halved until positive: 150 - 100 = 50
-    expect(out.note.durationPerf).toEqual(computed(50));
+    expect(out.note.durationPerf).toEqual(50);
     expect(out.dateChanged).toBe(false);
     expect(out.note.modified).toBe('');
   });
 
-  it('appends the parked millisecond modifiers and the detuning instead of a duration', () => {
+  it('parks the millisecond modifiers and writes the detuning instead of a duration', () => {
     const out = articulatedByDef(
       def({
         absoluteDurationMs: '150',
@@ -85,13 +88,15 @@ describe('articulatedByDef', () => {
       note,
     );
     expect(out.note.durationPerf).toEqual(note.durationPerf);
-    // The def's order: the duration's, then the onset's, then cents before Hz.
-    expect(written(out.note)).toBe(
-      '<note date="0" duration="400" date.perf="0" duration.perf="400" modified="" ' +
-        'velocity="60" articulation.absoluteDurationMs="150" ' +
-        'articulation.absoluteDurationChangeMs="10" articulation.absoluteDelayMs="4" ' +
-        'detuneCents="-5" detuneHz="1.5" />',
-    );
+    expect(
+      firstXmlDifference(
+        written(out.note),
+        '<note date="0" duration="400" date.perf="0" duration.perf="400" modified="" ' +
+          'velocity="60" articulation.absoluteDurationMs="150" ' +
+          'articulation.absoluteDurationChangeMs="10" articulation.absoluteDelayMs="4" ' +
+          'detuneCents="-5" detuneHz="1.5" />',
+      ),
+    ).toBeNull();
   });
 
   it('moves the onset and the velocity in place, and says the onset moved', () => {
@@ -100,9 +105,8 @@ describe('articulatedByDef', () => {
       note,
     );
     expect(out.dateChanged).toBe(true);
-    expect(out.note.datePerf).toEqual(computed(12));
-    expect(out.note.velocity).toEqual(computed(84));
-    expect(out.note.appended).toEqual(note.appended);
+    expect(out.note.datePerf).toEqual(12);
+    expect(out.note.velocity).toEqual(84);
   });
 });
 
@@ -120,8 +124,8 @@ describe('articulatedBy', () => {
       note,
     );
     // the inline factor scales what the def left: 400 * 0.5 * 3
-    expect(out.note.durationPerf).toEqual(computed(600));
-    expect(out.note.velocity).toEqual(computed(57));
+    expect(out.note.durationPerf).toEqual(600);
+    expect(out.note.velocity).toEqual(57);
     expect(out.note.modified).toBe('x1');
   });
 
@@ -131,7 +135,7 @@ describe('articulatedBy', () => {
       note,
     );
     // 400 - 500 halved until positive: 400 - 250 = 150, from 400 and not from 800
-    expect(out.note.durationPerf).toEqual(computed(150));
+    expect(out.note.durationPerf).toEqual(150);
   });
 
   it('shortens no duration that is not positive, and records no modification for it', () => {
@@ -140,7 +144,7 @@ describe('articulatedBy', () => {
     expect(out.note).toBe(zero);
   });
 
-  it('appends in its own order: the onset first, then the duration, then cents before Hz', () => {
+  it('parks its millisecond modifiers and writes its detuning, recording its id', () => {
     const out = articulatedBy(
       articulation({
         absoluteDurationChangeMs: -5,
@@ -151,11 +155,14 @@ describe('articulatedBy', () => {
       }),
       note,
     );
-    expect(written(out.note)).toBe(
-      '<note date="0" duration="400" date.perf="0" duration.perf="400" modified="ar2" ' +
-        'velocity="60" articulation.absoluteDelayMs="3" ' +
-        'articulation.absoluteDurationChangeMs="-5" detuneCents="7" detuneHz="4" />',
-    );
+    expect(
+      firstXmlDifference(
+        written(out.note),
+        '<note date="0" duration="400" date.perf="0" duration.perf="400" modified="ar2" ' +
+          'velocity="60" articulation.absoluteDelayMs="3" ' +
+          'articulation.absoluteDurationChangeMs="-5" detuneCents="7" detuneHz="4" />',
+      ),
+    ).toBeNull();
   });
 
   it('writes nothing to the row it was given', () => {
@@ -187,19 +194,18 @@ describe('articulate', () => {
       { key: 0, value: null },
       { key: 1440, value: halve },
     ]);
-    expect(out.notes.map((n) => n.durationPerf?.value)).toEqual([100, 100, 50]);
-    expect(out.notes.map((n) => n.datePerf?.value)).toEqual([0, 721, 1440]);
+    expect(out.notes.map((n) => n.durationPerf)).toEqual([100, 100, 50]);
+    expect(out.notes.map((n) => n.datePerf)).toEqual([0, 721, 1440]);
     expect(at(out.notes, 0)).toBe(at(rows, 0));
     expect(out.timingChanged).toBe(true);
   });
 });
 
 /**
- * The articulated notes of a whole render, byte for byte. The gate's XML comparison reads the
- * attributes of a note as a set; the order articulation appends in, and its in-place writes, are
- * pinned here.
+ * The articulated notes of a whole render, by value: a default articulation, two named ones on one
+ * note with an inline modifier, and a rest the default passes over.
  */
-describe('the part render articulates its table as the tree pass would have', () => {
+describe('the part render articulates its table', () => {
   const MSM =
     '<msm title="t" pulsesPerQuarter="720"><global><dated/></global>' +
     '<part name="P" number="1" midi.channel="0" midi.port="0"><dated><score>' +
@@ -218,13 +224,15 @@ describe('the part render articulates its table as the tree pass would have', ()
     '<articulation date="360.0" name.ref="stacc" noteid="#b" relativeVelocity="0.9" xml:id="ar3"/>' +
     '</articulationMap></dated></global></performance></mpm>';
 
-  it('appends in articulation order and writes the rest in place', () => {
+  it('articulates each note by its instructions or the default in force', () => {
     const performance = at(new Mpm(MPM).getAllPerformances(), 0, 'performance');
     const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
-    expect(xml.match(/<(note|rest) [^>]*\/>/g)).toEqual([
-      '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="180" modified="" velocity="100.0" detuneCents="-5" milliseconds.date="4" date.end.perf="180" milliseconds.date.end="180" />',
-      '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" date.perf="372" duration.perf="180" modified="ar2 ar3" velocity="90" detuneHz="1.5" detuneCents="-5" milliseconds.date="376" date.end.perf="552" milliseconds.date.end="526" />',
-      '<rest xml:id="r" date="720.0" duration="360.0" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720" date.end.perf="1080" milliseconds.date.end="1080" />',
-    ]);
+    expect(
+      firstEntryDifference(performedEntries(xml), [
+        '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="180" modified="" velocity="100.0" detuneCents="-5" milliseconds.date="4" date.end.perf="180" milliseconds.date.end="180" />',
+        '<note xml:id="b" date="360.0" duration="360.0" midi.pitch="62.0" date.perf="372" duration.perf="180" modified="ar2 ar3" velocity="90" detuneHz="1.5" detuneCents="-5" milliseconds.date="376" date.end.perf="552" milliseconds.date.end="526" />',
+        '<rest xml:id="r" date="720.0" duration="360.0" date.perf="720.0" duration.perf="360.0" modified="" milliseconds.date="720" date.end.perf="1080" milliseconds.date.end="1080" />',
+      ]),
+    ).toBeNull();
   });
 });

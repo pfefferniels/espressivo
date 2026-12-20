@@ -497,7 +497,7 @@ describe('ArticulationDef', () => {
       ad.setAbsoluteDurationChange(-70.0);
       const n = note({ 'duration.perf': '360.0' });
       ad.articulateNote(n);
-      expect(n.getAttributeValue('duration.perf')).toBe('360.0');
+      expect(parseFloat(n.getAttributeValue('duration.perf')!)).toBe(360);
       expect(parseFloat(n.getAttributeValue('articulation.absoluteDurationMs')!)).toBe(160.0);
     });
 
@@ -535,7 +535,7 @@ describe('ArticulationDef', () => {
       const n = note({ 'date.perf': '720.0' });
       expect(ad.articulateNote(n)).toBe(false);
       expect(parseFloat(n.getAttributeValue('articulation.absoluteDelayMs')!)).toBe(30.0);
-      expect(n.getAttributeValue('date.perf')).toBe('720.0');
+      expect(parseFloat(n.getAttributeValue('date.perf')!)).toBe(720);
     });
 
     it('ignores the delay modifiers when the note has no date.perf', () => {
@@ -596,7 +596,7 @@ describe('ArticulationDef', () => {
       const n = note({ 'duration.perf': '360.0', 'date.perf': '720.0', velocity: '64.0' });
       expect(ad.articulateNote(n)).toBe(false);
       expect(parseFloat(n.getAttributeValue('articulation.absoluteDurationMs')!)).toBe(160.0);
-      expect(n.getAttributeValue('duration.perf')).toBe('360.0');
+      expect(parseFloat(n.getAttributeValue('duration.perf')!)).toBe(360);
       expect(parseFloat(n.getAttributeValue('velocity')!)).toBe(59.0);
     });
   });

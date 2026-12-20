@@ -243,8 +243,8 @@ inside one of these boundaries:
 7. `applyEdits` in `src/expression/edits.ts`, on the MPM tree one transform run parsed; the
    `plan*` passes only read it;
 8. a `Revision`'s copy of a performed-note row (`src/mpm/render/performedNotes.ts`), made at the
-   pass's first edit of the row and written until `Revision.done` hands it out; no row handed out,
-   and no `appended` list, is written again.
+   pass's first edit of the row and written until `Revision.done` hands it out; no row handed out
+   is written again.
 
 RULE I2 (no argument mutation elsewhere). Outside RULE I1's boundaries no function writes to a
 parameter or through one. `no-param-reassign` is an error in `src/`.
@@ -346,9 +346,9 @@ it needs a test that fails when the change is reverted. Known blind spots: docum
 one `mdiv` (converter state lifetimes, pinned in `tests/mei/Mei2MsmConverter.test.ts`), `<choice>`,
 `absoluteDurationChange`, the millisecond-domain ornament renderer, writing instructions (no
 fixture calls `add<X>` or `update<X>At`, so each map's test file pins its kind's written bytes), and
-the performed-note tables: no fixture score carries a velocity the render keeps in place, so `tests/mpm/render/performedNotes.test.ts` pins the
-write-back's bytes and the pass tests beside it pin the attribute order each pass leaves on a
-whole render.
+the performed-note tables: no fixture score carries a velocity the render keeps, so
+`tests/mpm/render/performedNotes.test.ts` pins the write-back's values and the pass tests beside it
+pin what each pass leaves on a whole render.
 
 ## 4. Direction
 
@@ -407,22 +407,10 @@ and no inheritance or incidental data structures. In order:
    the ornament passes that make notes run on the tree, the global ones before the parts are read
    and a part's own bracketed by a write-back and a re-read of its score. Moving them needs a
    generated note as a row without an element, which the write-back inserts where
-   `OrnamentationMap.apply` inserts it. A row also still carries its XML (the element it was read
-   from, the slots it carried, each slot's spelling, and `appended`), which move 1 lifts into the
-   XML adapter so that the passes compute on numbers. The highest gate risk: attribute order on a
-   performed note records which pass first introduced each attribute. A row reads every attribute
-   a pass writes as the element carries it, in one scan of the element that also notes which it
-   carried (`carried`), and records the passes' appends in order (`appended`, kept by
-   `Revision.append` as `Element.addAttribute` keeps an element); the write-back writes the carried
-   slots no pass appended in place, scanning the element again only where it carried one, and
-   replays the appends, so a pass moved onto the table appends where the tree pass appended. A
-   pass copies a row it changes once, however many slots it writes, and the rows of a pass share
-   the append orders it makes (`reviseAll`).
-   <!-- [knowledge] A row split into numbers plus an `xml` record of element, append order and
-   spellings costs a spellings record per row at read and a copy at every spelled write, the
-   default velocity on every note among them, which outweighs the wrapper it saves per computed
-   value on the render benches (RULE I6). Lifting the XML out of the row needs a spelling
-   representation that shares spellings across rows as the `Spelled` constants do. -->
+   `OrnamentationMap.apply` inserts it. A row holds numbers, read in one scan of its element; it
+   also still holds the element, for the write-back, which move 1 lifts into the XML adapter. The
+   write-back writes each slot as `String` spells it, where the element carries the attribute or
+   not, and a pass copies a row it changes once, however many slots it writes (`Revision`).
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
    `leastCostMonotonePath` in `src/comparison/monotonePath.ts`. A document is prepared once

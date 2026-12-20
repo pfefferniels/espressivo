@@ -1,9 +1,8 @@
 import { elementAt } from '../../prelude/index.js';
 import {
-  computed,
   modifiedBy,
   doneAll,
-  reviseAll,
+  revise,
   type PerformedNotes,
   type Revision,
 } from './performedNotes.js';
@@ -40,14 +39,14 @@ export interface AsynchronySpan {
  * stays for the next.
  *
  * Postcondition: the rows of `notes`, in order, with only `millisecondsDate`,
- * `millisecondsDateEnd`, `modified` and `appended` changed. O(spans × rows).
+ * `millisecondsDateEnd` and `modified` changed. O(spans × rows).
  */
 export function asynchronyNotes(
   notes: PerformedNotes,
   spans: readonly AsynchronySpan[],
 ): PerformedNotes {
   // One revision a row: a row's onset and end may be shifted by different spans.
-  const out = reviseAll(notes);
+  const out = notes.map(revise);
   // the rows still in play; a done row fails both guards of every later span
   let open = out.map((_, row) => row);
   for (const span of spans) {
@@ -67,17 +66,16 @@ function shiftBy(span: AsynchronySpan, revision: Revision): boolean {
   const note = revision.row;
   let startDateMs = 0.0;
   if (note.date >= span.startDate && note.millisecondsDate !== null) {
-    startDateMs = Math.max(0.0, note.millisecondsDate.value + span.offset);
-    modifiedBy(revision.set('millisecondsDate', computed(startDateMs)), span.id);
+    startDateMs = Math.max(0.0, note.millisecondsDate + span.offset);
+    modifiedBy(revision.set('millisecondsDate', startDateMs), span.id);
   }
   if (note.duration === null) return true;
-  const end = note.duration.value + note.date;
+  const end = note.duration + note.date;
   if (end >= span.endDate) return false;
   const { millisecondsDateEnd } = revision.row;
   if (end >= span.startDate && millisecondsDateEnd !== null) {
-    const ms = millisecondsDateEnd.value + span.offset;
-    const clamped = computed(Math.max(ms, startDateMs + 1));
-    modifiedBy(revision.set('millisecondsDateEnd', clamped), span.id);
+    const ms = millisecondsDateEnd + span.offset;
+    modifiedBy(revision.set('millisecondsDateEnd', Math.max(ms, startDateMs + 1)), span.id);
   }
   return true;
 }

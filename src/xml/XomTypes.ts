@@ -626,9 +626,9 @@ export class Element extends XomNode {
   /**
    * Append an attribute, replacing any same-named one first.
    *
-   * Byte-critical: the replacement is a remove-then-append, so re-setting an existing
-   * attribute moves it to the END of the serialized attribute list. Several call sites
-   * depend on the resulting order matching the Java reference output.
+   * The replacement is a remove-then-append, as XOM's is, so re-setting an existing attribute
+   * moves it to the end of the serialized attribute list; `Attribute.setValue` changes a value
+   * where it stands.
    */
   addAttribute(attr: Attribute): void {
     const existing = this.getAttribute(attr.getLocalName(), attr.getNamespaceURI() || undefined);

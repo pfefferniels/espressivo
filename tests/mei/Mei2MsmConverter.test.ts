@@ -717,8 +717,7 @@ describe('Mei2MsmConverter – a note without @oct takes the octave.default in f
 });
 
 describe('Mei2MsmConverter – the part clocks', () => {
-  it("dates a part's opening signatures `0.0`, as the reference spells them", () => {
-    // `cross-validation` reads `0.0` and `0` as equal, so only this pins the spelling
+  it("dates a part's opening signatures at 0", () => {
     const msm = convertToMsm(
       score(`<section><measure n="1"><staff n="1"><layer n="1">
         <note pname="c" oct="4" dur="4"/></layer></staff></measure></section>`).replace(
@@ -727,12 +726,10 @@ describe('Mei2MsmConverter – the part clocks', () => {
       ),
     );
     const part = elementAt(descendants(msm, 'part'), 0, 'the MSM parts');
-    expect(descendants(part, 'timeSignature').map((t) => t.getAttributeValue('date'))).toEqual([
-      '0.0',
-    ]);
-    expect(descendants(part, 'keySignature').map((k) => k.getAttributeValue('date'))).toEqual([
-      '0.0',
-    ]);
+    const dates = (name: string) =>
+      descendants(part, name).map((e) => parseFloat(e.getAttributeValue('date') ?? 'NaN'));
+    expect(dates('timeSignature')).toEqual([0]);
+    expect(dates('keySignature')).toEqual([0]);
   });
 
   it('starts every layer where its staff starts, and what follows after the longest', () => {

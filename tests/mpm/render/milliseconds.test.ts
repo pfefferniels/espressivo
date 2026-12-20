@@ -3,12 +3,8 @@ import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
-import {
-  computed,
-  readPerformedNote,
-  spelledAs,
-  type PerformedNote,
-} from '../../../src/mpm/render/performedNotes.js';
+import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
+import { readPerformedNote, type PerformedNote } from '../../../src/mpm/render/performedNotes.js';
 import { articulatedInMilliseconds } from '../../../src/mpm/render/articulation.js';
 import { ornamentMilliseconds } from '../../../src/mpm/render/ornamentation.js';
 
@@ -36,8 +32,8 @@ describe('articulatedInMilliseconds', () => {
         'articulation.absoluteDurationChangeMs': '-20',
       }),
     );
-    expect(out.millisecondsDate).toEqual(computed(130));
-    expect(out.millisecondsDateEnd).toEqual(computed(310));
+    expect(out.millisecondsDate).toEqual(130);
+    expect(out.millisecondsDateEnd).toEqual(310);
     expect(out.articulationAbsoluteDelayMs).toBe(null);
     expect(out.articulationAbsoluteDurationMs).toBe(null);
     expect(out.articulationAbsoluteDurationChangeMs).toBe(null);
@@ -51,14 +47,14 @@ describe('articulatedInMilliseconds', () => {
         'articulation.absoluteDurationMs': '0',
       }),
     );
-    expect(out.millisecondsDate).toEqual(spelledAs('100.0'));
-    expect(out.millisecondsDateEnd).toEqual(spelledAs('400.0'));
+    expect(out.millisecondsDate).toEqual(100);
+    expect(out.millisecondsDateEnd).toEqual(400);
     expect(out.articulationAbsoluteDurationMs).toBe(null);
   });
 
   it('spells the dates it keeps as String does, changed or not', () => {
     const out = articulatedInMilliseconds(row({ 'milliseconds.date': '100.0' }));
-    expect(out.millisecondsDate).toEqual(computed(100));
+    expect(out.millisecondsDate).toEqual(100);
     expect(out.millisecondsDateEnd).toBe(null);
   });
 });
@@ -75,15 +71,14 @@ describe('ornamentMilliseconds', () => {
     expect(ornamentMilliseconds(rows)).toEqual(rows);
   });
 
-  it('sets the end from the original onset, the offset and the duration, appended where absent', () => {
+  it('sets the end from the original onset, the offset and the duration', () => {
     const out = ornamented({
       'milliseconds.date': '100',
       'ornament.milliseconds.date.offset': '40',
       'ornament.milliseconds.duration': '80',
     });
-    expect(out.millisecondsDate).toEqual(computed(140));
-    expect(out.millisecondsDateEnd).toEqual(computed(220));
-    expect(out.appended).toEqual(['millisecondsDateEnd']);
+    expect(out.millisecondsDate).toEqual(140);
+    expect(out.millisecondsDateEnd).toEqual(220);
   });
 
   it('places the onset from the end, and shifts the end by what that moved under a note-off shift', () => {
@@ -93,8 +88,8 @@ describe('ornamentMilliseconds', () => {
       'ornament.milliseconds.fromend.offset': '-90',
       'ornament.noteoff.shift': 'true',
     });
-    expect(out.millisecondsDate).toEqual(computed(1910));
-    expect(out.millisecondsDateEnd).toEqual(computed(2910));
+    expect(out.millisecondsDate).toEqual(1910);
+    expect(out.millisecondsDateEnd).toEqual(2910);
   });
 
   it('leaves the end to absorb the shift without a note-off shift', () => {
@@ -103,18 +98,17 @@ describe('ornamentMilliseconds', () => {
       'milliseconds.date.end': '400.0',
       'ornament.milliseconds.date.offset': '40',
     });
-    expect(out.millisecondsDate).toEqual(computed(140));
-    expect(out.millisecondsDateEnd).toEqual(spelledAs('400.0'));
+    expect(out.millisecondsDate).toEqual(140);
+    expect(out.millisecondsDateEnd).toEqual(400);
   });
 });
 
 /**
- * The spellings the gate cannot see: with no tempo map the millisecond dates are copied as spelled
- * (`720.0`), articulation's millisecond half spells every date it keeps as `String` does (`2160`)
- * and keeps neither when it drops a change (`720.0`), and an ornament's millisecond duration
- * appends an end a note has none of. The bytes are the reference's.
+ * The deferred millisecond halves of a whole render, by value: articulation shifts an onset and
+ * an end, drops a change that would leave a note no duration, and an ornament's millisecond
+ * duration gives an end to a note that had none.
  */
-describe('the part render folds in the deferred halves as the tree passes would have', () => {
+describe('the part render folds in the deferred halves', () => {
   const MSM =
     '<msm title="t" pulsesPerQuarter="720"><global><dated/></global>' +
     '<part name="P" number="1" midi.channel="0" midi.port="0"><dated><score>' +
@@ -135,14 +129,16 @@ describe('the part render folds in the deferred halves as the tree passes would 
     '<articulation date="720.0" name.ref="inverted" noteid="#b"/>' +
     '</articulationMap><ornamentationMap/></dated></global></performance></mpm>';
 
-  it('respells what it keeps, keeps what it drops, and appends a missing end', () => {
+  it('keeps what it applies, drops what it cannot, and makes a missing end', () => {
     const performance = at(new Mpm(MPM).getAllPerformances(), 0, 'performance');
     const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
-    expect(xml.match(/<note [^>]*\/>/g)).toEqual([
-      '<note xml:id="a" date="0.0" duration="720.0" midi.pitch="60.0" date.perf="0.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="30" date.end.perf="720" milliseconds.date.end="700" />',
-      '<note xml:id="b" date="720.0" duration="720.0" midi.pitch="62.0" date.perf="720.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="720.0" date.end.perf="1440" milliseconds.date.end="1440" />',
-      '<note xml:id="c" date="1440.0" duration="720.0" midi.pitch="64.0" ornament.milliseconds.date.offset="40" ornament.milliseconds.duration="80" date.perf="1440.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="1480" date.end.perf="2160" milliseconds.date.end="1560" />',
-      '<note xml:id="d" date="2160.0" midi.pitch="65.0" ornament.milliseconds.duration="80" date.perf="2160.0" modified="" velocity="100.0" milliseconds.date="2160" milliseconds.date.end="2240" />',
-    ]);
+    expect(
+      firstEntryDifference(performedEntries(xml), [
+        '<note xml:id="a" date="0.0" duration="720.0" midi.pitch="60.0" date.perf="0.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="30" date.end.perf="720" milliseconds.date.end="700" />',
+        '<note xml:id="b" date="720.0" duration="720.0" midi.pitch="62.0" date.perf="720.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="720.0" date.end.perf="1440" milliseconds.date.end="1440" />',
+        '<note xml:id="c" date="1440.0" duration="720.0" midi.pitch="64.0" ornament.milliseconds.date.offset="40" ornament.milliseconds.duration="80" date.perf="1440.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="1480" date.end.perf="2160" milliseconds.date.end="1560" />',
+        '<note xml:id="d" date="2160.0" midi.pitch="65.0" ornament.milliseconds.duration="80" date.perf="2160.0" modified="" velocity="100.0" milliseconds.date="2160" milliseconds.date.end="2240" />',
+      ]),
+    ).toBeNull();
   });
 });

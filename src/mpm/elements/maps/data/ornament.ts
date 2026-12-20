@@ -31,9 +31,7 @@ export function parseOrnamentNotePool(xml: Element, report: Report = discard): O
  * `spacing` is null whenever the notes already carry their final tick dates, which is every
  * tick-domain and `%` frame, both resolved in the symbolic phase. It is a function rather than
  * a `TemporalSpread` because a millisecond frame aligned `at end` writes a marker the v2 class
- * has no name for. It must run *after* the dynamics
- * gradient, which is the v2 transformer order and is observable in the attribute order of the
- * augmented MSM.
+ * has no name for. It runs after the dynamics gradient, as the v2 transformers do.
  */
 export interface OrnamentGeneration {
   readonly chords: Element[][];

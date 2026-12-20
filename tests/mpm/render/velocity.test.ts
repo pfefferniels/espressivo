@@ -7,10 +7,8 @@ import { resolveDynamics, type Dynamics } from '../../../src/mpm/elements/maps/d
 import type { MetricalAccentuation } from '../../../src/mpm/elements/maps/data/metricalAccentuation.js';
 import { AccentuationPatternDef } from '../../../src/mpm/elements/styles/defs/AccentuationPatternDef.js';
 import {
-  computed,
   readPerformedNote,
   seedPerformance,
-  withAppended,
   type PerformedNote,
   type PerformedNotes,
 } from '../../../src/mpm/render/performedNotes.js';
@@ -22,16 +20,9 @@ import {
   figureVelocities,
 } from '../../../src/mpm/render/velocity.js';
 
-/** A row's velocity as the write-back sees it: its spelling, and whether a pass appended it. */
-interface RowVelocity {
-  readonly value: number;
-  readonly text: string;
-  readonly appended: boolean;
-}
-
 interface RowOptions {
   readonly isNote?: boolean;
-  readonly velocity?: RowVelocity | null;
+  readonly velocity?: number | null;
   readonly anchorDate?: number | null;
 }
 
@@ -43,35 +34,17 @@ function row(
   const e = new Element(isNote ? 'note' : 'rest');
   e.addAttribute(new Attribute('date', String(date)));
   e.addAttribute(new Attribute('duration', '720'));
-  if (velocity !== null && !velocity.appended)
-    e.addAttribute(new Attribute('velocity', velocity.text));
-  const note = { ...at(seedPerformance([readPerformedNote(e, date)]), 0), anchorDate };
-  return velocity?.appended === true
-    ? withAppended(note, 'velocity', { value: velocity.value, text: velocity.text })
-    : note;
+  if (velocity !== null) e.addAttribute(new Attribute('velocity', String(velocity)));
+  return { ...at(seedPerformance([readPerformedNote(e, date)]), 0), anchorDate };
 }
 
-/** A velocity the score brought: written in place. */
-const fromMsm = (value: number): RowVelocity => ({
-  value,
-  text: `${String(value)}.0`,
-  appended: false,
-});
-/** A velocity a pass gave: appended. */
-const given = (value: number): RowVelocity => ({ ...computed(value), appended: true });
-const DEFAULT: RowVelocity = { ...DEFAULT_VELOCITY, appended: true };
-/** An accented velocity the score brought, spelled by `String`. */
-const accentedMsm = (value: number): RowVelocity => ({ ...computed(value), appended: false });
-
-function velocities(notes: PerformedNotes): (RowVelocity | null)[] {
-  return notes.map(({ velocity, appended }) =>
-    velocity === null ? null : { ...velocity, appended: appended.includes('velocity') },
-  );
+function velocities(notes: PerformedNotes): (number | null)[] {
+  return notes.map(({ velocity }) => velocity);
 }
 
 /** A row with its velocity taken out, so that two rows differing only there compare equal. */
 function withoutVelocity(note: PerformedNote): PerformedNote {
-  return { ...note, velocity: null, appended: note.appended.filter((s) => s !== 'velocity') };
+  return { ...note, velocity: null };
 }
 
 /** Every row of `after` but `changed` is the very row of `before` at that index. */
@@ -115,18 +88,18 @@ describe('defaultVelocities', () => {
   });
 
   it('gives every note the default, whatever it had, and leaves every other entry as it was', () => {
-    const notes = [row(0), row(360, { isNote: false, velocity: fromMsm(50) }), row(720)];
-    const withVelocity = [row(0, { velocity: fromMsm(77) })];
+    const notes = [row(0), row(360, { isNote: false, velocity: 50 }), row(720)];
+    const withVelocity = [row(0, { velocity: 77 })];
     const out = defaultVelocities(notes);
     expectOnlyChanged(notes, out, [0, 2]);
-    expect(velocities(out)).toEqual([DEFAULT, fromMsm(50), DEFAULT]);
-    expect(velocities(defaultVelocities(withVelocity))).toEqual([DEFAULT]);
+    expect(velocities(out)).toEqual([DEFAULT_VELOCITY, 50, DEFAULT_VELOCITY]);
+    expect(velocities(defaultVelocities(withVelocity))).toEqual([DEFAULT_VELOCITY]);
   });
 });
 
 describe('dynamicsVelocities', () => {
   it('leaves every row as it was when there are no spans', () => {
-    const notes = [row(0), row(720, { velocity: fromMsm(64) })];
+    const notes = [row(0), row(720, { velocity: 64 })];
     expectOnlyChanged(notes, dynamicsVelocities(notes, []), []);
   });
 
@@ -139,32 +112,30 @@ describe('dynamicsVelocities', () => {
     const out = dynamicsVelocities(notes, spans);
     expectOnlyChanged(notes, out, [0, 1, 2, 3, 4]);
     const [first, start, inside, second, late] = velocities(out);
-    expect(first).toEqual(DEFAULT);
-    expect(start).toEqual(given(60));
-    // somewhere on the way to 90, spelled as `String` spells it
-    expect(inside?.value).toBeGreaterThan(60);
-    expect(inside?.value).toBeLessThan(90);
-    expect(inside?.text).toBe(String(inside?.value));
-    expect(inside?.appended).toBe(true);
-    expect(second).toEqual(given(40));
-    expect(late).toEqual(given(40));
+    expect(first).toBe(DEFAULT_VELOCITY);
+    expect(start).toEqual(60);
+    // somewhere on the way to 90
+    expect(inside).toBeGreaterThan(60);
+    expect(inside).toBeLessThan(90);
+    expect(second).toEqual(40);
+    expect(late).toEqual(40);
   });
 
   it('passes over every entry that is not a note, velocity and all', () => {
-    const notes = [row(0, { isNote: false, velocity: fromMsm(50) }), row(720, { isNote: false })];
+    const notes = [row(0, { isNote: false, velocity: 50 }), row(720, { isNote: false })];
     const spans = [{ dynamics: dynamics(0, Number.MAX_VALUE, 60), subNote: false }];
     expectOnlyChanged(notes, dynamicsVelocities(notes, spans), []);
   });
 
   it('gives a note inside a sub-note span the default and leaves the notes in front of it alone', () => {
-    const notes = [row(0), row(360, { velocity: fromMsm(77) }), row(720), row(1440)];
+    const notes = [row(0), row(360, { velocity: 77 }), row(720), row(1440)];
     const spans = [
       { dynamics: dynamics(720, 1440, 60, { subNote: true }), subNote: true },
       { dynamics: dynamics(1440, Number.MAX_VALUE, 40), subNote: false },
     ];
     const out = dynamicsVelocities(notes, spans);
     expectOnlyChanged(notes, out, [2, 3]);
-    expect(velocities(out)).toEqual([null, fromMsm(77), DEFAULT, given(40)]);
+    expect(velocities(out)).toEqual([null, 77, DEFAULT_VELOCITY, 40]);
   });
 
   it('does not write the table it was given', () => {
@@ -199,50 +170,41 @@ describe('accentuate', () => {
   const ppq = 720;
 
   it('leaves every row as it was when there are no patterns', () => {
-    const notes = [row(0, { velocity: fromMsm(64) })];
+    const notes = [row(0, { velocity: 64 })];
     expectOnlyChanged(notes, accentuate(notes, [], [], ppq), []);
   });
 
-  it('adds accentuation times scale at each beat, in place, spelled by String', () => {
-    const notes = [0, 720, 1440, 2160, 2880].map((date, i) =>
-      row(date, { velocity: i % 2 === 0 ? fromMsm(60) : given(60) }),
-    );
+  it('adds accentuation times scale at each beat', () => {
+    const notes = [0, 720, 1440, 2160, 2880].map((date) => row(date, { velocity: 60 }));
     const out = accentuate(notes, [pattern()], [], ppq);
     expectOnlyChanged(notes, out, [0, 1, 2, 3, 4]);
     // 4/4 by default: beats 1, 2, 3, 4, then beat 1 of the next measure
-    expect(velocities(out)).toEqual([
-      accentedMsm(68),
-      given(66),
-      accentedMsm(64),
-      given(62),
-      accentedMsm(68),
-    ]);
-    expect(out.map((note) => note.appended)).toEqual(notes.map((note) => note.appended));
+    expect(velocities(out)).toEqual([68, 66, 64, 62, 68]);
   });
 
   it('skips an entry with no velocity and accents a rest that has one', () => {
-    const notes = [row(0), row(720, { isNote: false, velocity: fromMsm(50) })];
+    const notes = [row(0), row(720, { isNote: false, velocity: 50 })];
     const out = accentuate(notes, [pattern()], [], ppq);
     expectOnlyChanged(notes, out, [1]);
-    expect(velocities(out)[1]).toEqual(accentedMsm(56));
+    expect(velocities(out)[1]).toEqual(56);
   });
 
   it('counts beats in the time signature in force from its date', () => {
-    const notes = [row(0, { velocity: given(60) }), row(2160, { velocity: given(60) })];
+    const notes = [row(0, { velocity: 60 }), row(2160, { velocity: 60 })];
     const threeFour = [{ date: 0, numerator: 3, denominator: 4 }];
     // 2160 is beat 4 of a 4/4 measure and beat 1 of the second 3/4 one
-    expect(velocities(accentuate(notes, [pattern()], [], ppq))[1]).toEqual(given(62));
-    expect(velocities(accentuate(notes, [pattern()], threeFour, ppq))[1]).toEqual(given(68));
+    expect(velocities(accentuate(notes, [pattern()], [], ppq))[1]).toEqual(62);
+    expect(velocities(accentuate(notes, [pattern()], threeFour, ppq))[1]).toEqual(68);
   });
 
   it('applies a pattern that does not loop once, from its date', () => {
-    const notes = [0, 720, 2880, 3600].map((date) => row(date, { velocity: given(60) }));
+    const notes = [0, 720, 2880, 3600].map((date) => row(date, { velocity: 60 }));
     const out = accentuate(notes, [pattern({ startDate: 720, loop: false })], [], ppq);
     expectOnlyChanged(notes, out, [1, 2]);
   });
 
   it('throws MissingNodeError on reaching a pattern whose def did not resolve', () => {
-    const notes = [row(0, { velocity: given(60) })];
+    const notes = [row(0, { velocity: 60 })];
     const unresolved = pattern({
       accentuationPatternDef: null,
       accentuationPatternDefName: 'nosuch',
@@ -254,7 +216,7 @@ describe('accentuate', () => {
 
 describe('figureVelocities', () => {
   it('returns the table it was given when no row has an anchor date', () => {
-    const notes = [row(0), row(720, { velocity: fromMsm(64) })];
+    const notes = [row(0), row(720, { velocity: 64 })];
     expect(figureVelocities(notes, () => expect.fail('loudness ran'))).toBe(notes);
   });
 
@@ -284,17 +246,17 @@ describe('figureVelocities', () => {
     expect(order).toEqual([0, NaN, 720]);
   });
 
-  it('gives a figure note its stand-in velocity, in place where it has one, and leaves the rest', () => {
+  it('gives a figure note its stand-in velocity and leaves the rest', () => {
     const notes = [
-      row(0, { velocity: fromMsm(64) }),
-      row(300, { anchorDate: 720, velocity: fromMsm(70) }),
+      row(0, { velocity: 64 }),
+      row(300, { anchorDate: 720, velocity: 70 }),
       row(310, { anchorDate: 720 }),
-      row(320, { anchorDate: 0, velocity: given(80) }),
+      row(320, { anchorDate: 0, velocity: 80 }),
     ];
     const out = figureVelocities(notes, (standIns) =>
-      standIns.map((s) => (s.date === 720 ? { ...s, velocity: computed(90) } : s)),
+      standIns.map((s) => (s.date === 720 ? { ...s, velocity: 90 } : s)),
     );
     expectOnlyChanged(notes, out, [1, 2]);
-    expect(velocities(out)).toEqual([fromMsm(64), accentedMsm(90), given(90), given(80)]);
+    expect(velocities(out)).toEqual([64, 90, 90, 80]);
   });
 });

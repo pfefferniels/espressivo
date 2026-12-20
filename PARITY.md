@@ -68,6 +68,47 @@ what that measurement returned, and the standing hash from `TD3` onwards is
 
 ---
 
+## Numbers and attribute order are written as JavaScript writes them
+
+|            |                                                                                                                                                |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Java       | `Double.toString` writes every number (`720.0`, `1.0E-4`); attributes stand in the order added                                                 |
+| TypeScript | `String` writes every number (`720`, `0.0001`); attribute order is not reproduced                                                              |
+| Guard test | `tests/support/xmlByValue.test.ts`; `tests/mpm/render/performedNotes.test.ts`, "writes the seeded attributes, each number as String writes it" |
+
+**A deliberate, permanent divergence, decided by the repository owner.** A number's spelling and
+the order of an element's attributes are artifacts of Java and XOM, not of MSM or MPM: a reader of
+either format reads a number's value and an attribute by its name. This port writes every number
+as `String` writes it, the shortest text that reads back to the same double, and writes attributes
+in the order its own code adds them. Its output is the same XML by value as meico's and the same
+MIDI bytes (`docs/equivalence.md`): the same element tree, the same attributes on each element in
+any order, each value equal as text or, where both read as numbers, as the same number.
+
+What that covers:
+
+- Every number the converter writes into MSM. A whole number differs from meico's by its
+  trailing `.0`, most often in `@date`, `@midi.pitch`, `@duration`, `@octave` and `@accidentals`;
+  a part's opening `timeSignature` and `keySignature` are dated `0`, and a key signature's
+  accidentals are `midi.pitch="5"` and `value="1"`.
+- Every number the render writes on a performed note (`date.perf`, `duration.perf`,
+  `date.end.perf`, `velocity`, `milliseconds.date`, `milliseconds.date.end`, `tuning.offset`,
+  the parked articulation values and the detuning) and on a channel volume entry: a note at the
+  default velocity carries `velocity="100"`. A number the render copies from the score, such as
+  `date.perf` from `@date`, is written as `String` writes the value, not as the score spelled it.
+- The order of a performed note's attributes. meico's passes add each attribute when they first
+  write it, so its order records which pass came first; here the write-back writes each attribute
+  where the element carries it and adds the rest after the score's own.
+- Java's scientific notation (`1.2345678E7`, `1.0E-4`, from `>= 1e7` and below `1e-3`) and the
+  sign of zero: `1.2345678E7` and `12345678` are the same number, and `-0.0` equals `0` (the note
+  in `tests/support/xmlByValue.ts` says why).
+
+The MIDI is unchanged and is compared byte for byte: the export reads every value as a number,
+and no spelling or attribute order reaches a MIDI event. Readers accept both spellings, so a
+document meico wrote reads as before: `parseFloat` and `parseJavaDouble` read `720.0` and `720`,
+`1.0E-4` and `0.0001` as the same double.
+
+---
+
 ## 1. Fixed bugs
 
 Each of these was a defect in the Java reference or in the port. Each is fixed, guarded by tests
@@ -603,8 +644,7 @@ not have. That is what a dangling `@staff` is supposed to produce — nothing.
 **Fixed**, by porting the method in full. The evidence standard is met in both directions: the
 complete suite (**4062 tests, 90 files**) passes unchanged, so no reference fixture moves a byte,
 and §8's sixteen-fixture equivalence suite goes green, which is the direct measurement of the
-behaviour the fix restores. Attribute append order in both branches follows Java's exactly — it
-_is_ the fixture bytes — and is commented as such at the site.
+behaviour the fix restores.
 
 ### A sharp key signature reached MIDI as no accidentals
 
@@ -1056,27 +1096,6 @@ uncorrelated three and the unseeded control stay green.
 
 ---
 
-### Numbers are written `720`, not `720.0` — accepted, not a defect
-
-Java's `Double.toString` keeps the fractional zero on a whole number; JavaScript's
-`String(number)` does not. Every numeric attribute this port writes therefore differs from the
-reference by a trailing `.0` — **1488 occurrences** across the reference corpus, concentrated
-in `@date` (397), `@midi.pitch` (242), `@duration` (238), `@octave` (227) and `@accidentals`
-(227).
-
-**This is a deliberate, permanent divergence, decided by the repository owner (2026-08-20).**
-The two spellings parse to the same double, nothing downstream distinguishes them, and the
-shorter form is the better one. A Java-double formatter at every numeric write was considered
-and rejected: it would add a formatting layer to the whole output path to reproduce a
-difference nobody wants.
-
-The equivalence suites compare numbers by value (`tests/support/xmlByValue.ts`), so the two
-spellings compare equal with no normaliser. That covers the range where Java switches
-`Double.toString` to scientific notation (`>= 1e7` and `< 1e-3`) and JavaScript does not until
-`1e21`: `1.2345678E7` and `12345678` read as the same number.
-
----
-
 ### `MEI1` — the conversion leaves the MEI as it was
 
 |            |                                                                                                |
@@ -1454,17 +1473,10 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   on, and comparing every surviving score note's pitch, date, duration, velocity and millisecond
   times between the two runs, finds **nine altered notes, all nine reporting `ornamented: true`
   with a ref, and no altered-but-unmarked note anywhere**.
-- **Attribute order on a generated note is fixed here, not inherited.** Nothing in Java writes
-  these elements, so nothing binds the order; it is `date`, `midi.pitch`, `duration`, the
-  performance attributes, then the provenance family last. One visible consequence: a generated
-  note's `xml:id` sits where the principal's copy had it — after inherited attributes such as
-  `velocity` — while a hand-authored MSM note carries it first. No fixture and no schema cares,
-  and the alternative (rebuilding the attribute list) would reorder attributes the copy is meant
-  to preserve.
 - **Numbers are written the way this port writes every number.** `String(x)` gives `"0ticks"` and
   `"50%"` where Java's `Double.toString` would give `"0.0ticks"` and `"50.0%"`. Both satisfy the
-  schematron. This is the port-wide textual divergence recorded above, applied consistently
-  rather than specially.
+  schematron. This is the port-wide divergence recorded at the head of this file, applied
+  consistently rather than specially.
 
 ### 6.4 The provenance attributes
 

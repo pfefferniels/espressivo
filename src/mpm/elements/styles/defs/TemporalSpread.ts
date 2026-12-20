@@ -373,7 +373,7 @@ export class TemporalSpread {
    * `intensity`, `noteoff.shift` and `xml:id` are unchanged in v3. `alignment` is never written
    * here; its home is `ornamentDef`.
    *
-   * Attribute order is byte-visible, and follows the spec's own `temporalSpread` exemplum
+   * Attribute order follows the spec's own `temporalSpread` exemplum
    * (`temporalSpread.xml:45-48`: `frame.offset`, `frameLength`, `intensity`, `noteoff.shift`),
    * which is also the v2 order with `frame.offset` in `frame.start`'s slot.
    */

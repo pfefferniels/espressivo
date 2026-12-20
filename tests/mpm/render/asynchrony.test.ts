@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import {
-  computed,
   readPerformedNote,
   seedPerformance,
   type PerformedNote,
@@ -34,15 +33,14 @@ describe('asynchronyNotes', () => {
     expect(asynchronyNotes(rows, [])).toEqual(rows);
   });
 
-  it('shifts the onset and an end in the same span, in place, recording the span once', () => {
+  it('shifts the onset and an end in the same span, recording the span once', () => {
     const row = at(
       asynchronyNotes([timed(0, 100, 300, { duration: '360' })], [span(0, 720, 20)]),
       0,
     );
-    expect(row.millisecondsDate).toEqual(computed(120));
-    expect(row.millisecondsDateEnd).toEqual(computed(320));
+    expect(row.millisecondsDate).toEqual(120);
+    expect(row.millisecondsDateEnd).toEqual(320);
     expect(row.modified).toBe('as');
-    expect(row.appended).toEqual(timed(0, 100, 300, { duration: '360' }).appended);
   });
 
   it('floors the onset at 0 and the end one millisecond past the onset', () => {
@@ -50,8 +48,8 @@ describe('asynchronyNotes', () => {
       asynchronyNotes([timed(0, 10, 40, { duration: '360' })], [span(0, 720, -50)]),
       0,
     );
-    expect(row.millisecondsDate).toEqual(computed(0));
-    expect(row.millisecondsDateEnd).toEqual(computed(1));
+    expect(row.millisecondsDate).toEqual(0);
+    expect(row.millisecondsDateEnd).toEqual(1);
   });
 
   it('shifts an end in a later span by that span, from the onset that span gave none', () => {
@@ -62,9 +60,9 @@ describe('asynchronyNotes', () => {
       ),
       0,
     );
-    expect(row.millisecondsDate).toEqual(computed(120));
+    expect(row.millisecondsDate).toEqual(120);
     // 900 - 850 = 50, floored at 0 + 1 rather than at the onset the first span gave
-    expect(row.millisecondsDateEnd).toEqual(computed(50));
+    expect(row.millisecondsDateEnd).toEqual(50);
     expect(row.modified).toBe('a1 a2');
   });
 
@@ -73,9 +71,9 @@ describe('asynchronyNotes', () => {
       [timed(0, 100, 300), timed(720, 600, 900)],
       [span(0, 720, 20), span(720, Number.MAX_VALUE, 5)],
     );
-    expect(bare?.millisecondsDate).toEqual(computed(120));
-    expect(bare?.millisecondsDateEnd).toEqual(computed(300));
-    expect(later?.millisecondsDate).toEqual(computed(605));
+    expect(bare?.millisecondsDate).toEqual(120);
+    expect(bare?.millisecondsDateEnd).toEqual(300);
+    expect(later?.millisecondsDate).toEqual(605);
   });
 
   it('records no id where the span has none', () => {
