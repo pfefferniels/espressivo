@@ -420,7 +420,10 @@ and no inheritance or incidental data structures. In order:
    map the render indexes. `Performance.perform` reads its `Msm`'s tree as text the same way and
    makes a new `Msm` of what it writes. A change of resolution rescales the record
    (`convertPulsesPerQuarter` in `src/msm/record/time.ts`, over the time fields the entry table
-   marks), and reaches no element outside a map (PARITY.md §14). Remaining: pass one of
+   marks), and reaches no element outside a map (PARITY.md §14); so do meico's other passes over an
+   MSM, the expansion of its repeats (`resolveSequencingMaps` in `sequencing.ts`) and the removal
+   of its empty maps and rests (`prune.ts`), each a function from a record to a new one
+   (PARITY.md §15). Remaining: pass one of
    ornamentation, which runs on elements built from the record (move 3); and authoring on
    records, which retires the `Msm` and `Mpm` class families.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through

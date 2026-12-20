@@ -158,6 +158,12 @@ export type {
 export { readMsm, writeMsm } from './msm/record/xml.js';
 export type { MsmRead, MsmReadError, MsmLayout } from './msm/record/xml.js';
 export type * from './msm/record/document.js';
+// The passes over an MSM record: its repeats played out, its empty maps and its rests removed, its
+// resolution changed, and the two measures of its notes.
+export { resolveSequencingMaps } from './msm/record/sequencing.js';
+export type { ResolvedSequencing } from './msm/record/sequencing.js';
+export { deleteEmptyMaps, removeRests } from './msm/record/prune.js';
+export { convertPulsesPerQuarter, endDate, minimalPulsesPerQuarter } from './msm/record/time.js';
 // The MIDI export of an MSM record, plain and expressive.
 export { exportMidi, exportExpressiveMidi, fitVelocities } from './msm/midi.js';
 export type { MidiExportOptions } from './msm/midi.js';
