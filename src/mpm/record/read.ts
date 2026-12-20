@@ -49,10 +49,15 @@ export function numberText(field: Field<number>): string | null {
 }
 
 /**
- * The text of a number-or-name attribute (`@bpm`, `@volume`, `@transition.to`): its codec reads
- * a number only where `String` writes it back as written, so the text is the number's `String`
- * spelling or the name itself, exactly as written. Null where absent. O(1).
+ * The text of a number-or-name attribute (`@bpm`, `@volume`, `@transition.to`): a number as
+ * `String` spells it, whatever its spelling in the document, and a name as written. Null where
+ * absent. O(1).
  */
+// [knowledge] The renderer looks the attribute's raw text up among the style's definitions
+// before it reads a number from it (`numericBpmValue`), and the record holds any text Java reads
+// as a number as that number. A definition whose name reads as a number is therefore found under
+// different texts: for `bpm="120.0"` the renderer finds one named `"120.0"`, a reader of this
+// text one named `"120"`.
 export function levelText(field: Field<number | string>): string | null {
   return typeof field === 'number' ? String(field) : field;
 }

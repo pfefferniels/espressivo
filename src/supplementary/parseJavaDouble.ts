@@ -44,6 +44,20 @@ function trimJavaWhitespace(text: string): string {
 }
 
 /**
+ * `text` as Java's `Double.parseDouble` reads it, or null where Java throws: the grammar of
+ * {@link parseJavaDouble}, for a reader to whom a text that is not a number is a name rather
+ * than an error. The value may be `NaN` or `±Infinity` where the text says so. O(text).
+ */
+export function javaDoubleOrNull(text: string): number | null {
+  const trimmed = trimJavaWhitespace(text);
+
+  if (SPECIAL.test(trimmed)) return Number(trimmed);
+  if (!DECIMAL.test(trimmed)) return null;
+
+  return Number(trimmed.replace(/[fFdD]$/, ''));
+}
+
+/**
  * Parse `text` the way Java's `Double.parseDouble` would.
  *
  * @param text the raw attribute value
@@ -55,11 +69,8 @@ function trimJavaWhitespace(text: string): string {
  *   path let it reach their `create*` factory, which logs it and returns null.
  */
 export function parseJavaDouble(text: string, what: string): number {
-  const trimmed = trimJavaWhitespace(text);
-
-  if (SPECIAL.test(trimmed)) return Number(trimmed);
-  if (!DECIMAL.test(trimmed))
+  const value = javaDoubleOrNull(text);
+  if (value === null)
     throw new NumberFormatError(`Cannot parse ${what}: "${text}" is not a number.`);
-
-  return Number(trimmed.replace(/[fFdD]$/, ''));
+  return value;
 }

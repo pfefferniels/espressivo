@@ -176,7 +176,9 @@ report.dimensions.tempo.reworking; // how much MORE the script costs than d_temp
 Ops are delivered in **score order** and each carries its rank in cost order, because those are
 two different readings and both are wanted: a reader following along in the score walks the first,
 and "what matters most" is the second. Each op names the attributes it changes with their values
-on both sides and the difference in JND.
+on both sides and the difference in JND. An attribute changes when its value does, not its
+spelling: `bpm="120.0"` and `bpm="1.2E2"` are the tempo `bpm="120"` is, so no op names them,
+while a name such as `bpm="Allegro"` is compared as written.
 
 Three numbers come back per dimension and they are three numbers, not one reported thrice:
 `dCurve` is the distance — a lower bound — `scriptCost` is what the cheapest monotone script
