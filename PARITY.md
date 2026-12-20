@@ -92,14 +92,15 @@ What that covers:
   trailing `.0`, most often in `@date`, `@midi.pitch`, `@duration`, `@octave` and `@accidentals`;
   a part's opening `timeSignature` and `keySignature` are dated `0`, and a key signature's
   accidentals are `midi.pitch="5"` and `value="1"`.
-- Every number the render writes on a performed note (`date.perf`, `duration.perf`,
-  `date.end.perf`, `velocity`, `milliseconds.date`, `milliseconds.date.end`, `tuning.offset`,
-  the parked articulation values and the detuning) and on a channel volume entry: a note at the
-  default velocity carries `velocity="100"`. A number the render copies from the score, such as
-  `date.perf` from `@date`, is written as `String` writes the value, not as the score spelled it.
-- The order of a performed note's attributes. meico's passes add each attribute when they first
-  write it, so its order records which pass came first; here the write-back writes each attribute
-  where the element carries it and adds the rest after the score's own.
+- Every number of a performed MSM the record holds (§14): those the render writes on a performed
+  note (`date.perf`, `duration.perf`, `date.end.perf`, `velocity`, `milliseconds.date`,
+  `milliseconds.date.end`, `tuning.offset`, the parked articulation values and the detuning) and
+  on a channel volume entry, and those the score brought, such as `@date`: a note at the default
+  velocity carries `velocity="100"`, and a note the score dated `1440.0` is dated `1440`.
+- The order of a performed element's attributes. meico's passes add each attribute when they
+  first write it, so its order records which pass came first; here `writeMsm` writes the
+  attributes the record does not model first, as the score has them, and then each field the
+  record holds, in table order.
 - Java's scientific notation (`1.2345678E7`, `1.0E-4`, from `>= 1e7` and below `1e-3`) and the
   sign of zero: `1.2345678E7` and `12345678` are the same number, and `-0.0` equals `0` (the note
   in `tests/support/xmlByValue.ts` says why).
@@ -2155,20 +2156,37 @@ _Pinned:_ `tests/msm/midi.test.ts` ("the readings PARITY.md §13 records"), and 
 into the MIDI range in place, as meico does; `exportExpressiveMidi` leaves the record it exports
 as it was and plays the fitted velocities (`fitVelocities`).
 
-## 14. The renderer reads MSM entries as records
+## 14. The renderer renders the MSM record
 
-The render passes read each MSM entry they perform as its record (`readMsmEntry`), and a row of
-their tables (`PerformedNote` in `src/mpm/render/performedNotes.ts`) holds that record and no
-element: the facts a pass reads are the record's fields, found as §13 says, and a
-diagnostic quotes the record. Where the element readers found an attribute by
+`perform` (`src/mpm/render/perform.ts`) renders an MSM record into a new one. The facade reads the
+MSM text once (`readMsm`) and writes the performed record once, through the layout the read
+returned, each map the render indexes ordered as meico's `GenericMap` orders it (`writeMsm`,
+`performedLayout`); `Performance.perform` reads its `Msm`'s tree the same way and makes a new `Msm`
+of the text it writes. A map's table holds a row per entry `GenericMap` indexes, in its order
+(`indexedEntries` in `src/mpm/render/msmTables.ts`), and the row holds its entry's record
+(`PerformedNote` in `src/mpm/render/performedNotes.ts`); the maps the render makes,
+`channelVolumeMap` and `positionMap`, are records built in that order; a change of resolution
+rescales the record (`convertPulsesPerQuarter`). Pass one of ornamentation runs on elements built
+from the record of each score it ornaments, read back after.
+
+The record finds each attribute as §13 says. Where meico's renderer finds an attribute by
 `Helper.getAttribute`'s three lookups and another reader of meico finds it in no namespace alone,
-the record holds what all of them find. No reference fixture holds an input below, and the gate
-is unchanged.
+the record holds what all of them find: the first four rows depart from meico's renderer, toward
+its other reader. The record models the entries of maps, and no other element and no attribute
+outside its tables: the last rows. No reference fixture holds an input below, and the gate is
+unchanged; each row is pinned by a test that fails on the element trees.
 
-| Input                                                                                | Reading before                                                          | Reading now                                                                                                               |
-| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| an entry with `xml:duration` or `xml:date.end` and no attribute of that name in none | read, as meico's renderer reads it: `duration.perf`, `date.end.perf`    | absent, as meico's `convertPPQ` finds it: no `duration.perf` or `date.end.perf` from it                                   |
-| the referee note an articulation's date does not match, quoted in the diagnostic     | the element as written, with the performance attributes the passes gave | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
+| Input                                                                                                                            | Reading before                                                          | Reading now                                                                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| an entry with `xml:duration` or `xml:date.end` and no attribute of that name in none                                             | read, as meico's renderer reads it: `duration.perf`, `date.end.perf`    | absent, as meico's `convertPPQ` finds it: no `duration.perf` or `date.end.perf` from it                                   |
+| an entry of a map the render indexes, such as a `<pedal>`, with `xml:date` and no `@date`                                        | indexed, as meico's `GenericMap` indexes it: performed, in date order   | not indexed, as meico's `convertPPQ` finds no date: unperformed, after the entries the map indexes                        |
+| a `<timeSignature>` with `xml:numerator` or `xml:denominator` and no attribute of that name in none, under an accentuation       | read, as meico's metrical accentuation reads it                         | absent, as meico's MIDI export finds it: every beat, and every velocity the accentuation gives, NaN                       |
+| a `<part>` with `xml:name` and no `@name`                                                                                        | matched to the MPM part of that name, as meico's renderer matches it    | no name, as meico's MIDI export finds it: matched by number alone                                                         |
+| an `<accidental>` with `xml:value` and no `@value`, in the key a v3 ornament's diatonic steps read (§6)                          | read                                                                    | absent, as the MIDI export finds it: no accidental                                                                        |
+| a principal note of a note-generating ornament (§6) with an attribute the record does not model, such as `@staff`                | inherited by every note generated from it                               | not inherited: a generated note carries its principal's fields and no other attribute                                     |
+| an element outside a map with `@date`, `@date.end` or `@duration`, such as a header's, when the performance's resolution differs | rescaled, as meico's `convertPPQ` rescales every element                | as written: the record rescales the entries of maps                                                                       |
+| an MSM part no MPM part corresponds to, named in the diagnostic                                                                  | `@number` and `@name` as written, each found by `Helper.getAttribute`   | the record's: the number as `String` spells it (`07` is `7`), the name found in no namespace alone                        |
+| the referee note an articulation's date does not match, quoted in the diagnostic                                                 | the element as written, with the performance attributes the passes gave | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
 
-_Pinned:_ `tests/mpm/render/performedNotes.test.ts` ("reads @duration and @date.end in no
-namespace only", "quotes a row as its entry").
+_Pinned:_ `tests/mpm/render/msmReadings.test.ts`, and `tests/mpm/render/performedNotes.test.ts`
+("reads @duration and @date.end in no namespace only", "quotes a row as its entry").

@@ -1,5 +1,6 @@
 import { Element } from '../../../xml/XomTypes.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { genericMapOf } from '../../render/msmTables.js';
 import { DYNAMICS_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
@@ -168,7 +169,12 @@ export class DynamicsMap extends GenericMap {
     notes: PerformedNotes,
     report: Report = discard,
   ): { readonly notes: PerformedNotes; readonly channelVolumeMap: GenericMap | null } {
-    return renderDynamics(notes, this.instructions(), report);
+    const rendered = renderDynamics(notes, this.instructions(), report);
+    const { channelVolumeMap } = rendered;
+    return {
+      notes: rendered.notes,
+      channelVolumeMap: channelVolumeMap === null ? null : genericMapOf(channelVolumeMap),
+    };
   }
 
   /**

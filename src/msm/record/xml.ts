@@ -31,6 +31,7 @@ import {
   encodeField,
   nodeRef,
   writtenText,
+  type FieldsOf,
   type NodeRef,
 } from '../../fields/fields.js';
 import type {
@@ -41,7 +42,7 @@ import type {
   MsmPartRecord,
   MsmRecord,
 } from './document.js';
-import { MSM_TABLE, PART_TABLE, entryTable } from './tables.js';
+import { MSM_TABLE, PART_TABLE, entryTable, type ENTRY_TABLE } from './tables.js';
 
 /** A table row with its value type erased, so that one walk reads every table. */
 interface ErasedRow {
@@ -257,7 +258,27 @@ export interface MsmLayout {
     readonly nodes: readonly NodeRef[];
     /** Per node, the attributes read under a name other than their row's own, by row name. */
     readonly names: ReadonlyMap<NodeRef, ReadonlyMap<string, AttributeName>>;
+    /** Per map, how many of its first entries lead its element ({@link withMapsOrdered}). */
+    readonly ordered: ReadonlyMap<NodeRef, number>;
   };
+}
+
+/**
+ * `layout`, writing each map of `ordered` as meico's `GenericMap` orders a map it indexes: the
+ * elements of the record map's first `ordered.get(map)` entries first, in record order, new ones
+ * among them, and every other node of the map after them, text included, in the order
+ * {@link writeMsm} leaves it in. A map ordered by `layout` already is ordered by `ordered`
+ * instead.
+ *
+ * Precondition: each key of `ordered` is the ref of a map `layout` read, and its count is at
+ * most the entries of the map the record written holds. O(maps of `ordered`).
+ */
+export function withMapsOrdered(
+  layout: MsmLayout,
+  ordered: ReadonlyMap<NodeRef, number>,
+): MsmLayout {
+  const inner = layout[LAYOUT];
+  return { [LAYOUT]: { ...inner, ordered: new Map([...inner.ordered, ...ordered]) } };
 }
 
 /** A document read: its record, and the layout that writes it back. */
@@ -345,7 +366,10 @@ export function readMsm(text: string): Result<MsmRead, MsmReadError> {
   });
   const nodes: NodeRef[] = [];
   refsOf(record, nodes);
-  return ok({ record, layout: { [LAYOUT]: { skeleton: root.toXML(), nodes, names } } });
+  return ok({
+    record,
+    layout: { [LAYOUT]: { skeleton: root.toXML(), nodes, names, ordered: new Map() } },
+  });
 }
 
 /**
@@ -374,6 +398,39 @@ export function readMsmElement(root: Element): MsmRecord {
  */
 export function readMsmEntry(element: Element): MsmEntryRecord {
   return readEntry(element, { refOf: new Map(), names: null });
+}
+
+/**
+ * A new entry named `localName`, holding `fields` and null in every other field, with no
+ * children and no ref: an entry `writeMsm` writes as a new element. O(fields of the table).
+ */
+export function msmEntry(
+  localName: string,
+  fields: Partial<FieldsOf<typeof ENTRY_TABLE>>,
+): MsmEntryRecord {
+  return { ...(entryRead(localName).template as MsmEntryRecord), localName, ...fields };
+}
+
+/**
+ * A new element for `entry` alone, in no namespace: its fields in table order, each in its
+ * codec's spelling or as it was read where malformed (`writtenText`), and its children, each such
+ * an element. O(subtree).
+ */
+export function entryElement(entry: MsmEntryRecord): Element {
+  const element = new Element(entry.localName);
+  writeFields(element, entry, writtenText);
+  for (const child of entry.children) element.appendChild(entryElement(child));
+  return element;
+}
+
+/**
+ * A new element for `map` alone, in no namespace, holding an {@link entryElement} per entry, in
+ * order. O(subtree).
+ */
+export function mapElement(map: MsmMapRecord): Element {
+  const element = new Element(map.localName);
+  for (const entry of map.entries) element.appendChild(entryElement(entry));
+  return element;
 }
 
 /** The rows `node`'s fields are written with; null for a node that holds none. */
@@ -447,20 +504,22 @@ function insertBefore(element: Element, next: Element | null, container: Element
   else container.insertChild(element, container.indexOf(next));
 }
 
-/** The state of one {@link writeMsm} call: the skeleton's elements, and the layout's names. */
+/** The state of one {@link writeMsm} call: the skeleton's elements, and the layout's names and orders. */
 interface Fill {
   readonly order: readonly Element[];
   readonly names: ReadonlyMap<NodeRef, ReadonlyMap<string, AttributeName>>;
+  readonly ordered: ReadonlyMap<NodeRef, number>;
 }
 
 /**
- * Bring the element children of `element` that are record nodes to what `node` holds. A
- * laid-out child keeps its place while the record keeps the document's order, and is moved right
- * before its record successor otherwise, or to the end where it has none; a new child is put
- * there too. O(subtree).
+ * Bring the element children of `element` that are record nodes to what `node` holds, and return
+ * their elements in record order. A laid-out child keeps its place while the record keeps the
+ * document's order, and is moved right before its record successor otherwise, or to the end
+ * where it has none; a new child is put there too. O(subtree).
  */
-function writeChildren(element: Element, node: Node, fill: Fill): void {
+function writeChildren(element: Element, node: Node, fill: Fill): readonly Element[] {
   const children = childrenOf(node);
+  const elements: Element[] = [];
   let next: Element | null = null;
   let reached = Infinity;
   for (let index = children.length - 1; index >= 0; index -= 1) {
@@ -478,8 +537,10 @@ function writeChildren(element: Element, node: Node, fill: Fill): void {
       }
       writeNode(childElement, child, fill);
     }
+    elements.push(childElement);
     next = childElement;
   }
+  return elements.reverse();
 }
 
 /** A new element for `node`, in no namespace, holding its fields and children. O(subtree). */
@@ -490,11 +551,16 @@ function createElement(node: Node, fill: Fill): Element {
   return element;
 }
 
-/** Fill the laid-out `element` and its subtree with what `node` says. O(subtree). */
+/**
+ * Fill the laid-out `element` and its subtree with what `node` says, and bring the children
+ * the layout orders to its front. O(subtree).
+ */
 function writeNode(element: Element, node: Node, fill: Fill): void {
   const names = node.ref === null ? undefined : fill.names.get(node.ref);
   writeFields(element, node, writtenText, names);
-  writeChildren(element, node, fill);
+  const children = writeChildren(element, node, fill);
+  const leading = node.ref === null ? undefined : fill.ordered.get(node.ref);
+  if (leading !== undefined) element.reorderChildren(children.slice(0, leading));
 }
 
 /**
@@ -515,7 +581,7 @@ function writeNode(element: Element, node: Node, fill: Fill): void {
  * each field holds a value its codec decodes from its own encoding. O(text + nodes × fields).
  */
 export function writeMsm(record: MsmRecord, layout: MsmLayout): string {
-  const { skeleton, nodes, names } = layout[LAYOUT];
+  const { skeleton, nodes, names, ordered } = layout[LAYOUT];
   const parsed = parse(skeleton);
   // The skeleton is a tree's serialization; parsing is deterministic.
   if (!parsed.ok) throw new Error(`the layout's skeleton does not parse: ${parsed.error.message}`);
@@ -525,6 +591,6 @@ export function writeMsm(record: MsmRecord, layout: MsmLayout): string {
   const keptRefs = new Set(kept);
   for (const ref of nodes)
     if (!keptRefs.has(ref)) elementAt(order, ref, 'the layout of a record node').detach();
-  writeNode(root, record, { order, names });
+  writeNode(root, record, { order, names, ordered });
   return root.toXML();
 }

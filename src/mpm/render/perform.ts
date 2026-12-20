@@ -5,10 +5,20 @@
  *
  * Port of meico.mpm.elements.Performance's `perform`.
  */
-import type { Element } from '../../xml/XomTypes.js';
-import { firstChildElement, getAttributeValue } from '../../xml/tree.js';
-import { filterMap, isOk, pipe, unwrapOr } from '../../prelude/index.js';
-import type { Msm } from '../../msm/Msm.js';
+import { Element } from '../../xml/XomTypes.js';
+import { filterMap, isOk, pipe } from '../../prelude/index.js';
+import { parsedInteger } from '../../fields/read.js';
+import { writtenText } from '../../fields/fields.js';
+import { INTEGER_CODEC } from '../../xml/attributeTable.js';
+import type {
+  MsmDatedRecord,
+  MsmEntryRecord,
+  MsmMapRecord,
+  MsmPartRecord,
+  MsmRecord,
+} from '../../msm/record/document.js';
+import { entryElement, readMsmEntry } from '../../msm/record/xml.js';
+import { convertPulsesPerQuarter } from '../../msm/record/time.js';
 import {
   ARTICULATION_MAP,
   ASYNCHRONY_MAP,
@@ -40,15 +50,18 @@ import {
   pulsesPerQuarterOf,
   type EnvironmentView,
 } from '../record/view.js';
-import { correspondingPart, partIdentity, type PartIdentity } from '../read/parts.js';
+import { correspondingPart, msmPartIdentity, type PartIdentity } from '../read/parts.js';
+import type { PerformedNotes, TimeSignature } from './performedNotes.js';
 import {
-  readPerformedNotes,
-  readSeededPerformedNotes,
-  readTimeSignatures,
-  writePerformedNotes,
-  type PerformedNotes,
-  type TimeSignature,
-} from './performedNotes.js';
+  GLOBAL_MAPS,
+  PART_MAPS,
+  inIndexOrder,
+  mapIndex,
+  tableOf,
+  timeSignaturesOf,
+  writtenMap,
+  type MapTable,
+} from './msmTables.js';
 import { StyleDefinitions, type RenderScope } from './scope.js';
 import { readTempoInstructions, renderTempo, type TempoInstructions } from './tempo.js';
 import { readRubatoInstructions, renderRubato, type RubatoInstructions } from './rubato.js';
@@ -165,15 +178,6 @@ interface Performance {
   readonly definitions: StyleDefinitions;
 }
 
-/**
- * One collected MSM map and its table of performed entries, read and seeded once
- * ({@link collectMaps}) and written back once, when its scope is rendered.
- */
-interface MapTable {
-  readonly map: GenericMap;
-  readonly notes: PerformedNotes;
-}
-
 /** The MSM maps of one scope, each read into a seeded table for the render passes. */
 interface CollectedMaps {
   /**
@@ -185,12 +189,15 @@ interface CollectedMaps {
   /** The index in `tables` of the pedal map's; null for a scope without one. */
   readonly pedal: number | null;
   /** The scope's `timeSignatureMap`, which metrical accentuation reads its beats from. */
-  readonly timeSignatureMap: GenericMap | null;
+  readonly timeSignatureMap: MsmMapRecord | null;
 }
 
-/** {@link CollectedMaps} for a part, which additionally has a `score`. */
+/**
+ * {@link CollectedMaps} for a part, which additionally has a `score`: the map as the part render
+ * holds it, in index order, and its index in the part's `<dated>`.
+ */
 interface PartMaps extends CollectedMaps {
-  readonly score: GenericMap | null;
+  readonly score: { readonly index: number; readonly map: MsmMapRecord } | null;
 }
 
 /** The two maps a part's voices stage creates ({@link renderPartVoices}). */
@@ -223,7 +230,7 @@ interface VoicedPartTable extends PartTable, PartVoices {}
  * Three ordering edges follow from these shapes alone, since a stage cannot be handed a field no
  * earlier stage has produced:
  *
- * - `convertPPQ` runs first: {@link cloneForRender} is the only producer of a `clone`, and every
+ * - the change of resolution runs first: {@link cloneForRender} is the only producer of a `clone`, and every
  *   later stage requires one.
  * - {@link renderGlobal} runs before the parts: it is the only producer of a {@link GlobalRender},
  *   which {@link renderParts} requires.
@@ -233,17 +240,17 @@ interface VoicedPartTable extends PartTable, PartVoices {}
  *   nothing to accentuate.
  *
  * A fourth is enforced by an absence: `msm` is in {@link RenderInput} and in nothing after it, so
- * no stage past the clone can reach the caller's document.
+ * no stage past the clone can reach the caller's record.
  */
 interface RenderInput {
   readonly ctx: RenderContext;
-  readonly msm: Msm;
+  readonly msm: MsmRecord;
 }
 
-/** {@link RenderInput} after stage 1: the caller's MSM is gone, its rescaled copy is here. */
+/** {@link RenderInput} after stage 1: the caller's MSM is gone, its rescaled record is here. */
 interface ClonedMsm {
   readonly ctx: RenderContext;
-  readonly clone: Msm;
+  readonly clone: MsmRecord;
 }
 
 /** {@link ClonedMsm} after stage 2. */
@@ -261,13 +268,12 @@ interface WithGlobalRender extends ClonedMsm {
  * from being rendered before that has happened.
  */
 interface GlobalRender {
-  readonly timeSignatureMap: GenericMap | null;
+  readonly timeSignatureMap: MsmMapRecord | null;
 }
 
 /**
- * Render `performance` into `msm`: an **augmented copy** of `msm` carrying millisecond timing,
- * velocities, articulation and ornamentation. `msm` is never modified — the first thing this does
- * is clone it.
+ * Render `performance` into `msm`: a new record, `msm` augmented with millisecond timing,
+ * velocities, articulation and ornamentation. `msm` is a value and stays as it was.
  *
  * ## The stage order is the algorithm
  *
@@ -276,7 +282,7 @@ interface GlobalRender {
  * must this. The three stages are folded over a state that is declared one interface per
  * boundary — {@link RenderInput} → {@link ClonedMsm} → {@link WithGlobalRender}:
  *
- * 1. {@link cloneForRender} — clone, rename, and rescale to this performance's PPQ.
+ * 1. {@link cloneForRender} — rescale to this performance's PPQ.
  * 2. {@link renderGlobal} — the MSM's global maps.
  * 3. {@link renderParts} — every MSM part, one at a time, via {@link renderPart}.
  *
@@ -284,8 +290,8 @@ interface GlobalRender {
  * {@link PartMaps}: collect the MSM maps, run the symbolic passes, cross into the millisecond
  * domain with the tempo pass, then run the millisecond passes. Each scope reads its maps into
  * tables of performed entries once, every pass maps tables to new tables, and the scope writes
- * them back onto the clone once, at its end ({@link renderGlobal}, {@link writePart}). What
- * writes the clone in between is named where it happens: the voices stage appends the maps it
+ * them back into the record once, at its end ({@link renderGlobal}, {@link writePart}). What
+ * changes the record in between is named where it happens: the voices stage appends the maps it
  * makes, the global ornaments are distributed onto the parts' scores, and a part's own
  * ornaments run their first pass on its score ({@link renderPartOrnamentation}).
  *
@@ -332,12 +338,16 @@ interface GlobalRender {
  * argument to every stage that can advance it and is otherwise inert.
  *
  * Preconditions: `performance` has a non-empty `@name` (`renderedPerformancesOf`).
- * Postconditions: the result is a new `Msm`; `msm` and `performance` are as they were. The
+ * Postconditions: the result is a new record; `msm` and `performance` are as they were. The
  * diagnostics go to `options.onDiagnostic`: each instruction's readings where its pass reads it,
  * and each style's definitions the first time a map of the render looks the style up.
  * O(notes × instructions at their dates + entries of every map), plus the passes' own costs.
  */
-export function perform(performance: PerformanceRecord, msm: Msm, options?: RenderOptions): Msm {
+export function perform(
+  performance: PerformanceRecord,
+  msm: MsmRecord,
+  options?: RenderOptions,
+): MsmRecord {
   // One context per call, local to it, passed by reference down the render chain. It is
   // never stored anywhere that outlives this function (RULE I1, boundary 6).
   const ctx = renderContext(options);
@@ -353,14 +363,12 @@ export function perform(performance: PerformanceRecord, msm: Msm, options?: Rend
     definitions: new StyleDefinitions(),
   };
 
-  const rendered = pipe(
+  return pipe(
     { ctx, msm },
     (state) => cloneForRender(state, read),
     (state) => renderGlobal(state, read),
     (state) => renderParts(state, read),
   );
-
-  return rendered.clone;
 }
 
 /** The scope a map of `environment` resolves its styles in. */
@@ -451,49 +459,44 @@ function readPartInstructions(
 }
 
 /**
- * The MSM map named `mapName` under `msmDated`, wrapped in a {@link GenericMap}; null where the
- * MSM has none, or none that wraps.
+ * The maps named in `mapNames` that `msmDated` has, the first of each name, each read into a
+ * seeded table, in that order — the order rubato and tempo walk them.
  */
-function msmMap(mapName: string, msmDated: Element | null): GenericMap | null {
-  if (msmDated === null) return null;
-  const e = firstChildElement(mapName, msmDated);
-  if (e === null) return null;
-  const m = GenericMap.createGenericMap(e);
-  return isOk(m) ? m.value : null;
-}
-
-/**
- * `map` read into a table and seeded (`seedPerformance`): `date.perf` (always), plus
- * `duration.perf` and `date.end.perf` where the symbolic counterparts exist, and an empty
- * `modified`. Every render pass edits these and leaves the symbolic `date`/`duration`/`date.end`
- * untouched, so the original musical time stays readable next to the performed time.
- * O(entries × attributes per entry).
- */
-function seededTable(map: GenericMap): MapTable {
-  return { map, notes: readSeededPerformedNotes(map) };
-}
-
-/**
- * The maps named in `mapNames` that `msmDated` has, each read into a seeded table, in that
- * order — the order rubato and tempo walk them.
- */
-function collectMaps(msmDated: Element | null, mapNames: readonly string[]): CollectedMaps {
+function collectMaps(msmDated: MsmDatedRecord | null, mapNames: readonly string[]): CollectedMaps {
   const tables: MapTable[] = [];
   let pedal: number | null = null;
-  let timeSignatureMap: GenericMap | null = null;
+  let timeSignatureMap: MsmMapRecord | null = null;
   for (const name of mapNames) {
-    const map = msmMap(name, msmDated);
-    if (map === null) continue;
+    const index = mapIndex(msmDated, name);
+    const map = index === null ? undefined : msmDated?.maps[index];
+    if (map === undefined) continue;
     if (name === 'pedalMap') pedal = tables.length;
     if (name === 'timeSignatureMap') timeSignatureMap = map;
-    tables.push(seededTable(map));
+    tables.push(tableOf(map, index, true));
   }
   return { tables, pedal, timeSignatureMap };
 }
 
-/** Every table of `tables`, written back onto its map ({@link writePerformedNotes}). */
-function writeTables(tables: readonly (MapTable | null)[]): void {
-  for (const table of tables) if (table !== null) writePerformedNotes(table.map, table.notes);
+/**
+ * `dated` with each map a table of `tables` was read from replaced by the map the table is
+ * written back as (`writtenMap`), and `made` appended: the scope's write-back, once. O(entries).
+ */
+function writeTables(
+  dated: MsmDatedRecord,
+  tables: readonly MapTable[],
+  made: readonly MsmMapRecord[] = [],
+): MsmDatedRecord {
+  const written = new Map(filterMap(tables, (t) => (t.index === null ? null : [t.index, t])));
+  return {
+    ...dated,
+    maps: [
+      ...dated.maps.map((map, i) => {
+        const table = written.get(i);
+        return table === undefined ? map : writtenMap(table);
+      }),
+      ...made,
+    ],
+  };
 }
 
 /** `collected` with the table at `index` mapped by `f`; every other table as it is. */
@@ -526,101 +529,183 @@ function imprecisePedal<C extends CollectedMaps>(
 }
 
 /**
- * Stage 1. The copy every later stage mutates, named after the performance and rescaled:
- * `convertPPQ` rewrites every symbolic `date`, `date.end` and `duration` to this performance's
- * resolution, and everything downstream assumes that has already happened.
+ * Stage 1. The record every later stage renders, rescaled: `convertPulsesPerQuarter` rewrites
+ * every symbolic `date`, `date.end` and `duration` to this performance's resolution, and
+ * everything downstream assumes that has already happened.
  *
  * The returned state is built field by field rather than spread from the input, which is what
- * drops `msm`: past this line the caller's document is unreachable from the fold.
+ * drops `msm`: past this line the caller's record is unreachable from the fold.
  */
 function cloneForRender(state: RenderInput, performance: Performance): ClonedMsm {
-  const clone = state.msm.clone();
-  const origFile = clone.getFile();
-  if (origFile !== null) {
-    const dotIdx = origFile.lastIndexOf('.');
-    const base = dotIdx > 0 ? origFile.substring(0, dotIdx) : origFile;
-    clone.setFile(`${base}_${performance.name}.msm`);
-  }
-
-  clone.convertPPQ(performance.ppq);
-  return { ctx: state.ctx, clone };
+  return { ctx: state.ctx, clone: convertPulsesPerQuarter(state.msm, performance.ppq) };
 }
 
 /**
  * Stage 2. The MSM's *global* maps, as a fold of three stages over {@link CollectedMaps}: they
- * get their `.perf` attributes, global ornamentation is distributed to the parts it affects,
+ * get their `.perf` values, global ornamentation is distributed to the parts it affects,
  * rubato and tempo turn symbolic dates into milliseconds, and asynchrony and timing imprecision
  * then shift them.
  *
  * The projection at the end is what stage 3 requires: see {@link GlobalRender}.
  */
 function renderGlobal(state: ClonedMsm, performance: Performance): WithGlobalRender {
-  const { clone, ctx } = state;
+  const { ctx } = state;
   const mpm = readGlobalInstructions(performance, ctx);
-  // `Msm.getGlobal()` answers null for an MSM with no `<global>`, and that null flows on
-  // into `collectGlobalMaps`, which takes `Element | null`.
-  const globalElt = clone.getGlobal();
-  const globalDated = globalElt === null ? null : firstChildElement('dated', globalElt);
-
+  const globalDated = state.clone.global?.dated ?? null;
+  const collected = collectGlobalMaps(globalDated);
+  const clone = distributeGlobalOrnamentation(state.clone, performance, ctx);
   const rendered = pipe(
-    collectGlobalMaps(globalDated),
-    (collected) => distributeGlobalOrnamentation(collected, clone, performance, ctx),
-    (collected) => renderGlobalTiming(collected, mpm, performance, ctx),
-    (collected) => renderGlobalMilliseconds(collected, mpm, ctx),
+    collected,
+    (c) => renderGlobalTiming(c, mpm, performance, ctx),
+    (c) => renderGlobalMilliseconds(c, mpm, ctx),
   );
   // The scope's write-back, once, before any part reads the global time signatures.
-  writeTables(rendered.tables);
-
-  return { ...state, global: { timeSignatureMap: rendered.timeSignatureMap } };
+  const global =
+    clone.global === null || globalDated === null
+      ? clone.global
+      : { ...clone.global, dated: writeTables(globalDated, rendered.tables) };
+  return {
+    ctx,
+    clone: { ...clone, global },
+    global: { timeSignatureMap: rendered.timeSignatureMap },
+  };
 }
 
 /**
  * The MSM's global maps, each read into a seeded table, in collection order — the order the
  * rubato and tempo passes walk them in.
  */
-function collectGlobalMaps(globalDated: Element | null): At<CollectedMaps, 'symbolic'> {
+function collectGlobalMaps(globalDated: MsmDatedRecord | null): At<CollectedMaps, 'symbolic'> {
   // Entering the first phase: every table has just seeded `date.perf` from `date`, so the
   // performed dates are exactly the symbolic ones.
-  return collectMaps(globalDated, [
-    'keySignatureMap',
-    'timeSignatureMap',
-    'sectionMap',
-    'sequencingMap',
-    'markerMap',
-    'pedalMap',
-  ]) as At<CollectedMaps, 'symbolic'>;
+  return collectMaps(globalDated, GLOBAL_MAPS) as At<CollectedMaps, 'symbolic'>;
 }
 
 /**
  * Global ornamentation: pass one of the global ornamentation map over the scores of every MSM
  * part it reaches ({@link affectedByGlobalMap}), together, so that one ornament may name notes in
- * several parts. It adds modifier attributes to the affected parts' notes; those become
- * performance attributes in the per-part processing further down.
- *
- * It reads nothing from the folded state and returns it untouched, hence generic in the state
- * rather than tied to a phase. Its effect is on the *parts*' scores, and what keeps the part
- * stages downstream of it is {@link GlobalRender}, not this return value.
+ * several parts ({@link ornamentScores}). It adds modifier values to the affected parts' notes,
+ * and the notes a v3 ornament generates; those become performance values in the per-part
+ * processing further down. `msm` with those scores replaced; `msm` itself where there is no
+ * global ornamentation map or no score it reaches.
  */
-function distributeGlobalOrnamentation<S>(
-  collected: S,
-  clone: Msm,
+function distributeGlobalOrnamentation(
+  msm: MsmRecord,
   performance: Performance,
   ctx: RenderContext,
-): S {
+): MsmRecord {
   const found = mapInEffect(ORNAMENTATION_MAP, null, performance);
-  if (found === null) return collected;
-  const scores = filterMap(affectedByGlobalMap(clone, ORNAMENTATION_MAP, performance), (part) => {
-    const score = firstChildElement('score', firstChildElement('dated', part));
-    return score === null ? null : unwrapOr(GenericMap.createGenericMap(score), null);
+  if (found === null) return msm;
+  const affected = new Set(affectedByGlobalMap(msm, ORNAMENTATION_MAP, performance));
+  const scores = filterMap(msm.parts, (part, index) => {
+    if (!affected.has(index)) return null;
+    const score = mapIndex(part.dated, 'score');
+    return score === null || part.dated === null
+      ? null
+      : { part: index, score, map: inIndexOrder(part.dated.maps[score] as MsmMapRecord) };
   });
-  if (scores.length === 0) return collected;
-  applyOrnaments(
+  if (scores.length === 0) return msm;
+  const ornamented = ornamentScores(
     readOrnamentationInstructions(found.map, found.scope, ctx.report),
-    scores,
+    msm,
+    scores.map(({ part, map }) => ({ part, map })),
+    ctx,
+  );
+  const byPart = new Map(scores.map((score, i) => [score.part, { ...score, i }] as const));
+  return {
+    ...msm,
+    parts: msm.parts.map((part, index) => {
+      const score = byPart.get(index);
+      if (score === undefined || part.dated === null) return part;
+      const map = ornamented[score.i] as MsmMapRecord;
+      const maps = part.dated.maps.map((m, i) => (i === score.score ? map : m));
+      return { ...part, dated: { ...part.dated, maps } };
+    }),
+  };
+}
+
+/** A part's score, by the index of the part in the MSM, and the map as it stands. */
+interface PartScore {
+  readonly part: number;
+  readonly map: MsmMapRecord;
+}
+
+/**
+ * Pass one of `ornaments` over `scores`, each the score of a part of `msm`, run on elements
+ * built from them (`entryElement`) and read back (`readMsmEntry`): an entry read back keeps its
+ * ref and its children, and a note an ornament generates is a new entry. Each score's element
+ * stands in its part's `<dated>` beside the part's first `keySignatureMap`, and the MSM's global
+ * one in `<global><dated>`, as the v3 instantiation looks the key up (`readKeyFifths`).
+ * Postcondition: per score, its map with the ornaments applied, in its order. O(notes of the
+ * scores + the key signature maps), plus `applyOrnaments`.
+ */
+function ornamentScores(
+  ornaments: readonly OrnamentEntry[],
+  msm: MsmRecord,
+  scores: readonly PartScore[],
+  ctx: RenderContext,
+): MsmMapRecord[] {
+  // [knowledge] The first pass runs on elements: it finds the notes it targets as elements, and
+  // a v3 ornament clones its principal's element into the notes it generates. An element is
+  // built from the record alone, so a generated note inherits the fields of its principal and
+  // nothing the record does not model (PARITY.md §14).
+  const root = new Element('msm');
+  const dated = (parent: Element, name: string): Element => {
+    const scope = new Element(name);
+    const inner = new Element('dated');
+    scope.appendChild(inner);
+    parent.appendChild(scope);
+    return inner;
+  };
+  const keysInto = (into: Element, from: MsmDatedRecord | null): void => {
+    const index = mapIndex(from, 'keySignatureMap');
+    const keys = index === null ? undefined : from?.maps[index];
+    if (keys !== undefined) into.appendChild(builtMap(inIndexOrder(keys)).element);
+  };
+  keysInto(dated(root, 'global'), msm.global?.dated ?? null);
+  const built = scores.map(({ part, map }) => {
+    const into = dated(root, 'part');
+    keysInto(into, msm.parts[part]?.dated ?? null);
+    const one = builtMap(map);
+    into.appendChild(one.element);
+    return one;
+  });
+  applyOrnaments(
+    ornaments,
+    filterMap(built, ({ element }) => {
+      const wrapped = GenericMap.createGenericMap(element);
+      return isOk(wrapped) ? wrapped.value : null;
+    }),
     ctx.options.expandOrnaments ?? DEFAULT_EXPAND_ORNAMENTS,
     ctx.report,
   );
-  return collected;
+  return built.map(({ map, element, entries }) => ({
+    ...map,
+    entries: element
+      .getChildElements()
+      .toArray()
+      .map((e) => {
+        const read = readMsmEntry(e);
+        const was = entries.get(e);
+        return was === undefined ? read : { ...read, ref: was.ref, children: was.children };
+      }),
+  }));
+}
+
+/** `map` as a new element, and the entry each of its child elements was built from. */
+function builtMap(map: MsmMapRecord): {
+  readonly map: MsmMapRecord;
+  readonly element: Element;
+  readonly entries: ReadonlyMap<Element, MsmEntryRecord>;
+} {
+  const element = new Element(map.localName);
+  const entries = new Map<Element, MsmEntryRecord>();
+  for (const entry of map.entries) {
+    const child = entryElement(entry);
+    entries.set(child, entry);
+    element.appendChild(child);
+  }
+  return { map, element, entries };
 }
 
 /**
@@ -646,9 +731,9 @@ function renderGlobalTiming(
   ctx: RenderContext,
 ): At<CollectedMaps, 'milliseconds'> {
   const { rubato } = mpm;
-  const tables = collected.tables.map(({ map, notes }) => {
-    const displaced = rubato === null ? notes : renderRubato(notes, rubato);
-    return { map, notes: renderTempo(displaced, performance.ppq, mpm.tempo, ctx.report) };
+  const tables = collected.tables.map((table) => {
+    const displaced = rubato === null ? table.notes : renderRubato(table.notes, rubato);
+    return { ...table, notes: renderTempo(displaced, performance.ppq, mpm.tempo, ctx.report) };
   });
   return { ...collected, tables } as CollectedMaps as At<CollectedMaps, 'milliseconds'>;
 }
@@ -673,53 +758,53 @@ function renderGlobalMilliseconds(
  * performed — it just falls back to the global maps throughout — but a part with no
  * `<dated>` is skipped entirely, since there is nothing to render into.
  */
-function renderParts(state: WithGlobalRender, performance: Performance): WithGlobalRender {
-  for (const msmPart of state.clone.getParts()) {
+function renderParts(state: WithGlobalRender, performance: Performance): MsmRecord {
+  const parts = state.clone.parts.map((msmPart) => {
     const mpmPart = correspondingPart(
-      partIdentity(msmPart),
+      msmPartIdentity(msmPart),
       performance.parts,
       (part) => part.identity,
     );
     if (mpmPart === null)
       state.ctx.report(
-        `No MPM part found that corresponds to MSM part ${getAttributeValue('number', msmPart)} "${getAttributeValue('name', msmPart)}"`,
+        `No MPM part found that corresponds to MSM part ${writtenText(INTEGER_CODEC, msmPart.number) ?? ''} "${msmPart.name ?? ''}"`,
       );
-
-    const dated = firstChildElement('dated', msmPart);
-    if (dated === null) continue;
-    renderPart(dated, mpmPart?.environment ?? null, state, performance);
-  }
-  return state;
+    const { dated } = msmPart;
+    if (dated === null) return msmPart;
+    return {
+      ...msmPart,
+      dated: renderPart(dated, mpmPart?.environment ?? null, state, performance),
+    };
+  });
+  return { ...state.clone, parts };
 }
 
 /**
  * One part. {@link collectPartMaps} reads the score and the part's other maps into tables of
  * performed entries, once; every stage maps those tables to new tables as pure functions, each
- * map's where the reference renders it; and {@link writePart} writes them back onto the clone,
- * once. A part's own ornaments run their first pass on the score's elements, and the score's
- * table is written before it and read back after ({@link renderPartOrnamentation}). Every other
- * pass reads and writes nothing but the tables, so nothing writes an element between a read and
- * the next write-back, which would write over it ({@link writePerformedNotes}).
+ * map's where the reference renders it; and {@link writePart} writes them back into the part's
+ * `<dated>`, once. A part's own ornaments run their first pass on elements built from the score
+ * as its table holds it, read back into the table after ({@link renderPartOrnamentation}).
  *
- * The chain returns nothing. Everything it produced is in the clone's XML.
+ * Postcondition: `dated` as performed, a new record.
  */
 function renderPart(
-  dated: Element,
+  dated: MsmDatedRecord,
   mpmPart: EnvironmentView | null,
   state: WithGlobalRender,
   performance: Performance,
-): void {
+): MsmDatedRecord {
   const { ctx, global } = state;
   const mpm = readPartInstructions(mpmPart, performance, ctx);
   const { ppq } = performance;
-  pipe(
+  return pipe(
     renderPartLoudness(dated, mpm, global, ppq, ctx),
     (part) => renderPartArticulation(part, mpm, ctx),
     (part) => renderPartRubato(part, mpm),
-    (part) => renderPartOrnamentation(part, mpm, ctx),
+    (part) => renderPartOrnamentation(part, mpm, state.clone, ctx),
     (part) => renderPartTiming(part, mpm, ppq, ctx),
     (part) => renderPartMilliseconds(part, mpm, ppq, ctx),
-    (part) => writePart(part),
+    (part) => writePart(part, dated),
   );
 }
 
@@ -728,7 +813,7 @@ function renderPart(
  * loudness: dynamics, metrical accentuation, then a global map's figures.
  */
 function renderPartLoudness(
-  dated: Element,
+  dated: MsmDatedRecord,
   mpm: PartInstructions,
   global: GlobalRender,
   ppq: number,
@@ -736,7 +821,7 @@ function renderPartLoudness(
 ): At<VoicedPartTable, 'symbolic'> {
   return pipe(
     collectPartMaps(dated),
-    (part) => renderPartVoices(part, dated, mpm, ctx),
+    (part) => renderPartVoices(part, mpm, ctx),
     (part) => renderPartAccentuation(part, mpm, global, ppq),
     // a global map's figures last, once both passes their loudness is read from have run
     (part) => renderGlobalFigureLoudness(part, mpm, global, ppq, ctx),
@@ -747,22 +832,16 @@ function renderPartLoudness(
  * The part's score and its other MSM maps, each read into a seeded table ({@link collectMaps}).
  * The score's table is the part's `notes`; the rest are walked after it, in collection order.
  */
-function collectPartMaps(dated: Element): At<PartTable, 'symbolic'> {
-  const score = msmMap('score', dated);
-  const others = collectMaps(dated, [
-    'keySignatureMap',
-    'timeSignatureMap',
-    'sectionMap',
-    'sequencingMap',
-    'markerMap',
-    'programChangeMap',
-    'pedalMap',
-  ]);
+function collectPartMaps(dated: MsmDatedRecord): At<PartTable, 'symbolic'> {
+  const index = mapIndex(dated, 'score');
+  const map = index === null ? undefined : dated.maps[index];
+  const score = index === null || map === undefined ? null : { index, map: inIndexOrder(map) };
+  const others = collectMaps(dated, PART_MAPS);
   // Entering the first phase, as in {@link collectGlobalMaps}: the tables have just seeded each
   // row's `date.perf` from its `date`, so nothing has displaced a performance date yet.
   return {
     collected: { ...others, score },
-    notes: readSeededPerformedNotes(score),
+    notes: score === null ? [] : tableOf(score.map, score.index, true).notes,
   } as PartTable as At<PartTable, 'symbolic'>;
 }
 
@@ -787,7 +866,6 @@ function collectPartMaps(dated: Element): At<PartTable, 'symbolic'> {
  */
 function renderPartVoices<P extends Phase>(
   state: At<PartTable, P>,
-  dated: Element,
   mpm: PartInstructions,
   ctx: RenderContext,
 ): At<VoicedPartTable, P> {
@@ -798,15 +876,15 @@ function renderPartVoices<P extends Phase>(
       : state.collected.score === null
         ? { notes: state.notes, channelVolumeMap: null }
         : renderDynamics(state.notes, mpm.dynamics, ctx.report);
-  if (channelVolumeMap !== null) dated.appendChild(channelVolumeMap.getXml());
   const positionMap = mpm.movement === null ? null : renderPositionMap(mpm.movement, ctx);
-  if (positionMap !== null) dated.appendChild(positionMap.getXml());
-
+  // a made map is read into a seeded table, like a collected one
+  const made = (map: MsmMapRecord | null): MapTable | null =>
+    map === null ? null : tableOf(map, null, true);
   return {
     ...state,
     notes,
-    channelVolume: channelVolumeMap === null ? null : seededTable(channelVolumeMap),
-    position: positionMap === null ? null : seededTable(positionMap),
+    channelVolume: made(channelVolumeMap),
+    position: made(positionMap),
   };
 }
 
@@ -843,7 +921,7 @@ function renderPartAccentuation<P extends Phase>(
 /** The time signatures accentuation counts beats against: the part's, else the global ones. */
 function timeSignaturesFor(state: PartTable, global: GlobalRender): readonly TimeSignature[] {
   const { timeSignatureMap } = state.collected;
-  return readTimeSignatures(timeSignatureMap !== null ? timeSignatureMap : global.timeSignatureMap);
+  return timeSignaturesOf(timeSignatureMap !== null ? timeSignatureMap : global.timeSignatureMap);
 }
 
 /**
@@ -886,13 +964,25 @@ function renderGlobalFigureLoudness<P extends Phase>(
 }
 
 /**
- * The part's write-back: the score's table and every other map's onto their elements
- * ({@link writePerformedNotes}), once, after every pass has run: it returns nothing, so no stage
- * can follow it.
+ * The part's write-back: `dated` with the score's table and every other map's written back
+ * (`writtenMap`), and the maps the voices stage made appended, once, after every pass has run:
+ * no stage can follow it.
  */
-function writePart(state: At<VoicedPartTable, 'milliseconds'>): void {
-  writePerformedNotes(state.collected.score, state.notes);
-  writeTables([...state.collected.tables, state.channelVolume, state.position]);
+function writePart(
+  state: At<VoicedPartTable, 'milliseconds'>,
+  dated: MsmDatedRecord,
+): MsmDatedRecord {
+  const { score } = state.collected;
+  const scoreTable: MapTable | null =
+    score === null ? null : { index: score.index, map: score.map, notes: state.notes };
+  const made = filterMap([state.channelVolume, state.position], (table) =>
+    table === null ? null : writtenMap(table),
+  );
+  return writeTables(
+    dated,
+    scoreTable === null ? state.collected.tables : [scoreTable, ...state.collected.tables],
+    made,
+  );
 }
 
 /**
@@ -955,27 +1045,30 @@ function renderPartRubato(
 function renderPartOrnamentation(
   state: At<VoicedPartTable, 'displaced'>,
   mpm: PartInstructions,
+  msm: MsmRecord,
   ctx: RenderContext,
 ): At<VoicedPartTable, 'displaced'> {
   const { ornamentation } = mpm;
   const { score } = state.collected;
   if (ornamentation === null || score === null) return state;
-  // [knowledge] The first pass runs on the tree: it reads the notes it targets as elements, and
-  // a v3 ornament clones its principal's element into the notes it generates. So the table is
-  // written onto the score before it and read back after, generated notes and markers included;
-  // a row read from the tree holds what a written row would have, so nothing it writes is lost.
-  let { notes } = state;
-  if (ornamentation.own) {
-    writePerformedNotes(score, notes);
-    applyOrnaments(
-      ornamentation.ornaments,
-      [score],
-      ctx.options.expandOrnaments ?? DEFAULT_EXPAND_ORNAMENTS,
-      ctx.report,
-    );
-    notes = readPerformedNotes(score);
-  }
-  return { ...state, notes: ornamentNotes(notes) };
+  if (!ornamentation.own) return { ...state, notes: ornamentNotes(state.notes) };
+  // The score as its table holds it, ornamented, and read back into the table: generated notes
+  // and markers included.
+  const part = msm.parts.findIndex((p) => p.dated?.maps[score.index] !== undefined);
+  const [ornamented] = ornamentScores(
+    ornamentation.ornaments,
+    msm,
+    [{ part, map: writtenMap({ index: score.index, map: score.map, notes: state.notes }) }],
+    ctx,
+  );
+  // Sound: one score in, one out.
+  const map = ornamented as MsmMapRecord;
+  const table = tableOf(map, score.index, false);
+  return {
+    ...state,
+    collected: { ...state.collected, score: { index: score.index, map } },
+    notes: ornamentNotes(table.notes),
+  };
 }
 
 /**
@@ -1055,21 +1148,51 @@ function renderPartMilliseconds(
 }
 
 /**
- * The MSM parts a *global* map of `mapType` reaches: all of them, minus those whose MPM part
- * declares its own map of that type (a local map shadows the global one), each looked up as
- * `Msm.getPart` finds an MPM part's MSM part. Reads only.
+ * The indexes of the MSM parts a *global* map of `mapType` reaches: all of them, minus those
+ * whose MPM part declares its own map of that type (a local map shadows the global one), each
+ * looked up as `Msm.getPart` finds an MPM part's MSM part ({@link msmPartOf}).
  * O(MPM parts × MSM parts).
  */
-function affectedByGlobalMap(msm: Msm, mapType: string, performance: Performance): Element[] {
+function affectedByGlobalMap(
+  msm: MsmRecord,
+  mapType: string,
+  performance: Performance,
+): readonly number[] {
   const shadowed = new Set(
     filterMap(performance.parts, ({ environment, part, identity }) => {
       if (!environment.maps.has(mapType)) return null;
       const { midiChannel, midiPort } = midiPlacementOf(part);
-      return msm.getPart(identity.number, identity.name, midiChannel, midiPort);
+      return msmPartOf(msm.parts, identity.number, identity.name, midiChannel, midiPort);
     }),
   );
-  return msm
-    .getParts()
-    .toArray()
-    .filter((part) => !shadowed.has(part));
+  return filterMap(msm.parts, (_, index) => (shadowed.has(index) ? null : index));
+}
+
+/**
+ * The index of the MSM part `Msm.getPart` finds for an MPM part: the first whose `@number` is
+ * `number`, else the first whose `@name` is `name`, else the first on MIDI port `midiPort` and
+ * channel `midiChannel`, each by `parseInt`; null where none is. O(parts).
+ */
+function msmPartOf(
+  parts: readonly MsmPartRecord[],
+  number: number,
+  name: string,
+  midiChannel: number,
+  midiPort: number,
+): number | null {
+  const first = (found: (part: MsmPartRecord) => boolean): number | null => {
+    const index = parts.findIndex(found);
+    return index < 0 ? null : index;
+  };
+  return (
+    first((part) => part.number !== null && parsedInteger(part.number) === number) ??
+    first((part) => part.name !== null && part.name === name) ??
+    first(
+      (part) =>
+        part.midiPort !== null &&
+        parsedInteger(part.midiPort) === midiPort &&
+        part.midiChannel !== null &&
+        parsedInteger(part.midiChannel) === midiChannel,
+    )
+  );
 }

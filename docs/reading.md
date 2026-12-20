@@ -31,7 +31,15 @@ guide. If you are measuring how far apart two performances are, you want `compar
 ## The record
 
 ```ts
-import { Msm, orderedEntriesOf, perform, readMpm, renderedPerformancesOf } from 'espressivo';
+import {
+  orderedEntriesOf,
+  perform,
+  performedLayout,
+  readMpm,
+  readMsm,
+  renderedPerformancesOf,
+  writeMsm,
+} from 'espressivo';
 
 const read = readMpm(mpmText); // Result<MpmRead, MpmReadError>
 if (!read.ok) throw new Error(read.error.message);
@@ -45,7 +53,10 @@ for (const environment of [view.global, ...view.parts]) {
   }
 }
 
-const performed = perform(view.performance, new Msm(msmText)); // a new Msm; the inputs are as they were
+const score = readMsm(msmText); // Result<MsmRead, MsmReadError>
+if (!score.ok) throw new Error(score.error.message);
+const performed = perform(view.performance, score.value.record); // a new record; the inputs are as they were
+const performedText = writeMsm(performed, performedLayout(score.value.layout, performed));
 ```
 
 A field says what the document says, and nothing more: the value its attribute's codec reads, a
@@ -66,8 +77,9 @@ An MSM reads the same way: `readMsm(msmText)` gives the record of the score and 
 volume, each an `MsmEntryRecord` of one table with a field per attribute a reader of MSM reads
 (`entry.date`, `entry.midiPitch`, `entry.millisecondsDate`, `entry.xmlId`), found in the namespaces
 meico's readers find it in (`src/xml/attributeLookup.ts`); `exportMidi` and
-`exportExpressiveMidi` render a record as MIDI. `perform` still takes and returns an `Msm`, whose
-text `msm.toXML()` reads into a record like any other.
+`exportExpressiveMidi` render a record as MIDI. `perform` takes the MSM record and returns the
+performed one; `performedLayout` gives the layout that writes it as meico orders a performed map,
+and `exportExpressiveMidi` plays it as it is.
 
 The record survives `structuredClone`, so it crosses to a worker and renders the same there.
 `writeMpm(record, layout)` writes a record back through the layout `readMpm` gave with it, every
@@ -332,8 +344,8 @@ Exported from the package root:
   `globalEnvironmentOf`, `partEnvironmentsOf`, `environmentsOf`, `EnvironmentView`,
   `pulsesPerQuarterOf`, `orderedEntriesOf`, `OrderedEntry`, `findStyleDef`, `resolveLevel`,
   `LevelReading`, `partIdentityOf`, `isRenderablePart`, `midiPlacementOf`
-- **Render and edit** — `perform`, `Performer`, `RenderOptions`, `Report`; `applyEdits`,
-  `editTo`, `Edit`, `EditValue`, `EngineFault`
+- **Render and edit** — `perform`, `performedLayout`, `Performer`, `RenderOptions`, `Report`;
+  `applyEdits`, `editTo`, `Edit`, `EditValue`, `EngineFault`
 - **Navigation** — `Mpm`, `Performance`, `Global`, `Part`, `Header`, `Dated`, `Metadata`
 - **Maps** — `GenericMap` and `TempoMap`, `DynamicsMap`, `ArticulationMap`, `MovementMap`,
   `RubatoMap`, `MetricalAccentuationMap`, `AsynchronyMap`, `ImprecisionMap`, `OrnamentationMap`;

@@ -1,7 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readMsm, readMsmElement, writeMsm, type MsmRead } from '../../../src/msm/record/xml.js';
+import {
+  readMsm,
+  readMsmElement,
+  withMapsOrdered,
+  writeMsm,
+  type MsmRead,
+} from '../../../src/msm/record/xml.js';
 import type { MsmEntryRecord, MsmMapRecord, MsmRecord } from '../../../src/msm/record/document.js';
 import { Builder } from '../../../src/xml/XomTypes.js';
 import { xmlValueDifference } from '../../support/xmlValues.js';
@@ -281,6 +287,22 @@ describe('writeMsm', () => {
     const written = writeMsm(withScore(record, [n2!, n1!]), layout);
     const notes = read(written).record.parts[0]!.dated!.maps[0]!.entries;
     expect(notes.map((note) => note.xmlId)).toEqual(['n2', 'n1']);
+  });
+
+  it("writes a map's leading entries first, a new one among them, and every other node after", () => {
+    const { record, layout } = read(
+      '<msm><part><dated><score>\n  <rest/>\n  <note date="0"/>\n</score></dated></part></msm>',
+    );
+    const score = scoreOf(record);
+    const [rest, note] = score.entries;
+    const edited = withScore(record, [note!, entry('note', { date: 360 }), rest!]);
+    expect(writeMsm(edited, layout)).toContain(
+      '<score>\n  <note date="0" /><note date="360" /><rest />\n  \n</score>',
+    );
+    const ordered = withMapsOrdered(layout, new Map([[score.ref!, 2]]));
+    expect(writeMsm(edited, ordered)).toContain(
+      '<score><note date="0" /><note date="360" />\n  <rest />\n  \n</score>',
+    );
   });
 
   it('reads back what it wrote', () => {

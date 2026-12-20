@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { performMsmToData } from '../../../src/api/index.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
+import { readMsm } from '../../../src/msm/record/xml.js';
 import { readMpm } from '../../../src/mpm/record/xml.js';
 import { perform } from '../../../src/mpm/render/perform.js';
 import { elementAt } from '../../../src/prelude/index.js';
@@ -114,7 +115,7 @@ describe('a definition the reader repairs', () => {
     );
     const performance = elementAt(okValue(readMpm(mpm)).record.performances, 0, 'the performance');
     const reports: string[] = [];
-    perform(performance, new Msm(MSM), { onDiagnostic: (m) => reports.push(m) });
+    perform(performance, okValue(readMsm(MSM)).record, { onDiagnostic: (m) => reports.push(m) });
     expect(reports).toEqual(['Invalid rubato intensity = 0.0 is set to 0.01.']);
   });
 });

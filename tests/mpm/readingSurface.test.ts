@@ -13,7 +13,6 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import {
   Mpm,
-  Msm,
   DYNAMICS_MAP,
   METRICAL_ACCENTUATION_MAP,
   TEMPO_MAP,
@@ -25,7 +24,10 @@ import {
   orderedEntriesOf,
   perform,
   performMsm,
+  performedLayout,
   readMpm,
+  readMsm,
+  writeMsm,
   renderedPerformancesOf,
   resolveLevel,
   tempoAt,
@@ -34,6 +36,12 @@ import {
   type Performance,
   type Tempo,
 } from '../../src/index.js';
+
+/** The value of a read that succeeds. */
+function readOk<T>(read: { ok: true; value: T } | { ok: false; error: unknown }): T {
+  if (!read.ok) throw new Error('the fixture does not read');
+  return read.value;
+}
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', 'integration', 'fixtures');
 const allMaps = readFileSync(join(FIXTURES, 'all-maps-reference', 'all_maps.mpm'), 'utf-8');
@@ -274,18 +282,22 @@ describe('the MPM record reads and renders from the package root, with no class'
     return view;
   }
 
-  it('renders the performance record into the MSM the facade gives', () => {
-    const rendered = perform(recordOf(allMaps).performance, new Msm(allMapsMsm));
+  it('renders the performance record into the MSM record the facade writes', () => {
+    const { record, layout } = readOk(readMsm(allMapsMsm));
+    const rendered = perform(recordOf(allMaps).performance, record);
 
-    expect(rendered.getRootElement().toXML()).toBe(performMsm({ msm: allMapsMsm, mpm: allMaps }));
+    expect(writeMsm(rendered, performedLayout(layout, rendered))).toBe(
+      performMsm({ msm: allMapsMsm, mpm: allMaps }),
+    );
   });
 
-  it('is plain data: a structured clone renders the same MSM', () => {
+  it('is plain data: a structured clone of either record renders the same MSM', () => {
     const performance = recordOf(allMaps).performance;
-    const render = (record: typeof performance) =>
-      perform(record, new Msm(allMapsMsm)).getRootElement().toXML();
+    const msm = readOk(readMsm(allMapsMsm)).record;
+    const rendered = perform(performance, msm);
 
-    expect(render(structuredClone(performance))).toBe(render(performance));
+    expect(perform(structuredClone(performance), structuredClone(msm))).toEqual(rendered);
+    expect(structuredClone(rendered)).toEqual(rendered);
   });
 
   it('walks an environment to one instruction and resolves its level', () => {

@@ -5,7 +5,7 @@
  * knobs (RULE F7/I5) in `determinism.test.ts`, and byte equivalence with the classic class
  * API in `facade-equivalence.test.ts`.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -21,6 +21,7 @@ import {
 } from '../../src/api/index.js';
 import type { MovementDocuments, PerformanceData, PerformOptions } from '../../src/api/index.js';
 import { elementAt } from '../../src/prelude/index.js';
+import { Element } from '../../src/xml/XomTypes.js';
 import {
   EmptyDocumentError,
   InvalidOptionError,
@@ -858,6 +859,37 @@ describe('facade: renderMidi / renderExpressiveMidi', () => {
     );
     // …but MidiOptions alone are fine, and so is no options object at all.
     expect(() => renderExpressiveMidi({ msm }, { generateProgramChanges: false })).not.toThrow();
+  });
+});
+
+describe('facade: one read of the MSM text', () => {
+  const NOTES =
+    '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" />' +
+    '<note xml:id="n2" date="720.0" midi.pitch="62.0" duration="720.0" />';
+  const MPM_DYNAMICS =
+    '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+    '<global><header /><dated><dynamicsMap><dynamics date="0.0" volume="80" />' +
+    '</dynamicsMap></dated></global></performance></mpm>';
+
+  /** How many times `run` reads the attributes of a `<note>` element. */
+  function noteReads(run: () => unknown): number {
+    const reads = vi.spyOn(Element.prototype, 'getAttributeList');
+    try {
+      run();
+      return (reads.mock.contexts as Element[]).filter((e) => e.getLocalName() === 'note').length;
+    } finally {
+      reads.mockRestore();
+    }
+  }
+
+  it('reads each score note once to perform it and write the MSM back', () => {
+    expect(noteReads(() => performMsm({ msm: msmWith(NOTES), mpm: MPM_DYNAMICS }))).toBe(2);
+  });
+
+  it('reads each score note once to perform it into expressive MIDI or data', () => {
+    const input = { msm: msmWith(NOTES), mpm: MPM_DYNAMICS };
+    expect(noteReads(() => renderExpressiveMidi(input))).toBe(2);
+    expect(noteReads(() => performMsmToData(input))).toBe(2);
   });
 });
 

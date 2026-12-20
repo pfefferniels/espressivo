@@ -1,5 +1,6 @@
 import { Element } from '../../../xml/XomTypes.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { genericMapOf } from '../../render/msmTables.js';
 import { MOVEMENT_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
@@ -147,7 +148,7 @@ export class MovementMap extends GenericMap {
    *   generated with.
    */
   renderMovementToMap(ctx?: RenderContext): GenericMap | null {
-    return renderPositionMap(this.instructions(), ctx);
+    return genericMapOf(renderPositionMap(this.instructions(), ctx));
   }
 
   static renderMovementToMap(

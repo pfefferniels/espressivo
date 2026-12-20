@@ -20,7 +20,6 @@ import { EventMaker } from '../midi/EventMaker.js';
 import { Mei } from '../mei/Mei.js';
 import { convertMei, DEFAULT_MEI_CONVERSION } from '../mei/Mei2MsmConverter.js';
 import type { GraceGroup as ConvertedGraceGroup } from '../mei/graceNotes.js';
-import { Msm } from '../msm/Msm.js';
 import { exportExpressiveMidi, exportMidi } from '../msm/midi.js';
 import type {
   MsmEntryRecord,
@@ -28,7 +27,8 @@ import type {
   MsmPartRecord,
   MsmRecord,
 } from '../msm/record/document.js';
-import { entryText, readMsmElement } from '../msm/record/xml.js';
+import { entryText, writeMsm, type MsmRead } from '../msm/record/xml.js';
+import { performedLayout } from '../mpm/render/msmTables.js';
 import type { Field } from '../fields/fields.js';
 import { numberText, parsedInteger, parsedNumber } from '../fields/read.js';
 import type { RenderOptions } from '../mpm/RenderOptions.js';
@@ -51,6 +51,7 @@ import {
 import {
   parseOrThrow,
   readMpmText,
+  readMsmDocument,
   readMsmText,
   requireXmlText,
   type DocumentKind,
@@ -111,22 +112,20 @@ function parseMei(mei: XmlText): Mei {
 }
 
 /**
- * Parses MSM text into the tree `perform` renders, and checks every score note
- * ({@link checkScoreNotes}).
+ * Reads MSM text into its record and its layout, once, and checks every score note
+ * ({@link checkScoreNotes}): the read of a facade that writes the MSM back.
  * @throws {ParseError} when the text is not a well-formed `<msm>` document, or a `<note>` of a
  *   part's score lacks `date`, `duration` or `midi.pitch` or carries a non-number there
  */
-function parseMsm(msm: XmlText): Msm {
-  requireXmlText('MSM', msm);
-  const doc = parseOrThrow('MSM', () => new Msm(msm));
-  checkParsed(doc, 'MSM', 'msm');
-  checkScoreNotes(readMsmElement(doc.getRootElement()));
-  return doc;
+function parseMsmDocument(msm: XmlText): MsmRead {
+  const read = readMsmDocument(msm);
+  checkScoreNotes(read.record);
+  return read;
 }
 
 /**
  * Reads MSM text into its record, once, and checks every score note ({@link checkScoreNotes}).
- * @throws {ParseError} as {@link parseMsm}
+ * @throws {ParseError} as {@link parseMsmDocument}
  */
 function parseMsmRecord(msm: XmlText): MsmRecord {
   const record = readMsmText(msm);
@@ -554,9 +553,9 @@ export function listPerformances(mpm: XmlText): readonly PerformanceInfo[] {
 /**
  * Apply an MPM performance to an MSM. Returns the augmented (performed) MSM as text.
  *
- * The input MSM is not touched: the interior performs on a clone (`perform` opens with
- * `msm.clone()`), and the caller's value is a string anyway (RULE I3(a)). The MPM is read once,
- * into its record, and rendered from it.
+ * The MSM is read once, into its record and layout (`readMsm`), and the performed record written
+ * once, through that layout as `performedLayout` orders it (`writeMsm`); the MPM is read once,
+ * into its record, and rendered from it. The caller's values are strings (RULE I3(a)).
  *
  * @throws {ParseError} either input is not well-formed, or has the wrong root element
  * @throws {PerformanceNotFoundError} `options.performance` names/indexes nothing
@@ -567,12 +566,13 @@ export function performMsm(
   input: { readonly msm: XmlText; readonly mpm: XmlText },
   options?: PerformOptions,
 ): XmlText {
-  const msm = parseMsm(input.msm);
+  const { record, layout } = parseMsmDocument(input.msm);
   const mpm = parseMpm(input.mpm);
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
 
-  return serialize(perform(performance.performance, msm, renderOptions));
+  const performed = perform(performance.performance, record, renderOptions);
+  return writeMsm(performed, performedLayout(layout, performed));
 }
 
 /**
@@ -601,13 +601,12 @@ export function performMsmToData(
   input: { readonly msm: XmlText; readonly mpm: XmlText },
   options?: PerformOptions,
 ): PerformanceData {
-  const msm = parseMsm(input.msm);
+  const msm = parseMsmRecord(input.msm);
   const mpm = parseMpm(input.mpm);
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
 
-  const performed = perform(performance.performance, msm, renderOptions);
-  return readPerformanceData(readMsmElement(performed.getRootElement()));
+  return readPerformanceData(perform(performance.performance, msm, renderOptions));
 }
 
 /**
@@ -678,12 +677,10 @@ export function renderExpressiveMidi(
     return exportExpressiveMidi(msm, { generateProgramChanges: true }).exportMidi();
   }
 
-  const msm = parseMsm(input.msm);
+  const msm = parseMsmRecord(input.msm);
   const mpm = parseMpm(input.mpm);
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
   const performed = perform(performance.performance, msm, renderOptions);
-  return exportExpressiveMidi(readMsmElement(performed.getRootElement()), {
-    generateProgramChanges,
-  }).exportMidi();
+  return exportExpressiveMidi(performed, { generateProgramChanges }).exportMidi();
 }

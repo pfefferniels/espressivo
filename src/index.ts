@@ -212,6 +212,7 @@ export type { PartIdentity } from './mpm/read/parts.js';
 export { applyEdits, editTo } from './expression/edits.js';
 export type { Edit, EditValue, EngineFault } from './expression/edits.js';
 export { perform } from './mpm/render/perform.js';
+export { performedLayout } from './mpm/render/msmTables.js';
 export type { Performer } from './msm/Msm.js';
 export type { RenderOptions } from './mpm/RenderOptions.js';
 export type { Report } from './prelude/report.js';

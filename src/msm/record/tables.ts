@@ -99,9 +99,17 @@ export const ENTRY_TABLE = {
   ornamentPass: NUMBER('ornament.pass'),
   ornamentAnchor: STRING('ornament.anchor'),
   ornamentAnchorDate: NUMBER('ornament.anchor.date'),
+  nameRef: STRING('name.ref'),
   id: STRING('id'),
   xmlId: STRING('xml:id', 'exact'),
 } as const;
+
+/**
+ * The fields of {@link ENTRY_TABLE} that count symbolic time, in ticks: what a change of
+ * `@pulsesPerQuarter` rescales (`convertPulsesPerQuarter`). Each is found in no namespace alone,
+ * as meico's `convertPPQ` finds it.
+ */
+export const ENTRY_TIME_FIELDS = ['date', 'dateEnd', 'duration'] as const;
 
 /**
  * {@link ENTRY_TABLE} with `@value` as an integer: a `<programChange>`'s program, which the MIDI

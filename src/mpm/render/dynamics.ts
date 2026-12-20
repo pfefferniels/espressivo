@@ -4,15 +4,12 @@
  *
  * Port of meico.mpm.elements.maps.DynamicsMap's reading and rendering.
  */
-import { Attribute, Element } from '../../xml/XomTypes.js';
-import { getAttributeValue } from '../../xml/tree.js';
 import {
   elementAt,
   filterMap,
   optionAt,
   replay,
   reporting,
-  unwrapOr,
   type Report,
   type Reported,
 } from '../../prelude/index.js';
@@ -25,8 +22,10 @@ import {
   subNoteDynamicsSegment,
   type Dynamics,
 } from '../elements/maps/data/dynamics.js';
-import { GenericMap } from '../elements/maps/GenericMap.js';
+import type { MsmEntryRecord, MsmMapRecord } from '../../msm/record/document.js';
+import { msmEntry } from '../../msm/record/xml.js';
 import { levelValue, mapReadingOf, nextDatesOf } from './mapReading.js';
+import { madeMap } from './msmTables.js';
 import type { RenderScope } from './scope.js';
 import type { PerformedNotes } from './performedNotes.js';
 import { dynamicsVelocities, type DynamicsSpan } from './velocity.js';
@@ -126,46 +125,34 @@ export function dynamicsAtOrBefore(
 }
 
 /**
- * The volume curve of one sub-note span, sampled every two ticks, its first event mandatory.
- * O(span length).
+ * The volume curve of one sub-note span, sampled every two ticks, its first event mandatory,
+ * each a new `<volume>` entry. O(span length).
  */
-function writeSubNoteDynamics(dynamics: Dynamics, channelVolumeMap: GenericMap): void {
-  let first: Element | null = null;
-  for (const [date, value] of subNoteDynamicsSegment(dynamics, 2.0)) {
-    const e = new Element('volume', channelVolumeMap.getXml().getNamespaceURI());
-    e.addAttribute(new Attribute('date', String(date)));
-    e.addAttribute(new Attribute('value', String(value)));
-    channelVolumeMap.addElement(e);
-    first ??= e;
-  }
-  first?.addAttribute(new Attribute('mandatory', 'true'));
+function subNoteVolumes(dynamics: Dynamics): readonly MsmEntryRecord[] {
+  return subNoteDynamicsSegment(dynamics, 2.0).map(([date, value], index) =>
+    msmEntry('volume', { date, value, mandatory: index === 0 ? 'true' : null }),
+  );
 }
 
 /**
- * The MSM `<channelVolumeMap>` `spans` shape: each sub-note span's curve, and a mandatory volume
- * of 100 at the start of every other span unless the curve already ends there.
- * O(spans + curve events).
+ * The MSM `<channelVolumeMap>` `spans` shape, a new map record in index order (`madeMap`): each
+ * sub-note span's curve, and a mandatory volume of 100 at the start of every other span unless
+ * the map's last volume is 100 already. O(spans + curve events).
  */
-function channelVolumeMapOf(spans: readonly DynamicsSpan[]): GenericMap | null {
-  const channelVolumeMap = unwrapOr(GenericMap.createGenericMap('channelVolumeMap'), null);
-  if (channelVolumeMap === null) return null;
+function channelVolumeMapOf(spans: readonly DynamicsSpan[]): MsmMapRecord {
+  const channelVolumeMap = madeMap('channelVolumeMap');
   for (const { dynamics, subNote } of spans) {
     if (subNote) {
-      writeSubNoteDynamics(dynamics, channelVolumeMap);
+      for (const volume of subNoteVolumes(dynamics)) channelVolumeMap.add(volume);
       continue;
     }
-    if (
-      channelVolumeMap.isEmpty() ||
-      parseFloat(getAttributeValue('value', channelVolumeMap.getLastElement())) !== 100
-    ) {
-      const volume = new Element('volume', channelVolumeMap.getXml().getNamespaceURI());
-      volume.addAttribute(new Attribute('date', String(dynamics.startDate)));
-      volume.addAttribute(new Attribute('value', '100'));
-      volume.addAttribute(new Attribute('mandatory', 'true'));
-      channelVolumeMap.addElement(volume);
-    }
+    const last = channelVolumeMap.last();
+    if (last === null || parsedNumber(last.value) !== 100)
+      channelVolumeMap.add(
+        msmEntry('volume', { date: dynamics.startDate, value: 100, mandatory: 'true' }),
+      );
   }
-  return channelVolumeMap;
+  return channelVolumeMap.map();
 }
 
 /**
@@ -177,7 +164,7 @@ export function renderDynamics(
   notes: PerformedNotes,
   instructions: DynamicsInstructions,
   report: Report,
-): { readonly notes: PerformedNotes; readonly channelVolumeMap: GenericMap | null } {
+): { readonly notes: PerformedNotes; readonly channelVolumeMap: MsmMapRecord | null } {
   if (instructions.size === 0) return { notes, channelVolumeMap: null };
   const spans = dynamicsSpansOf(instructions, report);
   return { notes: dynamicsVelocities(notes, spans), channelVolumeMap: channelVolumeMapOf(spans) };

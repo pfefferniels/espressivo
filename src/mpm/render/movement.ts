@@ -4,14 +4,12 @@
  *
  * Port of meico.mpm.elements.maps.MovementMap's reading and rendering.
  */
-import { Attribute, Element } from '../../xml/XomTypes.js';
 import {
   elementAt,
   optionAt,
   replay,
   reporting,
   scanl,
-  unwrapOr,
   type Report,
   type Reported,
 } from '../../prelude/index.js';
@@ -21,9 +19,11 @@ import { lenientValue, parsedNumber } from '../../fields/read.js';
 import { MOVEMENT_TABLE } from '../record/tables.js';
 import { orderedEntriesOf } from '../record/view.js';
 import { movementSegment, resolveMovement, type Movement } from '../elements/maps/data/movement.js';
-import { GenericMap } from '../elements/maps/GenericMap.js';
+import type { MsmEntryRecord, MsmMapRecord } from '../../msm/record/document.js';
+import { msmEntry } from '../../msm/record/xml.js';
 import { DEFAULT_MOVEMENT_SAMPLE_MAX_STEP, type RenderContext } from '../RenderOptions.js';
 import { nextDatesOf } from './mapReading.js';
+import { madeMap } from './msmTables.js';
 
 /** A `<movementMap>` as the movement pass reads it. */
 export interface MovementInstructions {
@@ -89,35 +89,35 @@ export function readMovementInstructions(map: MapRecord): MovementInstructions {
   };
 }
 
-/** The position curve of one movement, sampled at most `maxStepSize` apart. O(curve events). */
-function writeMovement(movement: Movement, positionMap: GenericMap, maxStepSize: Normalized): void {
-  for (const [date, value] of movementSegment(movement, maxStepSize)) {
-    const e = new Element('position', positionMap.getXml().getNamespaceURI());
-    e.addAttribute(new Attribute('date', String(date)));
-    e.addAttribute(new Attribute('value', String(value)));
-    e.addAttribute(new Attribute('controller', movement.controller));
-    positionMap.addElement(e);
-  }
+/**
+ * The position curve of one movement, sampled at most `maxStepSize` apart, each a new
+ * `<position>` entry. O(curve events).
+ */
+function positions(movement: Movement, maxStepSize: Normalized): readonly MsmEntryRecord[] {
+  return movementSegment(movement, maxStepSize).map(([date, value]) =>
+    msmEntry('position', { date, value, controller: movement.controller }),
+  );
 }
 
 /**
- * The MSM `<positionMap>` `instructions` sample, their readings reported to `ctx`: the curve of
- * each movement that is not the map's last entry and does not start before 0, sampled at the
- * options' `movementSampleMaxStep`. O(entries + curve events).
+ * The MSM `<positionMap>` `instructions` sample, their readings reported to `ctx`: a new map
+ * record holding the curve of each movement that is not the map's last entry and does not start
+ * before 0, sampled at the options' `movementSampleMaxStep`, in index order (`madeMap`).
+ * O(entries + curve events).
  */
 export function renderPositionMap(
   instructions: MovementInstructions,
   ctx?: RenderContext,
-): GenericMap | null {
+): MsmMapRecord {
   const report: Report | null = ctx?.report ?? null;
-  const positionMap = unwrapOr(GenericMap.createGenericMap('positionMap'), null);
+  const positionMap = madeMap('positionMap');
   const maxStepSize = (ctx?.options.movementSampleMaxStep ??
     DEFAULT_MOVEMENT_SAMPLE_MAX_STEP) as Normalized;
   instructions.movements.forEach((reading, index) => {
     const movement = report === null ? reading.value : replay(reading, report);
     if (movement === null) return;
-    if (positionMap !== null && index < instructions.size - 1 && movement.startDate >= 0)
-      writeMovement(movement, positionMap, maxStepSize);
+    if (index < instructions.size - 1 && movement.startDate >= 0)
+      for (const position of positions(movement, maxStepSize)) positionMap.add(position);
   });
-  return positionMap;
+  return positionMap.map();
 }

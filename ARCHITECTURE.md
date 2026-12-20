@@ -240,11 +240,11 @@ inside one of these boundaries:
 1. a XomTypes document tree;
 2. one `convertMei` call: the private MEI copy it preprocesses, and each movement's
    `MovementContext`;
-3. `perform` (`src/mpm/render/perform.ts`) and its render passes, on the clone `perform` makes
-   first; the caller's `Msm` is never written. A pass over a table of performed notes writes no tree and no row it is
-   given (boundary 7). Each scope reads the maps it renders into tables once and writes them onto
-   the clone once (`writePerformedNotes`); in between, only the voices stage, appending the maps
-   it makes, and the ornament passes that make notes write the clone;
+3. `perform` (`src/mpm/render/perform.ts`) and its render passes: the elements pass one of
+   ornamentation is given, built from the record of each score it ornaments and read back after,
+   and a map the render makes while it is built (`madeMap`). `perform` writes no record it is
+   given and returns a new one; a pass over a table of performed notes writes no row it is given
+   (boundary 7);
 4. `Midi` and its tracks while a MIDI file is built;
 5. `RandomNumberProvider`'s memoized series;
 6. `RenderContext.streamOrdinal`, for the `perform` call that created the context;
@@ -402,12 +402,17 @@ and no inheritance or incidental data structures. In order:
    `tests/msm/record/xml.test.ts` holds the value round trip over every MSM document under
    `tests/`, the performed ones included. The MIDI export is a pair of functions over the MSM
    record (`exportMidi` and `exportExpressiveMidi` in `src/msm/midi.ts`), which `Msm`'s export
-   methods call on their tree read as a record (`readMsmElement`); the facade reads an MSM text
-   it does not perform once, into the record alone (`readMsmRecord`: no facade writes an MSM
-   back), and exports it or reads its performance data. Remaining: the renderer, which renders
-   the MSM tree, so the facade's performing paths parse the MSM into an `Msm` and read the
-   performed tree as a record; and authoring on records, which retires the `Msm` and `Mpm` class
-   families.
+   methods call on their tree read as a record (`readMsmElement`). `perform` renders an MSM
+   record into a new one: the facade reads an MSM text once, into the record and its layout
+   (`readMsm`) where it writes the performed MSM back, and once into the record alone
+   (`readMsmRecord`) where it exports MIDI or reads performance data, and writes once
+   (`writeMsm`), through the layout `performedLayout` orders as meico's `GenericMap` orders each
+   map the render indexes. `Performance.perform` reads its `Msm`'s tree as text the same way and
+   makes a new `Msm` of what it writes. A change of resolution rescales the record
+   (`convertPulsesPerQuarter` in `src/msm/record/time.ts`, over the time fields the entry table
+   marks), and reaches no element outside a map (PARITY.md §14). Remaining: pass one of
+   ornamentation, which runs on elements built from the record (move 3); and authoring on
+   records, which retires the `Msm` and `Mpm` class families.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed
@@ -433,18 +438,21 @@ and no inheritance or incidental data structures. In order:
    (`src/mpm/render/tempo.ts`), asynchrony (`src/mpm/render/asynchrony.ts`), the millisecond halves
    of articulation and ornamentation, and imprecision (`src/mpm/render/imprecision.ts`) map the
    tables of `src/mpm/render/performedNotes.ts`, whose rows hold the record of the entry each
-   performs (`readMsmEntry`) and no element; a table is written back onto the map it was read
-   from, row and element paired by position. Each scope reads every map it renders into a table
-   once and writes the tables back once, after its last pass; the map classes' `render*ToMap`
-   adapters, which read one map, run one pass and write it back, serve callers outside `perform`.
-   Remaining:
-   the ornament passes that make notes run on the tree, the global ones before the parts are read
-   and a part's own bracketed by a write-back and a re-read of its score. Moving them needs a
-   generated note as a row without an element, which the write-back inserts where
-   `applyOrnaments` (`src/mpm/render/ornaments.ts`) inserts it. A row holds numbers, read in one scan of its element; it
-   also still holds the element, for the write-back, which move 1 lifts into the XML adapter. The
-   write-back writes each slot as `String` spells it, where the element carries the attribute or
-   not, and a pass copies a row it changes once, however many slots it writes (`Revision`).
+   performs and no element. A map's table holds a row per entry meico's `GenericMap` indexes, in
+   its order (`indexedEntries` in `src/mpm/render/msmTables.ts`), and is written back as a map
+   record: its rows' entries as the rows hold them, then the entries it does not index
+   (`writtenMap`). Each scope reads every map it renders into a table once and writes the tables
+   back once, after its last pass; the maps the render makes, `channelVolumeMap` and
+   `positionMap`, are records built in index order (`madeMap`). A pass copies a row it changes
+   once, however many slots it writes (`Revision`). The map classes' `render*ToMap` adapters,
+   which read one map, run one pass and write it back, serve callers outside `perform`.
+   Remaining: pass one of the ornaments that make notes, `applyOrnaments`
+   (`src/mpm/render/ornaments.ts`), which finds its notes as elements and clones a principal's
+   element into each note it generates. It runs on elements built from the record of each score
+   it ornaments, the global ones before the parts are read and a part's own between its passes,
+   and the score is read back: a generated note is a new entry, which the table indexes where
+   `GenericMap` inserts it and `writeMsm` writes as a new element. Moving it onto the table
+   needs its note lookup and its cloning stated over entries.
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
    `leastCostMonotonePath` in `src/comparison/monotonePath.ts`. A document is prepared once

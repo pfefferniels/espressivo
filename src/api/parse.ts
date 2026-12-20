@@ -8,7 +8,8 @@
  */
 import { readMpm, type MpmRead } from '../mpm/record/xml.js';
 import type { MsmRecord } from '../msm/record/document.js';
-import { readMsmRecord } from '../msm/record/xml.js';
+import { readMsm, readMsmRecord, type MsmRead, type MsmReadError } from '../msm/record/xml.js';
+import type { Result } from '../prelude/index.js';
 import { ParseError } from './errors.js';
 import type { XmlText } from './types.js';
 
@@ -85,13 +86,31 @@ export function readMpmText(role: string, text: XmlText): MpmRead {
  * @throws {ParseError} the text is not XML text, is not well-formed, or has another root
  */
 export function readMsmText(text: XmlText): MsmRecord {
+  return checkedMsm(text, readMsmRecord, (record) => record);
+}
+
+/**
+ * MSM text read once into its record and its layout (`readMsm`), for a facade that writes the
+ * document back.
+ * @throws {ParseError} as {@link readMsmText}
+ */
+export function readMsmDocument(text: XmlText): MsmRead {
+  return checkedMsm(text, readMsm, (read) => read.record);
+}
+
+/** What `reader` reads `text` as, the text checked as {@link readMsmText} checks it. */
+function checkedMsm<T>(
+  text: XmlText,
+  reader: (text: string) => Result<T, MsmReadError>,
+  recordOf: (value: T) => MsmRecord,
+): T {
   requireXmlText('MSM', text);
-  const read = readMsmRecord(text);
+  const read = reader(text);
   if (!read.ok)
     throw new ParseError(`MSM: ${read.error.message}`.replace(/\s+/g, ' '), {
       cause: read.error,
     });
-  const rootName = read.value.localName;
+  const rootName = recordOf(read.value).localName;
   if (rootName !== 'msm')
     throw new ParseError(`MSM: expected a <msm> root element, found <${rootName}>`);
   return read.value;

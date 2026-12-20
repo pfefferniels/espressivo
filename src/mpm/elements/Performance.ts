@@ -25,10 +25,12 @@ import { Global } from './Global.js';
 import { Part } from './Part.js';
 import { correspondingPart, partIdentity } from '../read/parts.js';
 import type { RenderOptions } from '../RenderOptions.js';
-import type { Msm } from '../../msm/Msm.js';
+import { Msm } from '../../msm/Msm.js';
 import { DEFAULT_PULSES_PER_QUARTER } from '../record/view.js';
 import { readElement } from '../record/xml.js';
 import { perform as performRecord } from '../render/perform.js';
+import { performedLayout } from '../render/msmTables.js';
+import { readMsm, writeMsm } from '../../msm/record/xml.js';
 
 /**
  * An MPM `<performance>` element: one complete interpretation of a piece.
@@ -274,11 +276,25 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * Render this performance into `msm`: an augmented copy of `msm` (`perform` in
-   * `src/mpm/render/perform.ts`, over this performance's element read as a record). `msm` is left
-   * as it is. O(the render) plus O(subtree) for the read.
+   * Render this performance into `msm`: an augmented copy of `msm`, named after the performance
+   * (`perform` in `src/mpm/render/perform.ts`, over this performance's element and `msm`'s
+   * document read as records, written back through `msm`'s layout). `msm` is left as it is.
+   * O(the render) plus O(both documents) for the reads and the write.
    */
   perform(msm: Msm, options?: RenderOptions): Msm {
-    return performRecord(readElement(this.getXml(), 'performance'), msm, options);
+    const read = readMsm(msm.getRootElement().toXML());
+    // Sound: the text is a tree's serialization, which reads.
+    if (!read.ok) throw new Error(`an Msm does not read as a record: ${read.error.message}`);
+    const { record, layout } = read.value;
+    const performance = readElement(this.getXml(), 'performance');
+    const performed = performRecord(performance, record, options);
+    const clone = new Msm(writeMsm(performed, performedLayout(layout, performed)));
+    const file = msm.getFile();
+    if (file !== null) {
+      const dot = file.lastIndexOf('.');
+      // As meico's string concatenation spells it: `null` for a performance with no name.
+      clone.setFile(`${dot > 0 ? file.substring(0, dot) : file}_${String(performance.name)}.msm`);
+    }
+    return clone;
   }
 }
