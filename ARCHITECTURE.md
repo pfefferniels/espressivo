@@ -399,8 +399,14 @@ and no inheritance or incidental data structures. In order:
    of MSM reads, each by its exact name, `xml:id` in the XML namespace and every other in none; a
    map holds every element child as an entry, of one table for all kinds.
    `tests/msm/record/xml.test.ts` holds the value round trip over every MSM document under
-   `tests/`, the performed ones included. Remaining: the renderer and the MIDI export, which read
-   the MSM tree, and authoring on records, which retires the `Msm` and `Mpm` class families.
+   `tests/`, the performed ones included. The MIDI export is a pair of functions over the MSM
+   record (`exportMidi` and `exportExpressiveMidi` in `src/msm/midi.ts`), which `Msm`'s export
+   methods call on their tree read as a record (`readMsmElement`); the facade reads an MSM text
+   it does not perform once, into the record alone (`readMsmRecord`: no facade writes an MSM
+   back), and exports it or reads its performance data. Remaining: the renderer, which renders
+   the MSM tree, so the facade's performing paths parse the MSM into an `Msm` and read the
+   performed tree as a record; and authoring on records, which retires the `Msm` and `Mpm` class
+   families.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed

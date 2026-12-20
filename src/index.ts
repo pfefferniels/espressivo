@@ -155,9 +155,12 @@ export type {
 } from './msm/write.js';
 // The MSM record: an MSM document as an immutable value. `readMsm` reads a text into the record
 // and its layout, `writeMsm` writes a record back through the layout.
-export { readMsm, readMsmElement, writeMsm } from './msm/record/xml.js';
+export { readMsm, writeMsm } from './msm/record/xml.js';
 export type { MsmRead, MsmReadError, MsmLayout } from './msm/record/xml.js';
 export type * from './msm/record/document.js';
+// The MIDI export of an MSM record, plain and expressive.
+export { exportMidi, exportExpressiveMidi, fitVelocities } from './msm/midi.js';
+export type { MidiExportOptions } from './msm/midi.js';
 
 // The MPM record: a document as an immutable value, the one reading the renderer, the comparison
 // and the expression transform take (docs/reading.md). `readMpm` reads a text into the record and

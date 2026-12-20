@@ -299,6 +299,17 @@ describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)
     expect(part.notes).toEqual(expected);
   });
 
+  it("reads a note's id from @id before @xml:id, as the renderer's own lookups do", () => {
+    const note = (ids: string) =>
+      `<note ${ids} date="0" duration="720" midi.pitch="60" milliseconds.date="0"/>`;
+    const data = extractPerformanceData(
+      '<msm title="t" pulsesPerQuarter="720"><global><dated/></global><part name="p" number="1" ' +
+        `midi.channel="0" midi.port="0"><dated><score>${note('xml:id="x" id="plain"')}` +
+        `${note('xml:id="x2"')}${note('')}</score></dated></part></msm>`,
+    );
+    expect(partAt(data).notes.map((n) => n.id)).toEqual(['plain', 'x2', null]);
+  });
+
   it('reads sub-note dynamics as a channelVolume stream on controller 7', () => {
     const data = extractPerformanceData(augmented('dynamics'));
     const volume = partAt(data).controlChanges.find((s) => s.kind === 'channelVolume');

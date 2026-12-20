@@ -1,6 +1,5 @@
 import { Element, Attribute, Nodes, Elements, Document, Builder } from '../xml/XomTypes.js';
 import { Goto } from './Goto.js';
-import type { KeyValue } from '../supplementary/KeyValue.js';
 import { v4 as uuidv4 } from 'uuid';
 import { discard, filterMap, type Report } from '../prelude/index.js';
 import {
@@ -10,13 +9,12 @@ import {
   descendantElements,
   firstChildElement,
   getAttributeValue,
-  getNextSiblingElement,
   immediateNextSiblingElement,
   requireAttribute,
   requireFirstChildElement,
   requireParentElement,
 } from '../xml/tree.js';
-import { MeicoError, MissingNodeError } from '../xml/errors.js';
+import { MeicoError } from '../xml/errors.js';
 import { addToMap } from './dateMap.js';
 import {
   datedMap,
@@ -40,9 +38,13 @@ import type {
   MsmMapName,
 } from './write.js';
 
-import { Midi } from '../midi/Midi.js';
-import { Sequence, Track } from '../midi/MidiTypes.js';
-import * as EventMaker from '../midi/EventMaker.js';
+import type { Midi } from '../midi/Midi.js';
+import {
+  exportExpressiveMidi as expressiveMidiOf,
+  exportMidi as midiOf,
+  velocityCompression,
+} from './midi.js';
+import { readMsmElement } from './record/xml.js';
 import type { RenderOptions } from '../mpm/RenderOptions.js';
 
 /**
@@ -184,16 +186,6 @@ export class Msm {
   setFile(file: string): void {
     this.file = file;
   }
-
-  /**
-   * In expressive export, sub-note dynamics turn the channelVolumeMap into a series of
-   * control change events. This is the minimum distance in milliseconds between two of
-   * them: a non-`mandatory` entry closer than this to the one already emitted is dropped.
-   *
-   * {@link parseChannelVolumeMap} is the only reader — the position map is not thinned.
-   * Java: `Msm.java:25,1073`.
-   */
-  private static readonly CONTROL_CHANGE_DENSITY: number = 10;
 
   /**
    * A fresh Msm with empty global maps.
@@ -918,7 +910,8 @@ export class Msm {
 
   /**
    * Render this MSM as plain, non-expressive MIDI: symbolic dates as MIDI ticks, one
-   * initial tempo event, a fixed velocity of 100 for every note.
+   * initial tempo event, a fixed velocity of 100 for every note ({@link midiOf}, over the record
+   * of this MSM).
    *
    * @param bpm tempo of that one initial tempo event, in beats per minute
    * @param generateProgramChanges if true (the default), a program change is generated
@@ -929,698 +922,81 @@ export class Msm {
    * changes — has no counterpart here; `exportMidi(undefined, true)` is the same call.
    */
   exportMidi(bpm = 120.0, generateProgramChanges = true): Midi {
-    return this.renderMidi(bpm, generateProgramChanges, false);
+    return midiOf(readMsmElement(this.getRootElement()), {
+      bpm,
+      generateProgramChanges,
+      ...this.midiName(),
+    });
   }
 
   /**
-   * Render this MSM as expressive MIDI — the performed, millisecond-timed version.
+   * Render this MSM as expressive MIDI — the performed, millisecond-timed version
+   * ({@link expressiveMidiOf}, over the record of the MSM rendered).
    *
    * @param performance if given, it is applied to a copy of this MSM first
    *   ({@link Performer.perform}) and the result is rendered; if omitted, this MSM is
-   *   rendered as-is and must already carry the performance attributes
+   *   rendered as-is and must already carry the performance attributes, and its velocities are
+   *   fitted into the MIDI range in place, as meico fits the document it exports
    * @param generateProgramChanges true by default; ignored when `performance` is omitted,
    *   as in Java (`Msm.java:667`), because that path delegates with a hard-coded `true`
    * @param options render knobs, passed straight through to {@link Performer.perform};
    *   ignored when `performance` is omitted, since nothing is then rendered. This layer
    *   deliberately knows nothing about their defaults — `src/msm/` may only `import type`
    *   from `src/mpm/` (RULE M1), so every default is resolved there, at the point of use
-   * @returns the Midi object, or null if the MSM being rendered is empty
    *
    * Without the performance attributes (`milliseconds.date`, `milliseconds.date.end`,
    * `velocity`) the render falls back to the symbolic `date`/`duration` and reports it
-   * through `options.onDiagnostic`; the output is then MIDI in name only. That fallback is per element, not per
-   * document — see {@link readMillisecondsDateFromElement}.
+   * through `options.onDiagnostic`, per element; the output is then MIDI in name only.
    */
   exportExpressiveMidi(
     performance?: Performer,
     generateProgramChanges?: boolean,
     options?: RenderOptions,
   ): Midi {
-    const genPC = generateProgramChanges !== undefined ? generateProgramChanges : true;
+    const onDiagnostic = options?.onDiagnostic ?? discard;
     if (performance !== undefined) {
-      return performance
-        .perform(this, options)
-        .renderMidi(83.33, genPC, true, options?.onDiagnostic ?? discard);
+      const performed = performance.perform(this, options);
+      return expressiveMidiOf(readMsmElement(performed.getRootElement()), {
+        generateProgramChanges: generateProgramChanges ?? true,
+        onDiagnostic,
+        ...performed.midiName(),
+      });
     }
-    return this.renderMidi(83.33, true, true, options?.onDiagnostic ?? discard);
+    this.fitVelocities(0, 127);
+    return expressiveMidiOf(readMsmElement(this.getRootElement()), {
+      generateProgramChanges: true,
+      onDiagnostic,
+      ...this.midiName(),
+    });
   }
 
-  /**
-   * The one real MIDI renderer behind both export methods.
-   *
-   * @param bpm tempo for the single initial tempo event; ignored when `exportExpressive`
-   * @param generateProgramChanges whether to synthesise program changes from part names
-   * @param exportExpressive read the performance attributes instead of the symbolic ones
-   *
-   * Track 0 is the global track and carries the tempo, then the global marker, time
-   * signature and key signature maps. Each part with a `midi.channel` then gets its own
-   * track, in document order — which is why part order in the MSM is part of the MIDI
-   * byte output, not a presentational detail.
-   *
-   * Within a part the order of the calls below is the order the events are created in,
-   * and several of them depend on it:
-   *
-   * - port and channel-prefix meta events first, at date 0, before anything channel-bound;
-   * - `parseProgramChangeMap` runs *before* `processPartName` and its return value
-   *   suppresses the name-derived program change: an explicit programChangeMap wins over
-   *   the guess made from the part name, and only when the map contains an entry at date
-   *   0 (`weHaveAnInitialPrgCh`), since a later-only map would leave the opening bars on
-   *   the wrong instrument;
-   * - the volume and position maps run before the score so their opening control changes
-   *   precede the first note-on at the same date.
-   *
-   * The two expressive-only preliminaries are also order-bound:
-   * {@link makeMillisecondTickTempo} redefines the tick as one millisecond (everything
-   * downstream then reads `milliseconds.*`), and {@link fitVelocities} compresses
-   * out-of-range velocities *before* any note event is built from them.
-   */
-  private renderMidi(
-    bpm: number,
-    generateProgramChanges: boolean,
-    exportExpressive: boolean,
-    report: Report = discard,
-  ): Midi {
+  /** The name of this MSM's MIDI file: its own, `.mid` for an extension; none without one. */
+  private midiName(): { readonly name?: string } {
     const file = this.getFile();
-    const root = this.getRootElement();
-
-    const ppq = this.getPPQ();
-    const seq = new Sequence(Sequence.PPQ, ppq);
-
-    let track = seq.createTrack();
-
-    if (exportExpressive) {
-      this.makeMillisecondTickTempo(track);
-      this.fitVelocities(0, 127);
-    } else {
-      this.makeInitialTempo(bpm, track);
-    }
-
-    const global = requireFirstChildElement(root, 'global');
-    this.parseMarkerMap(global, track, exportExpressive, report);
-    this.parseTimeSignatureMap(global, track, exportExpressive, report);
-    this.parseKeySignatureMap(global, track, exportExpressive, report);
-
-    for (
-      let part = root.getFirstChildElement('part');
-      part !== null;
-      part = getNextSiblingElement('part', part)
-    ) {
-      const channelAttribute = part.getAttribute('midi.channel');
-      if (channelAttribute === null) continue;
-
-      track = seq.createTrack();
-
-      const portAttribute = part.getAttribute('midi.port');
-      const port = portAttribute === null ? 0 : parseInt(portAttribute.getValue());
-      track.add(EventMaker.createMidiPortEvent(0, port));
-
-      const chan = parseInt(channelAttribute.getValue());
-      track.add(EventMaker.createChannelPrefix(0, chan));
-
-      let reallyGenerateProgramChanges = generateProgramChanges;
-      if (reallyGenerateProgramChanges) {
-        reallyGenerateProgramChanges = !this.parseProgramChangeMap(
-          part,
-          track,
-          chan,
-          exportExpressive,
-          report,
-        );
-      }
-      this.processPartName(part, track, chan, reallyGenerateProgramChanges);
-
-      this.parseKeySignatureMap(part, track, exportExpressive, report);
-      this.parseTimeSignatureMap(part, track, exportExpressive, report);
-      this.parseMarkerMap(part, track, exportExpressive, report);
-
-      this.parseChannelVolumeMap(part, track, exportExpressive, report);
-      this.parsePositionMap(part, track, exportExpressive, report);
-
-      this.processScore(part, track, exportExpressive, report);
-    }
-
-    if (file !== null) {
-      // same rewrite Java does with Helper.getFilenameWithoutExtension (Msm.java:777)
-      return new Midi(seq, `${getFilenameWithoutExtension(file)}.mid`);
-    }
-    return new Midi(seq);
+    // same rewrite Java does with Helper.getFilenameWithoutExtension (Msm.java:777)
+    return file === null ? {} : { name: `${getFilenameWithoutExtension(file)}.mid` };
   }
 
   /**
-   * The single tempo event of a non-expressive export, at date 0.
-   *
-   * `bpm` counts beats, and a beat is one unit of the first global time signature's denominator
-   * — so 120 bpm in 6/8 means 120 eighths, not 120 quarters.
-   *
-   * The two absences here are not the same absence, and Java distinguishes them too. A missing
-   * link in the navigation — no global, no dated, no timeSignatureMap, no timeSignature — falls
-   * back to a quarter-note beat. A `<timeSignature>` present but carrying no `denominator`
-   * yields `1.0 / NaN`, i.e. `NaN`, not the 0.25 fallback.
-   */
-  private makeInitialTempo(bpm: number, track: Track): void {
-    const global = this.getRootElement().getFirstChildElement('global');
-    const dated = global === null ? null : global.getFirstChildElement('dated');
-    const map = dated === null ? null : dated.getFirstChildElement('timeSignatureMap');
-    const timeSignature = map === null ? null : map.getFirstChildElement('timeSignature');
-
-    let beatlength: number;
-    if (timeSignature === null) {
-      beatlength = 0.25; // Java's catch-all arm
-    } else {
-      const denominator = timeSignature.getAttributeValue('denominator');
-      beatlength = 1.0 / (denominator === null ? NaN : parseInt(denominator));
-    }
-    track.add(EventMaker.createTempo(0, bpm, beatlength));
-  }
-
-  /**
-   * The tempo trick that makes expressive export work: at `60000 / ppq` quarter-note bpm,
-   * one MIDI tick lasts exactly one millisecond. Every date written afterwards is
-   * therefore a millisecond value read straight from the performance attributes, with no
-   * conversion anywhere, and the MSM's own ppq survives as the sequence resolution.
-   */
-  private makeMillisecondTickTempo(track: Track): void {
-    track.add(EventMaker.createTempo(0, 60000.0 / this.getPPQ(), 0.25));
-  }
-
-  /**
-   * Turns the part's `name` attribute into a program change (a guess at the instrument,
-   * by name lookup) and a track name event.
-   *
-   * A part with no usable name still gets a program change — to Acoustic Grand Piano — but no
-   * track name. `generateProgramChanges` is the resolved flag: the caller clears it when a
-   * programChangeMap has supplied an initial program change, so this never overrides an explicit
-   * one.
-   */
-  private processPartName(
-    part: Element,
-    track: Track,
-    channel: number,
-    generateProgramChanges: boolean,
-  ): void {
-    const name = part.getAttributeValue('name');
-    if (name === null || name === '') {
-      if (generateProgramChanges) {
-        track.add(EventMaker.createProgramChange(channel, 0, EventMaker.PC_Acoustic_Grand_Piano));
-      }
-      return;
-    }
-
-    if (generateProgramChanges) {
-      track.add(EventMaker.createProgramChangeByName(channel, 0, name));
-    }
-    track.add(EventMaker.createTrackName(0, name));
-  }
-
-  /**
-   * Renders the part's programChangeMap.
-   *
-   * @returns whether the map contained an entry at date 0 — not whether it rendered anything.
-   *   The caller uses it to decide whether {@link processPartName} still has to invent an
-   *   opening program change: a map that only switches instrument later leaves the opening bars
-   *   unset, so the name-derived guess is still wanted.
-   *
-   * Only reached when program change generation is on at all, so an MSM exported with
-   * `generateProgramChanges` false keeps its explicit programChangeMap out of the MIDI
-   * too. That is Java's behaviour (`Msm.java:754`), not an oversight of this port.
-   */
-  private parseProgramChangeMap(
-    part: Element,
-    track: Track,
-    channel: number,
-    exportExpressive: boolean,
-    report: Report,
-  ): boolean {
-    const dated = part.getFirstChildElement('dated');
-    if (dated === null) return false;
-
-    const programChangeMap = dated.getFirstChildElement('programChangeMap');
-    if (programChangeMap === null || programChangeMap.getChildCount() === 0) return false;
-
-    let weHaveAnInitialPrgCh = false;
-    for (
-      let n = programChangeMap.getFirstChildElement('programChange');
-      n !== null;
-      n = getNextSiblingElement('programChange', n)
-    ) {
-      const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(n, report)
-        : Math.round(parseFloat(getAttributeValue('date', n)));
-      if (date === 0) weHaveAnInitialPrgCh = true;
-      // A `<programChange>` with no `value` yields NaN, which `channelMessage` masks to 0,
-      // Acoustic Grand Piano. Java lands on the same number by the same route.
-      const value = parseInt(getAttributeValue('value', n));
-      track.add(EventMaker.createProgramChange(channel, date, value));
-    }
-    return weHaveAnInitialPrgCh;
-  }
-
-  /**
-   * The note events themselves — a text event carrying the note's `xml:id`, a note-on and
-   * a note-off per `<note>`. `<rest>` elements are not rendered; only `note` children of
-   * `<score>` are visited.
-   *
-   * The two branches are not symmetric, and both asymmetries are Java's (`Msm.java:1000`):
-   *
-   * - a note with no `xml:id` gets the text `'unknown'` in the expressive branch but the empty
-   *   string in the symbolic one, because the latter goes through {@link getAttributeValue},
-   *   whose miss value is `''`;
-   * - a missing `milliseconds.date.end` logs and falls back to `date + duration`, mixing a
-   *   millisecond date with a tick duration. That is a data error rather than a supported mode,
-   *   which is why it is loud.
-   *
-   * Velocity defaults to 100 where the attribute is absent — the same constant the symbolic
-   * branch uses unconditionally.
-   */
-  private processScore(
-    part: Element,
-    track: Track,
-    exportExpressive: boolean,
-    report: Report,
-  ): void {
-    const dated = part.getFirstChildElement('dated');
-    if (dated === null) return;
-    const score = dated.getFirstChildElement('score');
-    if (score === null) return;
-    const channelAttribute = part.getAttribute('midi.channel');
-    if (channelAttribute === null) return;
-
-    const chan = parseInt(channelAttribute.getValue());
-
-    for (
-      let n = score.getFirstChildElement('note');
-      n !== null;
-      n = getNextSiblingElement('note', n)
-    ) {
-      const pitch = Math.round(parseFloat(getAttributeValue('midi.pitch', n)));
-
-      if (exportExpressive) {
-        const date = Msm.readMillisecondsDateFromElement(n, report);
-
-        const velocityAtt = attribute('velocity', n);
-        const velocity =
-          velocityAtt === null ? 100 : Math.round(parseFloat(velocityAtt.getValue()));
-
-        const xmlId = n.getAttribute('id', 'http://www.w3.org/XML/1998/namespace');
-        track.add(EventMaker.createTextEvent(date, xmlId === null ? 'unknown' : xmlId.getValue()));
-        track.add(EventMaker.createNoteOn(chan, date, pitch, velocity));
-
-        let dateEnd: number;
-        const endAtt = attribute('milliseconds.date.end', n);
-        if (endAtt === null) {
-          report(
-            `Missing attribute "milliseconds.date.end" in element ${n.toXML()}. Using attribute "duration" instead.`,
-          );
-          const dur = Math.round(parseFloat(getAttributeValue('duration', n)));
-          dateEnd = date + dur;
-        } else {
-          dateEnd = Math.round(parseFloat(endAtt.getValue()));
-        }
-        track.add(EventMaker.createNoteOff(chan, dateEnd, pitch, 0));
-      } else {
-        const date = Math.round(parseFloat(getAttributeValue('date', n)));
-        // `'id'`, not `'xml:id'`: Java's `Helper.getAttribute` matches a local name, so
-        // `Helper.getAttributeValue("xml:id", n)` missed all three of its lookups and always
-        // returned `""` — every text event in every reference `.mid` was `FF 01 00`, a
-        // zero-length payload. That was a defect in the fork rather than a contract to match; it
-        // is fixed there (`meico@68ccd3b8`) and the references were regenerated with the fix.
-        const xmlId = getAttributeValue('id', n);
-        track.add(EventMaker.createTextEvent(date, xmlId));
-        track.add(EventMaker.createNoteOn(chan, date, pitch, 100));
-
-        const dur = Math.round(parseFloat(getAttributeValue('duration', n)));
-        track.add(EventMaker.createNoteOff(chan, date + dur, pitch, 0));
-      }
-    }
-  }
-
-  /**
-   * Converts the part's channelVolumeMap into channel-volume control changes.
-   * Expressive export only — in symbolic export the map is ignored entirely.
-   *
-   * The loop runs backwards through the map, and that is what implements
-   * {@link CONTROL_CHANGE_DENSITY}: of a cluster of entries within the density window the last
-   * survives, since it is the one seen first. Entries carrying `mandatory` bypass the thinning.
-   * Iterating forwards would keep the first of each cluster instead and change the output. The
-   * order of the resulting events is unaffected — `Track.add` sorts by tick, stably.
-   *
-   * Two paths add a default volume of 100 at date 0: no channelVolumeMap at all, and a map whose
-   * earliest surviving entry is after date 0 (`prevDate > 0`, which an empty map also satisfies
-   * since `prevDate` is still its initial sentinel).
-   */
-  private parseChannelVolumeMap(
-    part: Element,
-    track: Track,
-    exportExpressive: boolean,
-    report: Report,
-  ): void {
-    if (!exportExpressive) return;
-    const dated = part.getFirstChildElement('dated');
-    if (dated === null) return;
-    const channelAttribute = part.getAttribute('midi.channel');
-    if (channelAttribute === null) return;
-
-    const chan = parseInt(channelAttribute.getValue());
-    const cvMap = firstChildElement('channelVolumeMap', dated);
-
-    if (cvMap === null) {
-      track.add(EventMaker.createControlChange(chan, 0, EventMaker.CC_Channel_Volume, 100));
-      return;
-    }
-
-    let prevDate = Number.MAX_SAFE_INTEGER;
-    const es = cvMap.getChildElements();
-    for (let i = es.size() - 1; i >= 0; --i) {
-      const e = es.get(i);
-
-      const date = Msm.readMillisecondsDateFromElement(e, report);
-
-      const mandatory = attribute('mandatory', e) !== null;
-      if (!mandatory && date >= prevDate - Msm.CONTROL_CHANGE_DENSITY) continue;
-      prevDate = date;
-      const value = Math.round(parseFloat(getAttributeValue('value', e)));
-      track.add(EventMaker.createControlChange(chan, date, EventMaker.CC_Channel_Volume, value));
-    }
-
-    if (prevDate > 0) {
-      track.add(EventMaker.createControlChange(chan, 0, EventMaker.CC_Channel_Volume, 100));
-    }
-  }
-
-  /**
-   * Converts the part's positionMap (pedalling) into control changes.
-   * Expressive export only.
-   *
-   * Unlike {@link parseChannelVolumeMap} this is not thinned by {@link CONTROL_CHANGE_DENSITY};
-   * every entry becomes an event. It iterates backwards too, but here that is shape shared with
-   * its neighbour, not a filter.
-   *
-   * An unrecognised or absent `controller` falls through to controller number 0 — bank select —
-   * rather than being skipped. Java does the same (`Msm.java:1092`); only `sustain` and `soft`
-   * are mapped.
-   */
-  private parsePositionMap(
-    part: Element,
-    track: Track,
-    exportExpressive: boolean,
-    report: Report,
-  ): void {
-    if (!exportExpressive) return;
-    const dated = part.getFirstChildElement('dated');
-    if (dated === null) return;
-    const channelAttribute = part.getAttribute('midi.channel');
-    if (channelAttribute === null) return;
-
-    const chan = parseInt(channelAttribute.getValue());
-    const posMap = firstChildElement('positionMap', dated);
-
-    if (posMap === null) return;
-
-    const es = posMap.getChildElements();
-    for (let i = es.size() - 1; i >= 0; --i) {
-      const e = es.get(i);
-
-      const date = Msm.readMillisecondsDateFromElement(e, report);
-
-      const value = Math.round(parseFloat(getAttributeValue('value', e)));
-      const controller = getAttributeValue('controller', e);
-      let controllerNumber = 0;
-
-      if (controller === 'sustain') {
-        controllerNumber = EventMaker.CC_Damper_Pedal;
-      } else if (controller === 'soft') {
-        controllerNumber = EventMaker.CC_Soft_Pedal;
-      }
-
-      track.add(EventMaker.createControlChange(chan, date, controllerNumber, value));
-    }
-  }
-
-  /**
-   * Converts a keySignatureMap into MIDI key signature events. Called once for `<global>`
-   * and once per part, so `part` here is whichever environment is being scanned.
-   *
-   * MIDI states a key as a signed count of accidentals, so the MSM's list of
-   * `<accidental>` children is reduced to one number: a positive `value` adds, a negative
-   * one subtracts. `value` is a semitone offset, so a sharp is `1.0` and a flat is `-1.0`
-   * (`Mei2MsmConverter` writes exactly those two, and the reference fixtures contain
-   * nothing else).
-   *
-   * The thresholds are `> 0` / `< 0`, not Java's original `> 1.0` / `< 1.0`, which a sharp —
-   * exactly `1.0` — passed neither, so a sharp key signature reached MIDI as zero accidentals
-   * while a flat one was counted correctly (`keys_accidentals` is D major and Java wrote
-   * `sf=0`).
-   *
-   * Repaired in the fork first (`meico@db83c7c5`, `Msm.java:1151,1155`) and the reference MIDI
-   * regenerated from it, so byte equivalence still holds — against a Java that counts sharps.
-   * Four fixtures moved by six bytes in all: `keys_accidentals`, `comprehensive`,
-   * `composite_advanced` and `tuplets`, each an `sf` byte of `0` becoming the sharp count.
-   * Recorded in PARITY.md §3.
-   */
-  private parseKeySignatureMap(
-    part: Element,
-    track: Track,
-    exportExpressive: boolean,
-    report: Report,
-  ): void {
-    const dated = part.getFirstChildElement('dated');
-    if (dated === null) return;
-    const map = dated.getFirstChildElement('keySignatureMap');
-    if (map === null) return;
-
-    for (
-      let e = map.getFirstChildElement('keySignature');
-      e !== null;
-      e = getNextSiblingElement('keySignature', e)
-    ) {
-      // an undated entry produces an event at tick NaN, as in Java
-      const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(e, report)
-        : Math.round(parseFloat(getAttributeValue('date', e)));
-
-      let accids = 0;
-      for (
-        let a = e.getFirstChildElement('accidental');
-        a !== null;
-        a = getNextSiblingElement('accidental', a)
-      ) {
-        const valueAttribute = a.getAttribute('value');
-        if (valueAttribute !== null) {
-          const value = parseFloat(valueAttribute.getValue());
-          if (value > 0) {
-            accids++;
-            continue;
-          }
-          if (value < 0) {
-            accids--;
-          }
-        }
-      }
-      track.add(EventMaker.createKeySignature(date, accids));
-    }
-  }
-
-  private parseTimeSignatureMap(
-    part: Element,
-    track: Track,
-    exportExpressive: boolean,
-    report: Report,
-  ): void {
-    const dated = part.getFirstChildElement('dated');
-    if (dated === null) return;
-    const map = dated.getFirstChildElement('timeSignatureMap');
-    if (map === null) return;
-
-    for (
-      let e = map.getFirstChildElement('timeSignature');
-      e !== null;
-      e = getNextSiblingElement('timeSignature', e)
-    ) {
-      const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(e, report)
-        : Math.round(parseFloat(getAttributeValue('date', e)));
-
-      // absent is 4; present but unparsable stays NaN
-      const numeratorAttribute = e.getAttribute('numerator');
-      const numerator =
-        numeratorAttribute === null ? 4 : Math.round(parseFloat(numeratorAttribute.getValue()));
-      const denominatorAttribute = e.getAttribute('denominator');
-      const denominator =
-        denominatorAttribute === null ? 4 : Math.round(parseFloat(denominatorAttribute.getValue()));
-      track.add(EventMaker.createTimeSignature(date, numerator, denominator));
-    }
-  }
-
-  /**
-   * Converts a markerMap into MIDI marker meta events — the rehearsal marks, and the
-   * anchors that sequencingMap gotos aim at (`target.id` names a marker's `xml:id`, see
-   * {@link Goto}). Called once for `<global>` and once per part.
-   *
-   * A marker with no `message` becomes the literal `'marker'`; one carrying an empty `message`
-   * keeps the empty string, which is a different event.
-   */
-  private parseMarkerMap(
-    part: Element,
-    track: Track,
-    exportExpressive: boolean,
-    report: Report,
-  ): void {
-    const dated = part.getFirstChildElement('dated');
-    if (dated === null) return;
-    const map = dated.getFirstChildElement('markerMap');
-    if (map === null) return;
-
-    for (
-      let e = map.getFirstChildElement('marker');
-      e !== null;
-      e = getNextSiblingElement('marker', e)
-    ) {
-      const messageValue = e.getAttributeValue('message');
-      const message = messageValue === null ? 'marker' : messageValue;
-
-      const date = exportExpressive
-        ? Msm.readMillisecondsDateFromElement(e, report)
-        : Math.round(parseFloat(getAttributeValue('date', e)));
-      track.add(EventMaker.createMarker(date, message));
-    }
-  }
-
-  /**
-   * Compress the velocity values into `[min, max]` if any of them fall outside it. Called once,
-   * as `fitVelocities(0, 127)` from the expressive branch of {@link renderMidi}, and it rewrites
-   * the `velocity` attributes in place — which is why it must run before any note event is
-   * built.
-   *
-   * Two details that look like bugs and are not:
-   *
-   * - `highest` starts at `-Number.MAX_VALUE`, where Java writes `Double.MIN_VALUE`
-   *   (`Msm.java:803`), which in Java is the smallest positive double rather than the most
-   *   negative one. The port writes what Java meant, and cannot diverge at this call site: both
-   *   sentinels are far below `max`, and {@link computePartwiseCompression} reads `highest` only
-   *   inside `highest > max`.
-   * - the scan is `if (value < lowest) … else if (value > highest) …`, so a run of descending
-   *   values never sets `highest` at all. Java's, verbatim.
+   * Compress the velocities of the score notes into `[min, max]` in place, by
+   * {@link velocityCompression}, where any of them falls outside it: a velocity the compression
+   * changes is written as `String` spells it.
    */
   private fitVelocities(min: number, max: number): void {
-    // if min is greater than max, switch the values
-    const lowerLimit = min > max ? max : min;
-    const upperLimit = min > max ? min : max;
-
-    // find all velocity attributes and get their values
-    const velocities: KeyValue<number, Attribute>[] = [];
-    let lowest = Number.MAX_VALUE;
-    let highest = -Number.MAX_VALUE;
-    const parts = this.getPartsArray();
-    for (const part of parts) {
-      const dated = firstChildElement('dated', part);
-      if (dated === null) continue;
-      const score = firstChildElement('score', dated);
-      if (score === null) continue;
-      const notes = allChildElements(score, 'note');
-      for (const note of notes) {
-        const velAtt = attribute('velocity', note);
-        if (velAtt === null) continue;
-        const value = parseFloat(velAtt.getValue());
-        if (value < lowest) lowest = value;
-        else if (value > highest) highest = value;
-        velocities.push({ key: value, value: velAtt });
-      }
-    }
-
-    const scaleLowerHalf = lowest < lowerLimit;
-    const scaleUpperHalf = highest > upperLimit;
-    if (!(scaleLowerHalf || scaleUpperHalf)) return;
-
-    // otherwise we need to apply compression
-    Msm.computePartwiseCompression(velocities, lowest, highest, lowerLimit, upperLimit);
-  }
-
-  /**
-   * Compress an unlimited input domain into `[min, max]` by projecting it onto a semicircle.
-   *
-   * Unused, here and in Java (`Msm.java:846`) — the rejected alternative to
-   * {@link computePartwiseCompression}, retained so the two trees stay comparable. Java's own
-   * comment says why it lost: the projection is fixed, so it practically never reaches `min` or
-   * `max` and the available range goes to waste.
-   */
-  private static computeSemicircleCompression(x: number, min: number, max: number): number {
-    const radius = (max - min) / 2.0;
-    const xNorm = x - min - radius;
-    const xResultNorm = (radius * xNorm) / Math.sqrt(xNorm * xNorm + radius * radius);
-    return xResultNorm + min + radius;
-  }
-
-  /**
-   * Compress a limited input domain into `[min, max]` by a piecewise linear mapping, writing the
-   * results through `attributes`.
-   *
-   * The mapping has up to five pieces: the far-below tail `[lowest, min)`, the lower roll-off
-   * `[min, lowerCompMax)`, the untouched middle, the upper roll-off `(upperCompMin, max]` and
-   * the far-above tail `(max, highest]`. Values in the middle are left exactly as they are —
-   * that is what the `continue` means, not a skipped write.
-   *
-   * `rolloffFactor` is what keeps the compression from flattening everything: only
-   * `1 - rolloffFactor` of each in-range half's span is given up to make room for the
-   * out-of-range tail. `upperRolloff1` is written as
-   * `((max - upperCompMin) * rolloffFactor) / (max - upperCompMin)`, algebraically just
-   * `rolloffFactor`; kept in that form because it is Java's (`Msm.java:886`) and because the
-   * expression documents which span is being scaled.
-   *
-   * Floating-point arithmetic under a bit-identity requirement: no operand may be reordered and
-   * no subexpression factored out, however redundant it looks.
-   */
-  private static computePartwiseCompression(
-    attributes: KeyValue<number, Attribute>[],
-    lowest: number,
-    highest: number,
-    min: number,
-    max: number,
-  ): void {
-    // on the basis of the lowest and highest value, compute the range to be compressed
-    let lowerCompMax = min;
-    let upperCompMin = max;
-    if (lowest < min) lowerCompMax = max - ((max - min) * (max - min)) / (max - lowest);
-    if (highest > max) upperCompMin = min + ((max - min) * (max - min)) / (highest - min);
-    if (lowerCompMax > upperCompMin) {
-      lowerCompMax = (lowerCompMax + upperCompMin) / 2.0;
-      upperCompMin = lowerCompMax;
-    }
-
-    // the rolloffFactor lowers the degree of compression for values within the range [min, max]
-    const rolloffFactor = 0.66;
-    let upperRolloff1 = 0.0,
-      upperRolloff2 = 0.0,
-      lowerRolloff1 = 0.0,
-      lowerRolloff2 = 0.0;
-    let upperRaise = upperCompMin;
-    let lowerRaise = min;
-    if (highest > max) {
-      upperRolloff1 = ((max - upperCompMin) * rolloffFactor) / (max - upperCompMin);
-      upperRolloff2 = ((1.0 - rolloffFactor) * (max - upperCompMin)) / (highest - max);
-      upperRaise = upperCompMin + rolloffFactor * (max - upperCompMin);
-    }
-    if (lowest < min) {
-      lowerRolloff1 = ((lowerCompMax - min) * (1.0 - rolloffFactor)) / (min - lowest);
-      lowerRolloff2 = ((lowerCompMax - min) * rolloffFactor) / (lowerCompMax - lowest);
-      lowerRaise = min + (lowerCompMax - min) * (1.0 - rolloffFactor);
-    }
-
-    for (const attribute of attributes) {
-      const x = attribute.key;
-      let result = x;
-
-      if (x < lowerCompMax) {
-        result =
-          x >= min ? lowerRolloff2 * (x - min) + lowerRaise : lowerRolloff1 * (x - lowest) + min;
-      } else if (x > upperCompMin) {
-        result =
-          x <= max
-            ? upperRolloff1 * (x - upperCompMin) + upperCompMin
-            : upperRolloff2 * (x - max) + upperRaise;
-      } else {
-        continue;
-      }
-      attribute.value.setValue(String(result));
+    const velocities = this.getPartsArray().flatMap((part) => {
+      const score = firstChildElement('score', firstChildElement('dated', part));
+      if (score === null) return [];
+      return filterMap(allChildElements(score, 'note'), (note) => attribute('velocity', note));
+    });
+    const compress = velocityCompression(
+      velocities.map((velocity) => parseFloat(velocity.getValue())),
+      min,
+      max,
+    );
+    if (compress === null) return;
+    for (const velocity of velocities) {
+      const fitted = compress(parseFloat(velocity.getValue()));
+      if (fitted !== null) velocity.setValue(String(fitted));
     }
   }
 
@@ -1650,30 +1026,5 @@ export class Msm {
     }
 
     return latestOffset;
-  }
-
-  /**
-   * The `milliseconds.date` of an element, rounded. The single place expressive export reads a
-   * date — notes, markers, signatures and control changes all come through here, which is why an
-   * MSM that has not been performed produces one error line per element rather than one for the
-   * document.
-   *
-   * The fallback to `date` is a last resort, not a mode: it substitutes a value in MSM ticks
-   * where milliseconds are expected. An element with neither attribute throws, here and in Java
-   * (`Msm.java:1424` dereferences the null `Attribute` for an NPE).
-   */
-  private static readMillisecondsDateFromElement(e: Element, report: Report): number {
-    const millisecondsDate = attribute('milliseconds.date', e);
-    if (millisecondsDate !== null) return Math.round(parseFloat(millisecondsDate.getValue()));
-
-    report(
-      `Missing attribute "milliseconds.date" in element ${e.toXML()}. Using attribute "date" instead.`,
-    );
-    const symbolicDate = attribute('date', e);
-    if (symbolicDate === null)
-      throw new MissingNodeError(
-        `element ${e.toXML()} has neither a "milliseconds.date" nor a "date" attribute`,
-      );
-    return Math.round(parseFloat(symbolicDate.getValue()));
   }
 }

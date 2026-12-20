@@ -398,6 +398,17 @@ function writeFields(element: Element, node: Node, spell: typeof writtenText): v
   }
 }
 
+/**
+ * The text of the element `entry` is read from as a diagnostic quotes it: its local name in no
+ * namespace and its fields in table order, each as `writeMsm` writes it; its children and the
+ * attributes the record does not model are left out. O(fields).
+ */
+export function entryText(entry: MsmEntryRecord): string {
+  const element = new Element(entry.localName);
+  writeFields(element, entry, writtenText);
+  return element.toXML();
+}
+
 /** Put `element` right before `next` in `container`, or last where there is none. */
 function insertBefore(element: Element, next: Element | null, container: Element): void {
   if (next === null) container.appendChild(element);

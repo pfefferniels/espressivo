@@ -60,6 +60,14 @@ An environment's `maps` holds the last map of each local name, a map nested in a
 included, as the renderer looks maps up. A part's maps shadow the global ones of the same name,
 as below.
 
+An MSM reads the same way: `readMsm(msmText)` gives the record of the score and its layout, and
+`writeMsm` writes a record back through the layout. A part's `dated.maps` holds every map of its
+`<dated>`, and a map's `entries` every element in it, a note, a rest, a time signature or a
+volume, each an `MsmEntryRecord` of one table with a field per attribute a reader of MSM reads
+(`entry.date`, `entry.midiPitch`, `entry.millisecondsDate`, `entry.xmlId`); `exportMidi` and
+`exportExpressiveMidi` render a record as MIDI. `perform` still takes and returns an `Msm`, whose
+text `msm.toXML()` reads into a record like any other.
+
 The record survives `structuredClone`, so it crosses to a worker and renders the same there.
 `writeMpm(record, layout)` writes a record back through the layout `readMpm` gave with it, every
 byte the record does not change as it was; `applyEdits` changes values of a record by path copy,
@@ -316,6 +324,9 @@ Exported from the package root:
   what a definition and an ornament read as: `ArticulationModifiers`, `AccentuationPattern`,
   `RubatoDefinition`, `OrnamentDefinition`, `OrnamentSpread`, `PerformedFrame`,
   `GradientEndpoints`, `OrnamentPoolNote`
+- **MSM record** — `readMsm`, `writeMsm`, `MsmRead`, `MsmReadError`, `MsmLayout`;
+  `MsmRecord`, `MsmGlobalRecord`, `MsmPartRecord`, `MsmDatedRecord`, `MsmMapRecord`,
+  `MsmEntryRecord`; `exportMidi`, `exportExpressiveMidi`, `fitVelocities`, `MidiExportOptions`
 - **Record views** — `performancesOf`, `renderedPerformancesOf`, `PerformanceView`,
   `globalEnvironmentOf`, `partEnvironmentsOf`, `environmentsOf`, `EnvironmentView`,
   `pulsesPerQuarterOf`, `orderedEntriesOf`, `OrderedEntry`, `findStyleDef`, `resolveLevel`,

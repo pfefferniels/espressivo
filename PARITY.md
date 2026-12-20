@@ -19,7 +19,8 @@ of the reference deliberately **not** ported (§9). §10 is a record the convert
 what it skips — grace notes — and moves no byte of what it converts. §11 lists where the
 expression and comparison layers read a document differently from the renderer and now read it
 as the renderer does; no renderer byte moves there either. §12 lists where the renderer's own
-reading changed when it came to read the MPM record. Nothing is undocumented, and this file is
+reading changed when it came to read the MPM record, and §13 where the MIDI export's did when it
+came to read the MSM record. Nothing is undocumented, and this file is
 the audit trail for [README.md](README.md#equivalence-with-java-meico)'s equivalence claim.
 
 **One divergence is large enough to change what the claim covers.** §9 removes the MEI → MPM
@@ -2125,3 +2126,28 @@ and `ornament.slot` (§6.4). No reference fixture holds a v3 ornament. _Pinned:_
 `tests/integration/ornamentation-v3.test.ts` ("leaves the ornament element as written") and
 `tests/mpm/elements/OrnamentationMap.test.ts` ("should leave the ornamentation map as it went in,
 expanded or not").
+
+## 13. The MIDI export reads the MSM record
+
+The MIDI export is a pair of functions over the MSM record (`exportMidi` and `exportExpressiveMidi`
+in `src/msm/midi.ts`), and `Msm.exportMidi` and `Msm.exportExpressiveMidi` read their tree as a
+record (`readMsmElement`) and call them. The record holds an attribute by its exact name, in no
+namespace and `xml:id` in the XML namespace. The element readers found most attributes by
+`Helper.getAttribute`'s three lookups (no namespace, the element's own, XML's), as meico does, and
+some by this port's one-argument `Element.getAttribute`, which matches a local name in any namespace
+where Java's XOM matches no namespace only; the second row departs from meico, the first from the
+port alone. The record holds a number by its value, and `parseInt` and `parseFloat` read it as they
+read its text (`parsedInteger`, `parsedNumber`). No reference fixture holds an input below, and the
+gate is unchanged; each row is pinned by a test that fails on the element readers.
+
+| Input                                                                                       | Reading before          | Reading now                                                                                                               |
+| ------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| a `<part>` with `x:midi.channel`, `x` bound to a foreign namespace                          | a track on that channel | no channel, so no track; likewise `@midi.port`, `@name`, `@numerator`, …                                                  |
+| a performed `<note>` with `xml:velocity="50"` and no `@velocity`                            | velocity 50             | velocity 100, the default for a note without `@velocity`                                                                  |
+| an entry without `@milliseconds.date` or `@milliseconds.date.end`, quoted in the diagnostic | the element as written  | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
+
+_Pinned:_ `tests/msm/midi.test.ts` ("the readings PARITY.md §13 records").
+
+`Msm.exportExpressiveMidi` without a performance still fits the velocities of its own document
+into the MIDI range in place, as meico does; `exportExpressiveMidi` leaves the record it exports
+as it was and plays the fitted velocities (`fitVelocities`).
