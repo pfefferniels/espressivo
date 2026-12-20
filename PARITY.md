@@ -168,11 +168,11 @@ the comparison-only fix (`<=` without the guard) passes every other assertion an
 
 ### `Msm.getMinimalPPQ` — a port bug fixed _toward_ Java
 
-|            |                                                            |
-| ---------- | ---------------------------------------------------------- |
-| Item       | `T9b`                                                      |
-| Java       | `Msm.java:254-279` (integer division at `:262` and `:270`) |
-| TypeScript | `src/msm/Msm.ts`                                           |
+|            |                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------- |
+| Item       | `T9b`                                                                                  |
+| Java       | `Msm.java:254-279` (integer division at `:262` and `:270`)                             |
+| TypeScript | `src/msm/record/time.ts`, `minimalPulsesPerQuarter`; `src/msm/Msm.ts`, `getMinimalPPQ` |
 
 A divergence discovered in the port and closed, not opened. Java declares both `ppq` and
 `subdivs` as `int` (`:255`, `:261`, `:269`), so `ppq / subdivs` truncates; the port used float
@@ -180,10 +180,12 @@ division, which agrees with Java only while `subdivs` divides `ppq` evenly — e
 the five pre-existing unit tests lived in. With ppq 720 and duration 22, Java returns 32 and the
 port returned 1. Fixed with `Math.trunc` at both sites; every expected value in the seven added
 tests was produced by **running the Java arithmetic** (a standalone replica of `Msm.java:254-279`
-compiled and run with `javac`/`java`), not by observing the TypeScript.
+compiled and run with `javac`/`java`), not by observing the TypeScript. The record's port,
+`minimalPulsesPerQuarter`, truncates at the same sites, and its tests hold the same ppq 720,
+duration 22 case.
 
-The method has **zero callers in `src/`** — Java's only caller is `exportPitches`, which is out
-of scope and was removed — so no fixture path could reach the change.
+Neither has a caller in `src/` — Java's only caller is `exportPitches`, which is out of scope and
+was removed — so no fixture path could reach the change.
 
 ### The movement fixes, mirrored from the Java fork
 
@@ -752,22 +754,19 @@ ordered map instead of a scrambled one.
 | ---------- | -------------------------------------------------------------------------------- |
 | Item       | GH issue #1, fixed 2026-08-21                                                    |
 | Java       | `pfefferniels/meico`, `Goto.java:40` (was `substring(1, targetId.length() - 1)`) |
-| TypeScript | `src/msm/Goto.ts`, `fromValues`                                                  |
+| TypeScript | `src/msm/Goto.ts`, `fromElement`; `src/mei/Mei2MsmConverter.ts`, `processEnding` |
 
-`fromValues`' `#` stripping was `substring(1, length - 1)`, which drops the first character _and_
-the last, so `#marker1` became `marker`, not `marker1`. `fromElement` got it right a few lines
-away (`substring(1, length)`, equivalent to `substring(1)`), so the same class parsed the same
-value two different ways depending on which constructor was used. Java had exactly this asymmetry
-(`Goto.java:40` vs `:57`). Fixed to `substring(1)` in both, in the fork first and mirrored here per
-the procedure in this file's preamble.
+Java's parameter constructor stripped a leading `#` with `substring(1, length - 1)`, which drops
+the first character _and_ the last, so `#marker1` became `marker`, not `marker1`; its element
+constructor strips with `substring(1)` (`Goto.java:40` vs `:57`), so one class parsed one value
+two ways. The fork fixed the parameter constructor to `substring(1)`. The port has no parameter
+constructor: `Goto.fromElement` and the record's `resolveSequencingMaps` strip one leading `#`,
+as `Goto.java:57` does, and `processEnding` writes the `<goto>` element that meico's constructor
+and `toXml` write for its values.
 
-**Why no output moved.** Latent at the only production call site: `Mei2MsmMpmConverter.processEnding`
-(`:1098` in Java, `src/mei/Mei2MsmMpmConverter.ts:1498` here) passes an internally generated
-`endingMarker_…` id, which never starts with `#`. No fixture exercises the buggy branch, so the
-fix moves no reference byte. The round trip was lossy in principle all the same: `toElement` writes
-`target.id` with a leading `#`, so any caller feeding that value back through `fromValues` (as
-opposed to `fromElement`) lost a character — a loaded gun rather than an active one, same shape as
-the `GenericMap.sort()` entry above.
+No output moves. meico's only caller of the parameter constructor, `processEnding`
+(`Mei2MsmMpmConverter.java:1098`), passes an internally generated `endingMarker_…` id that never
+starts with `#`, so the buggy branch is not reached, and no fixture reaches it.
 
 ### `TempoMap.getTempoDataAt` no longer scans down to `-1`
 

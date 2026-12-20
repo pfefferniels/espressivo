@@ -1,4 +1,4 @@
-import { Element, Attribute, Nodes } from '../xml/XomTypes.js';
+import { Element, Nodes } from '../xml/XomTypes.js';
 import { MissingNodeError, NumberFormatError } from '../xml/errors.js';
 
 /**
@@ -33,49 +33,23 @@ export class Goto {
   public targetId = '';
   /** the marker element `targetId` resolves to, if it was found; never re-resolved */
   public target: Element | null = null;
-  /** the `<goto>` element handed to {@link fromValues}; {@link fromElement} leaves it null */
-  public source: Element | null = null;
   /** per-pass on/off pattern of `1`/`0` characters; see the class comment */
   public activity = '1';
   /** how many passes have been consumed — the cursor into {@link activity} */
   public counter = 0;
 
-  /** Private so that {@link fromElement} and {@link fromValues} are the only ways in. */
+  /** Private so that {@link fromElement} is the only way in. */
   private constructor() {
     // Every field is initialised at its declaration above; the factories fill in the rest.
   }
 
   /**
-   * Build from a `<goto>` element; the safer and more convenient of the two factories.
+   * Build from a `<goto>` element.
    * @throws when the element cannot describe a jump — see {@link initFromElement}.
    */
   static fromElement(gt: Element): Goto {
     const g = new Goto();
     g.initFromElement(gt);
-    return g;
-  }
-
-  /**
-   * Build from individual parameters; {@link fromElement} is safer and more convenient.
-   */
-  static fromValues(
-    date: number,
-    targetDate: number,
-    targetId: string | null,
-    activity: string,
-    source: Element,
-  ): Goto {
-    const g = new Goto();
-    g.date = date;
-    g.source = source;
-    g.activity = activity;
-    g.targetDate = targetDate;
-
-    if (targetId !== null) {
-      let tid = targetId;
-      if (tid.startsWith('#')) tid = tid.substring(1);
-      g.targetId = tid;
-    }
     return g;
   }
 
@@ -152,21 +126,6 @@ export class Goto {
 
     const activityAttribute = gt.getAttribute('activity');
     this.activity = activityAttribute === null ? '1' : activityAttribute.getValue();
-  }
-
-  /**
-   * The goto as a `<goto>` element. All four attributes are written unconditionally and in this
-   * order — `date`, `activity`, `target.date`, `target.id` — which is the serialised attribute
-   * order. The `#` is put back on `target.id` here; see {@link fromValues} for the asymmetric
-   * round trip.
-   */
-  toElement(): Element {
-    const gt = new Element('goto');
-    gt.addAttribute(new Attribute('date', String(this.date)));
-    gt.addAttribute(new Attribute('activity', this.activity));
-    gt.addAttribute(new Attribute('target.date', String(this.targetDate)));
-    gt.addAttribute(new Attribute('target.id', `#${this.targetId}`));
-    return gt;
   }
 
   /**

@@ -312,17 +312,11 @@ describe('Msm', () => {
     });
   });
 
-  // getTitle fallbacks (Msm.java:164-178)
   describe('getTitle', () => {
-    it('should fall back to the filename without extension when the title attribute is missing', () => {
+    it('should return an empty string when the root carries no title, whatever the file', () => {
       const msm = new Msm('<msm pulsesPerQuarter="720"><global><header/><dated/></global></msm>');
+      expect(msm.getTitle()).toBe('');
       msm.setFile('/some/path/BeethovenOp1.msm');
-
-      expect(msm.getTitle()).toBe('/some/path/BeethovenOp1');
-    });
-
-    it('should return an empty string when neither title nor file is known', () => {
-      const msm = new Msm('<msm pulsesPerQuarter="720"><global><header/><dated/></global></msm>');
       expect(msm.getTitle()).toBe('');
     });
 
@@ -515,48 +509,6 @@ describe('Msm', () => {
           [0, 22, 62],
         ]).getMinimalPPQ(),
       ).toBe(32);
-    });
-  });
-
-  // getPart (Msm.java:340-372)
-  describe('getPart', () => {
-    function threePartMsm(): Msm {
-      const msm = Msm.createMsm('Test', null, 720);
-      msm.addPart(Msm.makePart('Piano', 1, 0, 0));
-      msm.addPart(Msm.makePart('Violin', 2, 1, 0));
-      msm.addPart(Msm.makePart('Cello', 3, 2, 1));
-      return msm;
-    }
-
-    it('should find a part by its number', () => {
-      expect(threePartMsm().getPart(2, 'nonexistent', 99, 99)!.getAttributeValue('name')).toBe(
-        'Violin',
-      );
-    });
-
-    it('should fall back to the name when no number matches', () => {
-      expect(threePartMsm().getPart(99, 'Cello', 99, 99)!.getAttributeValue('number')).toBe('3');
-    });
-
-    it('should fall back to the midi port and channel when neither number nor name matches', () => {
-      expect(threePartMsm().getPart(99, 'nonexistent', 2, 1)!.getAttributeValue('name')).toBe(
-        'Cello',
-      );
-    });
-
-    it('should require both port and channel to match', () => {
-      // channel 2 exists, but on port 1 - asking for port 0 must not match
-      expect(threePartMsm().getPart(99, 'nonexistent', 2, 0)).toBeNull();
-    });
-
-    it('should return null when nothing matches', () => {
-      expect(threePartMsm().getPart(99, 'nonexistent', 15, 9)).toBeNull();
-    });
-
-    it('should prefer the number match over a conflicting name match', () => {
-      const msm = threePartMsm();
-      // number 1 is Piano, name "Cello" is part 3 - the number wins
-      expect(msm.getPart(1, 'Cello', 99, 99)!.getAttributeValue('name')).toBe('Piano');
     });
   });
 

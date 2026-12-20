@@ -141,18 +141,8 @@ export type { ConvertedMovement, MeiConversionSettings } from './mei/Mei2MsmConv
 // MSM
 export { Msm } from './msm/Msm.js';
 export { Goto } from './msm/Goto.js';
-// Option types of the `Msm.add*` writing surface.
-export type {
-  AddNoteOptions,
-  AddPartOptions,
-  AddPedalOptions,
-  AddProgramChangeOptions,
-  AddRestOptions,
-  AddSectionOptions,
-  AddTimeSignatureOptions,
-  MsmMapName,
-  PedalState,
-} from './msm/write.js';
+// Option types of `Msm.makePart`, `Msm.makeNote` and `Msm.makeTimeSignature`.
+export type { AddNoteOptions, AddPartOptions, AddTimeSignatureOptions } from './msm/write.js';
 // The MSM record: an MSM document as an immutable value. `readMsm` reads a text into the record
 // and its layout, `writeMsm` writes a record back through the layout.
 export { readMsm, writeMsm } from './msm/record/xml.js';

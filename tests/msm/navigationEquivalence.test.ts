@@ -645,21 +645,13 @@ describe('getFilenameWithoutExtension: the Msm copy is NOT music/text.ts’s', (
     // `String.substring(0, -1)` throws `StringIndexOutOfBoundsException`, so neither
     // spelling is Java's; the Msm copy added the `i === -1` guard and returns the name.
     //
-    // This is why the Msm copy stays. `Msm.getTitle()` falls back to it when the root
-    // carries no `title`, and `Msm.renderMidi` builds the MIDI filename with it — an
-    // extensionless file would title the movement `''` and name the MIDI `.mid` under the
-    // shared copy, where today it keeps the name.
+    // This is why the Msm copy stays. `Msm.renderMidi` builds the MIDI filename with it: an
+    // extensionless file would name the MIDI `.mid` under the shared copy, where this one keeps
+    // the name.
     expect(msmGetFilenameWithoutExtension('score')).toBe('score');
     expect(musicGetFilenameWithoutExtension('score')).toBe('');
 
     expect(msmGetFilenameWithoutExtension('')).toBe('');
     expect(musicGetFilenameWithoutExtension('')).toBe('');
-  });
-
-  it('is what Msm.getTitle falls back to, extensionless name and all', () => {
-    const msm = Msm.createMsm('', 'movement1', 720);
-    msm.getRootElement()!.removeAttribute(msm.getRootElement()!.getAttribute('title')!);
-    msm.setFile('nodotshere');
-    expect(msm.getTitle()).toBe('nodotshere');
   });
 });

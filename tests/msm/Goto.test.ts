@@ -54,13 +54,6 @@ describe('Goto', () => {
       expect(Goto.fromElement(gt).activity).toBe('10');
     });
 
-    it('should leave source null (only the parameter constructor sets it)', () => {
-      const gt = gotoElement({ date: '1440', 'target.date': '0' });
-      sequencingMap(gt);
-
-      expect(Goto.fromElement(gt).source).toBeNull();
-    });
-
     it('should start with counter 0 and empty targetId when no target.id is given', () => {
       const gt = gotoElement({ date: '1440', 'target.date': '0' });
       sequencingMap(gt);
@@ -220,36 +213,11 @@ describe('Goto', () => {
     });
   });
 
-  // Goto.java:32-43
-  describe('constructor from parameters', () => {
-    it('should assign all fields', () => {
-      const source = new Element('goto');
-      const g = Goto.fromValues(1440, 0, 'rptstart1', '10', source);
-
-      expect(g.date).toBe(1440);
-      expect(g.targetDate).toBe(0);
-      expect(g.targetId).toBe('rptstart1');
-      expect(g.activity).toBe('10');
-      expect(g.source).toBe(source);
-      expect(g.target).toBeNull();
-      expect(g.counter).toBe(0);
-    });
-
-    it('should keep targetId "" when null is passed', () => {
-      const g = Goto.fromValues(1440, 0, null, '1', new Element('goto'));
-      expect(g.targetId).toBe('');
-    });
-
-    it('should strip only the leading # (Goto.java:39-41; GH issue #1)', () => {
-      const g = Goto.fromValues(1440, 0, '#rptstart1', '1', new Element('goto'));
-      expect(g.targetId).toBe('rptstart1');
-    });
-  });
-
-  // Goto.java:102-110
   describe('isActive', () => {
     function makeGoto(activity: string): Goto {
-      return Goto.fromValues(1440, 0, null, activity, new Element('goto'));
+      const gt = gotoElement({ date: '1440', 'target.date': '0', activity });
+      sequencingMap(gt);
+      return Goto.fromElement(gt);
     }
 
     it('should be active once for the default activity "1"', () => {
@@ -299,32 +267,6 @@ describe('Goto', () => {
     it('should never be active for an empty activity string', () => {
       const g = makeGoto('');
       expect(g.isActive()).toBe(false);
-    });
-  });
-
-  // Goto.java:88-95
-  describe('toElement', () => {
-    it('should create a goto element carrying all four attributes', () => {
-      const g = Goto.fromValues(1440, 0, 'rptstart1', '10', new Element('goto'));
-      const e = g.toElement();
-
-      expect(e.getLocalName()).toBe('goto');
-      expect(parseFloat(e.getAttributeValue('date')!)).toBe(1440);
-      expect(parseFloat(e.getAttributeValue('target.date')!)).toBe(0);
-      expect(e.getAttributeValue('activity')).toBe('10');
-      expect(e.getAttributeValue('target.id')).toBe('#rptstart1');
-    });
-
-    it('should round-trip through the element constructor', () => {
-      const original = Goto.fromValues(1440, 480, 'rptstart1', '10', new Element('goto'));
-      const e = original.toElement();
-      sequencingMap(marker('480', 'rptstart1'), e);
-
-      const reparsed = Goto.fromElement(e);
-      expect(reparsed.date).toBe(original.date);
-      expect(reparsed.targetDate).toBe(original.targetDate);
-      expect(reparsed.targetId).toBe(original.targetId);
-      expect(reparsed.activity).toBe(original.activity);
     });
   });
 });

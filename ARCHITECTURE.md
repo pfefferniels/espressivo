@@ -100,9 +100,9 @@ confirm the rule fires. -->
 
 RULE M2 (no `Helper`). meico's `mei.Helper` is not ported as an object. Its members are functions
 in `src/xml/tree.ts`, `src/xml/ids.ts`, `src/xml/prettyPrint.ts`, `src/music/`,
-`src/msm/dateMap.ts` and `src/mei/mpmNoteIds.ts`. These are internal: the package root exports the
-facade, the MPM record and its views, the document classes and the errors, not the utility
-modules.
+`src/mei/msmDraft.ts` (`addToMap` as `insertByDate`) and `src/mei/mpmNoteIds.ts`. These are
+internal: the package root exports the facade, the MPM record and its views, the document classes
+and the errors, not the utility modules.
 
 RULE M2a (merging navigation code). Two implementations of a navigation primitive are merged only
 after a per-method probe feeds both the same trees, namespaced children and same-named children in

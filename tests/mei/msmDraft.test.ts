@@ -88,6 +88,35 @@ describe('insertByDate', () => {
   });
 });
 
+describe('insertByDate, filling a map in date order', () => {
+  /**
+   * The work counted is every read of a draft's attributes: the lookups `insertByDate` makes.
+   * In date order each insertion stops at the last entry, so the reads grow with the entries and
+   * not with their square.
+   */
+  it('reads a bounded number of attribute lists per entry', () => {
+    let reads = 0;
+    const counted = (draft: Draft): Draft => ({
+      ...draft,
+      attributes: new Proxy(draft.attributes, {
+        get(target, key, receiver) {
+          if (key === 'find' || key === 'filter') reads += 1;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      }),
+    });
+    const fill = (entries: number): number => {
+      reads = 0;
+      const map = newDraft('score');
+      for (let at = 0; at < entries; at += 1) insertByDate(counted(dated('note', at * 360)), map);
+      expect(map.children).toHaveLength(entries);
+      return reads;
+    };
+    expect(fill(4000)).toBeLessThanOrEqual(4 * 4000);
+    expect(fill(4000) / fill(400)).toBeLessThanOrEqual(11);
+  });
+});
+
 describe('lastFirstWhere', () => {
   it('yields the drafts below in reverse document order, a subtree before its root', () => {
     const map = dated('score', null, [

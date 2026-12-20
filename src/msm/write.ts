@@ -1,72 +1,22 @@
 import { Attribute, Element } from '../xml/XomTypes.js';
-import { firstChildElement } from '../xml/tree.js';
-import { readId, readNumber, readString } from '../xml/attributes.js';
-import { MeicoError } from '../xml/errors.js';
 
 /**
- * Building the elements an MSM document is made of, and reading two of them back.
+ * Building the `<note>` and `<timeSignature>` elements of an MSM document, and the options of a
+ * `<part>`, for the `Msm` class.
  *
  * MSM has no schema, so the vocabulary here is exactly what the format already carries: the
  * element names and the attribute names. Nothing is invented, and an attribute no options type
  * names is never written.
  *
- * Each element writes its attributes in meico's order for it, which differs per element:
- * `<note>` and `<rest>` put `xml:id` first, `<pedal>` and `<section>` third, `<timeSignature>`
- * last, and `<programChange>` has none. Each factory's docstring states its order. Equivalence
- * with meico does not compare attribute order (`docs/equivalence.md`); the order is kept so that a
- * document written here reads like meico's.
+ * Each element writes its attributes in meico's order for it: `<note>` puts `xml:id` first and
+ * `<timeSignature>` last. Equivalence with meico does not compare attribute order
+ * (`docs/equivalence.md`); the order is kept so that a document written here reads like meico's.
  *
  * Values are written with `String(value)`, so `60` serialises as `"60"` where a Java-generated
  * MSM writes `"60.0"`: the same value, which is what equivalence compares.
  */
 
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
-
-/** The `<dated>` children a writer can ask for. */
-export type MsmMapName =
-  | 'timeSignatureMap'
-  | 'keySignatureMap'
-  | 'markerMap'
-  | 'sectionMap'
-  | 'phraseMap'
-  | 'sequencingMap'
-  | 'pedalMap'
-  | 'programChangeMap'
-  | 'score';
-
-/** What a `<pedal>` says the pedal is doing from its date onwards. */
-export type PedalState = 'down' | 'up' | 'half' | 'bounce';
-
-/**
- * The `<dated>` child order of a `<global>` and of a `<part>` — different lists, and both are
- * the serialised order: nothing sorts `<dated>` on read or on write.
- *
- * `miscMap` is here as a position, not as something a writer creates: it is the converter's
- * scratch space, which the MEI cleanup deletes. `programChangeMap` sits after `<score>` because
- * it is the one part map that is not pre-created, so it can only ever be appended.
- */
-const GLOBAL_DATED_ORDER: readonly string[] = [
-  'timeSignatureMap',
-  'keySignatureMap',
-  'markerMap',
-  'sectionMap',
-  'phraseMap',
-  'sequencingMap',
-  'pedalMap',
-  'miscMap',
-];
-
-const PART_DATED_ORDER: readonly string[] = [
-  'timeSignatureMap',
-  'keySignatureMap',
-  'markerMap',
-  'sequencingMap',
-  'pedalMap',
-  'phraseMap',
-  'miscMap',
-  'score',
-  'programChangeMap',
-];
 
 /** A `<part>`'s attributes. `number` identifies the part to everything that refers to one. */
 export interface AddPartOptions {
@@ -109,50 +59,12 @@ export interface AddNoteOptions {
   readonly id?: string;
 }
 
-/** A `<rest>`: it occupies time in the score and renders to nothing. */
-export interface AddRestOptions {
-  readonly date: number;
-  readonly duration: number;
-  /** `@xml:id`, written FIRST on a `<rest>`. */
-  readonly id?: string;
-}
-
-/**
- * A `<pedal>`.
- *
- * Nothing in this library renders one to MIDI — pedalling reaches MIDI through MPM's
- * `movementMap`. A `<pedal>` survives a performance and is then dropped.
- */
-export interface AddPedalOptions {
-  readonly date: number;
-  readonly state: PedalState;
-  /** `@date.end`, in ticks, where the pedalling has a known end. */
-  readonly dateEnd?: number;
-  readonly id?: string;
-}
-
 /** A `<timeSignature>`. */
 export interface AddTimeSignatureOptions {
   readonly date: number;
   readonly numerator: number;
   readonly denominator: number;
   readonly id?: string;
-}
-
-/** A `<section>`. Written in the global `<dated>` only. */
-export interface AddSectionOptions {
-  readonly date: number;
-  /** `@label` — the section's name in the score. */
-  readonly label?: string;
-  readonly id?: string;
-  /** `@date.end`, in ticks. */
-  readonly dateEnd?: number;
-}
-
-/** A `<programChange>`: `value` is a MIDI program number, 0-127. */
-export interface AddProgramChangeOptions {
-  readonly date: number;
-  readonly value: number;
 }
 
 function xmlId(id: string): Attribute {
@@ -183,52 +95,6 @@ export function makeNote(note: AddNoteOptions): Element {
   return e;
 }
 
-/** Attribute order: `xml:id`, `date`, `duration`. */
-export function makeRest(rest: AddRestOptions): Element {
-  const e = new Element('rest');
-
-  if (rest.id !== undefined) e.addAttribute(xmlId(rest.id));
-  e.addAttribute(new Attribute('date', String(rest.date)));
-  e.addAttribute(new Attribute('duration', String(rest.duration)));
-
-  return e;
-}
-
-/** Attribute order: `date`, `state`, `xml:id`, `date.end`. */
-export function makePedal(pedal: AddPedalOptions): Element {
-  const e = new Element('pedal');
-
-  e.addAttribute(new Attribute('date', String(pedal.date)));
-  e.addAttribute(new Attribute('state', pedal.state));
-  if (pedal.id !== undefined) e.addAttribute(xmlId(pedal.id));
-  if (pedal.dateEnd !== undefined) e.addAttribute(new Attribute('date.end', String(pedal.dateEnd)));
-
-  return e;
-}
-
-/** Attribute order: `date`, `label`, `xml:id`, `date.end`. */
-export function makeSection(section: AddSectionOptions): Element {
-  const e = new Element('section');
-
-  e.addAttribute(new Attribute('date', String(section.date)));
-  if (section.label !== undefined) e.addAttribute(new Attribute('label', section.label));
-  if (section.id !== undefined) e.addAttribute(xmlId(section.id));
-  if (section.dateEnd !== undefined)
-    e.addAttribute(new Attribute('date.end', String(section.dateEnd)));
-
-  return e;
-}
-
-/** Attribute order: `date`, `value`. A `<programChange>` carries no `xml:id`. */
-export function makeProgramChange(programChange: AddProgramChangeOptions): Element {
-  const e = new Element('programChange');
-
-  e.addAttribute(new Attribute('date', String(programChange.date)));
-  e.addAttribute(new Attribute('value', String(programChange.value)));
-
-  return e;
-}
-
 /** Attribute order: `date`, `numerator`, `denominator`, `xml:id`. */
 export function makeTimeSignature(timeSignature: AddTimeSignatureOptions): Element {
   const e = new Element('timeSignature');
@@ -239,105 +105,4 @@ export function makeTimeSignature(timeSignature: AddTimeSignatureOptions): Eleme
   if (timeSignature.id !== undefined) e.addAttribute(xmlId(timeSignature.id));
 
   return e;
-}
-
-/**
- * The `<note>` as the options that would write it, or null where it does not carry all three
- * of `@date`, `@duration` and `@midi.pitch`.
- *
- * Numbers come back through `parseFloat`, so a Java-generated `midi.pitch="60.0"` reads as 60
- * and writing it out again spells it `"60"`. The round trip is an inverse for documents this
- * library wrote, not for every document it can read.
- */
-export function noteOptionsOf(note: Element): AddNoteOptions | null {
-  const date = readNumber(note, 'date');
-  const duration = readNumber(note, 'duration');
-  const midiPitch = readNumber(note, 'midi.pitch');
-  if (date === undefined || duration === undefined || midiPitch === undefined) return null;
-
-  return {
-    date,
-    duration,
-    midiPitch,
-    pitchname: readString(note, 'pitchname'),
-    accidentals: readNumber(note, 'accidentals'),
-    octave: readNumber(note, 'octave'),
-    velocity: readNumber(note, 'velocity'),
-    millisecondsDate: readNumber(note, 'milliseconds.date'),
-    millisecondsDateEnd: readNumber(note, 'milliseconds.date.end'),
-    id: readId(note),
-  };
-}
-
-/**
- * The `<pedal>` as the options that would write it, or null where it carries no `@date`, or a
- * `@state` outside the four the format defines. That last case keeps {@link PedalState} honest:
- * the options type can only express a state this library can write.
- */
-export function pedalOptionsOf(pedal: Element): AddPedalOptions | null {
-  const date = readNumber(pedal, 'date');
-  const state = readString(pedal, 'state');
-  if (date === undefined || !isPedalState(state)) return null;
-
-  return {
-    date,
-    state,
-    dateEnd: readNumber(pedal, 'date.end'),
-    id: readId(pedal),
-  };
-}
-
-function isPedalState(state: string | undefined): state is PedalState {
-  return state === 'down' || state === 'up' || state === 'half' || state === 'bounce';
-}
-
-/**
- * The map named `name` inside `scope`'s `<dated>`, created if it is not there yet — and created
- * in the position the scope's own child order gives it, which is the position it would have in
- * a document this library built from the start. `scope` is a `<global>` or a `<part>`; its
- * `<dated>` is created too if it is missing.
- *
- * A `<part>` has no `<sectionMap>` and a `<global>` has neither `<score>` nor
- * `<programChangeMap>`, so asking either for a map it cannot hold throws rather than putting
- * one somewhere arbitrary.
- *
- * A child of a name neither order lists — a foreign annotation — never acts as the insertion
- * anchor, so the new map lands before the first *known* map that belongs after it, and the
- * foreign element keeps its neighbours.
- */
-export function datedMap(scope: Element, name: MsmMapName): Element {
-  const order = datedOrderOf(scope);
-  const position = order.indexOf(name);
-  if (position < 0)
-    throw new MeicoError(
-      `a <${scope.getLocalName()}> holds no <${name}>; MSM writes that map in the other scope`,
-    );
-
-  let dated = firstChildElement('dated', scope);
-  if (dated === null) {
-    dated = new Element('dated');
-    scope.appendChild(dated);
-  }
-
-  const existing = firstChildElement(name, dated);
-  if (existing !== null) return existing;
-
-  const map = new Element(name);
-  for (const sibling of dated.getChildElements()) {
-    const siblingPosition = order.indexOf(sibling.getLocalName());
-    if (siblingPosition > position) {
-      dated.insertChild(map, dated.indexOf(sibling));
-      return map;
-    }
-  }
-
-  dated.appendChild(map);
-  return map;
-}
-
-function datedOrderOf(scope: Element): readonly string[] {
-  const name = scope.getLocalName();
-  if (name === 'global') return GLOBAL_DATED_ORDER;
-  if (name === 'part') return PART_DATED_ORDER;
-  throw new MeicoError(`<${name}> is neither a <global> nor a <part>, so it has no <dated>`);
 }

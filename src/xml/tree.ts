@@ -191,13 +191,12 @@ export function descendantElements(
  * Exactly the elements {@link descendantElements} would return, in the opposite order,
  * produced one at a time.
  *
- * This exists for the callers that scan backwards and stop at the first hit —
- * `dateMap.addToMap`, which looks for the last entry not later than the one being inserted,
- * and the converter's tie handling, which looks for the note a tie continues. Building the
- * whole array for that is a linear pass per insertion, so filling a score of n notes was
- * Θ(n²). Here the walk is lazy: it descends the rightmost spine, yields, and only goes
- * further if the caller keeps asking, so for a map whose entries are childless and whose
- * dates arrive in order the caller stops after one element and the call is O(depth).
+ * This exists for a caller that scans backwards and stops at the first hit, such as an
+ * insertion by date that looks for the last entry not later than the new one: building the
+ * whole array for that is a linear pass per insertion, so filling a map of n entries would be
+ * Θ(n²). Here the walk is lazy: it descends the rightmost spine, yields, and only goes further
+ * if the caller keeps asking, so for a map whose entries are childless and whose dates arrive in
+ * order the caller stops after one element and the call is O(depth).
  *
  * Reverse document order is right-to-left post-order: for a node with children c1…ck it is
  * the reverse of ck's subtree, then of c(k-1)'s, …, then the node itself. `ofThis` is the
@@ -436,8 +435,7 @@ export function getAllPreviousSiblingElements(name: string, ofThis: Element): El
  * The `null` in the return type comes only from the `null` in the argument type, and the two
  * overloads say so — `cloneElement(someElement)` is an `Element`. That is RULE N2b's
  * narrowing expressed as an overload rather than performed as a deletion: the guard stays,
- * because the nullable form is still wanted (`addToMap(cloneElement(scoreDef), …)` lets a
- * null flow straight through).
+ * because the nullable form lets a caller pass a null straight through.
  */
 export function cloneElement(e: Element): Element;
 export function cloneElement(e: Element | null): Element | null;

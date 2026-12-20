@@ -15,28 +15,8 @@ import {
   requireParentElement,
 } from '../xml/tree.js';
 import { MeicoError } from '../xml/errors.js';
-import { addToMap } from './dateMap.js';
-import {
-  datedMap,
-  makeNote,
-  makePedal,
-  makeProgramChange,
-  makeRest,
-  makeSection,
-  makeTimeSignature,
-  noteOptionsOf,
-  pedalOptionsOf,
-} from './write.js';
-import type {
-  AddNoteOptions,
-  AddPartOptions,
-  AddPedalOptions,
-  AddProgramChangeOptions,
-  AddRestOptions,
-  AddSectionOptions,
-  AddTimeSignatureOptions,
-  MsmMapName,
-} from './write.js';
+import { makeNote, makeTimeSignature } from './write.js';
+import type { AddNoteOptions, AddPartOptions, AddTimeSignatureOptions } from './write.js';
 
 import type { Midi } from '../midi/Midi.js';
 import {
@@ -63,10 +43,9 @@ export interface Performer {
  * `substring(0, -1)`, which JavaScript reads as `substring(0, 0)` — the empty string — where
  * this one returns the name. Neither is Java's, whose `String.substring(0, -1)` throws.
  *
- * This copy is what the reference behaviour of {@link Msm.getTitle} and {@link Msm.renderMidi}
- * was measured against; under the shared one an extensionless file would title the movement `''`
- * and name its MIDI `.mid`. The divergence is pinned by
- * `tests/msm/navigationEquivalence.test.ts`.
+ * This copy is what the reference behaviour of {@link Msm.renderMidi} was measured against;
+ * under the shared one an extensionless file would name its MIDI `.mid`. The divergence is pinned
+ * by `tests/msm/navigationEquivalence.test.ts`.
  */
 function getFilenameWithoutExtension(filename: string): string {
   const i = filename.lastIndexOf('.');
@@ -240,15 +219,9 @@ export class Msm {
     return clone;
   }
 
-  /**
-   * The root element's `title`, else the filename without extension, else `""`.
-   */
+  /** The root element's `title`, else `""`. */
   getTitle(): string {
-    const title = attribute('title', this.getRootElement());
-    if (title !== null) return title.getValue();
-
-    const file = this.getFile();
-    return file === null ? '' : getFilenameWithoutExtension(file);
+    return attribute('title', this.getRootElement())?.getValue() ?? '';
   }
 
   /**
@@ -444,38 +417,6 @@ export class Msm {
     this.getRootElement().appendChild(part);
   }
 
-  /**
-   * The part matching the given specification, tried in three rounds over all parts: by
-   * `number`, then by `name`, then by MIDI port and channel together. The first round to hit
-   * wins, so a number match is never checked against the name.
-   */
-  getPart(number: number, name: string, midiChannel: number, midiPort: number): Element | null {
-    const parts = this.getPartsArray();
-
-    // try to find the part by its number
-    for (const part of parts) {
-      const numberAtt = attribute('number', part);
-      if (numberAtt !== null && parseInt(numberAtt.getValue()) === number) return part;
-    }
-
-    // try to find the part by its name
-    for (const part of parts) {
-      const nameAtt = attribute('name', part);
-      if (nameAtt !== null && nameAtt.getValue() === name) return part;
-    }
-
-    // try to find the part by its MIDI port and channel
-    for (const part of parts) {
-      const portAtt = attribute('midi.port', part);
-      if (portAtt !== null && parseInt(portAtt.getValue()) === midiPort) {
-        const channelAtt = attribute('midi.channel', part);
-        if (channelAtt !== null && parseInt(channelAtt.getValue()) === midiChannel) return part;
-      }
-    }
-
-    return null;
-  }
-
   /** all `<part>` elements, in document order */
   getParts(): Elements {
     return this.getRootElement().getChildElements('part');
@@ -515,106 +456,9 @@ export class Msm {
     );
   }
 
-  // -------------------------------------------------------------------------
-  // The writing surface: build the elements MSM is made of, and put them where
-  // the format keeps them. Element shapes and attribute orders live in
-  // `write.ts`, one docstring per factory.
-  // -------------------------------------------------------------------------
-
-  /**
-   * The map named `name` in `scope`'s `<dated>`, created there if absent — in the position the
-   * scope's own child order gives it. `scope` is a `<global>` or a `<part>`, and the two orders
-   * differ.
-   *
-   * This is what keeps a map inside `<dated>`, where every date lookup in this library looks
-   * for it. A map appended to the `<global>` or `<part>` element itself is silently invisible.
-   */
-  static datedMap(scope: Element, name: MsmMapName): Element {
-    return datedMap(scope, name);
-  }
-
   /** A `<note>`. Attribute order and units: {@link AddNoteOptions}. */
   static makeNote(note: AddNoteOptions): Element {
     return makeNote(note);
-  }
-
-  /** A `<rest>`. */
-  static makeRest(rest: AddRestOptions): Element {
-    return makeRest(rest);
-  }
-
-  /** A `<pedal>`. */
-  static makePedal(pedal: AddPedalOptions): Element {
-    return makePedal(pedal);
-  }
-
-  /** A `<section>`. */
-  static makeSection(section: AddSectionOptions): Element {
-    return makeSection(section);
-  }
-
-  /** A `<programChange>`. */
-  static makeProgramChange(programChange: AddProgramChangeOptions): Element {
-    return makeProgramChange(programChange);
-  }
-
-  /**
-   * A `<note>` read back as the options that would write it, or null where it carries no
-   * `@date`, `@duration` or `@midi.pitch`.
-   *
-   * Addressed by element rather than by index: an MSM map is a raw `Element`, so there is no
-   * entry array to index into the way an MPM map's `get<X>OptionsOf` does.
-   */
-  static noteOptionsOf(note: Element): AddNoteOptions | null {
-    return noteOptionsOf(note);
-  }
-
-  /** {@link noteOptionsOf} for a `<pedal>`. */
-  static pedalOptionsOf(pedal: Element): AddPedalOptions | null {
-    return pedalOptionsOf(pedal);
-  }
-
-  /**
-   * Add a `<note>` to `part`'s `<score>`.
-   *
-   * @returns the index the note landed at in the score, or -1 if it could not be placed
-   */
-  addNote(part: Element, note: AddNoteOptions): number {
-    return addToMap(makeNote(note), datedMap(part, 'score'));
-  }
-
-  /** Add a `<rest>` to `part`'s `<score>`. */
-  addRest(part: Element, rest: AddRestOptions): number {
-    return addToMap(makeRest(rest), datedMap(part, 'score'));
-  }
-
-  /** Add a `<pedal>` to `scope`'s `<pedalMap>`. Both a `<global>` and a `<part>` may hold one. */
-  addPedal(scope: Element, pedal: AddPedalOptions): number {
-    return addToMap(makePedal(pedal), datedMap(scope, 'pedalMap'));
-  }
-
-  /**
-   * Add a `<timeSignature>` to `scope`'s `<timeSignatureMap>`. A part's own map wins over the
-   * global one wherever both exist.
-   */
-  addTimeSignature(scope: Element, timeSignature: AddTimeSignatureOptions): number {
-    return addToMap(makeTimeSignature(timeSignature), datedMap(scope, 'timeSignatureMap'));
-  }
-
-  /** Add a `<programChange>` to `part`'s `<programChangeMap>`. Parts only. */
-  addProgramChange(part: Element, programChange: AddProgramChangeOptions): number {
-    return addToMap(makeProgramChange(programChange), datedMap(part, 'programChangeMap'));
-  }
-
-  /**
-   * Add a `<section>` to the global `<sectionMap>`. Sections are global; a part has no
-   * `<sectionMap>`.
-   *
-   * @throws {MissingNodeError} when the document has no `<global>`
-   */
-  addSection(section: AddSectionOptions): number {
-    const global = requireFirstChildElement(this.getRootElement(), 'global');
-    return addToMap(makeSection(section), datedMap(global, 'sectionMap'));
   }
 
   /**

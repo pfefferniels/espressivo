@@ -703,8 +703,8 @@ export class Element extends XomNode {
 
   insertChild(child: XomNode | string, position: number): void {
     // An insert at (or past) the end is an append, and appends leave every existing position
-    // untouched — so the memo survives, extended by one. That is the case `dateMap.addToMap`
-    // hits on almost every call, where dropping it would make the next `indexOf` rebuild it.
+    // untouched — so the memo survives, extended by one. That is the case of a map filled in date
+    // order, where dropping it would make the next `indexOf` rebuild it.
     const isAppend = position >= this._children.length;
     if (typeof child === 'string') {
       const text = new Text(child);

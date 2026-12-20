@@ -30,7 +30,6 @@ import {
   getPreviousSiblingElement,
   reverseDescendantElements,
 } from '../../src/xml/tree.js';
-import { addToMap } from '../../src/msm/dateMap.js';
 import { Msm } from '../../src/msm/Msm.js';
 import { Mpm } from '../../src/mpm/Mpm.js';
 import { bestGrowthRatio } from '../support/growthGuard.js';
@@ -147,11 +146,7 @@ describe('descendantElements agrees with the XPath descendant axis', () => {
 });
 
 describe('reverseDescendantElements is descendantElements read backwards, lazily', () => {
-  /**
-   * The claim is exactly this: same elements, reversed. Both call sites — `addToMap` and
-   * the converter's tie handling — used to build the array and index down from its end,
-   * so anything else here is a behaviour change.
-   */
+  /** The claim is exactly this: same elements, reversed, and no more of them visited than asked. */
   const predicates: { readonly what: string; readonly predicate: (e: Element) => boolean }[] = [
     { what: 'every element', predicate: () => true },
     { what: 'dated elements', predicate: (e) => e.getAttribute('date') !== null },
@@ -225,10 +220,8 @@ describe('reverseDescendantElements is descendantElements read backwards, lazily
   });
 
   /**
-   * The whole point of the rewrite, stated exactly rather than as a timing: a caller that
-   * wants only the last element must not pay for the other 9999. This is the property
-   * `addToMap` depends on for its linearity, and a counted predicate proves it without a
-   * clock.
+   * Stated exactly rather than as a timing: a caller that wants only the last element must not
+   * pay for the other 9999. A counted predicate proves it without a clock.
    */
   it('touches only the last element when the caller asks for only the last element', () => {
     const score = new Element('score');
@@ -625,34 +618,6 @@ describe('the rewritten primitives are linear in the size of the document', () =
         growth((score) => {
           score.reorderChildren([...allChildElements(score)].reverse());
         }, 400),
-      THRESHOLD,
-    );
-    expect(ratio).toBeLessThan(THRESHOLD);
-  });
-
-  /**
-   * Filling a map with `addToMap`, which is how the converter builds every `<score>`.
-   *
-   * This one cannot use {@link growth}: `addToMap` mutates, so each measured call has to
-   * start from an empty map and build its own notes rather than reuse a prebuilt score.
-   * The normalisation is the same — one "call" processes the whole score, so linear work
-   * lands at {@link STEP} and the array-building formulation this replaced, which scanned
-   * the whole map per insertion, lands near `STEP²`.
-   */
-  it('filling a score note by note with addToMap', () => {
-    const fill = (n: number) => {
-      const map = new Element('score');
-      for (let i = 0; i < n; ++i) {
-        const note = new Element('note');
-        note.addAttribute(new Attribute('date', `${i * 360}.0`));
-        addToMap(note, map);
-      }
-      expect(map.getChildCount()).toBe(n);
-    };
-    fill(400); // warm the shapes before either measurement
-    fill(400 * STEP);
-    const ratio = bestGrowthRatio(
-      () => perOperation(() => fill(400 * STEP)) / perOperation(() => fill(400)),
       THRESHOLD,
     );
     expect(ratio).toBeLessThan(THRESHOLD);

@@ -256,7 +256,7 @@ export function* lastFirstWhere(draft: Draft, matches: (d: Draft) => boolean): G
 }
 
 /**
- * Insert `entry` into `map` by its date, as meico's `Msm.addToMap`: where `entry` has a date,
+ * Insert `entry` into `map` by its date, as meico's `Helper.addToMap`: where `entry` has a date,
  * right after the last draft below `map`, at any depth and in document order, whose date is not
  * later, at the front where every one is later, and last where none below `map` has a date; last
  * where `entry` has none. A draft found below a child of `map` puts `entry` first, as meico's
