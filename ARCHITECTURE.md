@@ -373,37 +373,39 @@ and no inheritance or incidental data structures. In order:
    each element's attributes in table order. The MPM record is `src/mpm/record/`: `readMpm`
    returns a `Result` of the record and its layout, holding an attribute whose text its codec
    does not read as a `Malformed` field, and `writeMpm` writes a record through the layout, every
-   field from the record and new elements as meico writes them; `tests/mpm/record/xml.test.ts`
-   holds the value round trip over every MPM document under `tests/` (the text written says what
-   the text read says, value for value, and reads back as the same record) and the bytes written
-   after an edit. `Mei`, `Msm` and `Mpm` hold their document rather than
-   inherit it, and every instruction kind writes, reads and patches its attributes through the
-   table the record reads it with (RULE C3); the ornament and distribution data readers the
-   render passes share still name theirs by hand. The comparison reads records only: the facade
-   reads each MPM text once with `readMpm` and the MSM text once with `readMsmRecord`, into its
-   facts (`readMsmFacts` in `src/mpm/read/msmFacts.ts`, over the record), and `src/comparison/`
-   imports no `src/xml/` module but its errors and no `src/msm/` module. So does the expression
-   transform: the facade reads the MPM text once with `readMpm` and the MSM text once with
-   `readMsmRecord`, the transform plans its edits as values (a node's `NodeRef`, an attribute, a
-   value) on the record, amends the record with them by path copy
-   (`applyEdits` in `src/expression/edits.ts`), and the facade writes the result once with
-   `writeMpm`; an edit is due only where the value changes. So does the renderer: the facade
-   reads the MPM text once with `readMpm`, and `perform` (`src/mpm/render/perform.ts`) renders a
-   performance record, each scope reading the record of every map it renders under once and each
-   style's definitions read once per render. A map nested in another map, or a style collection
-   in another, which no schema-valid document has, is one of its own in the record, as the
-   renderer's `Dated` and `Header` index it (RULE E1). The package root exports the record, its
-   adapter, its views and `perform`, so reading and rendering an MPM needs no class. The `Mpm`
-   class family stays as the authoring surface over the tree, with meico's API: it writes a
-   document as meico does, and each of its readings reads its element as a record through the record layer's
-   readers. The MSM record is `src/msm/record/`, by the same rules: `readMsm` returns a `Result`
-   of the record and its layout, and `writeMsm` writes a record through the layout, a new element
-   right before its record successor or last in its container. Neither builds an element tree:
-   `readMsm` walks the parser's DOM once, into the record and the layout of every element in the
-   form it is written in (`src/xml/layout.ts`), and `writeMsm` writes text from the two. It models every attribute a reader
-   of MSM reads, found as meico's readers of it find it, by the one rule the MPM record follows
-   too (`src/xml/attributeLookup.ts`, PARITY.md §13), and written back under the name it was read
-   under; a map holds every element child as an entry, of one table for all kinds.
+   field from the record and new elements as meico writes them. `readMpm` reads the parser's DOM,
+   and writes the document without the attributes its fields are read from as the layout's
+   skeleton, with the text writer of `src/xml/layout.ts`; `readMpmRecord` reads the record
+   alone. `tests/mpm/record/xml.test.ts` holds the value round trip over every MPM document
+   under `tests/` (the text written says what the text read says, value for value, and reads back
+   as the same record) and the bytes written after an edit. `Mei`, `Msm` and `Mpm` hold their
+   document rather than inherit it, and every instruction kind writes, reads and patches its
+   attributes through the table the record reads it with (RULE C3); the ornament and
+   distribution data readers the render passes share still name theirs by hand. The comparison reads
+   records only: the facade reads each MPM text once with `readMpm` and the MSM text once with
+   `readMsmRecord`, into its facts (`readMsmFacts` in `src/mpm/read/msmFacts.ts`, over the record),
+   and `src/comparison/` imports no `src/xml/` module but its errors and no `src/msm/` module. So
+   does the expression transform: the facade reads the MPM text once with `readMpm` and the MSM text
+   once with `readMsmRecord`, the transform plans its edits as values (a node's `NodeRef`, an
+   attribute, a value) on the record, amends the record with them by path copy (`applyEdits` in
+   `src/expression/edits.ts`), and the facade writes the result once with `writeMpm`; an edit is due
+   only where the value changes. So does the renderer: the facade reads the MPM text once with
+   `readMpmRecord`, and `perform` (`src/mpm/render/perform.ts`) renders a performance record, each
+   scope reading the record of every map it renders under once and each style's definitions read
+   once per render. A map nested in another map, or a style collection in another, which no
+   schema-valid document has, is one of its own in the record, as the renderer's `Dated` and
+   `Header` index it (RULE E1). The package root exports the record, its adapter, its views and
+   `perform`, so reading and rendering an MPM needs no class. The `Mpm` class family stays as the
+   authoring surface over the tree, with meico's API: it writes a document as meico does, and each
+   of its readings reads its element as a record through the record layer's readers. The MSM record
+   is `src/msm/record/`, by the same rules: `readMsm` returns a `Result` of the record and its
+   layout, and `writeMsm` writes a record through the layout, a new element right before its record
+   successor or last in its container. Neither builds an element tree: `readMsm` walks the parser's
+   DOM once, into the record and the layout of every element in the form it is written in
+   (`src/xml/layout.ts`), and `writeMsm` writes text from the two. It models every attribute a
+   reader of MSM reads, found as meico's readers of it find it, by the one rule the MPM record
+   follows too (`src/xml/attributeLookup.ts`, PARITY.md §13), and written back under the name it was
+   read under; a map holds every element child as an entry, of one table for all kinds.
    `tests/msm/record/xml.test.ts` holds the value round trip over every MSM document under
    `tests/`, the performed ones included. The MIDI export is a pair of functions over the MSM
    record (`exportMidi` and `exportExpressiveMidi` in `src/msm/midi.ts`), which `Msm`'s export

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readMpm, writeMpm, type MpmRead } from '../../../src/mpm/record/xml.js';
+import { readMpm, readMpmRecord, writeMpm, type MpmRead } from '../../../src/mpm/record/xml.js';
 import type {
   DynamicsRecord,
   InstructionRecord,
@@ -81,6 +81,28 @@ describe('readMpm then writeMpm, unedited', () => {
     const written = writeMpm(record, layout);
     expect(xmlValueDifference(text, written)).toBeNull();
     expect(read(written).record).toEqual(record);
+  });
+});
+
+/** `value` with every `ref` it holds, at any depth, null. */
+function refsCleared(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(refsCleared);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [key, key === 'ref' ? null : refsCleared(field)]),
+  );
+}
+
+describe('readMpmRecord', () => {
+  it.each(mpmFilesUnder('tests'))('reads %s as readMpm does, every ref null', (path) => {
+    const text = readFileSync(path, 'utf8');
+    const alone = readMpmRecord(text);
+    if (!alone.ok) throw new Error(alone.error.message);
+    expect(alone.value).toEqual(refsCleared(read(text).record));
+  });
+
+  it('refuses a text that is not well-formed XML', () => {
+    expect(readMpmRecord('<mpm>').ok).toBe(false);
   });
 });
 

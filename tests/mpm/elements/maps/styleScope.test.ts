@@ -26,12 +26,17 @@ function tempoMap(n: number): TempoMap {
   return map;
 }
 
-/** How often resolving every instruction of `map` asks an element for its local name. */
-function localNameReads(map: TempoMap): number {
-  const spy = vi.spyOn(Element.prototype, 'getLocalName');
+/**
+ * How often resolving every instruction of `map` asks an element for its local name, or for its
+ * text, which is read whole.
+ */
+function elementReads(map: TempoMap): number {
+  const names = vi.spyOn(Element.prototype, 'getLocalName');
+  const texts = vi.spyOn(Element.prototype, 'toXML');
   map.renderTempo([], 720);
-  const calls = spy.mock.calls.length;
-  spy.mockRestore();
+  const calls = names.mock.calls.length + texts.mock.calls.length;
+  names.mockRestore();
+  texts.mockRestore();
   return calls;
 }
 
@@ -39,8 +44,8 @@ describe('GenericMap — the style in scope', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('is found in linear total work over a map, not by a scan per instruction', () => {
-    const small = localNameReads(tempoMap(200));
-    const large = localNameReads(tempoMap(400));
+    const small = elementReads(tempoMap(200));
+    const large = elementReads(tempoMap(400));
     // Linear work doubles; a backward scan per instruction would quadruple it.
     expect(large / small).toBeLessThan(2.5);
   });

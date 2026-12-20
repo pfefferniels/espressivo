@@ -9,9 +9,12 @@
  * codec's spelling (`writtenText`), after the element's unmodelled attributes, in table order.
  *
  * Which elements the record models, and under which key, is the schema table of `schema.ts`.
- * Reading and writing both walk it, so the two cannot disagree on what a node is.
+ * Reading and writing both walk it, so the two cannot disagree on what a node is. Reading walks
+ * the parser's DOM, and keeps the document with every attribute a field is read from left out
+ * as the layout's skeleton, written by the text writer of `xml/layout.ts`; writing fills a tree
+ * parsed from it.
  */
-import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
+import { Builder, Element } from '../../xml/XomTypes.js';
 import { attributeOf, newAttribute } from '../../xml/attributes.js';
 import {
   attributeNameOf,
@@ -22,6 +25,17 @@ import {
   type AttributeName,
   type RowLookups,
 } from '../../xml/attributeLookup.js';
+import {
+  attributesOf,
+  childElementsOf,
+  laidOutText,
+  layOutDocument,
+  localNameOf,
+  namespaceOf,
+  parseLaidOut,
+  type DomElement,
+  type ParsedAttribute,
+} from '../../xml/layout.js';
 import { elementAt, err, ok, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
 import {
@@ -76,25 +90,25 @@ function lookupsOf(fields: Rows): TableLookups {
 }
 
 /**
- * Every element of the tree under `root`, `root` first, in document order: the position of an
- * element in it is its {@link NodeRef}. O(elements).
+ * Every element of the document under `root`, `root` first, in document order: the position of
+ * an element in it is its {@link NodeRef}. O(elements).
  */
-function documentOrder(root: Element): readonly Element[] {
-  const order: Element[] = [];
-  const visit = (element: Element): void => {
+function documentOrder(root: DomElement): readonly DomElement[] {
+  const order: DomElement[] = [];
+  const visit = (element: DomElement): void => {
     order.push(element);
-    for (const child of element.getChildElements()) visit(child);
+    for (const child of childElementsOf(element)) visit(child);
   };
   visit(root);
   return order;
 }
 
 /** The elements of `slot` under `element`, in document order, each with its schema. */
-function slotElements(element: Element, slot: Slot): readonly [Element, Schema][] {
-  const found: [Element, Schema][] = [];
-  const visit = (parent: Element): void => {
-    for (const child of parent.getChildElements()) {
-      const schema = slot.select(child.getLocalName());
+function slotElements(element: DomElement, slot: Slot): readonly [DomElement, Schema][] {
+  const found: [DomElement, Schema][] = [];
+  const visit = (parent: DomElement): void => {
+    for (const child of childElementsOf(parent)) {
+      const schema = slot.select(localNameOf(child));
       if (schema !== null) found.push([child, schema]);
       else if (slot.descendants) visit(child);
       if (slot.single && found.length > 0) return;
@@ -104,55 +118,49 @@ function slotElements(element: Element, slot: Slot): readonly [Element, Schema][
   return found;
 }
 
-/** An attribute of a tree as the lookup of `attributeLookup.ts` scans it. */
-interface AttributeView {
-  readonly localName: string;
-  readonly namespaceURI: string;
-  readonly qualifiedName: string;
-  readonly attribute: Attribute;
-}
-
-/** The attributes of `element`, in order, as the lookup scans them. O(attributes). */
-function attributeViews(element: Element): readonly AttributeView[] {
-  return element.getAttributeList().map((attribute) => ({
-    localName: attribute.getLocalName(),
-    namespaceURI: attribute.getNamespaceURI(),
-    qualifiedName: attribute.getQualifiedName(),
-    attribute,
-  }));
-}
-
-/** What one {@link readMpm} call gathers beside the record. */
+/**
+ * What one read gathers beside the record: each element's {@link NodeRef}, and per node the
+ * attributes its fields are read from and those read under a name other than their row's own;
+ * an empty `refOf` and null for the rest for a read that keeps no layout, whose nodes carry no
+ * ref.
+ */
 interface Reading {
-  readonly refOf: ReadonlyMap<Element, NodeRef>;
+  readonly refOf: ReadonlyMap<DomElement, NodeRef>;
+  /** Per node, the qualified names of the attributes its fields are read from. */
+  readonly taken: Map<NodeRef, Set<string>> | null;
   /** Per node, the modelled attributes read under a name other than their row's own. */
-  readonly names: Map<NodeRef, Map<string, AttributeName>>;
+  readonly names: Map<NodeRef, Map<string, AttributeName>> | null;
 }
+
+/** A read that keeps no layout. */
+const UNPLACED: Reading = { refOf: new Map(), taken: null, names: null };
 
 /**
- * The record node `element` reads as under `schema`. Every attribute a field is read from is
- * taken out of `element`, and its name kept in `reading` where it is not the name the row writes.
- * O(subtree).
+ * The record node `element` reads as under `schema`. Where `reading` keeps a layout, the
+ * attributes a field is read from are kept in it, with the name of each read under a name other
+ * than the one the row writes. O(subtree).
  */
-function readNode(element: Element, schema: Schema, reading: Reading): NodeProperties {
+function readNode(element: DomElement, schema: Schema, reading: Reading): NodeProperties {
   const ref = reading.refOf.get(element) ?? null;
   const node: Record<string, unknown> = { kind: schema.kind, ref };
-  if (schema.localName === null) node['localName'] = element.getLocalName();
+  if (schema.localName === null) node['localName'] = localNameOf(element);
   const { rows, lookups } = lookupsOf(schema.fields);
-  const found: (AttributeView | undefined)[] = [];
-  scanAttributes(attributeViews(element), element.getNamespaceURI(), lookups, (index, view) => {
-    found[index] = view;
+  const found: (ParsedAttribute | undefined)[] = [];
+  scanAttributes(attributesOf(element), namespaceOf(element), lookups, (index, attribute) => {
+    found[index] = attribute;
   });
+  const { taken, names } = reading;
   for (const [index, [key, row]] of rows.entries()) {
     const attribute = found[index];
-    node[key] = decodeField(row.codec, attribute?.attribute.getValue() ?? null);
-    if (attribute === undefined) continue;
-    element.removeAttribute(attribute.attribute);
-    if (ref !== null && !writtenAs(attribute, row.name))
-      reading.names.set(
-        ref,
-        new Map([...(reading.names.get(ref) ?? []), [row.name, attributeNameOf(attribute)]]),
-      );
+    node[key] = decodeField(row.codec, attribute?.value ?? null);
+    if (attribute === undefined || ref === null || taken === null || names === null) continue;
+    const held = taken.get(ref);
+    if (held === undefined) taken.set(ref, new Set([attribute.qualifiedName]));
+    else held.add(attribute.qualifiedName);
+    if (writtenAs(attribute, row.name)) continue;
+    const named = names.get(ref);
+    if (named === undefined) names.set(ref, new Map([[row.name, attributeNameOf(attribute)]]));
+    else named.set(row.name, attributeNameOf(attribute));
   }
   for (const slot of schema.slots) {
     const children = slotElements(element, slot).map(([child, childSchema]) =>
@@ -212,7 +220,28 @@ function parseWithRefs(
       message: cause instanceof Error ? cause.message : String(cause),
     });
   }
-  return ok({ root, order: documentOrder(root) });
+  return ok({ root, order: treeOrder(root) });
+}
+
+/**
+ * Every element of the tree under `root`, `root` first, in document order, as
+ * {@link documentOrder} orders a parsed one. O(elements).
+ */
+function treeOrder(root: Element): readonly Element[] {
+  const order: Element[] = [];
+  const visit = (element: Element): void => {
+    order.push(element);
+    for (const child of element.getChildElements()) visit(child);
+  };
+  visit(root);
+  return order;
+}
+
+/** The record `root` reads as under `reading`. */
+function readRoot(root: DomElement, reading: Reading): MpmRecord {
+  // Sound: `ROOT` reads the properties `MpmRecord` declares, and each schema its slots reach
+  // reads those of the node type its slot holds (`document.ts` mirrors the schemas here).
+  return readNode(root, ROOT, reading) as unknown as MpmRecord;
 }
 
 /** Every node of the record under `node`, `node` included, with its slots' refs. O(nodes). */
@@ -239,22 +268,35 @@ function slotRefsByRef(node: NodeProperties, into: Map<NodeRef, SlotRefs>): void
  * each the same attributes with the same values. Read again, it reads as `record`. O(text).
  */
 export function readMpm(text: string): Result<MpmRead, MpmReadError> {
-  const parsed = parseWithRefs(text);
+  const parsed = parseLaidOut(text);
   if (!parsed.ok) return parsed;
-  const { root, order } = parsed.value;
-  const reading: Reading = {
-    refOf: new Map(order.map((element, index) => [element, nodeRef(index)] as const)),
-    names: new Map(),
-  };
-  // Sound: `ROOT` reads the properties `MpmRecord` declares, and each schema its slots reach
-  // reads those of the node type its slot holds (`document.ts` mirrors the schemas here).
-  const record = readNode(root, ROOT, reading) as unknown as MpmRecord;
+  const root = parsed.value;
+  const names = new Map<NodeRef, Map<string, AttributeName>>();
+  const taken = new Map<NodeRef, Set<string>>();
+  const refOf = new Map(documentOrder(root).map((element, index) => [element, nodeRef(index)]));
+  const record = readRoot(root, { refOf, taken, names });
   const slots = new Map<NodeRef, SlotRefs>();
   slotRefsByRef(record as unknown as NodeProperties, slots);
-  return ok({
-    record,
-    layout: { [LAYOUT]: { skeleton: root.toXML(), names: reading.names, slots } },
-  });
+  // The document laid out in the order `refOf` numbers it, so that an element's index is its ref.
+  const skeleton = laidOutText(
+    layOutDocument(root, (index, attribute) => {
+      const read = taken.get(nodeRef(index));
+      return read === undefined || !read.has(attribute.qualifiedName);
+    }),
+    0,
+    '',
+  );
+  return ok({ record, layout: { [LAYOUT]: { skeleton, names, slots } } });
+}
+
+/**
+ * The record {@link readMpm} reads `text` as, every ref null, without the layout: for a reader
+ * that never writes the document back. O(text).
+ */
+export function readMpmRecord(text: string): Result<MpmRecord, MpmReadError> {
+  const parsed = parseLaidOut(text);
+  if (!parsed.ok) return parsed;
+  return ok(readRoot(parsed.value, UNPLACED));
 }
 
 /** The record node each kind {@link readElement} reads names. */
@@ -281,11 +323,11 @@ interface NodeOfKind {
 export function readElement<K extends keyof NodeOfKind>(element: Element, kind: K): NodeOfKind[K] {
   const schema = SCHEMA_OF_KIND.get(kind);
   if (schema === undefined) throw new Error(`no schema reads a node of kind ${kind}`);
+  const parsed = parseLaidOut(element.toXML());
+  // A tree's serialization is well formed.
+  if (!parsed.ok) throw new Error(`a tree's text does not parse: ${parsed.error.message}`);
   // Sound: the schema of `kind` reads the properties of `NodeOfKind[K]` (`document.ts`).
-  return readNode(element.copy(), schema, {
-    refOf: new Map(),
-    names: new Map(),
-  }) as unknown as NodeOfKind[K];
+  return readNode(parsed.value, schema, UNPLACED) as unknown as NodeOfKind[K];
 }
 
 /**

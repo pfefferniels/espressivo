@@ -50,7 +50,7 @@ import {
 } from './errors.js';
 import {
   parseOrThrow,
-  readMpmText,
+  readMpmRecordText,
   readMsmDocument,
   readMsmText,
   requireXmlText,
@@ -138,7 +138,7 @@ function parseMsmRecord(msm: XmlText): MsmRecord {
  * @throws {ParseError} when the text is not a well-formed `<mpm>` document
  */
 function parseMpm(mpm: XmlText): MpmRecord {
-  return readMpmText('MPM', mpm).record;
+  return readMpmRecordText('MPM', mpm);
 }
 
 /** A converted grace group as plain, branded facade data (RULE F1, U3). */

@@ -6,7 +6,8 @@
  * the whole value of {@link parseOrThrow} is that *every* construction of a document goes
  * through it. Two copies would make that sentence false the moment one of them was fixed.
  */
-import { readMpm, type MpmRead } from '../mpm/record/xml.js';
+import { readMpm, readMpmRecord, type MpmRead, type MpmReadError } from '../mpm/record/xml.js';
+import type { MpmRecord } from '../mpm/record/document.js';
 import type { MsmRecord } from '../msm/record/document.js';
 import { readMsm, readMsmRecord, type MsmRead, type MsmReadError } from '../msm/record/xml.js';
 import type { Result } from '../prelude/index.js';
@@ -66,13 +67,33 @@ export function parseOrThrow<T>(kind: DocumentKind, parse: () => T): T {
  * @throws {ParseError} the text is not XML text, is not well-formed, or has another root
  */
 export function readMpmText(role: string, text: XmlText): MpmRead {
+  return checkedMpm(role, text, readMpm, (read) => read.record);
+}
+
+/**
+ * An MPM document read into its record alone, with the messages of {@link readMpmText}: for a
+ * facade that never writes the document back.
+ *
+ * @throws {ParseError} as {@link readMpmText}
+ */
+export function readMpmRecordText(role: string, text: XmlText): MpmRecord {
+  return checkedMpm(role, text, readMpmRecord, (record) => record);
+}
+
+/** What `reader` reads `text` as, the text checked as {@link readMpmText} checks it. */
+function checkedMpm<T>(
+  role: string,
+  text: XmlText,
+  reader: (text: string) => Result<T, MpmReadError>,
+  recordOf: (value: T) => MpmRecord,
+): T {
   requireXmlText(role as DocumentKind, text);
-  const read = readMpm(text);
+  const read = reader(text);
   if (!read.ok)
     throw new ParseError(`${role}: ${read.error.message}`.replace(/\s+/g, ' '), {
       cause: read.error,
     });
-  const rootName = read.value.record.localName;
+  const rootName = recordOf(read.value).localName;
   if (rootName !== 'mpm')
     throw new ParseError(`${role}: expected a <mpm> root element, found <${rootName}>`);
   return read.value;

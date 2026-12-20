@@ -1,7 +1,8 @@
 /**
- * A parsed document as a record adapter lays it out, and the text writer over it: what a record
+ * A parsed document as a record adapter lays it out, and the text writer over it: what the MSM
  * adapter (`src/msm/record/xml.ts`) reads beside a record and writes a record back through, with
- * no element tree between the text and the record.
+ * no element tree between the text and the record, and what the MPM adapter
+ * (`src/mpm/record/xml.ts`) writes its skeleton with.
  *
  * An adapter reads the parser's DOM ({@link parseLaidOut}'s root): each element's name, its
  * attributes as the lookup of `attributeLookup.ts` scans them ({@link attributesOf}), and its
@@ -212,12 +213,36 @@ export function layOutUnmodelled(
   element: DomElement,
   parent: number | null,
 ): number {
+  return layOutSubtree(elements, element, parent, () => true);
+}
+
+/**
+ * The document under `root` laid out whole, in document order, every element as no record node
+ * holding the attributes `keep` keeps of it, by the element's index. O(document).
+ */
+export function layOutDocument(
+  root: DomElement,
+  keep: (index: number, attribute: ParsedAttribute) => boolean,
+): LaidOutElement[] {
+  const elements: LaidOutElement[] = [];
+  layOutSubtree(elements, root, null, keep);
+  return elements;
+}
+
+/** {@link layOutDocument} of `element`, appended to `elements` under `parent`. O(subtree). */
+function layOutSubtree(
+  elements: LaidOutElement[],
+  element: DomElement,
+  parent: number | null,
+  keep: (index: number, attribute: ParsedAttribute) => boolean,
+): number {
   const index = reserve(elements);
-  const content = contentOf(element, (child) => layOutUnmodelled(elements, child, index));
+  const content = contentOf(element, (child) => layOutSubtree(elements, child, index, keep));
+  const attributes = attributesOf(element).filter((attribute) => keep(index, attribute));
   elements[index] = laidOutElement(
     element,
     localNameOf(element),
-    attributesOf(element),
+    attributes,
     content,
     parent,
     false,
