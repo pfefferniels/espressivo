@@ -322,7 +322,7 @@ export class GenericMap extends AbstractXmlSubtree {
    * local header's styles, then the global header's. The headers are read as they stand now,
    * and a style's definitions are read afresh for each call. O(subtree + headers).
    */
-  renderReading(): { readonly map: MapRecord; readonly scope: RenderScope } {
+  protected renderReading(): { readonly map: MapRecord; readonly scope: RenderScope } {
     const headerOf = (header: Header | null) =>
       header === null ? null : readElement(header.getXml(), 'header');
     const global = headerEnvironmentOf('global', headerOf(this.globalHeader));

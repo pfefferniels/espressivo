@@ -312,12 +312,16 @@ Exported from the package root:
 
 - **Record** — `readMpm`, `writeMpm`, `MpmRead`, `MpmReadError`, `MpmLayout`; `MpmRecord`,
   `PerformanceRecord`, `PartRecord`, `MapRecord`, `InstructionRecord` and the other record
-  types; `Field`, `Malformed`, `isMalformed`, `NodeRef`; `TemporalText`, `WrittenSuffix`
+  types; `Field`, `Malformed`, `isMalformed`, `NodeRef`; `TemporalText`, `WrittenSuffix`;
+  what a definition and an ornament read as: `ArticulationModifiers`, `AccentuationPattern`,
+  `RubatoDefinition`, `OrnamentDefinition`, `OrnamentSpread`, `PerformedFrame`,
+  `GradientEndpoints`, `OrnamentPoolNote`
 - **Record views** — `performancesOf`, `renderedPerformancesOf`, `PerformanceView`,
   `globalEnvironmentOf`, `partEnvironmentsOf`, `environmentsOf`, `EnvironmentView`,
   `pulsesPerQuarterOf`, `orderedEntriesOf`, `OrderedEntry`, `findStyleDef`, `resolveLevel`,
   `LevelReading`, `partIdentityOf`, `isRenderablePart`, `midiPlacementOf`
-- **Render and edit** — `perform`, `Performer`; `applyEdits`, `editTo`, `Edit`, `EditValue`
+- **Render and edit** — `perform`, `Performer`, `RenderOptions`, `Report`; `applyEdits`,
+  `editTo`, `Edit`, `EditValue`, `EngineFault`
 - **Navigation** — `Mpm`, `Performance`, `Global`, `Part`, `Header`, `Dated`, `Metadata`
 - **Maps** — `GenericMap` and `TempoMap`, `DynamicsMap`, `ArticulationMap`, `MovementMap`,
   `RubatoMap`, `MetricalAccentuationMap`, `AsynchronyMap`, `ImprecisionMap`, `OrnamentationMap`;
@@ -325,9 +329,9 @@ Exported from the package root:
 - **Styles and defs** — `Style`, `StyleKind`, `styleOfKind`, `numericBpmValue`,
   `numericDynamicsValue`; `TempoDef`, `DynamicsDef`, `ArticulationDef`, `RubatoDef`,
   `AccentuationPatternDef`, `OrnamentDef`, `TemporalSpread`, `DynamicsGradient`
-- **Resolved instructions** — `Tempo`, `Dynamics`, `Movement`, `Rubato`, `Articulation`,
-  `MetricalAccentuation`, `Ornament`, `Distribution`; with `tempoAt`, `dynamicsAt`,
-  `positionAt`, `isConstantDynamics`, `subNoteDynamicsSegment`, `movementSegment`
+- **Resolved instructions** — `Tempo`, `TempoLevel`, `Dynamics`, `Movement`, `Rubato`,
+  `Articulation`, `MetricalAccentuation`, `Ornament`, `Distribution`; with `tempoAt`,
+  `dynamicsAt`, `positionAt`, `isConstantDynamics`, `subNoteDynamicsSegment`, `movementSegment`
 - **Curve geometry** — `innerControlPointsXPositions`, `bezierPoint`, `sampleSegment`,
   `tForDate`, `CurvePoint`
 - **Names** — `TEMPO_MAP`, `DYNAMICS_MAP`, … and the six `*_STYLE` collection names

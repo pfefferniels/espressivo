@@ -163,6 +163,19 @@ export type { MpmRead, MpmReadError, MpmLayout } from './mpm/record/xml.js';
 export type * from './mpm/record/document.js';
 export { isMalformed } from './mpm/record/fields.js';
 export type { Field, Malformed, NodeRef } from './mpm/record/fields.js';
+// What a definition and an ornament read as, which the object model's readings return too.
+export type {
+  AccentuationPattern,
+  ArticulationModifiers,
+  RubatoDefinition,
+} from './mpm/record/definitions.js';
+export type {
+  OrnamentDefinition,
+  OrnamentPoolNote,
+  OrnamentSpread,
+} from './mpm/record/ornament.js';
+export type { GradientEndpoints } from './mpm/read/ornament.js';
+export type { PerformedFrame } from './mpm/read/frame.js';
 export {
   performancesOf,
   renderedPerformancesOf,
@@ -189,9 +202,11 @@ export type {
 } from './mpm/record/view.js';
 export type { PartIdentity } from './mpm/read/parts.js';
 export { applyEdits, editTo } from './expression/edits.js';
-export type { Edit, EditValue } from './expression/edits.js';
+export type { Edit, EditValue, EngineFault } from './expression/edits.js';
 export { perform } from './mpm/render/perform.js';
 export type { Performer } from './msm/Msm.js';
+export type { RenderOptions } from './mpm/RenderOptions.js';
+export type { Report } from './prelude/report.js';
 
 // MPM
 export { Mpm } from './mpm/Mpm.js';
@@ -306,6 +321,7 @@ export { resolveTempo, tempoAt } from './mpm/elements/maps/data/tempo.js';
 export type {
   Tempo,
   TempoSpan,
+  TempoLevel,
   ConstantTempo,
   TransitioningTempo,
 } from './mpm/elements/maps/data/tempo.js';
