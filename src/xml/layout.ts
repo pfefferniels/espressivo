@@ -151,10 +151,7 @@ export function attributeText(name: AttributeName, value: string, elementPrefix:
 }
 
 /** `attributes` written as {@link LaidOutElement.attributes} holds them. O(attributes). */
-export function attributesText(
-  attributes: readonly ParsedAttribute[],
-  elementPrefix: string,
-): string {
+function attributesText(attributes: readonly ParsedAttribute[], elementPrefix: string): string {
   let text = '';
   for (const attribute of attributes)
     text += attributeText(attribute, attribute.value, elementPrefix);
