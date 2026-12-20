@@ -184,6 +184,30 @@ export function laidOutElement(
 }
 
 /**
+ * The laid-out element of an element made rather than parsed: named `localName` with no prefix,
+ * in `namespaceURI` (`''` for none), at `parent`, otherwise as {@link laidOutElement}.
+ * O(attributes).
+ */
+export function madeLaidOutElement(
+  localName: string,
+  namespaceURI: string,
+  attributes: readonly ParsedAttribute[],
+  content: readonly (string | number)[],
+  parent: number | null,
+  node: boolean,
+): LaidOutElement {
+  return {
+    qualifiedName: localName,
+    prefix: '',
+    namespaceURI,
+    attributes: attributesText(attributes, ''),
+    content,
+    parent,
+    node,
+  };
+}
+
+/**
  * The child nodes of `element` as {@link LaidOutElement.content} holds them: each text as it is
  * written, and each element child as the index `child` lays it out at. Comments, processing
  * instructions and CDATA sections are left out, as `Element.wrap` leaves them out. Calls `child`

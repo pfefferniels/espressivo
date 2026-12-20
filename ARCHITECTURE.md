@@ -402,7 +402,10 @@ and no inheritance or incidental data structures. In order:
    layout, and `writeMsm` writes a record through the layout, a new element right before its record
    successor or last in its container. Neither builds an element tree: `readMsm` walks the parser's
    DOM once, into the record and the layout of every element in the form it is written in
-   (`src/xml/layout.ts`), and `writeMsm` writes text from the two. It models every attribute a
+   (`src/xml/layout.ts`), and `writeMsm` writes text from the two. A document made rather than
+   read has the layout `madeMsm` lays out for its record, from what each node's element holds
+   beyond the node's fields (`MadeElement`: its namespace, unmodelled attributes, leading
+   elements and text); with no layout, `writeMsm` writes every node new. It models every attribute a
    reader of MSM reads, found as meico's readers of it find it, by the one rule the MPM record
    follows too (`src/xml/attributeLookup.ts`, PARITY.md §13), and written back under the name it was
    read under; a map holds every element child as an entry, of one table for all kinds.

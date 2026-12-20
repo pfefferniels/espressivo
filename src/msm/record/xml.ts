@@ -16,7 +16,7 @@
  * it. An attribute no row finds is the layout's.
  */
 import type { AttributeCodec } from '../../xml/attributeTable.js';
-import { Element } from '../../xml/XomTypes.js';
+import { Element, escapeTextValue } from '../../xml/XomTypes.js';
 import { newAttribute } from '../../xml/attributes.js';
 import {
   attributeNameOf,
@@ -38,6 +38,7 @@ import {
   laidOutElement,
   laidOutText,
   layOutUnmodelled,
+  madeLaidOutElement,
   localNameOf,
   namespaceOf,
   parseLaidOut,
@@ -62,6 +63,7 @@ import type {
   MsmEntryRecord,
   MsmGlobalRecord,
   MsmMapRecord,
+  MsmNode,
   MsmPartRecord,
   MsmRecord,
 } from './document.js';
@@ -121,8 +123,7 @@ function rowsOf(table: object): Rows {
 }
 
 /** The node kinds {@link readMsm} reads, by the slot they fill. */
-type Node =
-  MsmRecord | MsmGlobalRecord | MsmPartRecord | MsmDatedRecord | MsmMapRecord | MsmEntryRecord;
+type Node = MsmNode;
 
 const MSM_READ = tableRead(rowsOf(MSM_TABLE), (absent) => ({
   kind: 'msm',
@@ -165,44 +166,61 @@ function entryRead(localName: string): TableRead {
  */
 interface Reading {
   readonly elements: LaidOutElement[] | null;
-  readonly names: Map<NodeRef, Map<string, AttributeName>> | null;
+  readonly names: Map<NodeRef, ReadonlyMap<string, AttributeName>> | null;
 }
 
 /** A read that keeps no layout. */
 const UNPLACED: Reading = { elements: null, names: null };
 
+/** A node read from an element's attributes, before the caller completes it. */
+interface NodeRead {
+  readonly node: Record<string, unknown>;
+  /** The attributes no field is read from. */
+  readonly rest: readonly ParsedAttribute[];
+  /** Per row name, the attribute a field was read from where it is not the row's own name. */
+  readonly names: ReadonlyMap<string, AttributeName> | null;
+}
+
 /**
  * A new node of `read`'s template holding every field `attributes`, those of an element in the
- * namespace `namespace`, carry, for the caller to complete, and the attributes no field is read
- * from. Where `ref` is not null, the name of an attribute read under a name other than its row's
- * own is kept in `reading`. O(attributes + rows).
+ * namespace `namespace`, carry, for the caller to complete. Where `laidOut`, also the attributes
+ * no field is read from and the name of each attribute read under a name other than its row's
+ * own; otherwise `rest` is `attributes` and `names` null. O(attributes + rows).
  */
 function readNode(
   attributes: readonly ParsedAttribute[],
   namespace: string,
   read: TableRead,
-  ref: NodeRef | null,
-  reading: Reading,
-): { readonly node: Record<string, unknown>; readonly rest: readonly ParsedAttribute[] } {
+  laidOut: boolean,
+): NodeRead {
   // [knowledge] One spread of the template, then a store per property: a second spread in the
   // same literal copies key by key and cost a third of reading a score note.
   const node: Record<string, unknown> = { ...read.template };
-  const { names } = reading;
+  // Widened by the cast: the callback below assigns it, which control flow does not see.
+  let names = null as Map<string, AttributeName> | null;
   const taken: ParsedAttribute[] = [];
   scanAttributes(attributes, namespace, read.lookups, (index, attribute) => {
     const row = elementAt(read.rows, index, 'a table row');
     node[elementAt(read.keys, index, 'a table key')] = decodeField(row.codec, attribute.value);
-    if (ref === null || names === null) return;
+    if (!laidOut) return;
     taken.push(attribute);
     if (writtenAs(attribute, row.name)) return;
-    const held = names.get(ref);
-    if (held === undefined) names.set(ref, new Map([[row.name, attributeNameOf(attribute)]]));
-    else held.set(row.name, attributeNameOf(attribute));
+    (names ??= new Map()).set(row.name, attributeNameOf(attribute));
   });
   return {
     node,
     rest: taken.length === 0 ? attributes : attributes.filter((a) => !taken.includes(a)),
+    names,
   };
+}
+
+/** Keep `names`, read for the node `ref`, where `reading` keeps a layout. */
+function keepNames(
+  reading: Reading,
+  ref: NodeRef | null,
+  names: ReadonlyMap<string, AttributeName> | null,
+): void {
+  if (names !== null && ref !== null) reading.names?.set(ref, names);
 }
 
 /**
@@ -270,7 +288,14 @@ function readEntry(element: DomElement, parent: number | null, reading: Reading)
   const index = reserveIn(reading);
   const ref = refAt(index);
   const read = entryRead(localName);
-  const { node, rest } = readNode(attributesOf(element), namespaceOf(element), read, ref, reading);
+  const laidOut = reading.elements !== null;
+  const { node, rest, names } = readNode(
+    attributesOf(element),
+    namespaceOf(element),
+    read,
+    laidOut,
+  );
+  keepNames(reading, ref, names);
   const children: MsmEntryRecord[] = [];
   const content = readChildren(element, index, reading, (child, at) => {
     children.push(readEntry(child, at, reading));
@@ -338,13 +363,13 @@ function readGlobal(element: DomElement, parent: number | null, reading: Reading
 function readPart(element: DomElement, parent: number | null, reading: Reading): MsmPartRecord {
   const index = reserveIn(reading);
   const ref = refAt(index);
-  const { node, rest } = readNode(
+  const { node, rest, names } = readNode(
     attributesOf(element),
     namespaceOf(element),
     PART_READ,
-    ref,
-    reading,
+    reading.elements !== null,
   );
+  keepNames(reading, ref, names);
   const { dated, content } = readEnvironment(element, index, reading);
   layOut(reading, index, element, localNameOf(element), rest, content, parent);
   node['ref'] = ref;
@@ -361,7 +386,9 @@ function readRoot(root: DomElement, reading: Reading): MsmRecord {
   const localName = localNameOf(root);
   const index = reserveIn(reading);
   const ref = refAt(index);
-  const { node, rest } = readNode(attributesOf(root), namespaceOf(root), MSM_READ, ref, reading);
+  const laidOut = reading.elements !== null;
+  const { node, rest, names } = readNode(attributesOf(root), namespaceOf(root), MSM_READ, laidOut);
+  keepNames(reading, ref, names);
   let global: MsmGlobalRecord | null = null;
   const parts: MsmPartRecord[] = [];
   const content = readChildren(root, index, reading, (child, at) => {
@@ -461,7 +488,7 @@ export function readMsm(text: string): Result<MsmRead, MsmReadError> {
   const parsed = parseLaidOut(text);
   if (!parsed.ok) return parsed;
   const elements: LaidOutElement[] = [];
-  const names = new Map<NodeRef, Map<string, AttributeName>>();
+  const names = new Map<NodeRef, ReadonlyMap<string, AttributeName>>();
   const record = readRoot(parsed.value, { elements, names });
   return ok({ record, layout: { [LAYOUT]: { elements, names, ordered: new Map() } } });
 }
@@ -500,13 +527,7 @@ export function readMsmElement(root: Element): MsmRecord {
 export function readMsmEntry(element: Element): MsmEntryRecord {
   const localName = element.getLocalName();
   const read = entryRead(localName);
-  const { node } = readNode(
-    treeAttributesOf(element),
-    element.getNamespaceURI(),
-    read,
-    null,
-    UNPLACED,
-  );
+  const { node } = readNode(treeAttributesOf(element), element.getNamespaceURI(), read, false);
   node['localName'] = localName;
   node['children'] = element.getChildElements().toArray().map(readMsmEntry);
   // Sound: the entry template holds a field per row of the entry table, as `MsmEntryRecord` does.
@@ -719,8 +740,180 @@ function childrenText(
 }
 
 /**
- * Write `record` as text through `layout`, the layout {@link readMsm} returned with the record
- * this one was edited from.
+ * What a node of a document made rather than read is written as beyond its fields: what the
+ * record does not model, as a layout holds it for a node read.
+ */
+export interface MadeElement {
+  /** The element's namespace; the empty string for none. */
+  readonly namespaceURI: string;
+  /** The attributes no field is read from, in the order they are written. */
+  readonly attributes: readonly ParsedAttribute[];
+  /** Per row name, the attribute a field is written under where it is not the row's own. */
+  readonly names: ReadonlyMap<string, AttributeName> | null;
+  /** The local names of the empty elements, in no namespace, its content starts with. */
+  readonly leading: readonly string[];
+  /** The text its content holds after them and before the elements of its record children. */
+  readonly text: string;
+}
+
+/** The element of a node that is its fields alone: in no namespace, holding nothing else. */
+export const PLAIN_ELEMENT: MadeElement = {
+  namespaceURI: '',
+  attributes: [],
+  names: null,
+  leading: [],
+  text: '',
+};
+
+/** A node made from an element's attributes, and the element it is written as. */
+export interface Made<N> {
+  readonly node: N;
+  readonly element: MadeElement;
+}
+
+/**
+ * The node `read` reads from an element in `namespaceURI` carrying `attributes`, every ref
+ * null, and the element it is written as: the attributes no row finds, and the name of each
+ * found under another name than its row's own. O(attributes + rows).
+ */
+function madeNode(
+  read: TableRead,
+  namespaceURI: string,
+  attributes: readonly ParsedAttribute[],
+): Made<Record<string, unknown>> {
+  const { node, rest, names } = readNode(attributes, namespaceURI, read, true);
+  return { node, element: { ...PLAIN_ELEMENT, namespaceURI, attributes: rest, names } };
+}
+
+/**
+ * The entry an element named `localName`, in `namespaceURI` (`''` for none), carrying
+ * `attributes`, reads as, with no children and no ref, and the element it is written as
+ * ({@link madeMsm}). O(attributes + rows).
+ */
+export function madeEntry(
+  localName: string,
+  namespaceURI: string,
+  attributes: readonly ParsedAttribute[],
+): Made<MsmEntryRecord> {
+  const { node, element } = madeNode(entryRead(localName), namespaceURI, attributes);
+  node['localName'] = localName;
+  // Sound: the entry template holds a field per row of the entry table, as `MsmEntryRecord` does.
+  return { node: node as unknown as MsmEntryRecord, element };
+}
+
+/**
+ * The part a `<part>` in no namespace carrying `attributes` reads as, with no `<dated>` and no
+ * ref, and the element it is written as ({@link madeMsm}). O(attributes + rows).
+ */
+export function madePart(attributes: readonly ParsedAttribute[]): Made<MsmPartRecord> {
+  const { node, element } = madeNode(PART_READ, '', attributes);
+  // Sound: the part template holds a field per row of the part table, as `MsmPartRecord` does.
+  return { node: node as unknown as MsmPartRecord, element };
+}
+
+/**
+ * The document a root named `localName` in no namespace carrying `attributes` reads as, with no
+ * environment and no ref, and the element it is written as ({@link madeMsm}).
+ * O(attributes + rows).
+ */
+export function madeRoot(
+  localName: string,
+  attributes: readonly ParsedAttribute[],
+): Made<MsmRecord> {
+  const { node, element } = madeNode(MSM_READ, '', attributes);
+  node['localName'] = localName;
+  // Sound: the root template holds a field per row of the root table, as `MsmRecord` does.
+  return { node: node as unknown as MsmRecord, element };
+}
+
+/**
+ * A document made rather than read: `record`, its every node given a ref into a layout made
+ * for it, each node written as `elementOf` says: an element of the node's name in its
+ * namespace, carrying its attributes and then the node's fields, holding its leading elements,
+ * its text and then the elements of the node's record children.
+ *
+ * Preconditions: every ref in `record` is null; each element `elementOf` gives carries no
+ * attribute a row of its node's table finds on an element in its namespace, as {@link madeEntry},
+ * {@link madePart} and {@link madeRoot} leave them, and names no row its node holds no field of.
+ * Postconditions: the record is `record` but for its refs; `writeMsm` writes it through the
+ * layout as said, and the text reads back as it, refs aside. `elementOf` is called once per node,
+ * in document order. O(nodes + attributes).
+ */
+export function madeMsm(record: MsmRecord, elementOf: (node: MsmNode) => MadeElement): MsmRead {
+  const elements: LaidOutElement[] = [];
+  const names = new Map<NodeRef, ReadonlyMap<string, AttributeName>>();
+  // Lays `node` out under `parent`, its leading elements and then `children`, each laid out by
+  // `place`, and answers its ref with what `children` answered.
+  const layOutMade = <C>(
+    node: MsmNode,
+    parent: number | null,
+    children: (index: number) => C,
+  ): { readonly ref: NodeRef; readonly placed: C } => {
+    const index = reserve(elements);
+    const made = elementOf(node);
+    const content: (string | number)[] = made.leading.map((name) => {
+      const at = reserve(elements);
+      elements[at] = madeLaidOutElement(name, '', [], [], index, false);
+      return at;
+    });
+    if (made.text !== '') content.push(escapeTextValue(made.text));
+    const ref = nodeRef(index);
+    if (made.names !== null) names.set(ref, made.names);
+    const placed = children(index);
+    elements[index] = madeLaidOutElement(
+      nodeLocalName(node),
+      made.namespaceURI,
+      made.attributes,
+      content,
+      parent,
+      true,
+    );
+    return { ref, placed };
+  };
+  const entry = (node: MsmEntryRecord, parent: number): MsmEntryRecord => {
+    const { ref, placed } = layOutMade(node, parent, (at) =>
+      node.children.map((child) => entry(child, at)),
+    );
+    return { ...node, ref, children: placed };
+  };
+  const map = (node: MsmMapRecord, parent: number): MsmMapRecord => {
+    const { ref, placed } = layOutMade(node, parent, (at) =>
+      node.entries.map((child) => entry(child, at)),
+    );
+    return { ...node, ref, entries: placed };
+  };
+  const dated = (node: MsmDatedRecord | null, parent: number): MsmDatedRecord | null => {
+    if (node === null) return null;
+    const { ref, placed } = layOutMade(node, parent, (at) =>
+      node.maps.map((child) => map(child, at)),
+    );
+    return { ...node, ref, maps: placed };
+  };
+  const global = (node: MsmGlobalRecord | null, parent: number): MsmGlobalRecord | null => {
+    if (node === null) return null;
+    const { ref, placed } = layOutMade(node, parent, (at) => dated(node.dated, at));
+    return { ...node, ref, dated: placed };
+  };
+  const part = (node: MsmPartRecord, parent: number): MsmPartRecord => {
+    const { ref, placed } = layOutMade(node, parent, (at) => dated(node.dated, at));
+    return { ...node, ref, dated: placed };
+  };
+  const { ref, placed } = layOutMade(record, null, (at) => ({
+    global: global(record.global, at),
+    parts: record.parts.map((child) => part(child, at)),
+  }));
+  return {
+    record: { ...record, ref, ...placed },
+    layout: { [LAYOUT]: { elements, names, ordered: new Map() } },
+  };
+}
+
+/** The layout of a document with no element read: every node of a record written with it is new. */
+const NO_LAYOUT: MsmLayout = { [LAYOUT]: { elements: [], names: new Map(), ordered: new Map() } };
+
+/**
+ * Write `record` as text through `layout`, the layout {@link readMsm} or {@link madeMsm} returned
+ * with the record this one was edited from; with no layout, every node is new.
  *
  * Every field is written from the record, in its codec's spelling (`writtenText`), after the
  * element's unmodelled attributes and in table order, under the name it was read under; a null
@@ -732,10 +925,11 @@ function childrenText(
  * moved likewise.
  *
  * Preconditions: every ref in `record` is one the layout read, on a node of the kind read, and
- * none occurs twice. Postcondition: read again, the text reads as `record`, refs aside, where
- * each field holds a value its codec decodes from its own encoding. O(text + nodes × fields).
+ * none occurs twice; with no layout, every ref is null. Postcondition: read again, the text reads
+ * as `record`, refs aside, where each field holds a value its codec decodes from its own
+ * encoding. O(text + nodes × fields).
  */
-export function writeMsm(record: MsmRecord, layout: MsmLayout): string {
+export function writeMsm(record: MsmRecord, layout: MsmLayout = NO_LAYOUT): string {
   const { elements, names, ordered } = layout[LAYOUT];
   return nodeText(record, '', {
     elements,

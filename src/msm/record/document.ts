@@ -71,3 +71,7 @@ export type MsmRecord = {
   /** Every `<part>` child, in document order. */
   readonly parts: readonly MsmPartRecord[];
 } & FieldsOf<typeof MSM_TABLE>;
+
+/** A node of a record: the document, an environment, a `<dated>`, a map or an entry. */
+export type MsmNode =
+  MsmRecord | MsmGlobalRecord | MsmPartRecord | MsmDatedRecord | MsmMapRecord | MsmEntryRecord;
