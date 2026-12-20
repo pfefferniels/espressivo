@@ -253,10 +253,14 @@ export interface ResolvedStyleDef {
   readonly environment: EnvironmentView;
 }
 
-/** What a level string reads as: a definition's value, a literal number, or nothing. */
+/**
+ * What a level string reads as: a definition's value, a literal number, or nothing. A definition
+ * is found by its `@name`, which is the level string.
+ */
 export type LevelReading =
   | {
       readonly kind: 'def';
+      readonly name: string;
       readonly value: number;
       readonly def: TempoDefRecord | DynamicsDefRecord;
       readonly styleDef: StyleDefRecord;
@@ -325,6 +329,7 @@ export function readLevel(
     if (found !== undefined)
       return {
         kind: 'def',
+        name: levelString,
         value: found.value,
         def: found.def,
         styleDef: style.styleDef,

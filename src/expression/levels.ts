@@ -214,6 +214,8 @@ interface Instruction {
 /** One `<tempoDef>`/`<dynamicsDef>` reached from at least one level string. */
 interface LevelDef {
   readonly def: LevelDefRecord;
+  /** The `@name` the def was found by. */
+  readonly name: string;
   readonly styleDef: StyleDefRecord;
   readonly value: number;
   readonly site: SiteRef;
@@ -443,6 +445,7 @@ function classifyDefs(
       const normalization = head(group).normalization;
       const def = (admitted: boolean): LevelDef => ({
         def: reading.def,
+        name: reading.name,
         styleDef: reading.styleDef,
         value: reading.value,
         site,
@@ -896,7 +899,7 @@ function mergedLevels(
     ),
   );
   const named = merged.map(([first, second]) => ({
-    names: [defName(first.def), defName(second.def)] as const,
+    names: [first.def.name, second.def.name] as const,
     second,
   }));
   return {
@@ -914,10 +917,6 @@ function mergedLevels(
       ),
     ),
   };
-}
-
-function defName(def: LevelDef): string {
-  return def.def.name ?? '';
 }
 
 /** Every unordered pair `[xs[i], xs[j]]` with `i < j`, in that order. O(n²). */

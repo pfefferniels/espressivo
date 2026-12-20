@@ -151,7 +151,7 @@ export function defsOf<K extends DefKind>(
     const collection = environment.styleCollections.get(collectionName);
     if (collection === undefined) return [];
     return collection.styleDefs.flatMap((styleDef) => {
-      const container = defContainerLabel(collectionName, styleDef.name ?? '');
+      const container = defContainerLabel(collectionName, styleDef.name);
       return styleDef.defs
         .filter((def) => isDefOf(def, defKind))
         .map((def) => ({ environment, styleDef, def, container }));

@@ -46,6 +46,7 @@ import type {
   StyleDefRecord,
   TemporalSpreadRecord,
 } from '../mpm/record/document.js';
+import { NEUTRAL_ARTICULATION_MODIFIERS } from '../mpm/record/definitions.js';
 import { frameOf, performedSpreadOf } from '../mpm/record/ornament.js';
 import {
   environmentsOf,
@@ -242,7 +243,11 @@ function articulationCommitCliffs(
       const delay = finiteNumberAt(site, ARTICULATION_DELAY_MS);
       const change = finiteNumberAt(site, ARTICULATION_DURATION_CHANGE_MS);
       if (delay === null && change === null) return null;
-      return riskAgainst((delay ?? 0) - (change ?? 0), millisecondNoteLength);
+      const { absoluteDelayMs, absoluteDurationChangeMs } = NEUTRAL_ARTICULATION_MODIFIERS;
+      return riskAgainst(
+        (delay ?? absoluteDelayMs) - (change ?? absoluteDurationChangeMs),
+        millisecondNoteLength,
+      );
     }),
   );
 }

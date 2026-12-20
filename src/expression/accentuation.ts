@@ -9,6 +9,7 @@
  */
 import { METRICAL_ACCENTUATION_MAP } from '../mpm/names.js';
 import type { AccentuationPatternRecord } from '../mpm/record/document.js';
+import { ABSENT_ACCENTUATION_VALUE } from '../mpm/record/definitions.js';
 import { findStyleDef } from '../mpm/record/view.js';
 import {
   NO_FINDINGS,
@@ -137,7 +138,7 @@ function accentuationAmplitude(
     style === null ? null : findNamedDef(style.styleDef, ACCENTUATION_DEF_ELEMENT, nameRef);
   if (def === null) return 0;
   const magnitudes = def.accentuations.flatMap((anchor) => {
-    const value = numberAt(anchor, 'value') ?? 0;
+    const value = numberAt(anchor, 'value') ?? ABSENT_ACCENTUATION_VALUE;
     const from = numberAt(anchor, 'transition.from') ?? value;
     const to = numberAt(anchor, 'transition.to') ?? from;
     return [value, from, to].filter(Number.isFinite).map(Math.abs);

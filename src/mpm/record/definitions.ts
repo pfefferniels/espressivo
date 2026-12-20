@@ -243,10 +243,14 @@ export interface AccentuationPattern {
   readonly accentuations: readonly AccentuationTuple[];
 }
 
+/** The value of an `<accentuation>` without `@value`: no accent. */
+export const ABSENT_ACCENTUATION_VALUE = 0.0;
+
 /**
  * `def`'s pattern, or null where the definition is refused: its length is 4 where absent, an
- * `<accentuation>` without `@beat` is passed over, and one's value is 0, its `@transition.from`
- * its value and its `@transition.to` its `@transition.from` where absent. O(accentuations²).
+ * `<accentuation>` without `@beat` is passed over, and one's value is
+ * {@link ABSENT_ACCENTUATION_VALUE}, its `@transition.from` its value and its `@transition.to`
+ * its `@transition.from` where absent. O(accentuations²).
  */
 export function accentuationPatternOf(
   def: AccentuationPatternDefRecord,
@@ -259,7 +263,12 @@ export function accentuationPatternOf(
     for (const accentuation of def.accentuations) {
       if (accentuation.beat === null) continue;
       const beat = javaNumber(accentuation.beat, null, 'accentuation', 'beat') as number;
-      const value = javaNumber(accentuation.value, 0.0, 'accentuation', 'value');
+      const value = javaNumber(
+        accentuation.value,
+        ABSENT_ACCENTUATION_VALUE,
+        'accentuation',
+        'value',
+      );
       const from = javaNumber(
         accentuation.transitionFrom,
         value,

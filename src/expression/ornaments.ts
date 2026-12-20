@@ -62,7 +62,7 @@ import {
   rowsOf,
   type ExpressionDimension,
 } from './registry.js';
-import { siteRefOf, type SiteRef } from './siteRef.js';
+import { defContainerLabel, siteRefOf, type SiteRef } from './siteRef.js';
 import {
   defsOf,
   findNamedDef,
@@ -110,7 +110,7 @@ function ornamentChildren<C extends OrnamentTransformerName>(
   const transformers = TRANSFORMERS[childName];
   return defsOf(context.performance, ORNAMENT_STYLE_COLLECTION, ORNAMENT_DEF_ELEMENT).flatMap(
     ({ environment, container, def: ornamentDef }) => {
-      const label = `${container}/${ornamentDef.name ?? ''}`;
+      const label = defContainerLabel(container, ornamentDef.name);
       const performed = transformers.performed(ornamentDef);
       return transformers.all(ornamentDef).map((node) => ({
         ornamentDef,

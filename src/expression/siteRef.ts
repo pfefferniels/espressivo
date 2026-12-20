@@ -80,13 +80,15 @@ function placeOf(sites: DocumentSites, node: RecordNode): Place {
 }
 
 /**
- * The container label for a def site: the style collection's local name and the enclosing
- * `styleDef`'s name, e.g. `dynamicsStyles/MEI export`. The `styleDef` name is part of the label
- * rather than a field of its own because only the pair identifies a def — one collection can
- * hold several `styleDef`s, two of which can hold a def of the same name with different values.
+ * The container label for a def site: the label of what holds the named element, and that
+ * element's `@name`: `dynamicsStyles/MEI export` for a `styleDef` in its collection,
+ * `ornamentationStyles/MEI export/arpeggio` for an `ornamentDef` in it. The name is part of the
+ * label rather than a field of its own because only the pair identifies a def — one collection
+ * can hold several `styleDef`s, two of which can hold a def of the same name with different
+ * values. An element without `@name`, which nothing can name, adds an empty name.
  */
-export function defContainerLabel(collectionName: string, styleDefName: string): string {
-  return `${collectionName}/${styleDefName}`;
+export function defContainerLabel(container: string, name: string | null): string {
+  return `${container}/${name ?? ''}`;
 }
 
 /** `@date` as a reportable number: null where the kind has none, absent, or not finite. */
@@ -136,7 +138,7 @@ export function defSiteRef(
   return siteRefOf(
     sites,
     environment,
-    defContainerLabel(collectionName, styleDef.name ?? ''),
+    defContainerLabel(collectionName, styleDef.name),
     styleDef,
     def,
     attributeName,
