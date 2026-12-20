@@ -567,6 +567,53 @@ export class Element extends XomNode {
     return unnamespaced ?? ownNamespace ?? xmlNamespace;
   }
 
+  /**
+   * @internal The many-name form of {@link findAttributeByNamespacePriority}, for `tree.ts`'s
+   * `attributes`, its only caller: for each name `names` maps to an index of `none`, at that
+   * index, the attribute that method finds for the name, in one scan of this element's attributes
+   * rather than one a name.
+   *
+   * The priority is that method's and is kept the same way: per name, no namespace → this
+   * element's own → XML, and the first in insertion order within one. A hit replaces the one held
+   * only when it ranks strictly better, which is what keeps the first.
+   *
+   * Precondition: `none` holds nulls alone, every index of `names` is below its length, and no
+   * two names share one. Postcondition: a fresh array as long as `none`, whose element `i` is
+   * `findAttributeByNamespacePriority(n)` for the `n` that `names` maps to `i`, and null where none
+   * does. O(attributes + names).
+   */
+  findAttributesByNamespacePriority(
+    names: ReadonlyMap<string, number>,
+    none: readonly null[],
+  ): (Attribute | null)[] {
+    // A copy of a packed array of nulls: `new Array(n).fill(null)` takes the runtime's slow path.
+    const found: (Attribute | null)[] = none.slice();
+    for (const attr of this._attributes) {
+      const i = names.get(attr.getLocalName());
+      if (i === undefined) continue;
+      const ns = attr.getNamespaceURI();
+      const held = found[i] ?? null;
+      // The common case, a first hit in no namespace, ranks nothing.
+      if (
+        held === null
+          ? ns === '' || this.namespaceRank(ns) < 3
+          : this.namespaceRank(ns) < this.namespaceRank(held.getNamespaceURI())
+      )
+        found[i] = attr;
+    }
+    return found;
+  }
+
+  /**
+   * Where an attribute in namespace `ns` stands in {@link findAttributeByNamespacePriority}'s
+   * order: 0 for none, 1 for this element's own, 2 for XML, 3 for any other, which is never found.
+   */
+  private namespaceRank(ns: string): number {
+    if (ns === '') return 0;
+    if (ns === this._namespaceURI) return 1;
+    return ns === XML_NAMESPACE_URI ? 2 : 3;
+  }
+
   getAttributeValue(name: string, namespaceURI?: string): string | null {
     const attr = this.getAttribute(name, namespaceURI);
     return attr ? attr.getValue() : null;

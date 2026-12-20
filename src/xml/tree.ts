@@ -450,6 +450,41 @@ export function cloneElement(e: Element | null): Element | null {
 }
 
 /**
+ * A fixed list of distinct attribute names, indexed once so that {@link attributes} can look them
+ * all up in one scan of an element.
+ */
+export interface AttributeNames {
+  readonly names: readonly string[];
+  readonly index: ReadonlyMap<string, number>;
+  /** One null per name: what a scan starts from. */
+  readonly none: readonly null[];
+}
+
+/**
+ * `names` indexed for {@link attributes}.
+ *
+ * Precondition: no name occurs twice. O(names).
+ */
+export function attributeNames(names: readonly string[]): AttributeNames {
+  return {
+    names: [...names],
+    index: new Map(names.map((name, i) => [name, i])),
+    none: names.map(() => null),
+  };
+}
+
+/**
+ * For each name of `names`, at its position, the attribute {@link attribute} finds for it on
+ * `ofThis`, by the same priority, in one scan of the element's attributes rather than one a name.
+ *
+ * Postcondition: element `i` is `attribute(names.names[i], ofThis)`; a fresh array, which the
+ * caller owns. O(attributes + names).
+ */
+export function attributes(names: AttributeNames, ofThis: Element): (Attribute | null)[] {
+  return ofThis.findAttributesByNamespacePriority(names.index, names.none);
+}
+
+/**
  * returns the attribute with the specified name contained in ofThis, or null if that
  * attribute does not exist, namespace is ignored
  *
