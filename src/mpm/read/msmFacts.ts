@@ -7,10 +7,8 @@
  * matches on, and — when the MSM has already been through a render — each note's millisecond
  * extent.
  *
- * It re-reads the MSM rather than importing `src/msm/` because this layer imports leaves and
- * `src/mpm/names.ts` only (RULE M1). `new Msm(text)` does not rewrite its input the way
- * `new Mpm(text)` does, but the layer is drawn around the raw-tree discipline rather than
- * around one class, and what is read here is four attributes and one element path.
+ * It reads the MSM record (`readMsm` in `src/msm/record/xml.ts`), which the facade reads the
+ * text into once; no element and no attribute text reaches it.
  *
  * ## Ticks and milliseconds are different questions, and only one is always answerable
  *
@@ -26,9 +24,15 @@
  * output — the performance of the document *before* exaggeration, which is the baseline the
  * renderer's cliffs are measured against — for the millisecond ones.
  */
-import { Builder, type Element } from '../../xml/XomTypes.js';
-import { readNumericAttributeValue } from './attributes.js';
-import { partIdentity, type PartIdentity } from './parts.js';
+import { parsedNumber } from '../../fields/read.js';
+import type { Field } from '../../fields/fields.js';
+import type {
+  MsmEntryRecord,
+  MsmMapRecord,
+  MsmPartRecord,
+  MsmRecord,
+} from '../../msm/record/document.js';
+import { msmPartIdentity, type PartIdentity } from './parts.js';
 
 /** The MSM's own default tick grid, used when the root declares none. */
 const DEFAULT_PPQ = 720;
@@ -79,72 +83,57 @@ export interface MsmFacts {
   readonly timeSignatures: readonly MsmTimeSignature[];
 }
 
-/**
- * Parse MSM text into a raw XOM tree, with no MSM class constructed.
- *
- * Validation is well-formedness only, exactly as `readMpm` does it: the root
- * element's name is the facade's check to make and its error is the facade's to type — which
- * is why the parse and the read below are two functions rather than one.
- *
- * @throws {ParsingException} from `Builder`, for malformed XML — the facade wraps it.
- */
-export function parseMsmRoot(text: string): Element {
-  return new Builder().build(text).getRootElement();
+/** `field` under `parseFloat`, NaN where absent. */
+function numberOf(field: Field<number>): number {
+  return parsedNumber(field) ?? NaN;
 }
 
-/** The facts of an MSM tree held by its `<msm>` root. */
-export function readMsmFacts(root: Element): MsmFacts {
-  const ppq = readNumericAttributeValue(root, 'pulsesPerQuarter');
+/** The first map named `localName` among `maps`, or null. */
+function mapNamed(maps: readonly MsmMapRecord[], localName: string): MsmMapRecord | null {
+  return maps.find((map) => map.localName === localName) ?? null;
+}
+
+/** The entries of `map` named `localName`, in document order; none where `map` is null. */
+function entriesNamed(map: MsmMapRecord | null, localName: string): readonly MsmEntryRecord[] {
+  return map === null ? [] : map.entries.filter((entry) => entry.localName === localName);
+}
+
+/** The facts of an MSM record. O(parts + notes + time signatures). */
+export function readMsmFacts(msm: MsmRecord): MsmFacts {
+  const ppq = numberOf(msm.pulsesPerQuarter);
   return {
     ppq: Number.isFinite(ppq) && ppq > 0 ? ppq : DEFAULT_PPQ,
-    parts: root
-      .getChildElements('part')
-      .toArray()
-      .map((part, index) => readPart(part, index)),
-    timeSignatures: readTimeSignatures(root),
+    parts: msm.parts.map((part, index) => readPart(part, index)),
+    timeSignatures: readTimeSignatures(msm),
   };
 }
 
-/** {@link MsmFacts.timeSignatures} of `root`. O(time signatures). */
-function readTimeSignatures(root: Element): readonly MsmTimeSignature[] {
-  const global = root.getFirstChildElement('global');
-  const dated = global?.getFirstChildElement('dated') ?? null;
-  const map = dated?.getFirstChildElement('timeSignatureMap') ?? null;
-  if (map === null) return [];
-  return map
-    .getChildElements('timeSignature')
-    .toArray()
-    .map((element) => ({
-      date: readNumericAttributeValue(element, 'date'),
-      numerator: readNumericAttributeValue(element, 'numerator'),
-      denominator: readNumericAttributeValue(element, 'denominator'),
-    }));
+/** {@link MsmFacts.timeSignatures} of `msm`. O(maps + time signatures). */
+function readTimeSignatures(msm: MsmRecord): readonly MsmTimeSignature[] {
+  const maps = msm.global?.dated?.maps ?? [];
+  return entriesNamed(mapNamed(maps, 'timeSignatureMap'), 'timeSignature').map((entry) => ({
+    date: numberOf(entry.date),
+    numerator: numberOf(entry.numerator),
+    denominator: numberOf(entry.denominator),
+  }));
 }
 
-function readPart(part: Element, index: number): MsmPart {
+function readPart(part: MsmPartRecord, index: number): MsmPart {
+  const maps = part.dated?.maps ?? [];
   return {
     index,
-    identity: partIdentity(part),
-    hasDated: part.getFirstChildElement('dated') !== null,
-    notes: noteElements(part).map(readNote),
+    identity: msmPartIdentity(part),
+    hasDated: part.dated !== null,
+    notes: entriesNamed(mapNamed(maps, 'score'), 'note').map(readNote),
   };
 }
 
-/** `<part><dated><score><note>`, navigated with child walkers that scan one child list. */
-function noteElements(part: Element): readonly Element[] {
-  const dated = part.getFirstChildElement('dated');
-  if (dated === null) return [];
-  const score = dated.getFirstChildElement('score');
-  if (score === null) return [];
-  return score.getChildElements('note').toArray();
-}
-
-function readNote(note: Element): MsmNote {
-  const millisecondsDate = readNumericAttributeValue(note, 'milliseconds.date');
-  const millisecondsEnd = readNumericAttributeValue(note, 'milliseconds.date.end');
+function readNote(note: MsmEntryRecord): MsmNote {
+  const millisecondsDate = numberOf(note.millisecondsDate);
+  const millisecondsEnd = numberOf(note.millisecondsDateEnd);
   return {
-    date: readNumericAttributeValue(note, 'date'),
-    duration: readNumericAttributeValue(note, 'duration'),
+    date: numberOf(note.date),
+    duration: numberOf(note.duration),
     milliseconds:
       Number.isFinite(millisecondsDate) && Number.isFinite(millisecondsEnd)
         ? { date: millisecondsDate, end: millisecondsEnd }

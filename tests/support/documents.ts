@@ -1,4 +1,5 @@
-import { parseMsmRoot, readMsmFacts, type MsmFacts } from '../../src/mpm/read/msmFacts.js';
+import { readMsmFacts, type MsmFacts } from '../../src/mpm/read/msmFacts.js';
+import { readMsm } from '../../src/msm/record/xml.js';
 import type { DefRecord } from '../../src/mpm/record/document.js';
 import { readMpm, type MpmRead } from '../../src/mpm/record/xml.js';
 import { MPM_NAMESPACE } from '../../src/mpm/names.js';
@@ -17,7 +18,9 @@ export function mpmReadOf(text: string): MpmRead {
 
 /** `text` parsed and read into the facts the comparison reads. */
 export function msmFactsOf(text: string): MsmFacts {
-  return readMsmFacts(parseMsmRoot(text));
+  const read = readMsm(text);
+  if (!read.ok) throw new Error(read.error.message);
+  return readMsmFacts(read.value.record);
 }
 
 /**

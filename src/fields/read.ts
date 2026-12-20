@@ -20,6 +20,17 @@ export function parsedNumber(field: Field<number>): number | null {
 }
 
 /**
+ * `field` as `parseInt` reads the attribute, with no radix: its value, `parseInt` of a malformed
+ * text (`"1.5"` is 1, `"1e2"` is 1, `"0x10"` is 16, `"x"` NaN), or null where absent.
+ * Precondition: `field` was read with an integer codec, whose well-formed texts `parseInt`
+ * reads as their value. O(text).
+ */
+export function parsedInteger(field: Field<number>): number | null {
+  if (field === null) return null;
+  return isMalformed(field) ? parseInt(field.malformed) : field;
+}
+
+/**
  * `field` as its codec decodes the attribute's text: its value, the codec's reading of a
  * malformed text, or null where absent. Precondition: `codec`'s `decode` is total. O(text).
  */

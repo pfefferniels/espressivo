@@ -52,7 +52,7 @@ import {
   PerformanceSelectionNotFoundError,
   PerformanceSelectorInvalidError,
 } from '../comparison/errors.js';
-import { parseMsmRoot, readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
+import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
 import {
   COMPARISON_DIMENSIONS,
   COMPARISON_JND_KEYS,
@@ -69,14 +69,8 @@ import type {
   DiffResult,
 } from '../comparison/report.js';
 import { andThen, fromEntriesExact, mapOk, traverse } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import {
-  ComparisonEngineError,
-  InvalidOptionError,
-  ParseError,
-  PerformanceNotFoundError,
-} from './errors.js';
-import { parseOrThrow, readMpmText, requireXmlText } from './parse.js';
+import { ComparisonEngineError, InvalidOptionError, PerformanceNotFoundError } from './errors.js';
+import { readMpmText, readMsmText } from './parse.js';
 import type { XmlText } from './types.js';
 import {
   accepted,
@@ -512,30 +506,9 @@ function translate(cause: unknown): Error {
   );
 }
 
-/**
- * Parse and check the root, with the document's ROLE in the message.
- *
- * `MPM a: …` rather than `MPM: …`, because two are in play and an error naming neither sends
- * the caller bisecting their own inputs.
- */
-function parseDocument(
-  role: string,
-  text: XmlText,
-  parse: (text: string) => Element,
-  rootName: string,
-): Element {
-  requireXmlText(role as 'MPM', text);
-  const root = parseOrThrow(role as 'MPM', () => parse(text));
-  if (root.getLocalName() !== rootName)
-    throw new ParseError(
-      `${role}: expected a <${rootName}> root element, found <${root.getLocalName()}>`,
-    );
-  return root;
-}
-
-/** The MSM `text` as the facts the comparison reads, parsed and checked by {@link parseDocument}. */
+/** The MSM `text` as the facts the comparison reads, read once into its record. */
 function parseMsmDocument(text: XmlText): MsmFacts {
-  return readMsmFacts(parseDocument('MSM', text, parseMsmRoot, 'msm'));
+  return readMsmFacts(readMsmText(text).record);
 }
 
 // ---------------------------------------------------------------------------

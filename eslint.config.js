@@ -144,12 +144,14 @@ const LAYER_ZONES = [
       '!**/mpm/names.js',
       '!**/mpm/read',
       '!**/mpm/read/*',
+      '!**/msm/record',
+      '!**/msm/record/*',
     ],
     why:
       'src/mpm/read/** is the raw MPM reader layer shared by the renderer, the expression ' +
-      'transform and the comparison: it may import the leaves and the MPM name constants, and ' +
-      'nothing else. A renderer class here would bring the mutating def parsers of ' +
-      '`new Mpm(text)` into every reader above it (ARCHITECTURE.md RULE M1).',
+      'transform and the comparison: it may import the leaves, the MPM name constants and the ' +
+      'MSM record, and nothing else. A renderer class here would bring the mutating def parsers ' +
+      'of `new Mpm(text)` into every reader above it (ARCHITECTURE.md RULE M1).',
   },
   {
     layer: 'record',
@@ -197,11 +199,12 @@ const LAYER_ZONES = [
     // `src/mpm/` is forbidden EXCEPT `names.ts`, the MPM vocabulary, a documented leaf that
     // imports nothing; `record/`, the MPM record the transform reads and amends; and the six
     // modules of `read/` that hold rules over values and texts (`articulation`, `frame`,
-    // `ornament`, `temporalValue`) and the MSM facts and part identities (`msmFacts`, `parts`).
-    // The rest of `read/` takes elements only, and with `src/xml/` closed but for its errors the
-    // transform holds no element to hand any reader: it reads and writes records only. Verified
-    // by negative control: `../xml/XomTypes.js`, `../xml/tree.js` and
-    // `../mpm/read/attributes.js` error while `../mpm/record/view.js`, `../mpm/read/frame.js`
+    // `ornament`, `temporalValue`) and the MSM facts and part identities (`msmFacts`, `parts`),
+    // which read the MSM record. With `src/xml/` and `src/msm/` closed, but for the XML errors,
+    // the transform holds no element to hand any reader: it reads and writes records only, the
+    // facade reading the MSM text into its facts. Verified by negative control:
+    // `../xml/XomTypes.js`, `../xml/tree.js`, `../msm/record/xml.js` and
+    // `../mpm/read/ornamentPool.js` error while `../mpm/record/view.js`, `../mpm/read/frame.js`
     // and `../xml/errors.js` pass.
     forbidden: [
       '**/api/**',
@@ -247,9 +250,10 @@ const LAYER_ZONES = [
     //   - `mpm/record/*`, the MPM record the comparison reads, and its XML adapter.
     //   - six modules of `mpm/read/`, for what they hold besides their element readers: rules
     //     over values and texts (`articulation`, `frame`, `ornament`, `temporalValue`) and the
-    //     MSM facts and part identities (`msmFacts`, `parts`). The rest of `read/` takes
-    //     elements only. With `src/xml/` closed but for its errors, the comparison holds no
-    //     element to hand any reader: it reads records only.
+    //     MSM facts and part identities (`msmFacts`, `parts`), which read the MSM record. With
+    //     `src/xml/` and `src/msm/` closed, but for the XML errors, the comparison holds no
+    //     element to hand any reader: it reads records only, the facade reading the MSM text
+    //     into its facts.
     //   - `mpm/elements/maps/data/bezier.js`, the ideal-curve math the dynamics and pedal
     //     comparisons measure against rather than transliterating another copy of. Safe for
     //     the same reason: it imports nothing, so it drags in neither `Mpm.js` nor the map
@@ -264,7 +268,7 @@ const LAYER_ZONES = [
     // import is allowed while `mpm/Mpm.js`, `mpm/elements/GenericMap.js`,
     // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/tempo.js` still error, and
     // `mpm/record/view.js`, `mpm/read/frame.js` and `xml/errors.js` are allowed while
-    // `mpm/read/attributes.js` and `xml/XomTypes.js` error.
+    // `mpm/read/ornamentPool.js`, `msm/record/xml.js` and `xml/XomTypes.js` error.
     forbidden: [
       '**/api/**',
       '**/midi/**',

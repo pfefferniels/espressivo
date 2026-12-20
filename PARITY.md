@@ -593,7 +593,7 @@ decision either side made about BOMs.
 
 **Where the fix goes, and why not higher up.** In `Builder.build`, which is the one choke point
 every document passes through: the `Mei`, `Msm` and `Mpm` constructors, and the raw parses in
-`src/mpm/record/xml.ts` and `src/mpm/read/msmFacts.ts`, which deliberately bypass those
+`src/mpm/record/xml.ts` and `src/msm/record/xml.ts`, which deliberately bypass those
 classes. The obvious alternative, `src/api/parse.ts`, cannot do it:
 `parseOrThrow` receives an already-bound `() => parse(text)` closure and never sees the text, so
 normalising there would have meant changing its signature and would still have covered only the

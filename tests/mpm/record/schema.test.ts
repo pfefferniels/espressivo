@@ -4,7 +4,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { InstructionRecord } from '../../../src/mpm/record/document.js';
-import { javaDouble, levelText, numberText, parsedNumber } from '../../../src/fields/read.js';
+import {
+  javaDouble,
+  levelText,
+  numberText,
+  parsedInteger,
+  parsedNumber,
+} from '../../../src/fields/read.js';
 import { SCHEMA_OF_KIND, attributeField, attributeText } from '../../../src/mpm/record/schema.js';
 import { elementAt } from '../../../src/prelude/index.js';
 import { mpmReadOf } from '../../support/documents.js';
@@ -93,6 +99,14 @@ describe('the lenient field readings', () => {
     expect(parsedNumber({ malformed: '12abc' })).toBe(12);
     expect(parsedNumber({ malformed: 'abc' })).toBeNaN();
     expect(parsedNumber(null)).toBeNull();
+  });
+
+  it('read an integer field as parseInt reads its text', () => {
+    expect(parsedInteger(7)).toBe(7);
+    expect(parsedInteger({ malformed: '1e3' })).toBe(1);
+    expect(parsedInteger({ malformed: '0x10' })).toBe(16);
+    expect(parsedInteger({ malformed: '.5' })).toBeNaN();
+    expect(parsedInteger(null)).toBeNull();
   });
 
   it('read a malformed text as Java does, and null where Java throws', () => {

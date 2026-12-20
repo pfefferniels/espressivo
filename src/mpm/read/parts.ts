@@ -11,7 +11,11 @@
  */
 import type { Element } from '../../xml/XomTypes.js';
 import { getAttributeValue } from '../../xml/tree.js';
+import { INTEGER_CODEC } from '../../xml/attributeTable.js';
 import { find } from '../../prelude/index.js';
+import { decodeField, type Field } from '../../fields/fields.js';
+import { parsedInteger } from '../../fields/read.js';
+import type { MsmPartRecord } from '../../msm/record/document.js';
 
 /** The two keys an MSM part is matched to an MPM part by, as the renderer reads them. */
 export interface PartIdentity {
@@ -21,12 +25,20 @@ export interface PartIdentity {
   readonly name: string;
 }
 
-/** The identity of an MSM `<part>`, read the way the renderer reads it. */
+/** The identity of an MSM part record, read the way the renderer reads it. O(text). */
+export function msmPartIdentity(part: Pick<MsmPartRecord, 'number' | 'name'>): PartIdentity {
+  return { number: parsedInteger(part.number) ?? NaN, name: part.name ?? '' };
+}
+
+/**
+ * The identity of an MSM `<part>` element, by {@link msmPartIdentity}'s rule: the reading of the
+ * class surface, which holds a tree. O(attributes).
+ */
 export function partIdentity(part: Element): PartIdentity {
-  return {
-    number: parseInt(getAttributeValue('number', part)),
-    name: getAttributeValue('name', part),
-  };
+  // `getAttributeValue` answers `''` for an absent attribute, which reads as no number and no
+  // name, as an absent field does.
+  const number: Field<number> = decodeField(INTEGER_CODEC, getAttributeValue('number', part));
+  return msmPartIdentity({ number, name: getAttributeValue('name', part) });
 }
 
 /**

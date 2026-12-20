@@ -32,7 +32,7 @@ import {
   type ExaggerationPlan,
 } from '../expression/applier.js';
 import { applyEdits, type EngineFault } from '../expression/edits.js';
-import { parseMsmRoot, readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
+import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
 import type { MpmRecord } from '../mpm/record/document.js';
 import type { PerformanceView } from '../mpm/record/view.js';
 import { documentElements, writeMpm } from '../mpm/record/xml.js';
@@ -52,16 +52,14 @@ import { resolveSelection, type Selection } from '../expression/selection.js';
 import { weightedFactors as computeWeightedFactors } from '../expression/weights.js';
 import type { ExaggerationWeights } from '../expression/weights.js';
 import { andThen, collect, err, filterMap, mapOk, type Result } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
 import { normalizeZeros } from './plainData.js';
 import {
   EngineInvariantError,
   InvalidOptionError,
-  ParseError,
   PerformanceNotFoundError,
   SelectionNotFoundError,
 } from './errors.js';
-import { parseOrThrow, readMpmText, requireXmlText, type DocumentKind } from './parse.js';
+import { readMpmText, readMsmText } from './parse.js';
 import {
   accepted,
   allOf,
@@ -87,26 +85,6 @@ export { EXPRESSION_DIMENSIONS } from '../expression/registry.js';
 // ---------------------------------------------------------------------------
 // Input parsing.
 // ---------------------------------------------------------------------------
-
-/**
- * Parse the MSM to a raw tree and check the root.
- *
- * The MPM is read into its record instead (`readMpmText`), never through `new Mpm(text)`: the
- * `Mpm` constructor runs the def parsers eagerly, so merely *parsing* a document rewrites it —
- * `rubatoDef` gains three attributes, `GenericMap.parseData` re-sorts every map's children and
- * hoists them in front of the whitespace, duplicate maps are deleted. A transform that inherited
- * those edits could not tell a caller what it changed.
- */
-function parseRoot(kind: DocumentKind, text: XmlText, parse: (text: string) => Element): Element {
-  requireXmlText(kind, text);
-  const root = parseOrThrow(kind, () => parse(text));
-  const rootName = kind.toLowerCase();
-  if (root.getLocalName() !== rootName)
-    throw new ParseError(
-      `${kind}: expected a <${rootName}> root element, found <${root.getLocalName()}>`,
-    );
-  return root;
-}
 
 /**
  * The canonical form of an MPM: what an untouched document is written as once it has been read
@@ -264,7 +242,7 @@ export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): Exagger
   // its five options with `??`, so `null` means "absent" for the rest of this option bag, and
   // the facade's own two guards have to spell absence the same way or one bag would carry two
   // meanings for one value (ARCHITECTURE RULE N5; `eqeqeq` blesses the idiom for null).
-  const facts = options.msm == null ? null : readMsm(options.msm);
+  const facts = options.msm == null ? null : readMsmFactsText(options.msm);
   const performances = requireSelectedPerformances(read.record, run.options.performance);
 
   const document = expressionDocument(read.record, documentElements(read.record, read.layout));
@@ -275,8 +253,13 @@ export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): Exagger
   return { mpm: writeMpm(record, read.layout), report: normalizeZeros(report) };
 }
 
-function readMsm(msm: XmlText): MsmFacts {
-  return readMsmFacts(parseRoot('MSM', msm, parseMsmRoot));
+/**
+ * The MSM `msm` as the facts the transform describes its edits by, read once into its record.
+ * The MPM is read into its record too (`readMpmText`), never through `new Mpm(text)`: the `Mpm`
+ * constructor runs the def parsers eagerly, so merely *parsing* a document rewrites it.
+ */
+function readMsmFactsText(msm: XmlText): MsmFacts {
+  return readMsmFacts(readMsmText(msm).record);
 }
 
 /**

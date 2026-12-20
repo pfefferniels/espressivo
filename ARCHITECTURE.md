@@ -48,8 +48,9 @@ up. A module imports from its own directory and from the layers named for it, no
 - read: `src/mpm/read/`, the rules over values and texts the record's readings apply: the
   articulation precedence, the v3 temporal values, the ornament frame's names, defaults, clamps
   and clocks, the `@note.order` grammar, a pool note's pitch and the repeat count, and
-  MSM-part-to-MPM-part matching; and the MSM element readers an MPM reading corresponds against:
-  an MSM part's identity and the MSM facts. Imports leaves and `src/mpm/names.ts`.
+  MSM-part-to-MPM-part matching; and the readings of the MSM record an MPM reading corresponds
+  against: an MSM part's identity and the MSM facts. Imports leaves, the MSM record and
+  `src/mpm/names.ts`.
 - record: `src/mpm/record/`, an MPM document as an immutable value (`document.ts`), the attribute
   tables of every element kind it models (`tables.ts`), its XML adapter (`readMpm` and `writeMpm`
   in `xml.ts`), and the readings of a record: performances, environments, the date-stable map
@@ -376,10 +377,12 @@ and no inheritance or incidental data structures. In order:
    inherit it, and every instruction kind writes, reads and patches its attributes through the
    table the record reads it with (RULE C3); the ornament and distribution data readers the
    render passes share still name theirs by hand. The comparison reads records only: the facade
-   reads each MPM text once with `readMpm` and the MSM into its facts, and `src/comparison/`
-   imports no `src/xml/` module but its errors. So does the expression transform: the facade
-   reads the MPM text once with `readMpm`, the transform plans its edits as values (a node's
-   `NodeRef`, an attribute, a value) on the record, amends the record with them by path copy
+   reads each MPM text once with `readMpm` and the MSM text once with `readMsm`, into its facts
+   (`readMsmFacts` in `src/mpm/read/msmFacts.ts`, over the record), and `src/comparison/`
+   imports no `src/xml/` module but its errors and no `src/msm/` module. So does the expression
+   transform: the facade reads the MPM text once with `readMpm` and the MSM text once with
+   `readMsm`, the transform plans its edits as values (a node's `NodeRef`, an attribute, a value)
+   on the record, amends the record with them by path copy
    (`applyEdits` in `src/expression/edits.ts`), and the facade writes the result once with
    `writeMpm`; an edit is due only where the value changes. So does the renderer: the facade
    reads the MPM text once with `readMpm`, and `perform` (`src/mpm/render/perform.ts`) renders a
@@ -396,8 +399,8 @@ and no inheritance or incidental data structures. In order:
    of MSM reads, each by its exact name, `xml:id` in the XML namespace and every other in none; a
    map holds every element child as an entry, of one table for all kinds.
    `tests/msm/record/xml.test.ts` holds the value round trip over every MSM document under
-   `tests/`, the performed ones included. Remaining: the readers of MSM, which read the tree, and
-   authoring on records, which retires the `Msm` and `Mpm` class families.
+   `tests/`, the performed ones included. Remaining: the renderer and the MIDI export, which read
+   the MSM tree, and authoring on records, which retires the `Msm` and `Mpm` class families.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed

@@ -4,7 +4,13 @@
  * `Part.fromXml` and the renderer on separate parses.
  */
 import { describe, expect, it } from 'vitest';
-import { correspondingPart, partIdentity, type PartIdentity } from '../../../src/mpm/read/parts.js';
+import {
+  correspondingPart,
+  msmPartIdentity,
+  partIdentity,
+  type PartIdentity,
+} from '../../../src/mpm/read/parts.js';
+import { readMsm } from '../../../src/msm/record/xml.js';
 import type { PartRecord } from '../../../src/mpm/record/document.js';
 import { isRenderablePart, partIdentityOf } from '../../../src/mpm/record/view.js';
 import { readMpm } from '../../../src/mpm/record/xml.js';
@@ -38,18 +44,29 @@ function part(attributes: string): Element {
   return rootOf(`<part xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
 }
 
+/** A part's attributes, and the identity the renderer reads from them. */
+const IDENTITY_CASES = [
+  ['number="3" name="a"', 3, 'a'],
+  ['number="1.5"', 1, ''],
+  ['number="1e2"', 1, ''],
+  ['number="0x10"', 16, ''],
+  ['number=" 7"', 7, ''],
+  ['number="-2"', -2, ''],
+  ['number="abc"', NaN, ''],
+  ['', NaN, ''],
+  ['name=""', NaN, ''],
+] as const;
+
 describe('partIdentity — the renderer’s reading of @number and @name', () => {
-  it.each([
-    ['number="3" name="a"', 3, 'a'],
-    ['number="1.5"', 1, ''],
-    ['number="1e2"', 1, ''],
-    ['number="0x10"', 16, ''],
-    ['number=" 7"', 7, ''],
-    ['number="abc"', NaN, ''],
-    ['', NaN, ''],
-    ['name=""', NaN, ''],
-  ] as const)('reads %j as %d, %j', (attributes, number, name) => {
+  it.each(IDENTITY_CASES)('reads %j as %d, %j', (attributes, number, name) => {
     expect(partIdentity(part(attributes))).toEqual({ number, name });
+  });
+});
+
+describe('msmPartIdentity — the same reading of an MSM part record', () => {
+  it.each(IDENTITY_CASES)('reads %j as %d, %j', (attributes, number, name) => {
+    const { record } = okValue(readMsm(`<msm><part ${attributes}/></msm>`));
+    expect(msmPartIdentity(elementAt(record.parts, 0, 'the part'))).toEqual({ number, name });
   });
 });
 
