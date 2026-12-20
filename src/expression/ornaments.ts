@@ -248,7 +248,7 @@ function requireScalableLength(
     attribute: FRAME_LENGTH_ATTRIBUTE,
     detail:
       '@frameLength is absent, and in v3 an absent @frameLength is 100% of the principal ' +
-      'note rather than v2’s 0.0 — so the missing bound is not at its neutral, and scaling ' +
+      'note rather than v2’s 0 — so the missing bound is not at its neutral, and scaling ' +
       'the offset alone would move the figure without resizing it. Nothing is created and ' +
       'neither bound is written',
   });

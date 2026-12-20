@@ -189,11 +189,11 @@ interface RawDynamics {
  * it, but `nextDateOfType` scans for the next element NAMED
  * `dynamics` regardless of whether it parses, so the volume-less element still ends the previous
  * span; `DynamicsMap.getDynamicsSpans` drops it, and `dynamicsVelocities` pins every note in the
- * gap, up to the next valid instruction, to `velocity="100.0"`. Same shape as
+ * gap, up to the next valid instruction, to velocity 100. Same shape as
  * tempo's skip rule, same constant, a different mechanism. Reading it as "the previous span
  * continues" costs `|ln 60 − ln 100| = 0.511` nepers — 5.36 JND — held across the whole gap.
  *
- * An unresolvable LEVEL is still not a skip: the design makes it the renderer's 100.0.
+ * An unresolvable LEVEL is still not a skip: the design makes it the renderer's 100.
  */
 export function readDynamicsSegments(
   view: OrderedMapView | null,
@@ -352,7 +352,7 @@ export function readDynamicsSegments(
         detail:
           'an unusable @curvature or @protraction leaves the Bézier control points NaN, so ' +
           "tForDate's loop never runs and the span performs the midpoint of its endpoints as a " +
-          'constant — not the ramp a repaired 0.0 would give',
+          'constant — not the ramp a repaired 0 would give',
       });
     } else if (isTransition) {
       const [x1, x2] = innerControlPointsXPositions(raw.curvature, raw.protraction);
@@ -386,7 +386,7 @@ export function readDynamicsSegments(
       notes.push({
         kind: 'renderer-default-level',
         dateTicks: raw.dateTicks,
-        detail: 'unresolvable level performed at the renderer default of 100.0',
+        detail: 'unresolvable level performed at the renderer default of 100',
       });
 
     // Structural, never a curve difference — and inert on the last instruction, by the same

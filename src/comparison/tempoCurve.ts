@@ -129,7 +129,7 @@ interface RawTempo {
  *
  * The skip test is exactly the renderer's: `@bpm` or `@beatLength` absent ⇒ null
  * (`TempoMap.getTempoDataOf`). An unresolvable *level* is not a skip — the design makes it the
- * renderer's fabricated 100.0 — while a missing attribute is.
+ * renderer's fabricated 100 — while a missing attribute is.
  */
 function readRawTempo(
   element: TempoRecord,
@@ -344,7 +344,7 @@ export function readTempoSegments(
       notes.push({
         kind: 'renderer-default-level',
         dateTicks: raw.dateTicks,
-        detail: 'unresolvable level performed at the renderer default of 100.0',
+        detail: 'unresolvable level performed at the renderer default of 100',
       });
   }
 

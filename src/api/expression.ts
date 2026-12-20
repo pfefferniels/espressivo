@@ -21,8 +21,9 @@
  *   builds the interior's option object field by field, so there is no path by which an MSM
  *   could reach a written byte.
  *
- * Everything returned is plain data (RULE F1) — the report is already plain in the engine,
- * and `tests/api/expression-facade.test.ts` pins the JSON round trip at this level too.
+ * Everything returned is plain data (RULE F1) — the report is already plain in the engine, and
+ * `-0` is normalized to `+0` at this boundary, as the comparison's is;
+ * `tests/api/expression-facade.test.ts` pins the JSON round trip at this level too.
  */
 import {
   expressionDocument,
@@ -52,6 +53,7 @@ import { weightedFactors as computeWeightedFactors } from '../expression/weights
 import type { ExaggerationWeights } from '../expression/weights.js';
 import { andThen, collect, err, filterMap, mapOk, type Result } from '../prelude/index.js';
 import type { Element } from '../xml/XomTypes.js';
+import { normalizeZeros } from './plainData.js';
 import {
   EngineInvariantError,
   InvalidOptionError,
@@ -270,7 +272,7 @@ export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): Exagger
     read.record,
     planExaggeration(document, performances, run, facts),
   );
-  return { mpm: writeMpm(record, read.layout), report };
+  return { mpm: writeMpm(record, read.layout), report: normalizeZeros(report) };
 }
 
 function readMsm(msm: XmlText): MsmFacts {
@@ -399,7 +401,7 @@ export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): Spotlight
 
   return {
     mpm: writeMpm(record, read.layout),
-    report,
+    report: normalizeZeros(report),
     spared: selection.spared,
     // Copied out of the interior's own array — a facade output is freshly created, never a
     // view onto interior state. The entries are already plain data; the arrays are not.

@@ -40,6 +40,7 @@ import { compareCorpusInterior, type InteriorCorpusOptions } from '../comparison
 import type { Linkage } from '../comparison/clustering.js';
 export { SCAPE_MAX_BINS, scapeIndex } from '../comparison/scape.js';
 import { SCAPE_MAX_BINS } from '../comparison/scape.js';
+import { normalizeZeros } from './plainData.js';
 import { defaultWeights } from '../comparison/aggregate.js';
 import { DEFAULT_LAMBDA_DATE } from '../comparison/eventAlignment.js';
 import {
@@ -820,25 +821,4 @@ function resolveInvariance(
   invariance: ComparisonSettings['invariance'],
 ): Record<ComparisonDimension, InvarianceMode> {
   return fromEntriesExact(COMPARISON_DIMENSIONS, (dimension) => invariance?.[dimension] ?? 'none');
-}
-
-/**
- * `-0 ↦ +0` at the report boundary.
- *
- * A signed descriptor is a difference, and a difference of equals is `-0` as often as `+0`
- * depending on which side was subtracted — so `Object.is(compare(a,b).x, compare(b,a).x)` and
- * the JSON round trip would disagree with each other on a pair that is identical. The walk also
- * discharges RULE I3(b) on the way past: every level of the returned value is freshly allocated,
- * so a consumer's `===` memoization sees a change when one occurred.
- */
-function normalizeZeros<T>(value: T): T {
-  if (typeof value === 'number') return (value === 0 ? 0 : value) as T;
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map((item) => normalizeZeros(item)) as T;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-      key,
-      normalizeZeros(item),
-    ]),
-  ) as T;
 }
