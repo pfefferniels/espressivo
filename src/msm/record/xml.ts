@@ -154,6 +154,7 @@ function entryRead(localName: string): TableRead {
     localName: '',
     ...absent,
     children: [],
+    copyOf: null,
   }));
   ENTRY_READS.set(rows, read);
   return read;
@@ -647,11 +648,18 @@ interface Writing {
   readonly kept: Int32Array;
 }
 
+/** The ref of the read entry `node` copies; null for any other node. */
+function copied(node: Node): NodeRef | null {
+  return node.kind === 'entry' ? node.copyOf : null;
+}
+
 /** The text of `node` where the default namespace in scope is `inherited`. O(subtree). */
 function nodeText(node: Node, inherited: string, writing: Writing): string {
-  return node.ref === null
+  if (node.ref !== null) return laidOutNodeText(node, node.ref, false, inherited, writing);
+  const original = copied(node);
+  return original === null
     ? newElementText(node, inherited, writing)
-    : laidOutNodeText(node, node.ref, inherited, writing);
+    : laidOutNodeText(node, original, true, inherited, writing);
 }
 
 /**
@@ -667,10 +675,17 @@ function newElementText(node: Node, inherited: string, writing: Writing): string
 }
 
 /**
- * The laid-out element `ref` filled with what `node` says, the children the layout orders first.
+ * The laid-out element `ref` filled with what `node` says, the children the layout orders first;
+ * where `copy`, for a node that copies the one laid out there ({@link childrenText}).
  * O(subtree).
  */
-function laidOutNodeText(node: Node, ref: NodeRef, inherited: string, writing: Writing): string {
+function laidOutNodeText(
+  node: Node,
+  ref: NodeRef,
+  copy: boolean,
+  inherited: string,
+  writing: Writing,
+): string {
   const element = elementAt(writing.elements, ref, 'the layout of a record node');
   // [knowledge] The fields follow the unmodelled attributes unchecked: none of those carries the
   // name a field is written under. A row finds an attribute wherever the element carries one of
@@ -680,7 +695,7 @@ function laidOutNodeText(node: Node, ref: NodeRef, inherited: string, writing: W
     startTag(element, inherited) +
     element.attributes +
     fieldsText(node, writtenText, element.prefix, writing.names.get(ref));
-  const inner = childrenText(node, ref, element, childDefault(element, inherited), writing);
+  const inner = childrenText(node, ref, copy, element, childDefault(element, inherited), writing);
   return closed(open, element.qualifiedName, inner);
 }
 
@@ -690,28 +705,35 @@ function laidOutNodeText(node: Node, ref: NodeRef, inherited: string, writing: W
  * order, and is moved right before its record successor otherwise, or to the end where it has
  * none; a new child is put there too; text and elements the record does not model stay where
  * they are. A map the layout orders has its leading record children first, and the rest after
- * them in that order. O(children), plus the children's own text.
+ * them in that order. Where `copy`, `node` copies the node laid out at `ref`, and a child that
+ * copies one of that node's children takes its place as the child itself would. O(children),
+ * plus the children's own text.
  */
 function childrenText(
   node: Node,
   ref: NodeRef,
+  copy: boolean,
   element: LaidOutElement,
   inherited: string,
   writing: Writing,
 ): string {
   const children = childrenOf(node);
   const { elements, kept } = writing;
+  // [knowledge] The places of a copy's children are the element's own children's, which the
+  // element itself, or another copy of it, may have set: they are cleared before and after.
+  if (copy) clearPlaces(element, writing);
   // Scanning back from the last, a laid-out child of this element keeps its place where it
   // precedes, in the document, every child kept after it.
   let reached = Infinity;
   for (let position = children.length - 1; position >= 0; position -= 1) {
-    const child = elementAt(children, position, 'a record child').ref;
+    const at = elementAt(children, position, 'a record child');
+    const child = copy ? (at.ref ?? copied(at)) : at.ref;
     if (child === null || child >= reached) continue;
     if (elementAt(elements, child, 'the layout of a record node').parent !== ref) continue;
     reached = child;
     kept[child] = position;
   }
-  const leading = writing.ordered.get(ref) ?? 0;
+  const leading = copy ? 0 : (writing.ordered.get(ref) ?? 0);
   const write = (position: number): string =>
     nodeText(elementAt(children, position, 'a record child'), inherited, writing);
   let text = '';
@@ -736,7 +758,15 @@ function childrenText(
     }
   }
   upTo(children.length);
+  if (copy) clearPlaces(element, writing);
   return text;
+}
+
+/** Mark every laid-out record child of `element` as keeping no place. O(children). */
+function clearPlaces(element: LaidOutElement, writing: Writing): void {
+  for (const item of element.content)
+    if (typeof item === 'number' && elementAt(writing.elements, item, 'a laid-out child').node)
+      writing.kept[item] = -1;
 }
 
 /**
@@ -832,9 +862,10 @@ export function madeRoot(
  * namespace, carrying its attributes and then the node's fields, holding its leading elements,
  * its text and then the elements of the node's record children.
  *
- * Preconditions: every ref in `record` is null; each element `elementOf` gives carries no
- * attribute a row of its node's table finds on an element in its namespace, as {@link madeEntry},
- * {@link madePart} and {@link madeRoot} leave them, and names no row its node holds no field of.
+ * Preconditions: every ref and every `copyOf` in `record` is null; each element `elementOf`
+ * gives carries no attribute a row of its node's table finds on an element in its namespace, as
+ * {@link madeEntry}, {@link madePart} and {@link madeRoot} leave them, and names no row its node
+ * holds no field of.
  * Postconditions: the record is `record` but for its refs; `writeMsm` writes it through the
  * layout as said, and the text reads back as it, refs aside. `elementOf` is called once per node,
  * in document order. O(nodes + attributes).
@@ -922,12 +953,15 @@ const NO_LAYOUT: MsmLayout = { [LAYOUT]: { elements: [], names: new Map(), order
  * removed from the record removes its element; a node with no ref is written as a new element in
  * no namespace, holding its fields in table order and no whitespace, right before its record
  * successor, or last in its container where it has none. A laid-out node the record moves is
- * moved likewise.
+ * moved likewise. An entry with no ref that copies one read (`copyOf`) is written where a new one
+ * is, as the element it copies is written: its name, namespace, unmodelled attributes and text,
+ * then the copy's fields, under the names the copied element has them; a child of the copy that
+ * copies a child of that element takes the child's place.
  *
- * Preconditions: every ref in `record` is one the layout read, on a node of the kind read, and
- * none occurs twice; with no layout, every ref is null. Postcondition: read again, the text reads
- * as `record`, refs aside, where each field holds a value its codec decodes from its own
- * encoding. O(text + nodes × fields).
+ * Preconditions: every ref and every `copyOf` in `record` is one the layout read, on a node of
+ * the kind read, and no ref occurs twice; with no layout, every ref and `copyOf` is null.
+ * Postcondition: read again, the text reads as `record`, refs and `copyOf` aside, where each field
+ * holds a value its codec decodes from its own encoding. O(text + nodes × fields).
  */
 export function writeMsm(record: MsmRecord, layout: MsmLayout = NO_LAYOUT): string {
   const { elements, names, ordered } = layout[LAYOUT];

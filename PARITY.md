@@ -2199,29 +2199,36 @@ The passes meico's `Msm` makes over a document are functions over the MSM record
 `sequencingMap`s, `deleteEmptyMaps` and `removeRests` (`src/msm/record/prune.ts`) remove its empty
 maps and its rests, and `convertPulsesPerQuarter`, `minimalPulsesPerQuarter` and `endDate`
 (`src/msm/record/time.ts`) change its resolution and measure its notes. Each returns a new record;
-written through the layout the document was read with, an entry the pass keeps keeps its element.
+written through the layout the document was read with, an entry the pass keeps keeps its element,
+and an entry it repeats is written as a copy of that element (`copyOf`), with what the record does
+not model, as meico copies it. `@repetitionCounter` is a field of the entry table, read as meico
+reads it.
+
 The record finds each attribute as §13 says, in no namespace alone where meico's `Goto`, its
 sequencing and its `convertPPQ` read it with XOM's one-argument `getAttribute`; this port's
 one-argument `Element.getAttribute` matches a local name in any namespace, so the second row
 departs from the port alone, toward meico, and the last departs from meico's `getEndDate` and
-`getMinimalPPQ`, toward its `convertPPQ`, as §13's second row does. The record holds no text and no
-attribute outside its tables: the other rows. On a document with neither, each pass writes what meico's writes, by
-value. No reference fixture holds an input below, and the gate is unchanged; each row is
-pinned by a test that fails on the `Msm` methods.
+`getMinimalPPQ`, toward its `convertPPQ`, as §13's second row does. The record holds no text
+between entries and no element outside its environments' maps: the other rows. On a document with
+neither, each pass writes what meico's writes, by value. No reference fixture holds an input below,
+and the gate is unchanged; each row is pinned by a test that fails on the `Msm` methods.
 
 | Input                                                                                                                | Reading before                                                                               | Reading now                                                                                                               |
 | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | a map played through a `<goto>` whose entries text separates, such as a pretty-printed `<score>`                     | copied up to the first text node and no further: the walk steps to an adjacent element alone | every entry played                                                                                                        |
 | a `<goto>` or an entry with `xml:date`, `xml:target.date` or another attribute the expansion reads, and none in none | read, as by a local name                                                                     | absent, as in meico: a `<goto>` that describes no jump, an entry with no date                                             |
-| an entry a `<goto>` repeats, with an attribute or a child the record does not model                                  | carried by every copy                                                                        | carried by the first copy, which keeps its element; every later copy is a new element holding the entry's fields alone    |
-| an entry carrying `@repetitionCounter` before the expansion                                                          | read as the count of the repetitions already made of it, and removed from the map            | not read; the first copy keeps it                                                                                         |
 | a `<goto>` that describes no jump, quoted in the diagnostic                                                          | the element as written                                                                       | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
 | a map holding text alone, such as a pretty-printed empty `<markerMap>`                                               | kept by `deleteEmptyMaps`: it holds a node                                                   | removed: it holds no entry                                                                                                |
 | an element outside a map whose name contains `Map`, or that is a `<rest>`, such as one in a `<header>`               | removed by `deleteEmptyMaps` where empty, by `removeRests` always                            | kept: the record models the entries of maps                                                                               |
 | a `<note>` with `xml:date` or `xml:duration` and none in none, measured by `getEndDate` or `getMinimalPPQ`           | read, by `Helper.getAttribute`'s three lookups                                               | absent, as meico's `convertPPQ` finds it: an end at NaN, after no date                                                    |
 
+A repetition whose `xml:id` finds no chain to extend, as where an entry with an `xml:id` carries a
+`@repetitionCounter` above 0, is refused with a `MeicoError`, by the `Msm` port and the record
+alike; meico's `HashMap` answers null there and records the new id under a null key.
+
 _Pinned:_ `tests/msm/record/sequencing.test.ts` ("the readings PARITY.md §15 records", "writes the
-map and each first copy as read, and each repetition as a new element", "describes no jump without
-a date, or a date that is no number"), `tests/msm/record/prune.test.ts` ("removes a map holding
-text alone, which the record does not hold"), and `tests/msm/record/time.test.ts` ("reads no date
-or duration outside no namespace").
+map and every copy as the entry it copies is written, under its own fields", "counts the
+repetitions a repetitionCounter says were made, and leaves none behind", "describes no jump
+without a date, or a date that is no number"), `tests/msm/record/prune.test.ts` ("removes a map
+holding text alone, which the record does not hold"), and `tests/msm/record/time.test.ts` ("reads
+no date or duration outside no namespace").

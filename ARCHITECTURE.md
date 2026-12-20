@@ -405,7 +405,9 @@ and no inheritance or incidental data structures. In order:
    (`src/xml/layout.ts`), and `writeMsm` writes text from the two. A document made rather than
    read has the layout `madeMsm` lays out for its record, from what each node's element holds
    beyond the node's fields (`MadeElement`: its namespace, unmodelled attributes, leading
-   elements and text); with no layout, `writeMsm` writes every node new. It models every attribute a
+   elements and text); with no layout, `writeMsm` writes every node new. An entry a pass makes as
+   a copy of one read names it (`copyOf`) and is written as its element is, with the copy's fields,
+   so that a copy keeps what the record does not model. It models every attribute a
    reader of MSM reads, found as meico's readers of it find it, by the one rule the MPM record
    follows too (`src/xml/attributeLookup.ts`, PARITY.md §13), and written back under the name it was
    read under; a map holds every element child as an entry, of one table for all kinds.

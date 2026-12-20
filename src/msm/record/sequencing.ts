@@ -10,7 +10,7 @@
  * Port of meico.msm.Msm's `resolveSequencingMaps` and `applySequencingMapToMap`, and of
  * meico.msm.Goto's reading of a `<goto>`, over the record.
  */
-import { parsedNumber } from '../../fields/read.js';
+import { parsedInteger, parsedNumber } from '../../fields/read.js';
 import {
   discard,
   elementAt,
@@ -72,9 +72,26 @@ function jumpOf(goto: MsmEntryRecord, sequencingMap: MsmMapRecord): Result<Jump,
   return ok({ date, targetDate, activity });
 }
 
-/** `entry` and its children at any depth with no ref: new elements, written with their fields. */
-function newNode(entry: MsmEntryRecord): MsmEntryRecord {
-  return { ...entry, ref: null, children: entry.children.map(newNode) };
+/**
+ * `entry` and its children at any depth without `@repetitionCounter`, as meico's cleanup leaves
+ * them.
+ */
+function uncounted(entry: MsmEntryRecord): MsmEntryRecord {
+  return { ...entry, repetitionCounter: null, children: entry.children.map(uncounted) };
+}
+
+/**
+ * A copy of `entry` and of its children at any depth, without `@repetitionCounter`: each with no
+ * ref, copying the node it copies, so that it is written as that node's element is.
+ */
+function copy(entry: MsmEntryRecord): MsmEntryRecord {
+  return {
+    ...entry,
+    ref: null,
+    copyOf: entry.ref ?? entry.copyOf,
+    repetitionCounter: null,
+    children: entry.children.map(copy),
+  };
 }
 
 /** The index of the first entry from `map` with a `date`, at or after `date`; -1 for none. */
@@ -88,9 +105,11 @@ function firstAtOrAfter(map: MsmMapRecord, date: number): number {
 /**
  * `map` played through the `<goto>` entries of `sequencingMap`, or null where it holds none: the
  * entries in playback order, each moved by what the jumps taken before it skipped, `date.end`
- * with it. Its first copy of an entry is that entry, moved; a later one is new, and its `xml:id`
+ * with it, and none with a `@repetitionCounter` at any depth. Its first copy of an entry is that
+ * entry, moved; a later one copies it ({@link copy}), with the `xml:id`
  * `meico_repetition_<n>_<id>` for the n-th repetition, `ids` mapping the id of repetition n - 1 to
- * it. A `<goto>` that describes no jump is reported and left out.
+ * it. An entry carrying `@repetitionCounter` counts as repeated that often already. A `<goto>`
+ * that describes no jump is reported and left out.
  *
  * Terminates: a jump is taken only on a `1` of its activity, and each test of it consumes one.
  * O(entries × jumps taken + gotos × nodes of `sequencingMap`).
@@ -119,7 +138,8 @@ function expanded(
     consumed[index] = pass + 1;
     return elementAt(jumps, index, 'a jump').activity.charAt(pass) === '1';
   };
-  // Per index into `map.entries`, the repetitions copied of it; absent until its first copy.
+  // Per index into `map.entries`, the repetitions copied of it; absent until its first copy, its
+  // `@repetitionCounter` until then, as meico counts on the element.
   const repetitions = new Map<number, number>();
   const played: MsmEntryRecord[] = [];
   // Copies the entry at `index`, dated `date`, moved by `offset`; `counting` starts its count.
@@ -130,15 +150,15 @@ function expanded(
       date: date + offset,
       ...(dateEnd === null ? {} : { dateEnd: date + (dateEnd - date) + offset }),
     };
-    const before = repetitions.get(index);
-    if (before === undefined) {
+    const before = repetitions.get(index) ?? parsedInteger(entry.repetitionCounter);
+    if (before === null) {
       if (counting) repetitions.set(index, 0);
-      played.push({ ...entry, ...moved });
+      played.push({ ...uncounted(entry), ...moved });
       return;
     }
     const n = before + 1;
     repetitions.set(index, n);
-    played.push({ ...newNode(entry), ...moved, xmlId: repeatedId(ids, entry.xmlId, n) });
+    played.push({ ...copy(entry), ...moved, xmlId: repeatedId(ids, entry.xmlId, n) });
   };
   // The date of the entry at `index`, which the walk reaches only past the first entry dated.
   const dateAt = (index: number): number => {
@@ -250,14 +270,16 @@ export interface ResolvedSequencing {
  * A part whose own is empty keeps every map: it opts out of the global repeats. Of several maps
  * named `sequencingMap` in one environment, the first is the one.
  *
- * Postconditions: a new record, `msm` as it was. An entry's first copy keeps its ref, so its
- * element still writes what the record does not model; every later copy is a new element.
+ * Postconditions: a new record, `msm` as it was. An entry's first copy keeps its ref and every
+ * later one copies it (`copyOf`), so that written through the layout `msm` was read with, each
+ * writes what the record does not model of the entry.
  * `report` receives a diagnostic per `<goto>` that describes no jump, per map played through it.
  * O(entries × jumps taken + gotos × maps × nodes of a `sequencingMap`).
  * @throws {MissingNodeError} `msm` has no global environment, or no `<dated>` in it, or a part
  *   has no `<dated>`, or an entry after the first one played in a map has no `date`.
- * @throws {MeicoError} an `xml:id` that is itself a repetition id breaks the chain of another
- *   ({@link repeatedId}).
+ * @throws {MeicoError} a repetition's `xml:id` finds no chain to extend ({@link repeatedId}):
+ *   an entry with an `xml:id` carries a `@repetitionCounter` above 0, or an `xml:id` that is
+ *   itself a repetition id breaks the chain of another.
  */
 export function resolveSequencingMaps(
   msm: MsmRecord,

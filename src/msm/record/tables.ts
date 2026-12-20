@@ -71,6 +71,7 @@ export const ENTRY_TABLE = {
   activity: STRING('activity', 'exact'),
   targetDate: NUMBER('target.date', 'exact'),
   targetId: STRING('target.id', 'exact'),
+  repetitionCounter: INTEGER('repetitionCounter', 'exact'),
   datePerf: NUMBER('date.perf'),
   durationPerf: NUMBER('duration.perf'),
   dateEndPerf: NUMBER('date.end.perf'),

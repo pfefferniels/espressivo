@@ -25,6 +25,12 @@ export type MsmEntryRecord = {
   readonly localName: string;
   /** Its element children, each read as an entry: a key signature's accidentals. */
   readonly children: readonly MsmEntryRecord[];
+  /**
+   * For an entry made as a copy of one read, with no ref of its own, the ref of the entry it
+   * copies: `writeMsm` writes it as that entry's element, with what the record does not model,
+   * holding this entry's fields. Null for every other entry.
+   */
+  readonly copyOf: NodeRef | null;
 } & FieldsOf<typeof ENTRY_TABLE>;
 
 /** A map of a `<dated>`, of any name: `score`, `timeSignatureMap`, `channelVolumeMap`. */

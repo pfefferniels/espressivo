@@ -115,22 +115,34 @@ describe('resolveSequencingMaps: one map played through a sequencingMap', () => 
       expect(JSON.stringify(msm)).toBe(before);
     });
 
-    it('writes the map and each first copy as read, and each repetition as a new element', () => {
+    it('writes the map and every copy as the entry it copies is written, under its own fields', () => {
       const text = document(
         `<sequencingMap>${REPEAT}</sequencingMap>`,
         '<score someAttribute="someValue"><note date="0.0" duration="720" pitchname="c" ' +
-          'xml:id="n1"/><note date="720" duration="720" xml:id="n2"/>' +
+          'xml:id="n1"><lyrics verse="1">la &amp; li</lyrics></note>' +
+          '<mei:note xmlns:mei="http://www.music-encoding.org/ns/mei" date="720" dur="4"/>' +
           '<note date="1440" duration="720" xml:id="n3"/></score>',
       );
       const read = readMsm(text);
       if (!read.ok) throw new Error(read.error.message);
       const { msm } = resolveSequencingMaps(read.value.record);
+      const score = mapOf(msm, 'score');
+      expect(score?.entries.map((entry) => [entry.ref === null, entry.copyOf === null])).toEqual([
+        [false, true],
+        [false, true],
+        [true, false],
+        [true, false],
+        [false, true],
+      ]);
       // A field is written after the attributes the record does not model, in its own spelling.
+      const mei = 'xmlns:mei="http://www.music-encoding.org/ns/mei"';
       expect(writeMsm(msm, read.value.layout)).toContain(
         '<score someAttribute="someValue"><note pitchname="c" date="0" duration="720" ' +
-          'xml:id="n1" /><note date="720" duration="720" xml:id="n2" />' +
-          '<note date="1440" duration="720" xml:id="meico_repetition_1_n1" />' +
-          '<note date="2160" duration="720" xml:id="meico_repetition_1_n2" />' +
+          'xml:id="n1"><lyrics verse="1">la &amp; li</lyrics></note>' +
+          `<mei:note ${mei} dur="4" date="720" />` +
+          '<note pitchname="c" date="1440" duration="720" xml:id="meico_repetition_1_n1">' +
+          '<lyrics verse="1">la &amp; li</lyrics></note>' +
+          `<mei:note ${mei} dur="4" date="2160" />` +
           '<note date="2880" duration="720" xml:id="n3" /></score>',
       );
     });
@@ -310,16 +322,33 @@ describe('resolveSequencingMaps: the readings PARITY.md §15 records', () => {
     ).toThrow(new MissingNodeError(`no attribute 'date' found`));
   });
 
-  it('counts no repetition a repetitionCounter the document carries', () => {
-    const counted = NOTES.replace('xml:id="n1"', 'xml:id="n1" repetitionCounter="4"');
-    expect(ids(resolveSequencingMaps(scored(REPEAT, counted)).msm)).toEqual([
-      'n1',
-      'n2',
+  it('counts the repetitions a repetitionCounter says were made, and leaves none behind', () => {
+    const counted = NOTES.replace('xml:id="n1"', 'xml:id="n1" repetitionCounter="0"').replace(
+      '<note date="1440" duration="720" midi.pitch="64" xml:id="n3"/>',
+      '<note date="1440" duration="720" midi.pitch="64" xml:id="n3">' +
+        '<lyrics repetitionCounter="2"/></note>',
+    );
+    const { msm } = resolveSequencingMaps(scored(REPEAT, counted));
+    expect(ids(msm)).toEqual([
       'meico_repetition_1_n1',
+      'n2',
+      'meico_repetition_2_n1',
       'meico_repetition_1_n2',
       'n3',
       'n4',
     ]);
+    expect(mapOf(msm, 'score')?.entries.map((entry) => entry.repetitionCounter)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    const [, , , , n3] = mapOf(msm, 'score')?.entries ?? [];
+    expect(n3?.children.map((child) => child.repetitionCounter)).toEqual([null]);
+    const above = NOTES.replace('xml:id="n1"', 'xml:id="n1" repetitionCounter="1"');
+    expect(() => resolveSequencingMaps(scored(REPEAT, above))).toThrow(MeicoError);
   });
 });
 
