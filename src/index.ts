@@ -154,11 +154,52 @@ export type {
   PedalState,
 } from './msm/write.js';
 
+// The MPM record: a document as an immutable value, the one reading the renderer, the comparison
+// and the expression transform take (docs/reading.md). `readMpm` reads a text into the record and
+// its layout, `writeMpm` writes a record back through the layout, `applyEdits` changes values of a
+// record by path copy, and `perform` renders a performance record into an MSM.
+export { readMpm, writeMpm } from './mpm/record/xml.js';
+export type { MpmRead, MpmReadError, MpmLayout } from './mpm/record/xml.js';
+export type * from './mpm/record/document.js';
+export { isMalformed } from './mpm/record/fields.js';
+export type { Field, Malformed, NodeRef } from './mpm/record/fields.js';
+export {
+  performancesOf,
+  renderedPerformancesOf,
+  globalEnvironmentOf,
+  partEnvironmentsOf,
+  environmentsOf,
+  pulsesPerQuarterOf,
+  orderedEntriesOf,
+  findStyleDef,
+  resolveLevel,
+  partIdentityOf,
+  isRenderablePart,
+  midiPlacementOf,
+} from './mpm/record/view.js';
+export type {
+  PerformanceView,
+  EnvironmentView,
+  EnvironmentScope,
+  OrderedEntry,
+  LevelDomain,
+  LevelReading,
+  ResolvedStyleDef,
+  MidiPlacement,
+} from './mpm/record/view.js';
+export type { PartIdentity } from './mpm/read/parts.js';
+export { applyEdits, editTo } from './expression/edits.js';
+export type { Edit, EditValue } from './expression/edits.js';
+export { perform } from './mpm/render/perform.js';
+export type { Performer } from './msm/Msm.js';
+
 // MPM
 export { Mpm } from './mpm/Mpm.js';
 
-// The MPM object model, for reading a document (docs/reading.md). `new Mpm(text)` normalizes
-// as it parses (sorts maps, fills defaults), so the tree is not byte-faithful to the input.
+// The MPM object model, for writing a document and for asking one instruction what the renderer
+// makes of it (docs/reading.md): each reading reads the element as a record, through the
+// renderer's readers. `new Mpm(text)` normalizes as it parses (sorts maps, fills defaults), so
+// the tree is not byte-faithful to the input.
 
 // `<performance>` → `<global>` / `<part>`, each with a `<header>` and a `<dated>`.
 export { Performance } from './mpm/elements/Performance.js';
@@ -245,7 +286,13 @@ export {
   type OrnamentAlignment,
   type MpmSourceFormat,
 } from './mpm/elements/styles/defs/TemporalSpread.js';
-export type { TemporalValue, TemporalDomain } from './mpm/read/temporalValue.js';
+export type {
+  TemporalValue,
+  TemporalDomain,
+  TemporalSuffix,
+  TemporalText,
+  WrittenSuffix,
+} from './mpm/read/temporalValue.js';
 export { DynamicsGradient } from './mpm/elements/styles/defs/DynamicsGradient.js';
 export { matchDef } from './mpm/elements/styles/defs/def.js';
 export type { Def, DefKind } from './mpm/elements/styles/defs/def.js';

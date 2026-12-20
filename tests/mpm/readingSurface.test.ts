@@ -1,14 +1,11 @@
 /**
- * The MPM object model as a *reading* API, `docs/reading.md`.
+ * The MPM reading API from the package root, `docs/reading.md`: the record, read and rendered with
+ * no class, and the object model, walked from document text down to a drawable curve, plus the
+ * renderer behaviours a hand-rolled reader gets wrong.
  *
- * `Mpm` was exported long before the classes below it were, so `mpm.getPerformance(0)` answered
- * a type no consumer could name and reading an MPM for display meant deep-importing past
- * `dist/`. What is pinned here is the walk that fixes: root import only, from document text
- * down to a drawable curve, plus the three renderer behaviours a hand-rolled reader gets wrong.
- *
- * Every import is from `src/index.js` **deliberately** — a deep import would pass while the
- * public surface was broken, which is the exact regression this file exists to catch. The
- * guide's code blocks are typechecked by being written the same way here.
+ * Every import is from `src/index.js`: a deep import would pass while the public surface was
+ * broken, which is the regression this file catches. The guide's code blocks are typechecked by
+ * being written the same way here.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
@@ -16,6 +13,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import {
   Mpm,
+  Msm,
   DYNAMICS_MAP,
   METRICAL_ACCENTUATION_MAP,
   TEMPO_MAP,
@@ -24,6 +22,12 @@ import {
   innerControlPointsXPositions,
   isConstantDynamics,
   mapOfKind,
+  orderedEntriesOf,
+  perform,
+  performMsm,
+  readMpm,
+  renderedPerformancesOf,
+  resolveLevel,
   tempoAt,
   type Dynamics,
   type GenericMap,
@@ -33,6 +37,7 @@ import {
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', 'integration', 'fixtures');
 const allMaps = readFileSync(join(FIXTURES, 'all-maps-reference', 'all_maps.mpm'), 'utf-8');
+const allMapsMsm = readFileSync(join(FIXTURES, 'all-maps-reference', 'all_maps.msm'), 'utf-8');
 
 /** The fixture's sole performance, as a consumer reaches it. */
 function performanceOf(text: string): Performance {
@@ -256,5 +261,47 @@ describe('the renderer behaviours a hand-rolled reader gets wrong (docs/reading.
 
     expect(d?.volume).toBe(100);
     expect(d?.volumeString).toBe('-');
+  });
+});
+
+describe('the MPM record reads and renders from the package root, with no class', () => {
+  /** The fixture's sole rendered performance, read as a record. */
+  function recordOf(text: string) {
+    const read = readMpm(text);
+    if (!read.ok) throw new Error(read.error.message);
+    const [view] = renderedPerformancesOf(read.value.record);
+    if (view === undefined) throw new Error('fixture has no rendered performance');
+    return view;
+  }
+
+  it('renders the performance record into the MSM the facade gives', () => {
+    const rendered = perform(recordOf(allMaps).performance, new Msm(allMapsMsm));
+
+    expect(rendered.getRootElement().toXML()).toBe(performMsm({ msm: allMapsMsm, mpm: allMaps }));
+  });
+
+  it('is plain data: a structured clone renders the same MSM', () => {
+    const performance = recordOf(allMaps).performance;
+    const render = (record: typeof performance) =>
+      perform(record, new Msm(allMapsMsm)).getRootElement().toXML();
+
+    expect(render(structuredClone(performance))).toBe(render(performance));
+  });
+
+  it('walks an environment to one instruction and resolves its level', () => {
+    const view = recordOf(allMaps);
+    const tempoMap = view.global.maps.get(TEMPO_MAP);
+    if (tempoMap === undefined) throw new Error('fixture lost its global tempoMap');
+    const [first] = orderedEntriesOf(tempoMap);
+    if (first?.instruction.kind !== 'tempo' || first.instruction.bpm === null)
+      throw new Error('fixture lost its first <tempo>');
+    const { bpm } = first.instruction;
+
+    expect(first.date).toBe(0);
+    expect(bpm).toBe(120);
+    expect(resolveLevel(String(bpm), 'tempo', null, view.global, view.global)).toEqual({
+      kind: 'literal',
+      value: 120,
+    });
   });
 });

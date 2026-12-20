@@ -69,7 +69,8 @@ up. A module imports from its own directory and from the layers named for it, no
   element: it reads records.
 - api: `src/api/`, the facade. It has no zone and may import any layer; no layer imports it, and
   the comparison zone forbids it by name.
-- barrel: `src/index.ts`. Re-exports the facade and the class surface.
+- barrel: `src/index.ts`. Re-exports the facade, the MPM record surface (the record, its XML
+  adapter, its views, `perform` and `applyEdits`) and the class surface.
 
 The renderer is midi, msm, mpm and mei. Expression and comparison sit beside it and read MPM
 records through the record layer; the facade in `src/api/` joins them.
@@ -96,7 +97,8 @@ confirm the rule fires. -->
 RULE M2 (no `Helper`). meico's `mei.Helper` is not ported as an object. Its members are functions
 in `src/xml/tree.ts`, `src/xml/ids.ts`, `src/xml/prettyPrint.ts`, `src/music/`,
 `src/msm/dateMap.ts` and `src/mei/mpmNoteIds.ts`. These are internal: the package root exports the
-facade, the document classes and the errors, not the utility modules.
+facade, the MPM record and its views, the document classes and the errors, not the utility
+modules.
 
 RULE M2a (merging navigation code). Two implementations of a navigation primitive are merged only
 after a per-method probe feeds both the same trees, namespaced children and same-named children in
@@ -379,9 +381,14 @@ and no inheritance or incidental data structures. In order:
    `writeMpm`; an edit is due only where the value changes. So does the renderer: the facade
    reads the MPM text once with `readMpm`, and `perform` (`src/mpm/render/perform.ts`) renders a
    performance record, each scope reading the record of every map it renders under once and each
-   style's definitions read once per render. Remaining: MSM, which has no record. A map nested in another map, or a style collection in another, which no schema-valid
-   document has, is one of its own in the record, as the renderer's `Dated` and `Header` index it
-   (RULE E1).
+   style's definitions read once per render. A map nested in another map, or a style collection
+   in another, which no schema-valid document has, is one of its own in the record, as the
+   renderer's `Dated` and `Header` index it (RULE E1). The package root exports the record, its
+   adapter, its views and `perform`, so reading and rendering an MPM needs no class. The `Mpm`
+   class family stays as the authoring surface over the tree, with meico's API: it writes a
+   document as meico does, and each of its readings reads its element as a record through the record layer's
+   readers. Remaining: MSM, which has no record, and authoring on records, which retires the
+   `Mpm` class family.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed

@@ -6,10 +6,14 @@ The rest of espressivo's API takes documents in and gives documents or MIDI back
 for the other job: you already have an MPM, and you want to **show it** — draw its instructions
 on a timeline, chart what one `<tempo>` does across its span, tell a user what they clicked on.
 
-For that, the entry point is not the facade but the **object model**: `Mpm` and the classes
-below it, exported from the package root since 0.9. The methods were always public; what
-changed is that their types are nameable, so you can hold a `Performance` or a `Tempo` in a
-typed field without deep-importing past `dist/`.
+For that, two entry points below the facade are exported from the package root:
+
+- The **record** (`readMpm` and the views over it) is the document as an immutable plain value.
+  It is the one reading the renderer, the comparison and the expression transform take, and
+  `perform` renders it. Read with it, and render with it.
+- The **object model** (`Mpm` and the classes below it) wraps the parsed XML tree. It is the
+  surface for writing a document, with meico's API, and for asking one instruction what the renderer
+  makes of it: each `get*DataOf` reads its element as a record, through the same readers.
 
 ## The one sentence to read first
 
@@ -23,6 +27,43 @@ something smooth to integrate ([`comparison.md`](comparison.md) §5.0 rule 3). T
 own resolution is a staircase that approximates it to within one tick. Both are correct; they
 answer different questions. **If you are drawing what a listener will hear, you want this
 guide. If you are measuring how far apart two performances are, you want `compareMpm`.**
+
+## The record
+
+```ts
+import { Msm, orderedEntriesOf, perform, readMpm, renderedPerformancesOf } from 'espressivo';
+
+const read = readMpm(mpmText); // Result<MpmRead, MpmReadError>
+if (!read.ok) throw new Error(read.error.message);
+const [view] = renderedPerformancesOf(read.value.record); // the performances the renderer renders
+
+for (const environment of [view.global, ...view.parts]) {
+  for (const [name, map] of environment.maps) {
+    for (const { date, instruction } of orderedEntriesOf(map)) {
+      instruction.kind; // 'tempo' | 'dynamics' | 'style' | …
+    }
+  }
+}
+
+const performed = perform(view.performance, new Msm(msmText)); // a new Msm; the inputs are as they were
+```
+
+A field says what the document says, and nothing more: the value its attribute's codec reads, a
+malformed text kept as `{ malformed }` (`isMalformed`), or `null` where the attribute is absent.
+No default is filled in. The view functions apply the renderer's rules over it:
+`pulsesPerQuarterOf` its default resolution, `findStyleDef` and `resolveLevel` the style lookup
+of a level such as `volume="forte"`, `orderedEntriesOf` the order the renderer walks a map's
+entries in (stably by date, a `<style>` only with a `@name.ref`), and `partIdentityOf` and
+`midiPlacementOf` the attributes an MSM part is matched by.
+
+An environment's `maps` holds the last map of each local name, a map nested in another map
+included, as the renderer looks maps up. A part's maps shadow the global ones of the same name,
+as below.
+
+The record survives `structuredClone`, so it crosses to a worker and renders the same there.
+`writeMpm(record, layout)` writes a record back through the layout `readMpm` gave with it, every
+byte the record does not change as it was; `applyEdits` changes values of a record by path copy,
+which is how the expression transform writes.
 
 ## The shape of a document
 
@@ -248,17 +289,18 @@ not a close call: the same change fixed a whole instruction type that had been s
 returning nothing. But if your consumer only ever converts and renders, stay on `src/api/**`,
 which is much smaller.
 
-**Not a plain-data boundary.** These types hold live XOM `Element`s and are outside RULE F1 —
-`structuredClone` will not carry a `Performance` to a worker. The resolved records (`Tempo`,
-`Dynamics`, `Movement`, `Rubato`, `MetricalAccentuation`) _are_ plain readonly fields and do
-survive the trip; the classes they came from do not. If you need plain data across a boundary,
-that is what `src/api/**` is for.
+**Not a plain-data boundary.** The classes hold live XOM `Element`s and are outside RULE F1 —
+`structuredClone` will not carry a `Performance` to a worker. The resolved instructions
+(`Tempo`, `Dynamics`, `Movement`, `Rubato`, `MetricalAccentuation`) _are_ plain readonly fields
+and do survive the trip; the classes they came from do not. If you need plain data across a
+boundary, that is what the record and `src/api/**` are for.
 
 **Not byte-faithful to your input.** `new Mpm(text)` repairs as it parses — every map is
 re-sorted by date, `rubatoDef` gains attributes, `accentuationPatternDef` gains `length="4"`
 where it declared none. Serializing it back gives you a normalized document, not the one you
-passed in. Where that matters — a diff, a round trip, anything asserting on bytes — use
-`canonicalMpm` or the expression facade, which parse without repairing for exactly this reason.
+passed in. Where that matters — a diff, a round trip, anything asserting on bytes — use the
+record, `canonicalMpm` or the expression facade, which read without repairing for exactly this
+reason.
 
 **Not a parity claim.** Nothing here is new behaviour, so nothing here is new risk: these are
 the accessors the byte-equivalence suite already drives on every fixture. `PARITY.md` is
@@ -268,6 +310,14 @@ unchanged by this guide.
 
 Exported from the package root:
 
+- **Record** — `readMpm`, `writeMpm`, `MpmRead`, `MpmReadError`, `MpmLayout`; `MpmRecord`,
+  `PerformanceRecord`, `PartRecord`, `MapRecord`, `InstructionRecord` and the other record
+  types; `Field`, `Malformed`, `isMalformed`, `NodeRef`; `TemporalText`, `WrittenSuffix`
+- **Record views** — `performancesOf`, `renderedPerformancesOf`, `PerformanceView`,
+  `globalEnvironmentOf`, `partEnvironmentsOf`, `environmentsOf`, `EnvironmentView`,
+  `pulsesPerQuarterOf`, `orderedEntriesOf`, `OrderedEntry`, `findStyleDef`, `resolveLevel`,
+  `LevelReading`, `partIdentityOf`, `isRenderablePart`, `midiPlacementOf`
+- **Render and edit** — `perform`, `Performer`; `applyEdits`, `editTo`, `Edit`, `EditValue`
 - **Navigation** — `Mpm`, `Performance`, `Global`, `Part`, `Header`, `Dated`, `Metadata`
 - **Maps** — `GenericMap` and `TempoMap`, `DynamicsMap`, `ArticulationMap`, `MovementMap`,
   `RubatoMap`, `MetricalAccentuationMap`, `AsynchronyMap`, `ImprecisionMap`, `OrnamentationMap`;
