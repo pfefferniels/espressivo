@@ -255,8 +255,7 @@ export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): Exagger
 
 /**
  * The MSM `msm` as the facts the transform describes its edits by, read once into its record.
- * The MPM is read into its record too (`readMpmText`), never through `new Mpm(text)`: the `Mpm`
- * constructor runs the def parsers eagerly, so merely *parsing* a document rewrites it.
+ * The MPM is read into its record too (`readMpmText`).
  */
 function readMsmFactsText(msm: XmlText): MsmFacts {
   return readMsmFacts(readMsmText(msm));

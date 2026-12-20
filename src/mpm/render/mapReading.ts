@@ -52,7 +52,7 @@ const UNRESOLVED: Readonly<Record<LevelDomain, (text: string) => string>> = {
 /**
  * The number a level attribute (`@bpm`, `@volume`, `@transition.to`) stands for under the style
  * named `styleName`: the value of the definition it names, else its text as a number, else 100,
- * reported (`numericBpmValue`, `numericDynamicsValue`).
+ * reported.
  *
  * Precondition: `field` is present. O(definitions).
  */

@@ -12,9 +12,7 @@ import type {
   MsmMapRecord,
   MsmRecord,
 } from '../../msm/record/document.js';
-import { mapElement, withMapsOrdered, type MsmLayout } from '../../msm/record/xml.js';
-import { GenericMap } from '../elements/maps/GenericMap.js';
-import { describeMpmParseError } from '../elements/parseError.js';
+import { withMapsOrdered, type MsmLayout } from '../../msm/record/xml.js';
 import {
   performedEntry,
   performedNoteOf,
@@ -101,19 +99,6 @@ export interface MadeMap {
   last(): MsmEntryRecord | null;
   /** The map: a new map record holding the entries added, in index order. O(entries). */
   map(): MsmMapRecord;
-}
-
-/**
- * `map` as a new `GenericMap` over a new element ({@link mapElement}): what the map classes'
- * own render methods return. O(entries²) at worst, as `GenericMap` indexes its element.
- */
-export function genericMapOf(map: MsmMapRecord): GenericMap {
-  const made = GenericMap.createGenericMap(mapElement(map));
-  // Sound: `createGenericMap` refuses a null element, and one whose entries do not index; an
-  // entry the render makes carries a number in `@date`.
-  if (!made.ok)
-    throw new Error(`a made map is no GenericMap: ${describeMpmParseError(made.error)}`);
-  return made.value;
 }
 
 /** A new {@link MadeMap} named `localName`, holding no entry. O(1). */

@@ -2,8 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   allChildElements,
   attribute,
-  attributeNames,
-  attributes,
   cloneElement,
   firstChildElement,
   getAllDescendantsByName,
@@ -108,53 +106,6 @@ describe('attribute', () => {
   it('should return null when attribute does not exist', () => {
     const el = new Element('note');
     expect(attribute('nonexistent', el)).toBeNull();
-  });
-});
-
-describe('attributes', () => {
-  const XML = 'http://www.w3.org/XML/1998/namespace';
-  const MEI = 'http://www.music-encoding.org/ns/mei';
-  const NAMES = attributeNames(['id', 'dur', 'date', 'absent']);
-
-  /** Elements that exercise every rung of `attribute`'s priority, in both insertion orders. */
-  function elements(): Element[] {
-    // `pitch` is a name nobody asked for, which the scan passes over.
-    const bare = el('note', { dur: '4', pitch: '60', date: '0' });
-    const xmlOnly = new Element('note');
-    xmlOnly.addAttribute(new Attribute('xml:id', XML, 'x'));
-    const bareThenXml = el('note', { id: 'bare' });
-    bareThenXml.addAttribute(new Attribute('xml:id', XML, 'x'));
-    const xmlThenBare = new Element('note');
-    xmlThenBare.addAttribute(new Attribute('xml:id', XML, 'x'));
-    xmlThenBare.addAttribute(new Attribute('id', 'bare'));
-    const xmlThenOwn = new Element('mei:note', MEI);
-    xmlThenOwn.addAttribute(new Attribute('xml:id', XML, 'x'));
-    xmlThenOwn.addAttribute(new Attribute('mei:id', MEI, 'own'));
-    xmlThenOwn.addAttribute(new Attribute('mei:dur', MEI, '8'));
-    xmlThenOwn.addAttribute(new Attribute('dur', '4'));
-    const other = new Element('note');
-    other.addAttribute(new Attribute('other:id', 'http://example.invalid/other', 'unreachable'));
-    other.addAttribute(new Attribute('date', '1'));
-    return [bare, xmlOnly, bareThenXml, xmlThenBare, xmlThenOwn, other];
-  }
-
-  it('finds, for every name, what attribute finds, by the same priority', () => {
-    for (const e of elements()) {
-      expect(attributes(NAMES, e)).toEqual(NAMES.names.map((name) => attribute(name, e)));
-    }
-  });
-
-  it("prefers the element's own namespace over XML whichever was added first", () => {
-    const found = attributes(NAMES, elements()[4]!);
-    expect(found[0]?.getValue()).toBe('own');
-    expect(found[1]?.getValue()).toBe('4');
-  });
-
-  it('answers a fresh array of nulls for an element with none of the names', () => {
-    const empty = new Element('note');
-    const first = attributes(NAMES, empty);
-    expect(first).toEqual([null, null, null, null]);
-    expect(attributes(NAMES, empty)).not.toBe(first);
   });
 });
 

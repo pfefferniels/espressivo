@@ -304,9 +304,7 @@ export function withNext<A>(xs: readonly A[]): readonly (readonly [A, A | null])
  * The first index at which the predicate stops holding, for a sequence already partitioned so
  * that every element satisfying it precedes every element that does not. `O(log n)`.
  *
- * C++'s `std::partition_point`, and the primitive underneath every binary search here —
- * including the four searches in `src/mpm/elements/maps/GenericMap.ts`, which are otherwise
- * separately-debugged variants of the same six lines.
+ * C++'s `std::partition_point`, and the primitive underneath every binary search here.
  */
 export function partitionPoint(length: number, holds: (index: number) => boolean): number {
   let low = 0;

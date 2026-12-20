@@ -1715,11 +1715,11 @@ describe('MPM v3 ornament instantiation', () => {
 
   /**
    * A *global* `ornamentationMap` reaches across parts — that is what it is for — and it runs
-   * in `Performance`'s global stage, before any part has been through
+   * in `perform`'s global stage, before any part has been through
    * `collectPartMaps`/`seedPerformance`. Both facts change what the renderer
    * must do, and neither is exercised by the per-part tests above.
    */
-  describe('a global ornamentation map (Performance’s global stage)', () => {
+  describe('a global ornamentation map (the global stage of perform)', () => {
     /** The attribute `name` of every note of `score`, in map order. */
     const partNotes = (score: Score, name: string) =>
       noteEntriesOf(score).map((note) => attributeOf(note, name));

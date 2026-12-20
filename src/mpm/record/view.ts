@@ -17,7 +17,6 @@ import type {
   DefRecord,
   DynamicsDefRecord,
   EnvironmentRecord,
-  HeaderRecord,
   InstructionRecord,
   MapRecord,
   MpmRecord,
@@ -114,17 +113,6 @@ function environmentOf(
 }
 
 /**
- * The environment a lone `<header>` provides, as a map outside any performance resolves its
- * styles: `header`'s style collections, no part and no maps. O(collections).
- */
-export function headerEnvironmentOf(
-  scope: EnvironmentScope,
-  header: HeaderRecord | null,
-): EnvironmentView {
-  return environmentOf(scope, null, null, { header, dated: null });
-}
-
-/**
  * The global environment of `performance`: its first `<global>`, or an empty environment where it
  * has none. O(maps + collections).
  */
@@ -158,7 +146,7 @@ export function performancesOf(record: MpmRecord): readonly PerformanceView[] {
 
 /**
  * The performances the renderer renders, in document order: those with a non-empty `@name`,
- * which `Performance.fromXml` refuses a `<performance>` without. O(nodes).
+ * without which meico refuses a `<performance>`. O(nodes).
  */
 export function renderedPerformancesOf(record: MpmRecord): readonly PerformanceView[] {
   return performancesOf(record).filter((performance) => performance.name !== '');
@@ -391,13 +379,12 @@ export function midiPlacementOf(part: PartRecord): MidiPlacement {
 
 /**
  * Whether the renderer renders `part`: it carries `@number`, `@midi.channel` and `@midi.port`,
- * none of them empty, the attributes `Part.fromXml` refuses a part without. O(1).
+ * none of them empty, the attributes meico's `Part` refuses a part without. O(1).
  *
- * [knowledge] The children are not read, and need not be: `Part.fromXml` also refuses a part
- * whose `<dated>` fails to parse, but `Dated` and `Header` parse inside `attemptParse`, and every
- * map and styleDef in them is read through its own `Result` and skipped with a report, so that
- * arm needs a `MeicoError` no parsed document raises. A failed `<header>` would leave the part
- * without a local header rather than refuse it.
+ * [knowledge] The children are not read, and need not be: meico's `Part` also refuses a part
+ * whose `<dated>` fails to parse, but its `Dated` and `Header` read every map and styleDef on its
+ * own and skip one they cannot read, so no parsed document reaches that refusal. A failed
+ * `<header>` would leave the part without a local header rather than refuse it.
  */
 export function isRenderablePart(part: PartRecord): boolean {
   return [part.number, part.midiChannel, part.midiPort].every(

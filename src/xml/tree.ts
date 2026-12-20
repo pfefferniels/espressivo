@@ -157,8 +157,9 @@ export function allChildElements(parent: Element, name?: string): Element[] {
  *   is what XPath returns;
  * - the whole subtree is searched, including below a matching element, so a `…Map` nested
  *   inside another one is reported;
- * - the result is a finished array, not a lazy walk: `Dated.parseData` and `Header.parseData`
- *   re-parent matched elements and can remove siblings while consuming it.
+ * - the result is a finished array, not a lazy walk: `Mei`'s `copyof` resolution replaces
+ *   matched elements, and `Mei.addIds` sets the attribute its predicate reads, while consuming
+ *   it.
  *
  * The walk is iterative rather than recursive so that a pathologically deep document
  * cannot overflow the stack; the explicit stack is pushed in reverse so children come off
@@ -448,41 +449,6 @@ export function cloneElement(e: Element | null): Element | null {
 }
 
 /**
- * A fixed list of distinct attribute names, indexed once so that {@link attributes} can look them
- * all up in one scan of an element.
- */
-export interface AttributeNames {
-  readonly names: readonly string[];
-  readonly index: ReadonlyMap<string, number>;
-  /** One null per name: what a scan starts from. */
-  readonly none: readonly null[];
-}
-
-/**
- * `names` indexed for {@link attributes}.
- *
- * Precondition: no name occurs twice. O(names).
- */
-export function attributeNames(names: readonly string[]): AttributeNames {
-  return {
-    names: [...names],
-    index: new Map(names.map((name, i) => [name, i])),
-    none: names.map(() => null),
-  };
-}
-
-/**
- * For each name of `names`, at its position, the attribute {@link attribute} finds for it on
- * `ofThis`, by the same priority, in one scan of the element's attributes rather than one a name.
- *
- * Postcondition: element `i` is `attribute(names.names[i], ofThis)`; a fresh array, which the
- * caller owns. O(attributes + names).
- */
-export function attributes(names: AttributeNames, ofThis: Element): (Attribute | null)[] {
-  return ofThis.findAttributesByNamespacePriority(names.index, names.none);
-}
-
-/**
  * returns the attribute with the specified name contained in ofThis, or null if that
  * attribute does not exist, namespace is ignored
  *
@@ -499,11 +465,9 @@ export function attribute(name: string, ofThis: Element | null): Attribute | nul
   // a local name in NO namespace, and this port's also matches the qualified name. That
   // difference is invisible until something asks for `'xml:id'`, whose local name is `id`:
   // Java's three lookups all miss and `Helper.getAttributeValue` answers `""`, so step one has
-  // to miss here too. Two call sites depend on it and both are byte-visible: `Msm.ts`'s
-  // raw-MIDI text event and `AsynchronyMap`'s `@modified` id. Java's own references settle
-  // which side is right — all 105 `modified` attributes in `all-maps-reference/` are
-  // `modified=""`, and `articulations_raw.mid` carries twelve `FF 01 00`, twelve text events
-  // of length zero.
+  // to miss here too. The two byte-visible readers of a note's id, the raw-MIDI text event and
+  // an asynchrony's `@modified` entry, ask for `'id'` in meico's fork and here alike (PARITY.md,
+  // the `attribute()` entry).
   //
   // The fidelity belongs here rather than in `Element.getAttribute`, which keeps its
   // convenience for everyone else: this function is the transcription of

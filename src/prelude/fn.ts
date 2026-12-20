@@ -7,9 +7,9 @@
 /**
  * Feed a value through a chain of functions, left to right.
  *
- * The overloads stop at the arity of the longest chain in the tree, `Performance.renderPart`,
- * whose stages are pinned in order by the type at each boundary. The implementation is
- * variadic.
+ * The overloads stop at the arity of the longest chain in the tree, `renderPart` in
+ * `src/mpm/render/perform.ts`, whose stages are pinned in order by the type at each boundary. The
+ * implementation is variadic.
  */
 export function pipe<A>(a: A): A;
 export function pipe<A, B>(a: A, ab: (a: A) => B): B;

@@ -303,7 +303,8 @@ export function readDocumentAt(
 
 /**
  * The scopes of `document` any comparison can evaluate: the global scope and every renderable
- * part. A part `Part.fromXml` refuses performs nothing and is never a side of a scope pair.
+ * part. A part the renderer refuses (`isRenderablePart`) performs nothing and is never a side of a
+ * scope pair.
  */
 export function evaluableScopes(document: PreparedDocument): readonly ComparisonScope[] {
   return document.scopes.filter((scope) => scope.scope === 'global' || scope.renderable);

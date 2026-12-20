@@ -1,7 +1,7 @@
 /**
  * Ornamentation.
  *
- * Every renderer claim here is measured through `Performance.perform`: "the
+ * Every renderer claim here is measured through the facade's `performMsm`: "the
  * renderer determines it" means the PIPELINE, not the nearest method — a map-level probe once
  * produced a false "global maps perform nothing" claim. The harness performs a real MSM against
  * a real MPM and reads the notes back, and the reader is asserted against those notes rather

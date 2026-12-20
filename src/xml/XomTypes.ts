@@ -559,53 +559,6 @@ export class Element extends XomNode {
     return unnamespaced ?? ownNamespace ?? xmlNamespace;
   }
 
-  /**
-   * @internal The many-name form of {@link findAttributeByNamespacePriority}, for `tree.ts`'s
-   * `attributes`, its only caller: for each name `names` maps to an index of `none`, at that
-   * index, the attribute that method finds for the name, in one scan of this element's attributes
-   * rather than one a name.
-   *
-   * The priority is that method's and is kept the same way: per name, no namespace → this
-   * element's own → XML, and the first in insertion order within one. A hit replaces the one held
-   * only when it ranks strictly better, which is what keeps the first.
-   *
-   * Precondition: `none` holds nulls alone, every index of `names` is below its length, and no
-   * two names share one. Postcondition: a fresh array as long as `none`, whose element `i` is
-   * `findAttributeByNamespacePriority(n)` for the `n` that `names` maps to `i`, and null where none
-   * does. O(attributes + names).
-   */
-  findAttributesByNamespacePriority(
-    names: ReadonlyMap<string, number>,
-    none: readonly null[],
-  ): (Attribute | null)[] {
-    // A copy of a packed array of nulls: `new Array(n).fill(null)` takes the runtime's slow path.
-    const found: (Attribute | null)[] = none.slice();
-    for (const attr of this._attributes) {
-      const i = names.get(attr.getLocalName());
-      if (i === undefined) continue;
-      const ns = attr.getNamespaceURI();
-      const held = found[i] ?? null;
-      // The common case, a first hit in no namespace, ranks nothing.
-      if (
-        held === null
-          ? ns === '' || this.namespaceRank(ns) < 3
-          : this.namespaceRank(ns) < this.namespaceRank(held.getNamespaceURI())
-      )
-        found[i] = attr;
-    }
-    return found;
-  }
-
-  /**
-   * Where an attribute in namespace `ns` stands in {@link findAttributeByNamespacePriority}'s
-   * order: 0 for none, 1 for this element's own, 2 for XML, 3 for any other, which is never found.
-   */
-  private namespaceRank(ns: string): number {
-    if (ns === '') return 0;
-    if (ns === this._namespaceURI) return 1;
-    return ns === XML_NAMESPACE_URI ? 2 : 3;
-  }
-
   getAttributeValue(name: string, namespaceURI?: string): string | null {
     const attr = this.getAttribute(name, namespaceURI);
     return attr ? attr.getValue() : null;
@@ -742,40 +695,6 @@ export class Element extends XomNode {
     this.invalidateChildIndex();
     removed._xomParent = null;
     return removed;
-  }
-
-  /**
-   * Move `order`'s nodes to the front of the child list, in that order, leaving every
-   * other child after them in its existing relative order.
-   *
-   * This is exactly what a remove-then-insert-at-`i` loop over `order` produces, without that
-   * loop's quadratic cost — `GenericMap` re-orders a whole `<score>` on every parse and after
-   * every re-sort.
-   *
-   * The two boundary cases the loop had are kept:
-   *
-   * - a node in `order` that is not currently a child is adopted, exactly as the loop's
-   *   no-op `removeChild` followed by a real `insertChild` adopted it;
-   * - if `order` names the same node twice the loop's result is not a permutation of the
-   *   child list at all, so that case is handed back to the loop rather than guessed at.
-   */
-  reorderChildren(order: readonly XomNode[]): void {
-    const ordered = new Set(order);
-    if (ordered.size !== order.length) {
-      // Duplicate entries: fall back to the literal loop this replaces.
-      for (const [i, node] of order.entries()) {
-        this.removeChild(node);
-        this.insertChild(node, i);
-      }
-      return;
-    }
-
-    const rest: XomNode[] = [];
-    for (const child of this._children) if (!ordered.has(child)) rest.push(child);
-
-    this._children = order.concat(rest);
-    for (const child of order) child._xomParent = this;
-    this.invalidateChildIndex();
   }
 
   removeChildren(): void {
@@ -1070,8 +989,8 @@ export class Document {
   toXML(): string {
     // The trailing newline is Java's: XOM's `Serializer` ends the document with one, and all
     // 32 reference fixtures carry exactly one. This is the whole-document spelling, which is
-    // what `Mei`/`Msm`/`Mpm.toXML` and the reference comparison use; the byte-compared public API path
-    // serialises through `getRootElement().toXML()` (RULE F2a) and is unaffected.
+    // what `Mei.toXML`, `Msm.toXML` and the reference comparison use; the byte-compared public
+    // API path serialises through `getRootElement().toXML()` (RULE F2a) and is unaffected.
     return `${this._declaration}\n${this._rootElement.toXML()}\n`;
   }
 

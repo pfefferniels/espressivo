@@ -18,11 +18,10 @@
  * under the any-entry rule it ends the span and opens a lawless gap, changing which curve is
  * integrated over which interval.
  *
- * The rules are stated against the renderer's own end-date lookup: `TempoMap`, `DynamicsMap`
- * and `RubatoMap` end a span with `GenericMap.nextDateOfType`, which scans for their own local
- * name; the imprecision reader clamps by entry index instead (`ImprecisionMap.ts`, and see
- * `GenericMap.clampEntryIndex`, whose name-test sibling `resolveEntryIndex` is what the six
- * use).
+ * The rules are stated against the renderer's own end-date lookup: meico's `TempoMap`,
+ * `DynamicsMap` and `RubatoMap` end a span with `GenericMap.nextDateOfType`, which scans for
+ * their own local name (`nextDatesOf`); the imprecision reader ends one at the next entry of any
+ * name instead (`readImprecisionInstructions`).
  */
 import {
   ARTICULATION_MAP,

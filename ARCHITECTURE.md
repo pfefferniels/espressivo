@@ -76,15 +76,17 @@ up. A module imports from its own directory and from the layers named for it, no
 - api: `src/api/`, the facade. It has no zone and may import any layer; no layer imports it, and
   the comparison zone forbids it by name.
 - barrel: `src/index.ts`. Re-exports the facade, the MPM record surface (the record, its XML
-  adapter, its views, `perform` and `applyEdits`) and the class surface.
+  adapter, its views and readings, `perform` and `applyEdits`) and the classes `Mei`, `Msm` and
+  `Midi`.
 
 The renderer is midi, msm, mpm and mei. Expression and comparison sit beside it and read MPM
 records through the record layer; the facade in `src/api/` joins them.
 
-<!-- [knowledge] Expression, comparison, the read layer and the record layer must not import a
-renderer class: the `Mpm` constructor runs the def parsers, which rewrite the document, so merely
-parsing with it mutates the input. A reading rule the consumers share belongs in the read or the
-record layer, where the renderer can use it too, never in one consumer for another to import. -->
+<!-- [knowledge] Expression, comparison, the read layer and the record layer must not import the
+renderer: a rule held there and imported by a reader brings the MSM and MIDI layers into every
+reader above it, and a rule copied into a consumer drifts from the one the renderer performs. A
+reading rule the consumers share belongs in the read or the record layer, where the renderer uses
+it too, never in one consumer for another to import. -->
 
 ## 3. Design rules
 
@@ -97,8 +99,8 @@ for files under `src/mpm/read/` and `src/mpm/record/` they replace the mpm zone'
 adding to it.
 
 <!-- [knowledge] import/no-cycle passes silently when its resolver or `import/parsers` mapping is
-broken. After changing either, re-point a src/mpm/elements module's names.js import at Mpm.js and
-confirm the rule fires. -->
+broken. After changing either, import `perform` from `./perform.js` in `src/mpm/render/scope.ts`,
+which `perform.ts` imports, and confirm the rule fires. -->
 
 RULE M2 (no `Helper`). meico's `mei.Helper` is not ported as an object. Its members are functions
 in `src/xml/tree.ts`, `src/xml/ids.ts`, `src/xml/prettyPrint.ts`, `src/music/`,
@@ -113,18 +115,18 @@ and a test pins the difference: `tests/xml/overloadArmDifferences.test.ts`,
 `tests/xml/navigationEquivalence.test.ts`, `tests/msm/navigationEquivalence.test.ts`.
 
 RULE M3 (MPM names are a leaf). `src/mpm/names.ts` holds the MPM vocabulary (namespace URI, style
-collection names, map names) and imports nothing. Modules under `src/mpm/elements/` and
-`src/mpm/read/`, expression and comparison read names from it, never from `Mpm`; `Mpm` re-exports
-them as statics for other callers.
+collection names, map names, element names) and imports nothing. The record, the readers, the
+renderer, expression and comparison read names from it.
 
-RULE M4 (kind tables, not registries). Which class reads which `<dated>` child is `MAP_SHAPE` in
-`src/mpm/elements/maps/map.ts`, declared total over `MapKind`; styles use `STYLE_SHAPE` in
-`src/mpm/elements/styles/style.ts`. Neither table lives in a base class's module, nothing registers
-itself as an import side effect, and `package.json` has no `sideEffects` field.
+RULE M4 (kind tables, not registries). Which schema reads and writes which MPM element is data
+declared where it is read: the record's attribute tables (`src/mpm/record/tables.ts`) and the
+schemas built from them (`SCHEMA_OF_KIND` in `src/mpm/record/schema.ts`). Nothing registers itself
+as an import side effect, and `package.json` has no `sideEffects` field;
+`tests/repoHygiene.test.ts` holds both.
 
-<!-- [knowledge] A table inside GenericMap.ts imports its own subclasses and closes a cycle. A
-side-effect registry breaks under a tree-shaking bundler (every map parses as a plain GenericMap)
-while vitest, which does not tree-shake, stays green. -->
+<!-- [knowledge] A side-effect registry breaks under a tree-shaking bundler (a kind registered by a
+module nothing imports by name drops out of the bundle) while vitest, which does not tree-shake,
+stays green. -->
 
 RULE M5 (XomTypes stays XOM). `src/xml/XomTypes.ts` keeps its name and XOM's Java method names and
 is not wrapped behind a slimmer interface. Its attribute order, namespace-declaration placement and
@@ -144,12 +146,13 @@ working public utility, and a Java-parity code path no fixture reaches, commente
 
 RULE F1 (plain data). Every facade input and output survives `structuredClone` unchanged: strings,
 numbers, booleans, `null`, `Uint8Array`, plain objects and arrays of those. No other class
-instance, no `Map` or `Set`, no function, and no XomTypes or interior class (`Mei`, `Msm`, `Mpm`,
-`Midi`, `Performance`) appears in a facade signature. `tests/api/plain-data.test.ts` checks it.
+instance, no `Map` or `Set`, no function, and no XomTypes or interior class (`Mei`, `Msm`, `Midi`)
+appears in a facade signature. `tests/api/plain-data.test.ts` checks it.
 
 RULE F2 (XML crosses as text). MEI, MSM and MPM enter and leave the facade as XML strings. The
-facade's serialize-and-reparse between stages must be byte-identical to the class API's in-memory
-path; `tests/api/facade-equivalence.test.ts` is that gate.
+facade's serialize-and-reparse between stages must be byte-identical to the interior's in-memory
+path, the converter's record rendered by `perform`; `tests/api/facade-equivalence.test.ts` is that
+gate.
 
 RULE F2a (one serializer). The facade writes document text from records, an MSM with `writeMsm`
 and an MPM with `writeMpm`, never with a document class's `toXML()`, so every document it returns
@@ -168,7 +171,7 @@ the keys are not. XML strings are not branded.
 
 RULE F7 (seed precedence). A `seed` attribute in the MPM always wins; `options.seed` seeds only the
 distributions that carry none, and omitting it leaves those on a `Math.random()` seed. Every random
-draw of a render follows this, the per-chord shake of `ImprecisionMap` included. A supplied
+draw of a render follows this, the per-chord shake of the imprecision pass included. A supplied
 seed is spread with `deriveSeed(seed, ordinal, impIndex)` from `src/mpm/RenderOptions.ts`, and that
 argument order is normative: reordering it changes every seeded render.
 
@@ -196,10 +199,6 @@ RULE N2b (provable narrowing). If a function returns `null` only from a guard on
 and the parameter types already exclude the guarded case, delete the guard, drop `| null` from the
 return type, and delete the call-site guards that became dead in the same change.
 
-RULE N3 (the model layer). `AbstractXmlSubtree.getXml()` returns `Element`; `getXmlOrNull()` is for
-code that must tell an unset subtree apart. Lookups that a document can fail, such as `getMap`,
-`getPart` and `getPerformance`, return `| null`.
-
 RULE N4 (facade output has no undefined). Every field of a facade output type is present, with
 `null` for absence; every facade input option is `?:` and never `null`. `JSON.stringify` drops
 `undefined` properties, so an `undefined` in output breaks RULE F1's JSON round trip.
@@ -213,29 +212,22 @@ comments in `eslint.config.js` record each rule's measurement.
 
 ### 3.4 Types and classes
 
-RULE C1a (lazily generated elements). `TemporalSpread`, `DynamicsGradient` and `OrnamentNote`
-generate their element on the first `getXml()` and cache it, so they stay outside
-`AbstractXmlSubtree`, whose `getXml()` is a field read. Moving one under it changes what a
-programmatically built ornament serializes.
-
 RULE C2 (no static-only classes). A class with only static members is a module of functions;
 `@typescript-eslint/no-extraneous-class`, in the `strict` preset, holds the count at zero.
 
-RULE C3 (instruction data are records). An MPM instruction's data is a `readonly` record in
-`src/mpm/data/`, read by its map's `get<X>DataOf` and written from an `Add<X>Options` object. A
-kind's attribute table (`src/mpm/record/tables.ts`, over the codecs and derived functions of
-`src/xml/attributeTable.ts`) names each attribute once, with its codec and write order; `add<X>`,
-`get<X>OptionsOf` and `update<X>At` derive from it, and `get<X>DataOf` takes its names and decoders
-from it, except the two readers the render passes share, ornamentation's and imprecision's
-`parseDistribution`. A row states what absence means: a `writeDefault` written for an undefined
-field, a `readDefault` an absent attribute reads as and a patch to `undefined` writes, and a codec
-that spells one value by absence (`absentAt`). Child content, an ornament's note pool and a
-distribution list's measurements, is written and read beside the table on the same element, and no
-patch reaches it. Ornamentation's v2 writer has a table of its own, built from the v3 table's rows.
-Imprecision has a table per distribution family and options discriminated by `kind`; its positional
-`addDistribution*` writers wrap `addDistribution`. Arithmetic shared between instruction kinds lives
-in pure modules there (`bezier.ts`, `noteOrder.ts`, `ornamentExpansion.ts`): no XML, no class, no
-state, no logging; diagnostics are returned.
+RULE C3 (instruction data are records). An MPM element is a `readonly` record node
+(`src/mpm/record/document.ts`), read and written through its kind's attribute table
+(`src/mpm/record/tables.ts`, over the codecs of `src/xml/attributeTable.ts`), which names each
+attribute once, with its codec and the order a new element is written in. A row states what
+absence means: a `writeDefault` a new element is written with for a null field, and a codec that
+spells one value by absence (`absentAt`). Child content, an ornament's note pool and a distribution
+list's measurements, is a slot of the node beside its table. What the renderer makes of an
+instruction is a `readonly` value in `src/mpm/data/`, read off the record by its pass's reader
+(`read<X>Instructions` in `src/mpm/render/`), which `<x>ReadingsOf` in
+`src/mpm/render/readings.ts` hands a caller. Arithmetic shared between instruction kinds lives in
+pure modules (`src/mpm/read/bezier.ts`, `src/mpm/data/noteOrder.ts`,
+`src/mpm/data/ornamentExpansion.ts`): no XML, no class, no state, no logging; diagnostics are
+returned.
 
 ### 3.5 Mutation
 
@@ -312,10 +304,10 @@ read (`readable`, `checkNested`, `requireOptionBag` in `src/api/validate.ts`). T
 
 RULE E5 (the library never prints). A reader or render pass that repairs or skips input says so
 through a `Report` sink (`src/prelude/report.ts`): `RenderOptions.onDiagnostic` for a render or a
-MIDI export, the trailing `report` argument of `new Mpm(...)`, of `convertMei` and of the readers
-and factories they call. The default sink is `discard`, and a report never changes what is produced.
-A dropped `Result` error goes to the sink through `valueOrReport` (`src/mpm/elements/parseError.ts`),
-not through `unwrapOr(..., null)`. `no-console` enforces it in all of `src/`.
+MIDI export, and the trailing `report` argument of `convertMei`, of the record's readings and of
+the readers they call. The default sink is `discard`, and a report never changes what is produced.
+A dropped `Result` error goes to the sink with its message, not through `unwrapOr(..., null)`.
+`no-console` enforces it in all of `src/`.
 
 ### 3.7 Units
 
@@ -335,7 +327,7 @@ double-scales stored values to 16129 = 127². That confusion is the reason for (
 RULE U3a (inputs are plain). Facade inputs are never branded: every `*Options` field is a plain
 `number`, and the implementation applies the brand with one `as` at the boundary.
 
-RULE U4 (not in frozen arithmetic). Brands stay out of parity-frozen arithmetic (`Performance`, the
+RULE U4 (not in frozen arithmetic). Brands stay out of parity-frozen arithmetic (`perform`, the
 render passes, duration and pitch computation), where they would force a cast at every operator
 and hide the arithmetic changes a reviewer must see. Document the unit in the doc comment instead.
 
@@ -357,9 +349,10 @@ draws, never by timing. Timing belongs to `npm run bench`.
 RULE T4 (fixture blind spots). A change on a path no fixture reaches is not proven by the gate;
 it needs a test that fails when the change is reverted. Known blind spots: documents with more than
 one `mdiv` (converter state lifetimes, pinned in `tests/mei/Mei2MsmConverter.test.ts`), `<choice>`,
-`absoluteDurationChange`, the millisecond-domain ornament renderer, writing instructions (no
-fixture calls `add<X>` or `update<X>At`, so each map's test file pins its kind's written bytes), and
-the performed-note tables: no fixture score carries a velocity the render keeps, so
+`absoluteDurationChange`, the millisecond-domain ornament renderer, writing new MPM elements (no
+fixture writes a record with nodes it did not read, so `tests/mpm/record/xml.test.ts` and
+`tests/mpm/writingSurface.test.ts` pin what each kind is written as), and the performed-note
+tables: no fixture score carries a velocity the render keeps, so
 `tests/mpm/render/performedNotes.test.ts` pins the write-back's values and the pass tests beside it
 pin what each pass leaves on a whole render.
 
@@ -383,10 +376,10 @@ and no inheritance or incidental data structures. In order:
    skeleton, with the text writer of `src/xml/layout.ts`; `readMpmRecord` reads the record
    alone. `tests/mpm/record/xml.test.ts` holds the value round trip over every MPM document
    under `tests/` (the text written says what the text read says, value for value, and reads back
-   as the same record) and the bytes written after an edit. `Mei`, `Msm` and `Mpm` hold their
-   document rather than inherit it, and every instruction kind writes, reads and patches its
-   attributes through the table the record reads it with (RULE C3); the ornament and
-   distribution data readers the render passes share still name theirs by hand. The comparison reads
+   as the same record) and the bytes written after an edit. An MPM document is authored as a
+   record: built from literals and written with no layout, or read, amended (`applyEdits`) and
+   written through its layout (`tests/mpm/writingSurface.test.ts`). `Mei` and `Msm` hold their
+   document rather than inherit it. The comparison reads
    records only: the facade reads each MPM text once with `readMpm` and the MSM text once with
    `readMsmRecord`, into its facts (`readMsmFacts` in `src/mpm/read/msmFacts.ts`, over the record),
    and `src/comparison/` imports no `src/xml/` module but its errors and no `src/msm/` module. So
@@ -398,11 +391,9 @@ and no inheritance or incidental data structures. In order:
    `readMpmRecord`, and `perform` (`src/mpm/render/perform.ts`) renders a performance record, each
    scope reading the record of every map it renders under once and each style's definitions read
    once per render. A map nested in another map, or a style collection in another, which no
-   schema-valid document has, is one of its own in the record, as the renderer's `Dated` and
-   `Header` index it (RULE E1). The package root exports the record, its adapter, its views and
-   `perform`, so reading and rendering an MPM needs no class. The `Mpm` class family stays as the
-   authoring surface over the tree, with meico's API: it writes a document as meico does, and each
-   of its readings reads its element as a record through the record layer's readers. The MSM record
+   schema-valid document has, is one of its own in the record, as meico's `Dated` and `Header`
+   index it (RULE E1). The package root exports the record, its adapter, its views and readings
+   and `perform`; there is no MPM class. The MSM record
    is `src/msm/record/`, by the same rules: `readMsm` returns a `Result` of the record and its
    layout, and `writeMsm` writes a record through the layout, a new element right before its record
    successor or last in its container. Neither builds an element tree: `readMsm` walks the parser's
@@ -425,16 +416,13 @@ and no inheritance or incidental data structures. In order:
    (`readMsm`) where it writes the performed MSM back, and once into the record alone
    (`readMsmRecord`) where it exports MIDI or reads performance data, and writes once
    (`writeMsm`), through the layout `performedLayout` orders as meico's `GenericMap` orders each
-   map the render indexes. `Performance.perform` reads its `Msm`'s tree as text the same way and
-   makes a new `Msm` of what it writes. A change of resolution rescales the record
+   map the render indexes. A change of resolution rescales the record
    (`convertPulsesPerQuarter` in `src/msm/record/time.ts`, over the time fields the entry table
    marks), and reaches no element outside a map (PARITY.md §14); so do meico's other passes over an
    MSM, the expansion of its repeats (`resolveSequencingMaps` in `sequencing.ts`) and the removal
    of its empty maps and rests (`prune.ts`), each a function from a record to a new one
-   (PARITY.md §15). Remaining: pass one of
-   ornamentation, which runs on elements built from the record (move 3); and authoring on
-   records, which retires the `Msm` and `Mpm` class families, of which `Msm` stays for
-   `Performance` and the class API.
+   (PARITY.md §15). Remaining: the `Msm` class, which holds its tree for the class API and its
+   MIDI export.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed
@@ -442,8 +430,7 @@ and no inheritance or incidental data structures. In order:
    (`frameOf`), the `<ornamentDef>` child that is performed, the pool, the repeat count,
    `@scale`, the gradient endpoints, `@intensity` and `@note.order` in
    `src/mpm/record/ornament.ts`, and a part's identity and whether it renders in
-   `src/mpm/record/view.ts`. `TemporalSpread`, `DynamicsGradient`, `OrnamentNote` and
-   `OrnamentationMap` read their element as a record through the same functions. The read layer
+   `src/mpm/record/view.ts`. The read layer
    holds the rules over values and texts these apply (`src/mpm/read/frame.ts`: names, defaults,
    clamps, clocks; `src/mpm/read/temporalValue.ts`: the v3 grammar). An MSM part finds its MPM
    part by one rule (`correspondingPart` in `src/mpm/read/parts.ts`) in all three. A v3 offset is
@@ -466,15 +453,12 @@ and no inheritance or incidental data structures. In order:
    (`writtenMap`). Each scope reads every map it renders into a table once and writes the tables
    back once, after its last pass; the maps the render makes, `channelVolumeMap` and
    `positionMap`, are records built in index order (`madeMap`). A pass copies a row it changes
-   once, however many slots it writes (`Revision`). The map classes' `render*ToMap` adapters,
-   which read one map, run one pass and write it back, serve callers outside `perform`.
-   Remaining: pass one of the ornaments that make notes, `applyOrnaments`
-   (`src/mpm/render/ornaments.ts`), which finds its notes as elements and clones a principal's
-   element into each note it generates. It runs on elements built from the record of each score
-   it ornaments, the global ones before the parts are read and a part's own between its passes,
-   and the score is read back: a generated note is a new entry, which the table indexes where
-   `GenericMap` inserts it and `writeMsm` writes as a new element. Moving it onto the table
-   needs its note lookup and its cloning stated over entries.
+   once, however many slots it writes (`Revision`). Pass one of the ornaments that make notes,
+   `applyOrnaments` (`src/mpm/render/ornaments.ts`), runs on the entries of each score it
+   ornaments (`OrnamentScore`), the global ones before the parts are read and a part's own
+   between its passes: a generated note is a copy of its principal's entry (`copyOf`), which the
+   table indexes where `GenericMap` inserts it and `writeMsm` writes as its principal's element
+   is written, with the copy's fields.
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
    `leastCostMonotonePath` in `src/comparison/monotonePath.ts`. A document is prepared once

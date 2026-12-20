@@ -73,11 +73,6 @@ const KIND_OF_LOCAL_NAME: ReadonlyMap<string, DistributionKind> = new Map(
   ),
 );
 
-/** The family an element named `localName` is, or null for a name no family has. */
-export function distributionKindOf(localName: string): DistributionKind | null {
-  return KIND_OF_LOCAL_NAME.get(localName) ?? null;
-}
-
 /** What every family carries, whichever it is. */
 interface DistributionCommon {
   /**

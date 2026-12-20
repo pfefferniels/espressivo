@@ -128,7 +128,7 @@ const SEED_POISONED_FAMILIES: readonly string[] = [BROWNIAN, COMPENSATING, LIST]
 
 /**
  * The renderer's fallback timing basis, and the value every non-timing domain uses
- * (`resolveTimingBasis`, `ImprecisionMap.ts`).
+ * (`resolveTimingBasis`, `src/mpm/render/imprecision.ts`).
  */
 export const DEFAULT_TIMING_BASIS_MS = 100.0;
 
@@ -588,7 +588,7 @@ function listValues(distribution: DistributionRecord): readonly number[] {
 }
 
 /**
- * the timing-basis derivation — `resolveTimingBasis` in `ImprecisionMap.ts` — verbatim.
+ * the timing-basis derivation — `resolveTimingBasis` in `src/mpm/render/imprecision.ts` — verbatim.
  *
  * Derived ONLY in the timing domain and only when the attribute is absent: `upper − lower` for
  * uniform / gaussian / brownian, `upperClip − lowerClip` for both triangles, the list's range.

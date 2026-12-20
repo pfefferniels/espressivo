@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   convertMeiToMsm,
-  OrnamentNote,
   performMsmToData,
+  writeMpm,
   type GraceGroup,
+  type OrnamentRecord,
+  type PoolNoteRecord,
 } from '../../src/index.js';
 import { Mei } from '../../src/mei/Mei.js';
 import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
@@ -405,7 +407,7 @@ describe('played back as MPM v3 ornaments', () => {
 });
 
 describe('the pool is writable through the public API', () => {
-  it('exports the OrnamentNote that AddOrnamentOptions.notes is typed in', () => {
+  it('writes a group as the pool of an <ornament> authored from the root import', () => {
     const [group] = graces(
       score(`
       <measure n="1"><staff n="1"><layer n="1">
@@ -413,11 +415,60 @@ describe('the pool is writable through the public API', () => {
         <note xml:id="p" dur="1" pname="c" oct="4"/>
       </layer></staff></measure>`),
     );
-    const pool = (group?.notes ?? []).map(
-      (note) => new OrnamentNote(note.id ?? '', { kind: 'midi', value: note.pitch }),
-    );
-    expect(pool.map((note) => note.generateXML().toXML())).toEqual([
-      '<note xmlns="http://www.cemfi.de/mpm/ns/1.0" xml:id="g" midi.pitch="58" />',
-    ]);
+    if (group === undefined) throw new Error('the score has a grace group');
+    const notes = group.notes.map((note): PoolNoteRecord => ({
+      kind: 'note',
+      ref: null,
+      id: note.id,
+      midiPitch: note.pitch,
+      intervalChromatic: null,
+      intervalDiatonic: null,
+    }));
+    const ornament: OrnamentRecord = {
+      kind: 'ornament',
+      ref: null,
+      date: group.date,
+      nameRef: 'grace',
+      noteid: group.principal === null ? null : `#${group.principal}`,
+      scale: null,
+      noteOrder: null,
+      repetitions: null,
+      id: null,
+      notes,
+    };
+    const text = writeMpm({
+      kind: 'mpm',
+      ref: null,
+      localName: 'mpm',
+      performances: [
+        {
+          kind: 'performance',
+          ref: null,
+          name: 'graces',
+          pulsesPerQuarter: 720,
+          id: null,
+          global: {
+            kind: 'global',
+            ref: null,
+            header: null,
+            dated: {
+              kind: 'dated',
+              ref: null,
+              maps: [
+                {
+                  kind: 'map',
+                  ref: null,
+                  localName: 'ornamentationMap',
+                  entries: [ornament],
+                  maps: [],
+                },
+              ],
+            },
+          },
+          parts: [],
+        },
+      ],
+    });
+    expect(text).toContain('<note xml:id="g" midi.pitch="58" /></ornament>');
   });
 });

@@ -41,10 +41,10 @@ export interface PpqReading {
 }
 
 /**
- * Read one `<performance>`'s tick grid without constructing `Performance`.
+ * Read one `<performance>`'s tick grid, saying whether it was declared and how.
  *
  * `parseInt` rather than `parseFloat`, because that is what the renderer uses
- * (`Performance`'s `readFrom`) and it is lenient in a way that shows up in real documents:
+ * (`pulsesPerQuarterOf`) and it is lenient in a way that shows up in real documents:
  * `parseInt("720.5")` is 720. A non-positive or unparseable value cannot index a grid, so
  * the default stands in and the raw text is carried for the report.
  */

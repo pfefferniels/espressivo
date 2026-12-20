@@ -129,7 +129,6 @@ export {
   ParsingException,
   ValidityException,
 } from './xml/XomTypes.js';
-export { AbstractXmlSubtree } from './xml/AbstractXmlSubtree.js';
 export { MeicoError, MissingNodeError } from './xml/errors.js';
 
 // MEI
@@ -167,9 +166,11 @@ export type { MpmRead, MpmReadError, MpmLayout } from './mpm/record/xml.js';
 export type * from './mpm/record/document.js';
 export { isMalformed } from './fields/fields.js';
 export type { Field, Malformed, NodeRef } from './fields/fields.js';
-// What a definition and an ornament read as, which the object model's readings return too.
+// What a definition and an ornament read as, and the accent a pattern gives a beat.
+export { accentuationAt } from './mpm/record/definitions.js';
 export type {
   AccentuationPattern,
+  AccentuationTuple,
   ArticulationModifiers,
   RubatoDefinition,
 } from './mpm/record/definitions.js';
@@ -213,99 +214,21 @@ export type { Performer } from './msm/Msm.js';
 export type { RenderOptions } from './mpm/RenderOptions.js';
 export type { Report } from './prelude/report.js';
 
-// MPM
-export { Mpm } from './mpm/Mpm.js';
-
-// The MPM object model, for writing a document and for asking one instruction what the renderer
-// makes of it (docs/reading.md): each reading reads the element as a record, through the
-// renderer's readers. `new Mpm(text)` normalizes as it parses (sorts maps, fills defaults), so
-// the tree is not byte-faithful to the input.
-
-// `<performance>` → `<global>` / `<part>`, each with a `<header>` and a `<dated>`.
-export { Performance } from './mpm/elements/Performance.js';
-export { Global } from './mpm/elements/Global.js';
-export { Part } from './mpm/elements/Part.js';
-export { Header } from './mpm/elements/Header.js';
-export { Dated } from './mpm/elements/Dated.js';
-// `<metadata>` and its children.
-export { Metadata } from './mpm/elements/metadata/Metadata.js';
-export { Author } from './mpm/elements/metadata/Author.js';
-export { Comment } from './mpm/elements/metadata/Comment.js';
-export { RelatedResource } from './mpm/elements/metadata/RelatedResource.js';
-
-// The instruction maps: `GenericMap` is the read surface of any map; each subclass adds
-// `get*DataOf(index)`, which resolves one instruction into a record below.
-export { GenericMap } from './mpm/elements/maps/GenericMap.js';
-export { TempoMap, type AddTempoOptions } from './mpm/elements/maps/TempoMap.js';
-export { DynamicsMap, type AddDynamicsOptions } from './mpm/elements/maps/DynamicsMap.js';
+// What the renderer makes of each instruction of one map, read off the record: one reading per
+// entry of `orderedEntriesOf(map)`, null where the renderer's pass skips it (docs/reading.md).
 export {
-  ArticulationMap,
-  type AddArticulationOptions,
-} from './mpm/elements/maps/ArticulationMap.js';
-export { MovementMap, type AddMovementOptions } from './mpm/elements/maps/MovementMap.js';
-export { RubatoMap, type AddRubatoOptions } from './mpm/elements/maps/RubatoMap.js';
-export { OrnamentationMap, type AddOrnamentOptions } from './mpm/elements/maps/OrnamentationMap.js';
-// The note pool type of `AddOrnamentOptions.notes`.
-export { OrnamentNote } from './mpm/elements/maps/data/OrnamentNote.js';
+  tempoReadingsOf,
+  dynamicsReadingsOf,
+  movementReadingsOf,
+  rubatoReadingsOf,
+  articulationReadingsOf,
+  accentuationReadingsOf,
+} from './mpm/render/readings.js';
+// The pitch of an `OrnamentPoolNote`, and the vocabulary of an `OrnamentSpread`: how it shifts
+// note-offs, where it aligns, and which format its frame attributes were written in.
 export type { OrnamentPitchSpec } from './mpm/read/ornamentPool.js';
-export {
-  MetricalAccentuationMap,
-  type AddAccentuationPatternOptions,
-} from './mpm/elements/maps/MetricalAccentuationMap.js';
-export { AsynchronyMap, type AddAsynchronyOptions } from './mpm/elements/maps/AsynchronyMap.js';
-export {
-  ImprecisionMap,
-  type AddDistributionOptions,
-  type DistributionPatch,
-  type DistributionSpan,
-} from './mpm/elements/maps/ImprecisionMap.js';
-
-// Map kinds: `Dated.getMapOfKind` is typed through `MapOfKind`; `mapOfKind` is the checked
-// narrowing of a map already held.
-export { MAP_KINDS, isMapKind, mapOfKind } from './mpm/elements/maps/map.js';
-export type { MapKind, MapOfKind } from './mpm/elements/maps/map.js';
-
-// Style collections: symbolic levels (`volume="forte"`, `bpm="Allegro"`) resolve against a
-// `<styleDef>`, local header first, global second.
-export {
-  Style,
-  styleOfKind,
-  styleKindOfCollection,
-  collectionNameOfKind,
-  numericBpmValue,
-  numericDynamicsValue,
-} from './mpm/elements/styles/style.js';
-export type {
-  StyleKind,
-  DefOfStyleKind,
-  AnyStyle,
-  StyleOfKind,
-  TempoStyle,
-  DynamicsStyle,
-  ArticulationStyle,
-  MetricalAccentuationStyle,
-  RubatoStyle,
-  OrnamentationStyle,
-} from './mpm/elements/styles/style.js';
-
-// Style definitions.
-export { TempoDef } from './mpm/elements/styles/defs/TempoDef.js';
-export { DynamicsDef } from './mpm/elements/styles/defs/DynamicsDef.js';
-export { ArticulationDef } from './mpm/elements/styles/defs/ArticulationDef.js';
-export { RubatoDef } from './mpm/elements/styles/defs/RubatoDef.js';
-export {
-  AccentuationPatternDef,
-  type AccentuationTuple,
-} from './mpm/elements/styles/defs/AccentuationPatternDef.js';
-export { OrnamentDef } from './mpm/elements/styles/defs/OrnamentDef.js';
-// `TemporalSpread` and the vocabularies its signatures use.
-export {
-  TemporalSpread,
-  FrameDomain,
-  NoteOffShift,
-  type OrnamentAlignment,
-  type MpmSourceFormat,
-} from './mpm/elements/styles/defs/TemporalSpread.js';
+export { NoteOffShift } from './mpm/read/frame.js';
+export type { FrameFormat, OrnamentAlignment } from './mpm/read/frame.js';
 export type {
   TemporalValue,
   TemporalDomain,
@@ -313,9 +236,6 @@ export type {
   TemporalText,
   WrittenSuffix,
 } from './mpm/read/temporalValue.js';
-export { DynamicsGradient } from './mpm/elements/styles/defs/DynamicsGradient.js';
-export { matchDef } from './mpm/elements/styles/defs/def.js';
-export type { Def, DefKind } from './mpm/elements/styles/defs/def.js';
 
 // One instruction resolved as the renderer resolves it: readonly records of numbers and
 // strings, with symbolic values looked up, absent attributes defaulted and spans closed
@@ -343,7 +263,7 @@ export {
   dateAtMilliseconds,
   getTempoAt,
 } from './mpm/timing.js';
-export type { WithEndDate, TempoWithEndDate } from './mpm/timing.js';
+export type { TempoAttributes, WithEndDate, TempoWithEndDate } from './mpm/timing.js';
 export { DEFAULT_PULSES_PER_QUARTER, pulsesPerWhole, beatLengthInTicks } from './mpm/ppq.js';
 
 export {
@@ -389,16 +309,14 @@ export type {
   TimedTempoTransitionSpan,
 } from './mpm/tempoFit.js';
 export type { Rubato, RubatoSpan, RubatoDeclaration } from './mpm/data/rubato.js';
-export { articulateNote } from './mpm/elements/maps/data/articulation.js';
 export { NEUTRAL_ARTICULATION_MODIFIERS } from './mpm/record/definitions.js';
 export type { Articulation } from './mpm/data/articulation.js';
 export type { MetricalAccentuation } from './mpm/data/metricalAccentuation.js';
 export { principalNoteId } from './mpm/data/ornament.js';
 export type { Ornament } from './mpm/data/ornament.js';
-export type { OrnamentGeneration } from './mpm/elements/maps/data/ornament.js';
-export { parseDistribution } from './mpm/elements/maps/data/distribution.js';
-export { minAndMaxOfDistributionList } from './mpm/data/distribution.js';
+export { distributionOf, minAndMaxOfDistributionList } from './mpm/data/distribution.js';
 export type {
+  UnknownDistributionFamily,
   Distribution,
   DistributionKind,
   UniformDistribution,
@@ -430,8 +348,7 @@ export { InstrumentsDictionary } from './midi/InstrumentsDictionary.js';
 // Supplementary
 export type { KeyValue } from './supplementary/KeyValue.js';
 
-// The result type of the `*Def` factories, `Performance.fromName`, `Part.fromValues` and
-// `Style.parse`.
+// The result type of `readMpm`, `readMsm` and `distributionOf`.
 export type { Result, AnyResult, Ok, Err, OkOf, ErrOf } from './prelude/result.js';
 export { ok, err, isOk, isErr, unwrapOr } from './prelude/result.js';
 

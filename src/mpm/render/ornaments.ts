@@ -204,29 +204,3 @@ function chordsOf(
     numberOrNaN(elementAt(chord, 0, 'chord').entry.midiPitch);
   return chords.sort((a, b) => Math.sign(pitchOf(a) - pitchOf(b)) * direction);
 }
-
-/**
- * The ornament at entry `index` of `map` as {@link ornamentOf} reads it, under the style the
- * nearest `<style>` switch at or before it names, looked up in `scope`'s environment and then
- * the global one; null where the entry is no `<ornament>` with a `@name.ref` that style defines.
- *
- * Precondition: `index` is an entry index of `map`'s ordered entries. O(entries + styles).
- */
-export function ornamentAt(
-  map: MapRecord,
-  scope: RenderScope,
-  index: number,
-  report: Report,
-): Ornament | null {
-  const { entries, styleNames } = mapReadingOf(map);
-  const { instruction, date } = elementAt(entries, index, 'ornamentation entry');
-  if (instruction.kind !== 'ornament' || instruction.nameRef === null) return null;
-  const style = styleDefinitions(
-    scope,
-    'ornamentation',
-    optionAt(styleNames, index, 'style in scope'),
-    report,
-  );
-  const definition = style === null ? undefined : style.get(instruction.nameRef);
-  return definition === undefined ? null : ornamentOf(instruction, date, definition, report);
-}

@@ -14,8 +14,8 @@
  *
  * ## Reading discipline
  *
- * A document is read into its record (`mpm/record`'s `readMpm`), never through `new
- * Mpm(text)`, which rewrites the document in its own constructor: `rubatoDef` gains
+ * A document is read into its record (`mpm/record`'s `readMpm`), which repairs nothing, where
+ * meico's `Mpm` rewrites the document in its own constructor: `rubatoDef` gains
  * `intensity`/`lateStart`/`earlyEnd` and has present values respelled,
  * `accentuationPatternDef` gains `length="4"` and has its children reordered,
  * `GenericMap.parseData` ends in an unconditional `sortXml()`, and

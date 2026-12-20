@@ -97,17 +97,6 @@ export function readAsynchronySpans(map: MapRecord): readonly AsynchronySpan[] {
   }));
 }
 
-/**
- * The offset in force at `date`: that of the latest `<asynchrony>` dated at or before it, or 0
- * where there is none. O(entries).
- */
-export function asynchronyAt(map: MapRecord, date: number): number {
-  const found = orderedEntriesOf(map).findLast(
-    ({ instruction, date: at }) => at <= date && instruction.kind === 'asynchrony',
-  )?.instruction;
-  return found?.kind === 'asynchrony' ? numberOrNaN(found.millisecondsOffset) : 0.0;
-}
-
 /** `notes` shifted by `spans` ({@link asynchronyNotes}); no spans leave them alone. */
 export function renderAsynchrony(
   notes: PerformedNotes,

@@ -258,14 +258,3 @@ export function renderTempo(
   }
   return doneAll(out);
 }
-
-/**
- * The tempo `tempo` calls for at `date`: the last readable instruction dated before it, 100 bpm
- * where there is none. O(instructions).
- */
-export function tempoAtDate(tempo: TempoInstructions, date: number): number {
-  const found =
-    tempo.tempos.findLast((reading) => reading.value !== null && reading.value.startDate < date)
-      ?.value ?? null;
-  return found === null ? 100.0 : tempoAt(found, date);
-}

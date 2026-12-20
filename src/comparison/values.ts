@@ -20,8 +20,8 @@
  * transform it was built for: exaggerating around a level the author never wrote would move
  * every other level. It is wrong here.
  *
- * The renderer does not refuse: `numericBpmValue` and `numericDynamicsValue`
- * (`mpm/elements/styles/style.ts`) report and return 100.0, so `volume="?"` and
+ * The renderer does not refuse: a level that names no definition and spells no number reports
+ * and reads as 100.0 (`levelValue`, `src/mpm/render/mapReading.ts`), so `volume="?"` and
  * `volume="100"` are performed identically while `volume="?"` against `volume="40"` is a
  * difference an audience hears. A comparison of what is *performed* must therefore resolve to
  * 100.0 and say so through the `renderer-default-level` note channel, with no span excluded.

@@ -2,15 +2,11 @@
  * The attribute tables of every MPM element the record models (RULE C3): each attribute named
  * once, with its codec and its write order.
  *
- * The instruction tables are the ones the map classes write and patch with: a map class types
- * its kind's table against its `Add<X>Options` (`InstructionCodec`), so a row without a field or
- * a field without a row does not compile there. The tables of the elements no map writes
- * (definitions, style switches, structure) are read and patched by the record adapter only, and
- * name their attributes in the order meico's own writers emit them.
+ * Each table names its attributes in the order meico's own writers emit them, the order
+ * `writeMpm` writes a new element in.
  *
  * Every table is a `const` object: its `localName` is a literal, which the record uses as the
- * kind of the element it reads, and each row's `required` is a literal, which an
- * `AttributeTable` needs.
+ * kind of the element it reads.
  */
 import {
   BOOLEAN_CODEC,
@@ -268,9 +264,9 @@ const NOTE_ORDER_CODEC: AttributeCodec<string | readonly string[]> = {
 const NON_EMPTY_STRING_CODEC = absentAt('', STRING_CODEC);
 
 /**
- * The `<ornament>` element as `OrnamentationMap.addOrnamentV3` writes it. `scale` is always
- * written and an absent one reads as the spec default; `noteid`, `note.order`, `repetitions` and
- * `xml:id` are omitted at their empty values.
+ * The `<ornament>` element as a new one is written (PARITY.md D12). `scale` is always written and
+ * an absent one reads as the spec default; `noteid`, `note.order`, `repetitions` and `xml:id` are
+ * omitted at their empty values.
  */
 export const ORNAMENT_TABLE = {
   localName: 'ornament',
@@ -283,11 +279,10 @@ export const ORNAMENT_TABLE = {
       codec: NUMBER_CODEC,
       required: false,
       writeDefault: DEFAULT_ORNAMENT_SCALE,
-      readDefault: DEFAULT_ORNAMENT_SCALE,
     },
-    // [knowledge] Found in any namespace, by local or qualified name, as the renderer's
-    // `OrnamentationMap` reads it with this port's one-argument `Element.getAttribute`: a record
-    // that found it otherwise would disagree with what is performed.
+    // [knowledge] Found in any namespace, by local or qualified name, as this port's renderer
+    // has read it, with its one-argument `Element.getAttribute`: a record that found it
+    // otherwise would perform a document differently than the port always has.
     noteOrder: {
       name: 'note.order',
       codec: NOTE_ORDER_CODEC,
@@ -300,8 +295,8 @@ export const ORNAMENT_TABLE = {
 } as const;
 
 /**
- * One `<note>` of an ornament's pool, in the order `OrnamentationMap` writes it: the id first,
- * then the one pitch attribute the note states.
+ * One `<note>` of an ornament's pool, in the order a new one is written: the id first, then the
+ * one pitch attribute the note states.
  */
 export const POOL_NOTE_TABLE = {
   localName: 'note',
@@ -465,7 +460,7 @@ export const DISTRIBUTION_FIELDS = {
   id: ID,
 } as const;
 
-/** One `<measurement>` of a distribution list, as `appendMeasurements` writes it. */
+/** One `<measurement>` of a distribution list. */
 export const MEASUREMENT_TABLE = {
   localName: 'measurement',
   attributes: { value: { name: 'value', codec: NUMBER_CODEC, required: true } },

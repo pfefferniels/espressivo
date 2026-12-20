@@ -21,9 +21,8 @@
  *
  * ## Which parts exist at all
  *
- * `Part.readFrom` refuses a `<part>` whose `@number`, `@midi.channel` or `@midi.port` is missing
- * or empty, `Part.fromXml` returns that refusal, and `Performance.readFrom` reports it and skips
- * past the part. Such a `<part>` is never performed, and charging a document for material the
+ * meico refuses a `<part>` whose `@number`, `@midi.channel` or `@midi.port` is missing or empty,
+ * and the renderer skips it (`isRenderablePart`). Such a `<part>` is never performed, and charging a document for material the
  * renderer discards is what the design rules out in the neighbouring case: a
  * global-vs-part-local encoding difference with identical resolved curves "is distance 0 plus a
  * structural note — which is correct: it is not performed". A non-renderable part is therefore
@@ -56,7 +55,7 @@ export interface ComparisonScope {
   /** `@name`, or null when absent. Note the raw read: the renderer would write `""`. */
   readonly name: string | null;
   /**
-   * Whether `Part.fromXml` would have produced a part at all.
+   * Whether the renderer renders the part at all (`isRenderablePart`).
    *
    * Always true for the global scope. False means the renderer drops this `<part>` whole,
    * and it is reported as a structural note rather than compared.

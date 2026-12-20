@@ -2,14 +2,8 @@
  * The MPM vocabulary: the namespace URI, the six `styleDef` collection names that live in
  * a `<header>`, and the thirteen map names that live in a `<dated>`.
  *
- * This module imports nothing, and that is its entire reason to exist. Every element module
- * under `elements/` needs these names; while they lived on the `Mpm` class, reading one meant
- * importing `Mpm`, and `Mpm` imports the element modules back — the cycle that made
- * deep-importing an element module throw (ARCHITECTURE.md RULE M3). Keep this file a leaf:
- * adding any import here re-opens the cycle for all 31 element modules at once.
- *
- * `Mpm` re-exports every name below as a static member of the same name and value, so
- * `Mpm.TEMPO_MAP` and friends stay valid for callers outside `src/mpm/`.
+ * This module imports nothing: the record, its readers, the renderer and the comparison all name
+ * these, so any import here is a dependency of every one of them (ARCHITECTURE.md RULE M3).
  *
  * Values are Java's, from `meico.mpm.Mpm`'s static fields.
  */

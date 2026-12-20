@@ -2,7 +2,7 @@
  * The MPM v3 `note.order` grammar — tokenizer, AST and serializers — as pure functions
  * over plain strings. No XML, no classes, no state, and no logging: every diagnostic is
  * *returned* (see {@link NoteOrder}) so the caller decides whether it reaches the console.
- * Pure-module precedent: `bezier.ts` in this directory (RULE C3).
+ * Pure-module precedent: `src/mpm/read/bezier.ts` (RULE C3).
  *
  * WHAT `note.order` IS. On an `<ornament>`, `note.order` names the notes the ornament
  * plays and the sequence it plays them in. It is either one of two keywords —

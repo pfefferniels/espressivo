@@ -48,8 +48,8 @@ import {
 } from './walk.js';
 
 /**
- * The level the renderer invents when a level string resolves to nothing: `numericBpmValue`
- * and `numericDynamicsValue` both fall through to it, and report it.
+ * The level the renderer invents when a level string resolves to nothing: `levelValue` falls
+ * through to it for tempo and dynamics alike, and reports it.
  *
  * [knowledge] Used only to decide whether the renderer sees an instruction as constant. It must
  * stay out of the level dimensions' center population: a rendering default is not a reading of

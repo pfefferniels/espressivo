@@ -442,81 +442,6 @@ describe('the memoised indexOf tracks every child mutation', () => {
   });
 });
 
-describe('reorderChildren produces what the remove-and-insert loop produced', () => {
-  /** `GenericMap.sortXml` as it was written before the rewrite. */
-  function byRemoveInsertLoop(parent: Element, order: readonly XomNode[]): void {
-    for (let i = 0; i < order.length; ++i) {
-      parent.removeChild(order[i]);
-      parent.insertChild(order[i], i);
-    }
-  }
-
-  /** A parent holding `n` elements with text nodes wedged between them. */
-  function build(n: number): { parent: Element; children: Element[] } {
-    const parent = new Element('someMap');
-    const children: Element[] = [];
-    for (let i = 0; i < n; ++i) {
-      const e = new Element(`e${i}`);
-      children.push(e);
-      parent.appendChild(e);
-      parent.appendChild('\n  ');
-    }
-    return { parent, children };
-  }
-
-  const shapes: { readonly what: string; readonly pick: (c: Element[]) => Element[] }[] = [
-    { what: 'a full reversal', pick: (c) => [...c].reverse() },
-    { what: 'the identity', pick: (c) => [...c] },
-    { what: 'a rotation', pick: (c) => [...c.slice(3), ...c.slice(0, 3)] },
-    { what: 'a subset, leaving the rest to drift', pick: (c) => c.filter((_, i) => i % 3 === 0) },
-    { what: 'nothing at all', pick: () => [] },
-  ];
-
-  for (const { what, pick } of shapes) {
-    it(`${what}: same children, same order`, () => {
-      const fast = build(9);
-      const slow = build(9);
-      fast.parent.reorderChildren(pick(fast.children));
-      byRemoveInsertLoop(slow.parent, pick(slow.children));
-      expect(fast.parent.toXML()).toBe(slow.parent.toXML());
-      expect(fast.parent.getChildCount()).toBe(slow.parent.getChildCount());
-    });
-  }
-
-  it('adopts a node that is not yet a child, exactly as the loop did', () => {
-    const fast = build(4);
-    const slow = build(4);
-    const adoptFast = new Element('adopted');
-    const adoptSlow = new Element('adopted');
-    fast.parent.reorderChildren([adoptFast, ...fast.children]);
-    byRemoveInsertLoop(slow.parent, [adoptSlow, ...slow.children]);
-    expect(fast.parent.toXML()).toBe(slow.parent.toXML());
-    expect(adoptFast.getParent()).toBe(fast.parent);
-  });
-
-  it('hands a duplicated entry back to the loop rather than duplicating the child', () => {
-    const fast = build(3);
-    const slow = build(3);
-    const dup = (c: Element[]): Element[] => [c[0], c[1], c[0]];
-    fast.parent.reorderChildren(dup(fast.children));
-    byRemoveInsertLoop(slow.parent, dup(slow.children));
-    expect(fast.parent.toXML()).toBe(slow.parent.toXML());
-  });
-
-  it('leaves every reordered child parented to the element', () => {
-    const { parent, children } = build(5);
-    parent.reorderChildren([...children].reverse());
-    for (const child of children) expect(child.getParent()).toBe(parent);
-  });
-
-  it('keeps indexOf correct afterwards', () => {
-    const { parent, children } = build(5);
-    const order = [...children].reverse();
-    parent.reorderChildren(order);
-    for (let i = 0; i < order.length; ++i) expect(parent.indexOf(order[i])).toBe(i);
-  });
-});
-
 describe('the rewritten primitives are linear in the size of the document', () => {
   /** Build a map of `n` dated children, the shape a `<score>` has. */
   function scoreOf(n: number): Element {
@@ -605,17 +530,6 @@ describe('the rewritten primitives are linear in the size of the document', () =
       () =>
         growth((score) => {
           descendantElements(score, (e) => e.getAttribute('date') !== null);
-        }, 400),
-      THRESHOLD,
-    );
-    expect(ratio).toBeLessThan(THRESHOLD);
-  });
-
-  it('reordering a whole score', () => {
-    const ratio = bestGrowthRatio(
-      () =>
-        growth((score) => {
-          score.reorderChildren([...allChildElements(score)].reverse());
         }, 400),
       THRESHOLD,
     );

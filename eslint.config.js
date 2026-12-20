@@ -22,7 +22,7 @@ import importPlugin from 'eslint-plugin-import';
 /**
  * RULE M1's table, as data. Each entry says: files under `layer` may not import from any
  * of `forbidden`. `typeOk` marks the one direction RULE M1 permits as `import type` — the MSM
- * layer names `Performance` in `Msm.exportExpressiveMidi`'s signature, and a type import is
+ * layer names `RenderOptions` in `Msm.exportExpressiveMidi`'s signature, and a type import is
  * erased before it can become a module edge.
  *
  * Globs match the import *specifier*, which is always relative here, so `**` has to absorb
@@ -121,14 +121,14 @@ const LAYER_ZONES = [
     layer: 'read',
     files: ['src/mpm/read/**/*.ts'],
     // The specifiers are relative to `src/mpm/read/`, so `../*` is everything one level up — the
-    // renderer's `Mpm.ts`, `elements/`, `render/` and the rest of `src/mpm/` — and it also
+    // renderer's `render/`, `data/` and the rest of `src/mpm/` — and it also
     // excludes `../..`, the source root, as a directory. The negations re-include `names.ts` and
     // the source root, and the globs after them re-exclude every non-leaf directory under it.
     // gitignore semantics, as in the `comparison` zone below: a file under an excluded directory
     // cannot be re-included, which is why `!../..` comes before the per-layer exclusions.
-    // Verified by negative control: `../Mpm.js`, `../elements/Part.js`, `../../midi/Midi.js` and
-    // `../../expression/edits.js` error while `../names.js`, `../../xml/tree.js` and
-    // `../../prelude/index.js` pass.
+    // Verified by negative control: `../render/perform.js`, `../data/tempo.js`,
+    // `../../midi/Midi.js` and `../../expression/edits.js` error while `../names.js`,
+    // `../../xml/tree.js` and `../../prelude/index.js` pass.
     forbidden: [
       '../*',
       '!../names.js',
@@ -150,16 +150,16 @@ const LAYER_ZONES = [
     why:
       'src/mpm/read/** is the raw MPM reader layer shared by the renderer, the expression ' +
       'transform and the comparison: it may import the leaves, the MPM name constants and the ' +
-      'MSM record, and nothing else. A renderer class here would bring the mutating def parsers ' +
-      'of `new Mpm(text)` into every reader above it (ARCHITECTURE.md RULE M1).',
+      'MSM record, and nothing else. The renderer here would bring the MSM and MIDI layers into ' +
+      'every reader above it (ARCHITECTURE.md RULE M1).',
   },
   {
     layer: 'record',
     files: ['src/mpm/record/**/*.ts'],
     // The MPM record and its XML adapter sit on the raw readers: the zone is the `read` zone's,
     // with `read/` itself re-included, by the same gitignore idiom. Verified by negative
-    // control: `../Mpm.js`, `../elements/Part.js` and `../../expression/edits.js` error while
-    // `../read/temporalValue.js`, `../names.js` and `../../xml/attributeTable.js` pass.
+    // control: `../render/perform.js`, `../data/tempo.js` and `../../expression/edits.js` error
+    // while `../read/temporalValue.js`, `../names.js` and `../../xml/attributeTable.js` pass.
     forbidden: [
       '../*',
       '!../names.js',
@@ -232,9 +232,8 @@ const LAYER_ZONES = [
       'src/expression/** is a transform over the MPM record: it may use src/xml/errors.ts, ' +
       'src/supplementary/**, the MPM name constants, the MPM record in src/mpm/record/** and ' +
       'the value rules of six raw readers in src/mpm/read/**, and nothing else: no element and ' +
-      'no XML tree. Importing a renderer class would reintroduce exactly what this layering ' +
-      'forbids — `new Mpm(text)` runs the mutating def parsers in its CONSTRUCTOR, so merely ' +
-      'parsing a document rewrites it.',
+      'no XML tree. The renderer would bring the MSM and MIDI layers into a transform over ' +
+      'records, and an element would let it rewrite its input.',
   },
   {
     layer: 'comparison',
@@ -297,11 +296,10 @@ const LAYER_ZONES = [
       'maps), the MPM name constants, the MPM record in src/mpm/record/**, the value rules of ' +
       'six raw readers in src/mpm/read/** and its dependency-free Bézier math, and nothing ' +
       'else: no element and no XML tree. The ban ' +
-      'on the renderer classes is the same one the expression zone carries and for the same ' +
-      'reason — `new Mpm(text)` runs the mutating def parsers in its CONSTRUCTOR, so merely ' +
-      'parsing a document rewrites it, and a comparison that mutates its input is not one. ' +
-      '`**/api/**` is banned for the same reason at one remove: src/api/index.ts ' +
-      'transitively reaches Mpm.js, and it is an upward import besides.',
+      'on the renderer is the same one the expression zone carries and for the same reason, ' +
+      'and a comparison that could rewrite its input is not one. `**/api/**` is banned for the ' +
+      'same reason at one remove: src/api/index.ts transitively reaches the renderer and the ' +
+      'document classes, and it is an upward import besides.',
   },
 ];
 export default tseslint.config(
@@ -387,7 +385,7 @@ export default tseslint.config(
   // Named rules, no preset, `src/` only. A type-checked preset over parity-frozen code adds
   // hundreds of findings at once; each rule here was measured before it was turned on. The
   // first three are the base: `prefer-readonly` is the only way to measure RULE I4 at all, and
-  // the other two are the safety net for the null policy (N2b's `?? []` guards and N3's `!`s
+  // the other two are the safety net for the null policy (N2b's `?? []` guards and `!`s
   // become *provably* dead here rather than by argument).
   //
   // `projectService` is what makes them work and what makes them slow, so it is scoped to
@@ -463,8 +461,8 @@ export default tseslint.config(
     settings: {
       // Both of these are load-bearing, and their failure mode is a SILENT PASS — the rule
       // reports nothing because it never sees a graph, not because the graph is acyclic.
-      // If you change either, re-run the negative control: re-point any
-      // `src/mpm/elements/**` module's `names.js` import at `Mpm.js` and confirm
+      // If you change either, re-run the negative control: import `perform` from
+      // `./perform.js` in `src/mpm/render/scope.ts`, which `perform.ts` imports, and confirm
       // `import/no-cycle` fires.
       //   - resolver: sources import each other with `.js` specifiers naming `.ts` files.
       //   - parsers:  no-cycle walks the graph by re-parsing each *dependency*, and
@@ -477,13 +475,13 @@ export default tseslint.config(
     },
     rules: {
       /**
-       * Zero cycles, and the rule is what keeps it that way: deep-importing any
-       * `mpm/elements/**` module used to throw, through cycles that all ran via `Mpm.ts`.
+       * Zero cycles, and the rule is what keeps it that way: a runtime cycle makes a module
+       * that is deep-imported first see its dependencies' bindings uninitialised.
        *
        * `no-cycle` ignores `import type` edges by construction (they are erased by tsc and
        * cannot deadlock module evaluation), which is exactly the notion of "cycle" that
-       * matters here — `Msm` ⇄ `Performance` and `Global` ⇄ `Dated` are type-only closures
-       * that RULE M1 deliberately permits, and this rule correctly stays quiet about them.
+       * matters here — `Msm` naming `RenderOptions` is a type-only edge upward that RULE M1
+       * deliberately permits, and this rule correctly stays quiet about it.
        */
       'import/no-cycle': ['error', { maxDepth: Infinity, ignoreExternal: true }],
     },

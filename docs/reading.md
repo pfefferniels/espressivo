@@ -6,20 +6,21 @@ The rest of espressivo's API takes documents in and gives documents or MIDI back
 for the other job: you already have an MPM, and you want to **show it** — draw its instructions
 on a timeline, chart what one `<tempo>` does across its span, tell a user what they clicked on.
 
-For that, two entry points below the facade are exported from the package root:
+For that, two kinds of function below the facade are exported from the package root:
 
-- The **record** (`readMpm` and the views over it) is the document as an immutable plain value.
-  It is the one reading the renderer, the comparison and the expression transform take, and
-  `perform` renders it. Read with it, and render with it.
-- The **object model** (`Mpm` and the classes below it) wraps the parsed XML tree. It is the
-  surface for writing a document, with meico's API, and for asking one instruction what the renderer
-  makes of it: each `get*DataOf` reads its element as a record, through the same readers.
+- The **record** (`readMpm` and the views over it) is the document as an immutable plain value:
+  what the document says, and nothing more. It is the one reading the renderer, the comparison
+  and the expression transform take, `perform` renders it, and `writeMpm` writes it.
+- The **readings** (`tempoReadingsOf`, `dynamicsReadingsOf` and their siblings) say what the
+  renderer makes of each instruction of one map: its level names resolved through the
+  `<styleDef>` in scope, its absent attributes defaulted, its span closed against the next
+  instruction.
 
 ## The one sentence to read first
 
-**The numbers here are the renderer's.** `tempoAt`, `dynamicsAt` and the `get*DataOf`
-accessors are the same code paths `renderExpressiveMidi` runs — shared with it, not
-reimplemented beside it. If you chart from them, the chart and the audio cannot disagree.
+**The numbers here are the renderer's.** The readings, and `tempoAt`, `dynamicsAt` and
+`positionAt` over them, are the code paths `perform` runs — shared with it, not reimplemented
+beside it. If you chart from them, the chart and the audio cannot disagree.
 
 That makes them a **different object** from the curves `compareMpm` integrates. Those live in
 `src/comparison/` and are deliberately the _ideal_ mathematical curve, because a metric needs
@@ -82,99 +83,80 @@ performed one; `performedLayout` gives the layout that writes it as meico orders
 and `exportExpressiveMidi` plays it as it is.
 
 The record survives `structuredClone`, so it crosses to a worker and renders the same there.
-`writeMpm(record, layout)` writes a record back through the layout `readMpm` gave with it, every
-byte the record does not change as it was; `applyEdits` changes values of a record by path copy,
-which is how the expression transform writes. A document is authored as a record of plain object
-literals, each node with `ref: null` and a field per row of its table, `null` where the attribute
-is absent, and `writeMpm(record)` writes it with no layout, every element as meico writes a new
-one of its kind.
+`writeMpm(record, layout)` writes a record back through the layout `readMpm` gave with it: every
+field in its codec's spelling, and what the record does not model — the `<metadata>`, the
+unmodelled attributes and elements, the text between elements — as it was read. `applyEdits`
+changes values of a record by path copy, which is how the expression transform writes. A
+document is authored as a record of plain object literals, each node with `ref: null` and a
+field per row of its table, `null` where the attribute is absent, and `writeMpm(record)` writes
+it with no layout, every element as meico writes a new one of its kind.
 
 ## The shape of a document
 
 ```
-Mpm
-└── Performance            getPerformance(i) / getPerformanceByName(name) / getAllPerformances()
-    ├── Global             getGlobal()
-    │   ├── Header         getHeader()   — styleDefs: what "forte" and "Allegro" mean
-    │   └── Dated          getDated()    — the instruction maps
-    └── Part[]             getAllParts() / getPart(number)
-        ├── Header
-        └── Dated
+MpmRecord
+└── PerformanceRecord[]   performances — performancesOf(record) / renderedPerformancesOf(record)
+    ├── GlobalRecord       global       — view.global
+    │   ├── HeaderRecord   header       — the style collections: what "forte" and "Allegro" mean
+    │   └── DatedRecord    dated        — the instruction maps
+    └── PartRecord[]       parts        — view.parts
+        ├── HeaderRecord
+        └── DatedRecord
 ```
 
-A part's maps **shadow** the global ones of the same name — a part with its own `dynamicsMap`
-ignores the global one entirely, rather than merging with it. So resolving "the dynamics map
-governing part 0" means: look in the part, fall back to global.
+A view (`PerformanceView`) pairs each environment with its maps and style collections by local
+name. A part's maps **shadow** the global ones of the same name — a part with its own
+`dynamicsMap` ignores the global one entirely, rather than merging with it — and a map resolves
+its level names in the environment it belongs to. So the map governing a part, and where its
+names resolve, is:
 
 ```ts
-import { Mpm, DYNAMICS_MAP } from 'espressivo';
+import { DYNAMICS_MAP, type EnvironmentView, type PerformanceView } from 'espressivo';
 
-const performance = new Mpm(mpmText).getPerformance(0)!;
-const part = performance.getPart(1)!;
-const dynamics =
-  part.getDated()?.getMapOfKind(DYNAMICS_MAP) ??
-  performance.getGlobal()?.getDated()?.getMapOfKind(DYNAMICS_MAP) ??
-  null;
+/** The map named `name` governing `part`, and the environment its names resolve in. */
+function mapInEffect(view: PerformanceView, part: EnvironmentView, name: string) {
+  const own = part.maps.get(name);
+  if (own !== undefined) return { map: own, environment: part };
+  const global = view.global.maps.get(name);
+  return global === undefined ? null : { map: global, environment: view.global };
+}
+
+const dynamics = mapInEffect(view, view.parts[0], DYNAMICS_MAP);
 ```
-
-`getMapOfKind` is typed: `getMapOfKind(DYNAMICS_MAP)` gives you a `DynamicsMap`, with
-`getDynamicsDataOf`, rather than a bare `GenericMap`. It is a _checked_ narrowing, not a cast —
-it answers null for an element that parsed as a plain `GenericMap`.
 
 ## Taking an inventory
 
-`GenericMap` is the whole read surface for any map, known kind or not:
-
-| method                                           | what it answers                                              |
-| ------------------------------------------------ | ------------------------------------------------------------ |
-| `size()`                                         | how many dated entries                                       |
-| `getAllElements()`                               | every entry as `{ key: date, value: Element }`, in map order |
-| `getElement(i)`                                  | the element at index `i`                                     |
-| `getElementByID(id)` / `getElementIndexByID(id)` | the entry carrying that `xml:id`                             |
-| `getElementBeforeAt(date)`                       | the last entry at or before `date` — style switches skipped  |
-| `getStyleAt(date, kind)`                         | the `<styleDef>` in force, local header first, global second |
-| `getType()`                                      | `'tempoMap'`, `'imprecisionMap.timing'`, …                   |
-
-So an inventory across every map of every environment is a walk, not an API you need from us:
+An inventory across every map of every environment is a walk over the views:
 
 ```ts
-for (const environment of [performance.getGlobal(), ...performance.getAllParts()]) {
-  for (const [name, map] of environment?.getDated()?.getAllMaps() ?? []) {
-    for (const { key: date, value: element } of map.getAllElements()) {
-      element.getLocalName(); // 'tempo' | 'dynamics' | 'style' | …
-      element.getAttributeValue('id'); // xml:id, or null
+import { environmentsOf, orderedEntriesOf } from 'espressivo';
+
+for (const environment of environmentsOf(view)) {
+  for (const [name, map] of environment.maps) {
+    for (const { date, instruction, documentIndex } of orderedEntriesOf(map)) {
+      instruction.kind; // 'tempo' | 'dynamics' | 'style' | 'unmodelled' | …
+      instruction.id; // xml:id, or null
       date; // parseFloat(@date)
+      documentIndex; // its position among the map's element children
     }
   }
 }
 ```
 
-**`getAllMaps()` is kind-erased**, so that walk holds `GenericMap` and cannot reach
-`getTempoDataOf`. Narrow with `mapOfKind`, which is `getMapOfKind`'s other door — same checked
-test, but applied to a map you already hold rather than looked up by name:
-
-```ts
-import { mapOfKind, TEMPO_MAP } from 'espressivo';
-
-for (const [name, map] of environment?.getDated()?.getAllMaps() ?? []) {
-  const tempo = mapOfKind(map, TEMPO_MAP); // TempoMap | null
-  if (tempo !== null) tempo.getTempoDataOf(0);
-}
-```
-
-`map instanceof TempoMap` is equivalent — `mapOfKind` is that same test behind a `MapKind` key
-— so use whichever reads better; the point is that both are checked, and neither is a cast.
-
-The one case where the class test decides nothing: the five `imprecisionMap.*` kinds all parse
-to `ImprecisionMap`, so neither `mapOfKind` nor `instanceof` can tell timing from tuning. Their
-domain is the map's **name**, not its class — which the walk above already hands you as the key
-of `getAllMaps()`, and which `getType()` answers for a map you hold on its own.
+`instruction.kind` is the discriminant of a real sum type: narrow on it and the compiler gives
+you that kind's fields, `instruction.bpm` on a `'tempo'`, `instruction.volume` on a
+`'dynamics'`. An imprecision map's domain is its **name**, not a kind: the five
+`imprecisionMap.*` maps all hold `'distribution'` entries, and the walk above hands you the name
+as the key of `environment.maps` (`map.localName` for a map you hold on its own).
 
 Three things that walk will teach you, all worth knowing before you design around them.
 
 **A map contains `<style>` switches as well as instructions.** They are dated entries like any
-other and they show up in `getAllElements()`. Filter on `getLocalName()`; do not assume every
-entry is an instruction.
+other and `orderedEntriesOf` gives them in order with the rest. Filter on `instruction.kind`; do
+not assume every entry is an instruction.
+
+**An element the record does not model is an entry too.** It reads as `kind: 'unmodelled'`
+with its `localName`, its date and its id, and it stays in its place when the record is written.
 
 **Most MPM in the wild carries no `xml:id` at all.** Most of the reference documents in this
 repository have none — `@xml:id` is optional in MPM and the MEI converter only emits one where
@@ -185,19 +167,19 @@ expression engine, which orders its fields the same way.
 
 ## One instruction, resolved
 
-`get*DataOf(index)` is where an element becomes arithmetic. It resolves the style-relative name
-(`volume="forte"` → a number, through the `<styleDef>` in scope), fills in every absent
-attribute with the renderer's default, and closes the span against the next instruction of the
-same name:
+A reading is where an entry becomes arithmetic. `tempoReadingsOf(map, environment, global)`
+answers one value per entry of `orderedEntriesOf(map)`, at the same index, with the
+style-relative name resolved (`bpm="Allegro"` → a number, through the `<tempoDef>` in scope),
+every absent attribute filled in with the renderer's default, and the span closed against the
+next instruction of the same name:
 
 ```ts
-import { Mpm, TEMPO_MAP, tempoAt } from 'espressivo';
+import { TEMPO_MAP, tempoAt, tempoReadingsOf } from 'espressivo';
 
-const map = performance.getGlobal()!.getDated()!.getMapOfKind(TEMPO_MAP)!;
+const tempoMap = view.global.maps.get(TEMPO_MAP)!;
 
-for (let i = 0; i < map.size(); ++i) {
-  const tempo = map.getTempoDataOf(i); // Tempo | null — null where the renderer SKIPS it
-  if (tempo === null) continue;
+for (const tempo of tempoReadingsOf(tempoMap, view.global, view.global)) {
+  if (tempo === null) continue; // null where the renderer SKIPS the entry
 
   tempo.kind; // 'constant' | 'transitioning' — a real sum type, not a nullable bag
   tempo.bpm; // @bpm resolved to a number
@@ -207,6 +189,11 @@ for (let i = 0; i < map.size(); ++i) {
   tempo.endDate; // ticks, or Number.MAX_VALUE where nothing follows
 }
 ```
+
+The siblings read the other kinds the same way: `dynamicsReadingsOf`, `rubatoReadingsOf`,
+`articulationReadingsOf` and `accentuationReadingsOf` take the same three arguments, and
+`movementReadingsOf` takes the map alone, because a `<movement>` names no style. Each takes an
+optional `Report` last, the sink what reading the map reports goes to.
 
 `Tempo` is `ConstantTempo | TransitioningTempo`, and that is load-bearing: only the
 transitioning arm has `transitionTo`, `meanTempoAt` and `exponent`, so there is no arm on which
@@ -221,13 +208,15 @@ A quarter note or a bar are both defensible; what matters is that you pick one r
 letting `MAX_VALUE` into the arithmetic, where it turns the whole span into a single pixel.
 
 ```ts
+import { pulsesPerQuarterOf } from 'espressivo';
+
 /** A drawable end for a span that runs to the end of time. */
 const spanEnd = (instruction: { startDate: number; endDate: number }, fallbackTicks: number) =>
   instruction.endDate === Number.MAX_VALUE
     ? instruction.startDate + fallbackTicks
     : instruction.endDate;
 
-const end = spanEnd(tempo, performance.getPulsesPerQuarter());
+const end = spanEnd(tempo, pulsesPerQuarterOf(view.performance));
 const points = Array.from({ length: 100 }, (_, k) => {
   const date = tempo.startDate + ((end - tempo.startDate) * k) / 99;
   return [date, tempoAt(tempo, date)] as const;
@@ -236,8 +225,8 @@ const points = Array.from({ length: 100 }, (_, k) => {
 
 `tempoAt(tempo, date)` gives **bpm counted in the instruction's own `@beatLength`** — the
 number the document says and the user recognises. Multiply by `beatLength * 4` if you want it
-normalized to quarter-note bpm. `dynamicsAt(d, date)` is the sibling for dynamics, and
-`positionAt(m, date)` for `<movement>` (pedalling).
+normalized to quarter-note bpm. `dynamicsAt(d, date)` is the sibling for dynamics,
+`positionAt(m, date)` for `<movement>` (pedalling), and `rubatoAt(r, date)` for `<rubato>`.
 
 For dynamics you also get the Bézier already derived: `d.x1` and `d.x2` are the inner control
 points' x-positions, computed once from `@curvature` and `@protraction` and clamped on the way
@@ -263,28 +252,30 @@ performs there, not with `@transition.to` as written** — `tempoAt(tempo, end)`
 says 120, and a label reading the attribute announces a ritardando the listener will never
 hear. The two agree everywhere else, so this costs nothing to get right.
 
-**2. A skipped instruction is not a gap in the previous one.** `getTempoDataOf` returns null
-when `@bpm` or `@beatLength` is absent, and the renderer then times the following notes at
+**2. A skipped instruction is not a gap in the previous one.** `tempoReadingsOf` reads null for
+a `<tempo>` without `@bpm` or `@beatLength`, and the renderer then times the following notes at
 MPM's no-tempo default of **100 quarter-bpm** — it does not extend the previous instruction.
 The same applies to a `<dynamics>` with no `@volume`, which pins its notes to velocity 100.
 Where you `continue` past a null, draw the default, not a held value.
 
 **3. An unresolvable name is a number, not an absence.** `volume="-"` with no matching
-`<dynamicsDef>` does not fail; it logs and performs **100.0**. So `Dynamics.volume` is always a
-number and you never have to render "unknown" — but if you want to _show_ that the document is
-broken, compare `volumeString` against what it resolved to, because the resolved value alone
-cannot tell you.
+`<dynamicsDef>` does not fail; it reports and performs **100.0**. So `Dynamics.volume` is always
+a number and you never have to render "unknown" — but if you want to _show_ that the document is
+broken, pass a `Report` to the reading and listen, or compare `volumeString` against what it
+resolved to, because the resolved value alone cannot tell you.
 
 ## Metrical accentuation, which needs its def
 
 An `<accentuationPattern>` carries only a `@name.ref`; the pattern and its length live on the
-`<accentuationPatternDef>` in the header. `getMetricalAccentuationDataOf(i)` does that lookup
-for you and hands back the def itself:
+`<accentuationPatternDef>` in the header. `accentuationReadingsOf` does that lookup for you and
+hands back the pattern the def reads as:
 
 ```ts
-const md = accentuationMap.getMetricalAccentuationDataOf(i);
-md?.accentuationPatternDef?.getLength(); // @length, in beats
-md?.accentuationPatternDef?.getAccentuationAt(beat);
+import { accentuationAt, accentuationReadingsOf } from 'espressivo';
+
+const [md] = accentuationReadingsOf(map, environment, view.global).filter((m) => m !== null);
+md?.accentuationPatternDef?.length; // @length, in beats
+md?.accentuationPatternDef && accentuationAt(md.accentuationPatternDef, beat);
 md?.loop; // does it repeat past its own length?
 md?.endDate; // the next <accentuationPattern>, or MAX_VALUE
 ```
@@ -294,7 +285,7 @@ If you are computing which notes a pattern covers, the renderer's rule
 
 ```
 covered  ⟺  date < md.endDate  AND  (md.loop  OR  date < md.startDate + patternLengthTicks)
-patternLengthTicks = def.getLength() * 4 * ppq / timeSignatureDenominator
+patternLengthTicks = md.accentuationPatternDef.length * 4 * ppq / timeSignatureDenominator
 ```
 
 Note both halves. `@length` is in **beats relative to the time-signature denominator**, not in
@@ -302,33 +293,21 @@ ticks — the tick conversion needs the ppq _and_ the denominator in force, so `
 right only at 720 ppq in a `/4` metre. And the next instruction bounds the span regardless of
 length or loop.
 
+A pattern whose style is in scope but defines no pattern of its name reads with a null
+`accentuationPatternDef`, and **aborts the render**, as it does in meico; one with no style in
+scope at all reads null and is skipped. A viewer can show the first as broken and the second as
+inert.
+
 ## What this is not
 
-**Not free for a browser bundle.** The object model is a connected graph of classes — a map
-reaches its styles, which reach their defs — so importing one entry point pulls in far more
-than the four facade functions do. A real migration measured **~384 kB → ~408 kB gzip** when it
-moved from a plain-data reader to this API. That is the honest price of reading through the
-renderer's own code instead of a parallel implementation of it, and for that consumer it was
-not a close call: the same change fixed a whole instruction type that had been silently
-returning nothing. But if your consumer only ever converts and renders, stay on `src/api/**`,
-which is much smaller.
+**Not a parity claim.** Nothing here is new behaviour, so nothing here is new risk: the readings
+are the readers the byte-equivalence suite already drives on every fixture through `perform`.
+`PARITY.md` is unchanged by this guide.
 
-**Not a plain-data boundary.** The classes hold live XOM `Element`s and are outside RULE F1 —
-`structuredClone` will not carry a `Performance` to a worker. The resolved instructions
-(`Tempo`, `Dynamics`, `Movement`, `Rubato`, `MetricalAccentuation`) _are_ plain readonly fields
-and do survive the trip; the classes they came from do not. If you need plain data across a
-boundary, that is what the record and `src/api/**` are for.
-
-**Not byte-faithful to your input.** `new Mpm(text)` repairs as it parses — every map is
-re-sorted by date, `rubatoDef` gains attributes, `accentuationPatternDef` gains `length="4"`
-where it declared none. Serializing it back gives you a normalized document, not the one you
-passed in. Where that matters — a diff, a round trip, anything asserting on bytes — use the
-record, `canonicalMpm` or the expression facade, which read without repairing for exactly this
-reason.
-
-**Not a parity claim.** Nothing here is new behaviour, so nothing here is new risk: these are
-the accessors the byte-equivalence suite already drives on every fixture. `PARITY.md` is
-unchanged by this guide.
+**Not the ornaments.** An `<ornament>` is performed against the notes of the score it ornaments,
+so there is no reading of an ornamentation map without one; `perform` renders them, and the
+ornament records and what their definitions read as (`OrnamentDefinition`) are data like any
+other.
 
 ## Reference
 
@@ -338,8 +317,10 @@ Exported from the package root:
   `PerformanceRecord`, `PartRecord`, `MapRecord`, `InstructionRecord` and the other record
   types; `Field`, `Malformed`, `isMalformed`, `NodeRef`; `TemporalText`, `WrittenSuffix`;
   what a definition and an ornament read as: `ArticulationModifiers`, `AccentuationPattern`,
-  `RubatoDefinition`, `OrnamentDefinition`, `OrnamentSpread`, `PerformedFrame`,
-  `GradientEndpoints`, `OrnamentPoolNote`
+  `AccentuationTuple`, `accentuationAt`, `RubatoDefinition`, `OrnamentDefinition`,
+  `OrnamentSpread`, `PerformedFrame`, `GradientEndpoints`, `OrnamentPoolNote`,
+  `OrnamentPitchSpec`, `NoteOffShift`, `OrnamentAlignment`, `FrameFormat`; `distributionOf`,
+  `UnknownDistributionFamily`
 - **MSM record** — `readMsm`, `writeMsm`, `MsmRead`, `MsmReadError`, `MsmLayout`;
   `MsmRecord`, `MsmGlobalRecord`, `MsmPartRecord`, `MsmDatedRecord`, `MsmMapRecord`,
   `MsmEntryRecord`; `exportMidi`, `exportExpressiveMidi`, `fitVelocities`, `MidiExportOptions`
@@ -347,18 +328,14 @@ Exported from the package root:
   `globalEnvironmentOf`, `partEnvironmentsOf`, `environmentsOf`, `EnvironmentView`,
   `pulsesPerQuarterOf`, `orderedEntriesOf`, `OrderedEntry`, `findStyleDef`, `resolveLevel`,
   `LevelReading`, `partIdentityOf`, `isRenderablePart`, `midiPlacementOf`
+- **Readings** — `tempoReadingsOf`, `dynamicsReadingsOf`, `movementReadingsOf`,
+  `rubatoReadingsOf`, `articulationReadingsOf`, `accentuationReadingsOf`
 - **Render and edit** — `perform`, `performedLayout`, `Performer`, `RenderOptions`, `Report`;
   `applyEdits`, `editTo`, `Edit`, `EditValue`, `EngineFault`
-- **Navigation** — `Mpm`, `Performance`, `Global`, `Part`, `Header`, `Dated`, `Metadata`
-- **Maps** — `GenericMap` and `TempoMap`, `DynamicsMap`, `ArticulationMap`, `MovementMap`,
-  `RubatoMap`, `MetricalAccentuationMap`, `AsynchronyMap`, `ImprecisionMap`, `OrnamentationMap`;
-  plus `MapKind`, `MAP_KINDS`, `isMapKind`, `mapOfKind`
-- **Styles and defs** — `Style`, `StyleKind`, `styleOfKind`, `numericBpmValue`,
-  `numericDynamicsValue`; `TempoDef`, `DynamicsDef`, `ArticulationDef`, `RubatoDef`,
-  `AccentuationPatternDef`, `OrnamentDef`, `TemporalSpread`, `DynamicsGradient`
 - **Resolved instructions** — `Tempo`, `TempoLevel`, `Dynamics`, `Movement`, `Rubato`,
   `Articulation`, `MetricalAccentuation`, `Ornament`, `Distribution`; with `tempoAt`,
-  `dynamicsAt`, `positionAt`, `isConstantDynamics`, `subNoteDynamicsSegment`, `movementSegment`
+  `dynamicsAt`, `positionAt`, `rubatoAt`, `isConstantDynamics`, `subNoteDynamicsSegment`,
+  `movementSegment`
 - **Curve geometry** — `innerControlPointsXPositions`, `bezierPoint`, `sampleSegment`,
   `tForDate`, `CurvePoint`
 - **Names** — `TEMPO_MAP`, `DYNAMICS_MAP`, … and the six `*_STYLE` collection names

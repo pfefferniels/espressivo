@@ -108,18 +108,6 @@ export function dynamicsSpansOf(
   });
 }
 
-/** The latest dynamics dated at or before `date`, or null where there is none. O(entries). */
-export function dynamicsAtOrBefore(
-  instructions: DynamicsInstructions,
-  date: number,
-): Dynamics | null {
-  return (
-    instructions.dynamics.findLast(
-      (reading) => reading.value !== null && reading.value.startDate <= date,
-    )?.value ?? null
-  );
-}
-
 /**
  * The volume curve of one sub-note span, sampled every two ticks, its first event mandatory,
  * each a new `<volume>` entry. O(span length).

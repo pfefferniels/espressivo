@@ -773,8 +773,8 @@ export function scopeSides(
 
 /**
  * `Performance.getCorrespondingPart`, on the comparison's scopes: `@number`, then `@name`, by the
- * renderer's own rule (`correspondingPart`). Only renderable part scopes are candidates, which is
- * `Part.fromXml` failing for the rest.
+ * renderer's own rule (`correspondingPart`). Only renderable part scopes are candidates
+ * (`isRenderablePart`).
  *
  * The name fallback is the renderer's second lookup and it is why a score whose parts carry no
  * `@number` still performs against an MPM that names its parts.
