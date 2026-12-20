@@ -35,7 +35,7 @@ import { spreadChords } from '../../render/ornamentTransformers.js';
  *
  * ## Where it sits in the pipeline
  *
- * `OrnamentationMap.apply` walks its entries once. A v2 ornament takes the untouched v2 path
+ * `applyOrnaments` walks its ornaments once. A v2 ornament takes the untouched v2 path
  * (the byte gate). A v3 ornament is *prepared* here during the walk
  * ({@link prepareOrnament} — resolution, expansion, frame reading, all read-only on the
  * score) and *instantiated* here after the walk ({@link instantiateOrnaments}). The two-phase
@@ -55,7 +55,7 @@ import { spreadChords } from '../../render/ornamentTransformers.js';
  *
  * Nothing here generates notes for an ornament that names none to generate
  * (`generatesNotesOf` is the gate; {@link chordSpacing} serves the others), nothing throws (RULE E1: every rejection logs its reason and returns), and nothing outside
- * the MSM clone `Performance.perform` opened is mutated (mutation boundary 3).
+ * the MSM clone `perform` opened is mutated (mutation boundary 3).
  */
 
 /**

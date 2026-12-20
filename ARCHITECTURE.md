@@ -161,8 +161,8 @@ draw of a render follows this, the per-chord shake of `ImprecisionMap` included.
 seed is spread with `deriveSeed(seed, ordinal, impIndex)` from `src/mpm/RenderOptions.ts`, and that
 argument order is normative: reordering it changes every seeded render.
 
-RULE F8 (render options). `RenderOptions` travels from the facade through
-`Msm.exportExpressiveMidi` into `Performance.perform`, which builds one `RenderContext` per call and
+RULE F8 (render options). `RenderOptions` travels from the facade, directly or through
+`Msm.exportExpressiveMidi`, into `perform`, which builds one `RenderContext` per call and
 passes it down to the render passes. `src/msm/` only type-imports it (RULE M1), so every default is
 resolved inside `src/mpm/` at its point of use.
 
@@ -234,8 +234,8 @@ inside one of these boundaries:
 1. a XomTypes document tree;
 2. one `convertMei` call: the private MEI copy it preprocesses, and each movement's
    `MovementContext`;
-3. `Performance.perform` and its render passes, on the clone `perform` makes first; the caller's
-   `Msm` is never written. A pass over a table of performed notes writes no tree and no row it is
+3. `perform` (`src/mpm/render/perform.ts`) and its render passes, on the clone `perform` makes
+   first; the caller's `Msm` is never written. A pass over a table of performed notes writes no tree and no row it is
    given (boundary 7). Each scope reads the maps it renders into tables once and writes them onto
    the clone once (`writePerformedNotes`); in between, only the voices stage, appending the maps
    it makes, and the ornament passes that make notes write the clone;
@@ -376,9 +376,10 @@ and no inheritance or incidental data structures. In order:
    reads the MPM text once with `readMpm`, the transform plans its edits as values (a node's
    `NodeRef`, an attribute, a value) on the record, amends the record with them by path copy
    (`applyEdits` in `src/expression/edits.ts`), and the facade writes the result once with
-   `writeMpm`; an edit is due only where the value changes. Remaining: the renderer, which reads
-   and writes MPM through the `Mpm` class family and `src/mpm/read/`; and MSM, which has no
-   record. A map nested in another map, or a style collection in another, which no schema-valid
+   `writeMpm`; an edit is due only where the value changes. So does the renderer: the facade
+   reads the MPM text once with `readMpm`, and `perform` (`src/mpm/render/perform.ts`) renders a
+   performance record, each scope reading the record of every map it renders under once and each
+   style's definitions read once per render. Remaining: MSM, which has no record. A map nested in another map, or a style collection in another, which no schema-valid
    document has, is one of its own in the record, as the renderer's `Dated` and `Header` index it
    (RULE E1).
 2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
@@ -407,15 +408,16 @@ and no inheritance or incidental data structures. In order:
    a pass: dynamics, metrical accentuation and a global map's figure loudness
    (`src/mpm/render/velocity.ts`), articulation (`src/mpm/render/articulation.ts`), rubato
    (`src/mpm/render/rubato.ts`), ornamentation's markers (`src/mpm/render/ornamentation.ts`), tempo
-   (`TempoMap.renderTempo`), asynchrony (`src/mpm/render/asynchrony.ts`), the millisecond halves of
-   articulation and ornamentation, and imprecision (`ImprecisionMap.renderImprecision`) map the
+   (`src/mpm/render/tempo.ts`), asynchrony (`src/mpm/render/asynchrony.ts`), the millisecond halves
+   of articulation and ornamentation, and imprecision (`src/mpm/render/imprecision.ts`) map the
    tables of `src/mpm/render/performedNotes.ts`. Each scope reads every map it renders into a table
-   once and writes the tables back once, after its last pass; the `render*ToMap` adapters, which
-   read one map, run one pass and write it back, serve callers outside `Performance`. Remaining:
+   once and writes the tables back once, after its last pass; the map classes' `render*ToMap`
+   adapters, which read one map, run one pass and write it back, serve callers outside `perform`.
+   Remaining:
    the ornament passes that make notes run on the tree, the global ones before the parts are read
    and a part's own bracketed by a write-back and a re-read of its score. Moving them needs a
    generated note as a row without an element, which the write-back inserts where
-   `OrnamentationMap.apply` inserts it. A row holds numbers, read in one scan of its element; it
+   `applyOrnaments` (`src/mpm/render/ornaments.ts`) inserts it. A row holds numbers, read in one scan of its element; it
    also still holds the element, for the write-back, which move 1 lifts into the XML adapter. The
    write-back writes each slot as `String` spells it, where the element carries the attribute or
    not, and a pass copies a row it changes once, however many slots it writes (`Revision`).

@@ -138,7 +138,7 @@ export function principalNoteId(ornament: Ornament): string | null {
  *
  * The empty return is the Java reference's too (OrnamentData.java, where a TODO marks the
  * spot): a v2 ornament only ever *modifies* the notes it was given, so there is nothing for the
- * caller to add and the `for (const chord of …)` loop in `OrnamentationMap.apply` is dead.
+ * caller to add and the chord loop in `applyOrnaments` is dead for it.
  * {@link applyGeneratedOrnament} fills it.
  *
  * The transformers mutate the caller's note elements.

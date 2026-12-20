@@ -73,12 +73,11 @@
  *
  * ## The style is carried, and a failed switch behaves differently per SCOPE
  *
- * `OrnamentationMap.apply` assigns `style = localHeader.getStyleDef(…)` UNCONDITIONALLY when a
- * local header exists, so a failed lookup overwrites the carried style with null; with no local
- * header that assignment never runs and the guarded global lookup fires only while `style` is
- * still null. `Part.readFrom` creates a header for every part and `Dated.addMap`
- * binds the local slot to it, so part-local maps always take the first branch and maps in
- * `<global>` always take the second — the hazard class in a fifth shape. Two measured
+ * The renderer (`readOrnamentationInstructions`, after meico's `OrnamentationMap`) looks a
+ * part's map's switch up UNCONDITIONALLY, so a failed lookup overwrites the carried style with
+ * null; in the global map the lookup fires only while the style is still null. Part-local maps
+ * always take the first branch and maps in `<global>` always take the second — the hazard class
+ * in a fifth shape. Two measured
  * consequences, both reproduced here:
  *
  * - a `<style>` naming a style that does not exist SKIPS every later ornament in a part-local
@@ -357,7 +356,7 @@ export function readOrnamentAtoms(
   const atoms: OrnamentAtom[] = [];
   const notes: OrnamentAtomNote[] = [];
 
-  // The style is CARRIED across entries, exactly as `OrnamentationMap.apply` carries it —
+  // The style is CARRIED across entries, exactly as `readOrnamentationInstructions` carries it —
   // a per-entry lookup gets both scope branches wrong.
   let carried: StyleDefRecord | null = null;
 

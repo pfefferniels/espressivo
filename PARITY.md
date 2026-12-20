@@ -859,7 +859,7 @@ renderer's own `<position>` events at the inheriting date against it.
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Item                      | fixed 2026-11-09, on the maintainer's request                                                                      |
 | Java                      | `OrnamentationMap.java`, the v2 chord sequence: one single-note chord per note                                     |
-| TypeScript                | `src/mpm/elements/maps/unisons.ts`, called from `OrnamentationMap.apply`                                           |
+| TypeScript                | `src/mpm/elements/maps/unisons.ts`, called from `applyOrnaments` (`src/mpm/render/ornaments.ts`)                   |
 | Guard tests               | `tests/mpm/elements/OrnamentationMap.test.ts`, "unisons share a slot"; `tests/mpm/elements/maps/unisons.test.ts`   |
 | Reachable from a fixture? | No — no fixture has two notes of one pitch at the date of a v2 ornament, and no v2 `note.order` names a note twice |
 
@@ -2091,26 +2091,29 @@ velocity onto the pool.
 
 ## 12. The renderer reads the MPM record
 
-Every render pass reads the record of its map (`src/mpm/record/`), the reading the comparison
-and the expression transform take, through the readers of `src/mpm/render/`; pass one of
-ornamentation performs each ornament's definition as `ornamentDefinitionOf` reads it. A map reaches its
-pass as `GenericMap.renderReading` reads it: its record, and the styles of the environment it
-belongs to. The record holds a number by its value and not its spelling, and finds an attribute
-by `attribute`'s namespace priority (no namespace, then the element's own, then XML's). Where an
-element reader read the text, the renderer now reads what the record holds. No reference fixture
-holds an input below, and the gate is unchanged; each row is pinned by a test that fails on the
-element readers.
+The render reads the performance's record (`perform` in `src/mpm/render/perform.ts`), the reading
+the comparison and the expression transform take: each scope reads the record of every map it
+renders under once, through the readers of `src/mpm/render/`, and pass one of ornamentation
+performs each ornament's definition as `ornamentDefinitionOf` reads it. The facade reads the MPM
+text once with `readMpm`, and the map classes' own render methods read their element as a record
+(`GenericMap.renderReading`). The record holds a number by its value and not its spelling, and
+finds an attribute by `attribute`'s namespace priority (no namespace, then the element's own, then
+XML's). Where an element reader read the text, the renderer now reads what the record holds. No
+reference fixture holds an input below, and the gate is unchanged; each row is pinned by a test
+that fails on the element readers.
 
-| Input                                                                                               | Reading before                       | Reading now                                                                  |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------- |
-| `bpm="120.0"` under a style holding `<tempoDef name="120.0">`; likewise `@volume`, `@transition.to` | that definition                      | the number 120: a level that reads as a number names the definition `"120"`  |
-| `bpm="120.0"` under a style holding `<tempoDef name="120">`                                         | the number 120                       | that definition                                                              |
-| a `distribution.*` with `x:limit.lower`, `x` bound to a foreign namespace                           | read as `@limit.lower`               | absent                                                                       |
-| `seed="1e3"` on a `distribution.*`                                                                  | seed 1, as `parseInt` reads the text | seed 1000, the number's value                                                |
-| the articulation whose date its referee note does not share, quoted in the diagnostic               | the element as written               | the record: each number as `String` spells it, the attributes in table order |
+| Input                                                                                               | Reading before                       | Reading now                                                                        |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `bpm="120.0"` under a style holding `<tempoDef name="120.0">`; likewise `@volume`, `@transition.to` | that definition                      | the number 120: a level that reads as a number names the definition `"120"`        |
+| `bpm="120.0"` under a style holding `<tempoDef name="120">`                                         | the number 120                       | that definition                                                                    |
+| a `distribution.*` with `x:limit.lower`, `x` bound to a foreign namespace                           | read as `@limit.lower`               | absent                                                                             |
+| `seed="1e3"` on a `distribution.*`                                                                  | seed 1, as `parseInt` reads the text | seed 1000, the number's value                                                      |
+| the articulation whose date its referee note does not share, quoted in the diagnostic               | the element as written               | the record: each number as `String` spells it, the attributes in table order       |
+| a definition the reader repairs or refuses, such as `<rubatoDef intensity="0">`                     | reported when `new Mpm` parses it    | reported to `onDiagnostic` once a render, by the first map that looks its style up |
 
 _Pinned:_ `tests/mpm/render/recordReadings.test.ts`, which also holds that a distribution
-attribute in the MPM namespace is read as before.
+attribute in the MPM namespace is read as before, and that a map nested in another map is a map of
+its own and shadows the one of its local name before it, as `Dated` indexes it.
 
 The render writes nothing into the MPM. A note-generating ornament no longer leaves the
 `note.order.perf` attribute on its `<ornament>`, the expanded sequence written back for

@@ -71,7 +71,7 @@ export const DEFAULT_MOVEMENT_SAMPLE_MAX_STEP = 0.1 as Normalized;
 export const DEFAULT_EXPAND_ORNAMENTS = true;
 
 /**
- * Per-render, per-call state. Created in {@link Performance.perform} and passed by
+ * Per-render, per-call state. Created in `perform` (`src/mpm/render/perform.ts`) and passed by
  * reference down the render chain; never stored on a class, a module or `globalThis`.
  *
  * {@link streamOrdinal} is mutable by design and is the one exception the immutability

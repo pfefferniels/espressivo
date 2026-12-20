@@ -10,6 +10,34 @@ import { Element, Attribute } from '../../../src/xml/XomTypes.js';
 
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
+// One entry per run of the asynchrony or imprecision pass over a table, or per imprecision pass
+// skipped for a missing map, in the order the render runs them ("stage order" below).
+const passes = vi.hoisted((): string[] => []);
+vi.mock('../../../src/mpm/render/asynchrony.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/mpm/render/asynchrony.js')>();
+  return {
+    ...actual,
+    renderAsynchrony: (...args: Parameters<typeof actual.renderAsynchrony>) => {
+      passes.push('asynchrony');
+      return actual.renderAsynchrony(...args);
+    },
+  };
+});
+vi.mock('../../../src/mpm/render/imprecision.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/mpm/render/imprecision.js')>();
+  return {
+    ...actual,
+    renderImprecision: (...args: Parameters<typeof actual.renderImprecision>) => {
+      passes.push('imprecision');
+      return actual.renderImprecision(...args);
+    },
+    skipImprecision: (...args: Parameters<typeof actual.skipImprecision>) => {
+      passes.push('imprecision skipped');
+      actual.skipImprecision(...args);
+    },
+  };
+});
+
 /** An MSM with one part, notes at 0 and ppq, ids n1/n2. */
 function makeMsm(ppq = 720, partNumber = 1, partName = 'Piano'): Msm {
   const msm = Msm.createMsm('Test', 'msm-id', ppq);
@@ -711,27 +739,10 @@ describe('Performance', () => {
         imprecision.addDistributionUniform(0, -30, 30);
         p.getGlobal()!.getDated()!.addMap(imprecision);
 
-        // One entry per run of a pass over a table, or per pass skipped for a missing map.
-        const order: string[] = [];
-        const asynchronyOnTable = asynchrony.renderAsynchrony.bind(asynchrony);
-        vi.spyOn(asynchrony, 'renderAsynchrony').mockImplementation((notes) => {
-          order.push('asynchrony');
-          return asynchronyOnTable(notes);
-        });
-        const imprecisionOnTable = imprecision.renderImprecision.bind(imprecision);
-        vi.spyOn(imprecision, 'renderImprecision').mockImplementation((notes, ...rest) => {
-          order.push('imprecision');
-          return imprecisionOnTable(notes, ...rest);
-        });
-        const skip = imprecision.skipImprecision.bind(imprecision);
-        vi.spyOn(imprecision, 'skipImprecision').mockImplementation((ctx) => {
-          order.push('imprecision skipped');
-          skip(ctx);
-        });
-
+        passes.length = 0;
         p.perform(msm, { seed: 7 });
 
-        expect(order).toEqual([
+        expect(passes).toEqual([
           'asynchrony', // the global pedalMap
           'imprecision', //  "     "     "
           'imprecision skipped', // the part has no pedalMap, but takes its stream ordinal

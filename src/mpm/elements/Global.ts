@@ -15,7 +15,7 @@ import { Dated } from './Dated.js';
  * Structurally it is just a {@link Header} plus a {@link Dated} — the same pair a
  * {@link Part} owns, one level up. During rendering, a part uses its own map of a given
  * type if it has one and falls back to the global map otherwise; see
- * {@link Performance.perform}. Both children are created if the source XML lacks them, so a
+ * `perform` (`src/mpm/render/perform.ts`). Both children are created if the source XML lacks them, so a
  * `Global` always has a header and a dated.
  */
 export class Global extends AbstractXmlSubtree {

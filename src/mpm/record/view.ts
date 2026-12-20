@@ -9,7 +9,8 @@
  */
 import { DYNAMICS_STYLE, TEMPO_STYLE } from '../names.js';
 import { elementAt, filterMap, optionAt, scanl } from '../../prelude/index.js';
-import { javaDouble, parsedNumber } from './read.js';
+import { javaDouble, lenientValue, parsedNumber } from './read.js';
+import { PART_TABLE, PERFORMANCE_TABLE } from './tables.js';
 import { isMalformed } from './fields.js';
 import type { PartIdentity } from '../read/parts.js';
 import type {
@@ -27,6 +28,9 @@ import type {
   StyleSwitchRecord,
   TempoDefRecord,
 } from './document.js';
+
+/** The resolution of a performance that declares none, as MPM documents it. */
+export const DEFAULT_PULSES_PER_QUARTER = 720;
 
 /** Which environment of a performance: its `<global>` or one of its `<part>`s. */
 export type EnvironmentScope = 'global' | 'part';
@@ -118,17 +122,54 @@ export function headerEnvironmentOf(
 }
 
 /**
+ * The global environment of `performance`: its first `<global>`, or an empty environment where it
+ * has none. O(maps + collections).
+ */
+export function globalEnvironmentOf(performance: PerformanceRecord): EnvironmentView {
+  return environmentOf('global', null, null, performance.global);
+}
+
+/** The environments of the parts of `performance`, in document order. O(nodes). */
+export function partEnvironmentsOf(performance: PerformanceRecord): readonly EnvironmentView[] {
+  return performance.parts.map((part, partIndex) => environmentOf('part', partIndex, part, part));
+}
+
+/** `performance`, the `index`-th of its document, with its environments. O(nodes). */
+function performanceViewOf(performance: PerformanceRecord, index: number): PerformanceView {
+  return {
+    index,
+    name: performance.name ?? '',
+    performance,
+    global: globalEnvironmentOf(performance),
+    parts: partEnvironmentsOf(performance),
+  };
+}
+
+/**
  * The performances of `record`, in document order, each with its environments, as
  * the renderer reads a document. O(nodes).
  */
 export function performancesOf(record: MpmRecord): readonly PerformanceView[] {
-  return record.performances.map((performance, index) => ({
-    index,
-    name: performance.name ?? '',
-    performance,
-    global: environmentOf('global', null, null, performance.global),
-    parts: performance.parts.map((part, partIndex) => environmentOf('part', partIndex, part, part)),
-  }));
+  return record.performances.map(performanceViewOf);
+}
+
+/**
+ * The performances the renderer renders, in document order: those with a non-empty `@name`,
+ * which `Performance.fromXml` refuses a `<performance>` without. O(nodes).
+ */
+export function renderedPerformancesOf(record: MpmRecord): readonly PerformanceView[] {
+  return performancesOf(record).filter((performance) => performance.name !== '');
+}
+
+/**
+ * The resolution the renderer gives `performance`: `@pulsesPerQuarter` under `parseInt`, 720
+ * where absent. O(1).
+ */
+export function pulsesPerQuarterOf(performance: PerformanceRecord): number {
+  const declared = performance.pulsesPerQuarter;
+  return declared === null
+    ? DEFAULT_PULSES_PER_QUARTER
+    : lenientValue(PERFORMANCE_TABLE.attributes.pulsesPerQuarter.codec, declared);
 }
 
 /** Global first, then the parts in document order. O(parts). */
@@ -321,6 +362,22 @@ export function partIdentityOf(part: PartRecord): PartIdentity {
   return {
     number: number === null ? NaN : isMalformed(number) ? parseInt(number.malformed) : number,
     name: part.name ?? '',
+  };
+}
+
+/** Where an MSM part is looked for by `part`'s MIDI placement (`Msm.getPart`). */
+export interface MidiPlacement {
+  readonly midiChannel: number;
+  readonly midiPort: number;
+}
+
+/** `@midi.channel` and `@midi.port` of `part` under `parseInt`, NaN where absent. O(1). */
+export function midiPlacementOf(part: PartRecord): MidiPlacement {
+  const { midiChannel, midiPort } = PART_TABLE.attributes;
+  return {
+    midiChannel:
+      part.midiChannel === null ? NaN : lenientValue(midiChannel.codec, part.midiChannel),
+    midiPort: part.midiPort === null ? NaN : lenientValue(midiPort.codec, part.midiPort),
   };
 }
 

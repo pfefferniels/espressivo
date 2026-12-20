@@ -7,6 +7,10 @@ import { describe, it, expect } from 'vitest';
 import { performMsmToData } from '../../../src/api/index.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
+import { readMpm } from '../../../src/mpm/record/xml.js';
+import { perform } from '../../../src/mpm/render/perform.js';
+import { elementAt } from '../../../src/prelude/index.js';
+import { okValue } from '../../support/result.js';
 
 const MSM = [
   '<?xml version="1.0"?>',
@@ -98,5 +102,48 @@ describe('a diagnostic that quotes an instruction', () => {
     new Mpm(mpm).getPerformance(0)?.perform(new Msm(MSM), { onDiagnostic: (m) => reports.push(m) });
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain('date="1440" noteid="#b" relativeDuration="2"');
+  });
+});
+
+describe('a definition the reader repairs', () => {
+  it('is reported once a render, by the first map that looks its style up', () => {
+    const mpm = mpmOf(
+      '<rubatoStyles><styleDef name="s"><rubatoDef name="r" frameLength="720" intensity="0"/></styleDef></rubatoStyles>',
+      '<rubatoMap><style date="0" name.ref="s"/><rubato date="0" name.ref="r"/>' +
+        '<style date="720" name.ref="s"/><rubato date="720" name.ref="r"/></rubatoMap>',
+    );
+    const performance = elementAt(okValue(readMpm(mpm)).record.performances, 0, 'the performance');
+    const reports: string[] = [];
+    perform(performance, new Msm(MSM), { onDiagnostic: (m) => reports.push(m) });
+    expect(reports).toEqual(['Invalid rubato intensity = 0.0 is set to 0.01.']);
+  });
+});
+
+describe('a map nested in another map', () => {
+  /** Each performed note's velocity, in score order. */
+  const velocities = (dated: string): number[] =>
+    performMsmToData({ msm: MSM, mpm: mpmOf('', dated) }, { seed: 1 }).parts.flatMap((part) =>
+      part.notes.map((note) => note.velocity),
+    );
+  const dynamics = '<dynamicsMap><dynamics date="0" volume="30"/></dynamicsMap>';
+
+  it('is a map of its own, as `Dated` indexes it, wherever it sits', () => {
+    const tempo = (inner: string) =>
+      `<tempoMap><tempo date="0" bpm="120" beatLength="0.25">${inner}</tempo></tempoMap>`;
+    expect(velocities(dynamics)).toEqual([30, 30, 30]);
+    expect(velocities(`<tempoMap>${dynamics}</tempoMap>`)).toEqual([30, 30, 30]);
+    expect(velocities(tempo(dynamics))).toEqual([30, 30, 30]);
+  });
+
+  it('shadows the map of its local name that precedes it', () => {
+    expect(
+      onsets(
+        mpmOf(
+          '',
+          '<tempoMap><tempo date="0" bpm="60" beatLength="0.25"/>' +
+            '<tempoMap><tempo date="0" bpm="120" beatLength="0.25"/></tempoMap></tempoMap>',
+        ),
+      ),
+    ).toEqual([0, 500, 1000]);
   });
 });

@@ -79,7 +79,7 @@ export function containerOf(dimension: ComparisonDimension): string {
 
 /**
  * Whether `scope`'s ornamentation map is the part's own rather than the global one it inherits —
- * the branch `OrnamentationMap.apply` takes on whether a local header exists.
+ * the branch `readOrnamentationInstructions` takes on whether its map is a part's.
  */
 export function ornamentationScopeOf(scope: ComparisonScope): 'part' | 'global' {
   return scope.scope === 'part' && scope.environment.maps.has(ORNAMENTATION_MAP)

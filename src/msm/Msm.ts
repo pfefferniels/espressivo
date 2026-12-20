@@ -43,8 +43,16 @@ import type {
 import { Midi } from '../midi/Midi.js';
 import { Sequence, Track } from '../midi/MidiTypes.js';
 import * as EventMaker from '../midi/EventMaker.js';
-import type { Performance } from '../mpm/elements/Performance.js';
 import type { RenderOptions } from '../mpm/RenderOptions.js';
+
+/**
+ * What applies a performance to an MSM: an augmented copy of `msm`, `msm` left as it is.
+ * `Performance` is one; the facade binds a performance record to `perform` in
+ * `src/mpm/render/perform.ts`.
+ */
+export interface Performer {
+  perform(msm: Msm, options?: RenderOptions): Msm;
+}
 
 /**
  * Strip the extension from a filename. Module-local rather than the shared
@@ -121,7 +129,7 @@ function recordRepetitionId(repetitionIDs: Map<string, string>, copy: Element, r
  * - {@link exportMidi} — the score as written. Dates are MSM ticks, one tempo event, one
  *   velocity for every note.
  * - {@link exportExpressiveMidi} — the score as performed. Expects the `milliseconds.date` /
- *   `milliseconds.date.end` / `velocity` attributes that {@link Performance.perform} writes, and
+ *   `milliseconds.date.end` / `velocity` attributes that a {@link Performer} writes, and
  *   reads those instead of `date`/`duration`.
  *
  * The document is `<msm>` → one `<global>` plus one `<part>` per instrument; each of those is
@@ -298,7 +306,7 @@ export class Msm {
    * subtree, re-parses it with `DOMParser`, and maps each hit back by sibling-index path, so the
    * three attributes cost a full document round trip (7x–60x this loop, per fixture). The early
    * return above is why nothing noticed — every document in the corpus already has the target
-   * resolution, and `Performance.perform` is the caller that would otherwise pay it per render.
+   * resolution, and the render (`perform`) is the caller that would otherwise pay it per render.
    *
    * `getAttribute(name, '')` is what `@name` meant: local name, no namespace. Deliberately not
    * `attribute()`, which also tries the element's own namespace and the XML one and so would
@@ -928,11 +936,11 @@ export class Msm {
    * Render this MSM as expressive MIDI — the performed, millisecond-timed version.
    *
    * @param performance if given, it is applied to a copy of this MSM first
-   *   ({@link Performance.perform}) and the result is rendered; if omitted, this MSM is
+   *   ({@link Performer.perform}) and the result is rendered; if omitted, this MSM is
    *   rendered as-is and must already carry the performance attributes
    * @param generateProgramChanges true by default; ignored when `performance` is omitted,
    *   as in Java (`Msm.java:667`), because that path delegates with a hard-coded `true`
-   * @param options render knobs, passed straight through to {@link Performance.perform};
+   * @param options render knobs, passed straight through to {@link Performer.perform};
    *   ignored when `performance` is omitted, since nothing is then rendered. This layer
    *   deliberately knows nothing about their defaults — `src/msm/` may only `import type`
    *   from `src/mpm/` (RULE M1), so every default is resolved there, at the point of use
@@ -944,7 +952,7 @@ export class Msm {
    * document — see {@link readMillisecondsDateFromElement}.
    */
   exportExpressiveMidi(
-    performance?: Performance,
+    performance?: Performer,
     generateProgramChanges?: boolean,
     options?: RenderOptions,
   ): Midi {

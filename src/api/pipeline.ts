@@ -20,10 +20,15 @@ import { EventMaker } from '../midi/EventMaker.js';
 import { Mei } from '../mei/Mei.js';
 import { convertMei, DEFAULT_MEI_CONVERSION } from '../mei/Mei2MsmConverter.js';
 import type { GraceGroup as ConvertedGraceGroup } from '../mei/graceNotes.js';
-import { Msm } from '../msm/Msm.js';
-import { Mpm } from '../mpm/Mpm.js';
-import type { Performance } from '../mpm/elements/Performance.js';
+import { Msm, type Performer } from '../msm/Msm.js';
 import type { RenderOptions } from '../mpm/RenderOptions.js';
+import type { MpmRecord } from '../mpm/record/document.js';
+import {
+  pulsesPerQuarterOf,
+  renderedPerformancesOf,
+  type PerformanceView,
+} from '../mpm/record/view.js';
+import { perform } from '../mpm/render/perform.js';
 import type { Midi7Bit, Milliseconds, Ticks } from '../units.js';
 import type { Element } from '../xml/XomTypes.js';
 import { allChildElements, attribute, firstChildElement, requireAttribute } from '../xml/tree.js';
@@ -33,7 +38,7 @@ import {
   ParseError,
   PerformanceNotFoundError,
 } from './errors.js';
-import { parseOrThrow, requireXmlText, type DocumentKind } from './parse.js';
+import { parseOrThrow, readMpmText, requireXmlText, type DocumentKind } from './parse.js';
 import {
   accepted,
   allOf,
@@ -65,7 +70,7 @@ export { VERSION } from '../version.js';
 // Input parsing. Everything below this line is module-private.
 // ---------------------------------------------------------------------------
 
-/** Anything with a root element to check or serialize: `Mei`, `Msm`, `Mpm`. */
+/** Anything with a root element to check or serialize: `Mei`, `Msm`. */
 interface Rooted {
   getRootElement(): Element;
 }
@@ -106,11 +111,12 @@ function parseMsm(msm: XmlText): Msm {
   return doc;
 }
 
-function parseMpm(mpm: XmlText): Mpm {
-  requireXmlText('MPM', mpm);
-  const doc = parseOrThrow('MPM', () => new Mpm(mpm));
-  checkParsed(doc, 'MPM', 'mpm');
-  return doc;
+/**
+ * Reads MPM text into its record, once.
+ * @throws {ParseError} when the text is not a well-formed `<mpm>` document
+ */
+function parseMpm(mpm: XmlText): MpmRecord {
+  return readMpmText('MPM', mpm).record;
 }
 
 /** A converted grace group as plain, branded facade data (RULE F1, U3). */
@@ -202,26 +208,38 @@ function toRenderOptions(options: PerformOptions | undefined): RenderOptions {
   };
 }
 
-function selectPerformance(mpm: Mpm, which: string | number | undefined): Performance {
+/**
+ * The performance `which` picks among those the renderer renders (`renderedPerformancesOf`): by
+ * position among them for a number, the first of that name for a string, the first for none.
+ * @throws {InvalidOptionError} `which` is a number but no non-negative integer
+ * @throws {PerformanceNotFoundError} `which` picks nothing
+ */
+function selectPerformance(mpm: MpmRecord, which: string | number | undefined): PerformanceView {
   const selector = which ?? 0;
+  const performances = renderedPerformancesOf(mpm);
 
   if (typeof selector === 'number') {
     if (!Number.isInteger(selector) || selector < 0)
       throw new InvalidOptionError(
         `performance index must be a non-negative integer, got ${String(selector)}`,
       );
-    const byIndex = mpm.getPerformance(selector);
-    if (byIndex === null)
+    const byIndex = performances[selector];
+    if (byIndex === undefined)
       throw new PerformanceNotFoundError(
-        `MPM: no performance at index ${selector}; the document has ${mpm.size()}`,
+        `MPM: no performance at index ${selector}; the document has ${performances.length}`,
       );
     return byIndex;
   }
 
-  const byName = mpm.getPerformanceByName(selector);
-  if (byName === null)
+  const byName = performances.find((performance) => performance.name === selector);
+  if (byName === undefined)
     throw new PerformanceNotFoundError(`MPM: no performance named '${selector}'`);
   return byName;
+}
+
+/** `performance` bound to the render, as `Msm.exportExpressiveMidi` takes it. */
+function performerOf(performance: PerformanceView): Performer {
+  return { perform: (msm, options) => perform(performance.performance, msm, options) };
 }
 
 // ---------------------------------------------------------------------------
@@ -500,20 +518,19 @@ export function convertMeiToMsm(
  * @throws {ParseError} the text is not a well-formed `<mpm>` document
  */
 export function listPerformances(mpm: XmlText): readonly PerformanceInfo[] {
-  return parseMpm(mpm)
-    .getAllPerformances()
-    .map((performance, index) => ({
-      index,
-      name: performance.getName(),
-      ppq: performance.getPulsesPerQuarter(),
-    }));
+  return renderedPerformancesOf(parseMpm(mpm)).map((performance, index) => ({
+    index,
+    name: performance.name,
+    ppq: pulsesPerQuarterOf(performance.performance),
+  }));
 }
 
 /**
  * Apply an MPM performance to an MSM. Returns the augmented (performed) MSM as text.
  *
- * The input MSM is not touched: the interior performs on a clone (`Performance.perform`
- * opens with `msm.clone()`), and the caller's value is a string anyway (RULE I3(a)).
+ * The input MSM is not touched: the interior performs on a clone (`perform` opens with
+ * `msm.clone()`), and the caller's value is a string anyway (RULE I3(a)). The MPM is read once,
+ * into its record, and rendered from it.
  *
  * @throws {ParseError} either input is not well-formed, or has the wrong root element
  * @throws {PerformanceNotFoundError} `options.performance` names/indexes nothing
@@ -529,7 +546,7 @@ export function performMsm(
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
 
-  return serialize(performance.perform(msm, renderOptions));
+  return serialize(perform(performance.performance, msm, renderOptions));
 }
 
 /**
@@ -563,7 +580,7 @@ export function performMsmToData(
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
 
-  return readPerformanceData(performance.perform(msm, renderOptions));
+  return readPerformanceData(perform(performance.performance, msm, renderOptions));
 }
 
 /**
@@ -636,7 +653,11 @@ export function renderExpressiveMidi(
     const renderOptions = toRenderOptions(options);
     const performance = selectPerformance(mpm, options?.performance);
 
-    midi = msm.exportExpressiveMidi(performance, generateProgramChanges, renderOptions);
+    midi = msm.exportExpressiveMidi(
+      performerOf(performance),
+      generateProgramChanges,
+      renderOptions,
+    );
   }
 
   return midi.exportMidi();

@@ -15,7 +15,7 @@ import type { RelatedResource } from './elements/metadata/RelatedResource.js';
  * @author Axel Berndt.
  *
  * An MPM document is `<mpm>` → optional `<metadata>` plus one or more `<performance>`
- * elements. A performance is the unit that gets *rendered*: {@link Performance.perform}
+ * elements. A performance is the unit that gets *rendered*: `perform` (`src/mpm/render/perform.ts`)
  * turns a symbolic MSM into a millisecond-timed, expressive one. This class is only the
  * document shell around them — parsing, lookup and add/remove.
  *

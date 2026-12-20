@@ -780,7 +780,7 @@ function articulationEditPlan(
 /**
  * the atoms, with the map SCOPE decided so that both endpoints stay exact.
  *
- * `OrnamentationMap.apply` branches on whether a local header exists (the defect 8: in a
+ * `readOrnamentationInstructions` branches on whether its map is a part's (the defect 8: in a
  * global map every `<style>` after the first successful one is ignored outright), so the scope is
  * a property of the MAP rather than of an entry — and a state holding instructions from both
  * documents has no single one. A state carrying any A instruction takes A's scope and one
