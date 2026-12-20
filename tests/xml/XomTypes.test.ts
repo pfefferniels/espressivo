@@ -130,6 +130,19 @@ describe('Element', () => {
     expect(el.getAttributeCount()).toBe(1);
   });
 
+  it('puts an attribute in place of one of its name and namespace alone', () => {
+    const XML = 'http://www.w3.org/XML/1998/namespace';
+    const el = new Element('note');
+    el.addAttribute(new Attribute('xml:id', XML, 'n1'));
+    el.addAttribute(new Attribute('dur', '4'));
+    el.putAttribute(new Attribute('id', 'a'));
+    el.putAttribute(new Attribute('dur', '8'));
+    expect(el.getAttributeValue('id', XML)).toBe('n1');
+    expect(el.getAttributeValue('id', '')).toBe('a');
+    expect(el.getAttributeValue('dur')).toBe('8');
+    expect(el.getAttributeCount()).toBe(3);
+  });
+
   it('should remove an attribute by reference', () => {
     const el = new Element('note');
     const a = new Attribute('dur', '4');

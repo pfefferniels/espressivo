@@ -12,7 +12,16 @@
  * Reading and writing both walk it, so the two cannot disagree on what a node is.
  */
 import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
-import { attributeOf, newAttribute, newAttributeNamespace } from '../../xml/attributes.js';
+import { attributeOf, newAttribute } from '../../xml/attributes.js';
+import {
+  attributeNameOf,
+  putField,
+  rowLookups,
+  scanAttributes,
+  writtenAs,
+  type AttributeName,
+  type RowLookups,
+} from '../../xml/attributeLookup.js';
 import { elementAt, err, ok, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
 import {
@@ -40,51 +49,30 @@ import {
   SCHEMA_OF_KIND,
   schemaOf,
   slotNodes,
+  type ErasedRow,
   type NodeProperties,
+  type Rows,
   type Schema,
   type Slot,
 } from './schema.js';
 
-// [knowledge] `note.order` is found in any namespace, by local or qualified name, and every
-// other attribute by `attribute`'s no-namespace → own → XML priority: the renderer reads the one
-// with the one-argument `Element.getAttribute` (meico's `OrnamentationMap`), so a foreign-namespace
-// `x:note.order` orders an ornament's pool, and a record that read it otherwise would disagree
-// with what is performed.
-const ANY_NAMESPACE_ATTRIBUTES: ReadonlySet<string> = new Set(['note.order']);
-
-/** The attribute of `element` the record reads for the row named `name`, or null. */
-function findAttribute(element: Element, name: string): Attribute | null {
-  return ANY_NAMESPACE_ATTRIBUTES.has(name)
-    ? element.getAttribute(name)
-    : attributeOf(element, name);
+/** A table's rows in table order, with their lookups. */
+interface TableLookups {
+  readonly rows: readonly (readonly [string, ErasedRow])[];
+  readonly lookups: RowLookups;
 }
 
-/** The name an attribute carries: its qualified name and its namespace. */
-interface AttributeName {
-  readonly qualifiedName: string;
-  readonly namespaceURI: string;
-}
+/** Each table's {@link TableLookups}, built once per table. */
+const LOOKUPS = new WeakMap<Rows, TableLookups>();
 
-function nameOf(attribute: Attribute): AttributeName {
-  return {
-    qualifiedName: attribute.getQualifiedName(),
-    namespaceURI: attribute.getNamespaceURI(),
-  };
-}
-
-/** True where `attribute` carries the name {@link newAttribute} writes `@rowName` under. O(1). */
-function writtenAs(attribute: Attribute, rowName: string): boolean {
-  return (
-    attribute.getQualifiedName() === rowName &&
-    attribute.getNamespaceURI() === newAttributeNamespace(rowName)
-  );
-}
-
-/** The attribute `name="text"`, in the namespace `name` carries. */
-function attributeNamed(name: AttributeName, text: string): Attribute {
-  return name.namespaceURI === ''
-    ? new Attribute(name.qualifiedName, text)
-    : new Attribute(name.qualifiedName, name.namespaceURI, text);
+/** The {@link TableLookups} of `fields`. O(rows) the first time, O(1) after. */
+function lookupsOf(fields: Rows): TableLookups {
+  const known = LOOKUPS.get(fields);
+  if (known !== undefined) return known;
+  const rows = Object.entries(fields);
+  const compiled = { rows, lookups: rowLookups(rows.map(([, row]) => row)) };
+  LOOKUPS.set(fields, compiled);
+  return compiled;
 }
 
 /**
@@ -132,19 +120,22 @@ function readNode(element: Element, schema: Schema, reading: Reading): NodePrope
   const ref = reading.refOf.get(element) ?? null;
   const node: Record<string, unknown> = { kind: schema.kind, ref };
   if (schema.localName === null) node['localName'] = element.getLocalName();
-  const read: Attribute[] = [];
-  for (const [key, row] of Object.entries(schema.fields)) {
-    const found = findAttribute(element, row.name);
-    node[key] = decodeField(row.codec, found?.getValue() ?? null);
-    if (found === null) continue;
-    read.push(found);
-    if (ref !== null && !writtenAs(found, row.name))
+  const { rows, lookups } = lookupsOf(schema.fields);
+  const found: (Attribute | undefined)[] = [];
+  scanAttributes(element, lookups, (index, attribute) => {
+    found[index] = attribute;
+  });
+  for (const [index, [key, row]] of rows.entries()) {
+    const attribute = found[index];
+    node[key] = decodeField(row.codec, attribute?.getValue() ?? null);
+    if (attribute === undefined) continue;
+    element.removeAttribute(attribute);
+    if (ref !== null && !writtenAs(attribute, row.name))
       reading.names.set(
         ref,
-        new Map([...(reading.names.get(ref) ?? []), [row.name, nameOf(found)]]),
+        new Map([...(reading.names.get(ref) ?? []), [row.name, attributeNameOf(attribute)]]),
       );
   }
-  for (const attribute of read) element.removeAttribute(attribute);
   for (const slot of schema.slots) {
     const children = slotElements(element, slot).map(([child, childSchema]) =>
       readNode(child, childSchema, reading),
@@ -334,10 +325,7 @@ function writeFields(element: Element, schema: Schema, node: NodeProperties, fil
   for (const [key, row] of Object.entries(schema.fields)) {
     const text = writtenText(row.codec, node[key] as never);
     if (text === undefined) continue;
-    const name = names?.get(row.name);
-    element.addAttribute(
-      name === undefined ? newAttribute(row.name, text) : attributeNamed(name, text),
-    );
+    putField(element, row.name, names?.get(row.name), text);
   }
 }
 

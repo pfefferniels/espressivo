@@ -136,6 +136,17 @@ describe('readMpm', () => {
     });
   });
 
+  it("finds an attribute in no namespace, else in the MPM namespace, else in XML's", () => {
+    const text =
+      `<mpm xmlns="${NS}" xmlns:m="${NS}"><performance><global><dated><tempoMap>` +
+      '<tempo date="0" xml:bpm="1" m:bpm="2" xml:beatLength="0.5"/>' +
+      '<tempo m:date="5" date="6" xml:bpm="3"/>' +
+      '</tempoMap></dated></global></performance></mpm>';
+    const [first, second] = entriesOf(read(text).record);
+    expect(first).toMatchObject({ bpm: 2, beatLength: 0.5 });
+    expect(second).toMatchObject({ date: 6, bpm: 3 });
+  });
+
   it('keeps an element it does not model in its map, with its date', () => {
     const text =
       `<mpm xmlns="${NS}"><performance><global><dated><tempoMap>` +
@@ -180,6 +191,19 @@ describe('writeMpm', () => {
     expect(written).toContain('<ornament date="0" name.ref="trill" x:note.order="#b"');
     expect(written).toContain(' id="o1"');
     expect(written).not.toContain('xml:id');
+  });
+
+  it("keeps an attribute of a field's local name in another namespace", () => {
+    const text =
+      `<mpm xmlns="${NS}" xmlns:x="urn:x"><performance><global><dated><tempoMap>` +
+      '<tempo date="0" xml:date="9" bpm="120" x:bpm="7" beatLength="0.25"/>' +
+      '</tempoMap></dated></global></performance></mpm>';
+    const { record, layout } = read(text);
+    const [tempo] = entriesOf(record) as [TempoRecord];
+    const written = writeMpm(withEntries(record, [{ ...tempo, bpm: 96 }]), layout);
+    expect(written).toContain('xml:date="9"');
+    expect(written).toContain('x:bpm="7"');
+    expect(entriesOf(read(written).record)[0]).toMatchObject({ date: 0, bpm: 96 });
   });
 
   it('writes a value as stated where its codec would clamp it or leave it out', () => {

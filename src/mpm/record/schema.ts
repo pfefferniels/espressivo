@@ -6,6 +6,7 @@
  */
 import { isMapName, isStyleCollectionName } from '../names.js';
 import { writtenText, type Field, type NodeRef } from '../../fields/fields.js';
+import type { AttributeLookup } from '../../xml/attributeLookup.js';
 import type { RecordNode } from './document.js';
 import {
   ACCENTUATION_PATTERN_DEF_TABLE,
@@ -46,6 +47,7 @@ export interface ErasedRow {
     wellFormed?(text: string): boolean;
   };
   readonly writeDefault?: unknown;
+  readonly lookup?: AttributeLookup;
 }
 
 /** An attribute table with its value types erased. */

@@ -396,8 +396,9 @@ and no inheritance or incidental data structures. In order:
    readers. The MSM record is `src/msm/record/`, by the same rules: `readMsm` returns a `Result`
    of the record and its layout, and `writeMsm` writes a record through the layout, a new element
    right before its record successor or last in its container. It models every attribute a reader
-   of MSM reads, each by its exact name, `xml:id` in the XML namespace and every other in none; a
-   map holds every element child as an entry, of one table for all kinds.
+   of MSM reads, found as meico's readers of it find it, by the one rule the MPM record follows
+   too (`src/xml/attributeLookup.ts`, PARITY.md §13), and written back under the name it was read
+   under; a map holds every element child as an entry, of one table for all kinds.
    `tests/msm/record/xml.test.ts` holds the value round trip over every MSM document under
    `tests/`, the performed ones included. The MIDI export is a pair of functions over the MSM
    record (`exportMidi` and `exportExpressiveMidi` in `src/msm/midi.ts`), which `Msm`'s export

@@ -1,4 +1,5 @@
 import type { Element } from './XomTypes.js';
+import type { AttributeLookup } from './attributeLookup.js';
 import { attributeTextOf, newAttribute, setAttributeText } from './attributes.js';
 import { fromEntriesExact, identity, mapValues } from '../prelude/index.js';
 import { javaDoubleOrNull } from '../supplementary/parseJavaDouble.js';
@@ -147,6 +148,11 @@ export interface AttributeField<V, R extends boolean = boolean> {
   /** The attribute's qualified name. `xml:id` is written in the XML namespace. */
   readonly name: string;
   readonly codec: AttributeCodec<V>;
+  /**
+   * How a record adapter finds the attribute (`attributeLookup.ts`); `priority` where absent.
+   * The readers of this module find every attribute by `priority`.
+   */
+  readonly lookup?: AttributeLookup;
   /** Whether {@link readAttributes} refuses an element that does not carry the attribute. */
   readonly required: R;
   /**

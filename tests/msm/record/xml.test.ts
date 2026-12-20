@@ -125,15 +125,38 @@ describe('readMsm', () => {
     expect(volumes!.entries[0]).toMatchObject({ value: 10 });
   });
 
-  it('reads an attribute by its exact name: no namespace, and xml:id in the XML namespace', () => {
+  it('finds an attribute as meico does: by its three lookups, or in no namespace alone', () => {
     const { record } = read(
-      '<msm xmlns:x="urn:x"><part><dated><score>' +
-        '<note id="a" date="0" x:duration="5"/><note xml:id="b" x:date="5"/>' +
+      '<msm xmlns:x="urn:x"><part xml:number="2" xml:name="p"><dated><score>' +
+        '<note id="a" date="0" x:duration="5" xml:velocity="50" x:midi.pitch="1"/>' +
+        '<note xml:id="b" xml:date="5" xml:milliseconds.date="7" velocity="64"/>' +
         '</score></dated></part></msm>',
     );
+    expect(record.parts[0]).toMatchObject({ number: 2, name: null });
     const [first, second] = scoreOf(record).entries;
     expect(first).toMatchObject({ id: 'a', xmlId: null, date: 0, duration: null });
-    expect(second).toMatchObject({ id: null, xmlId: 'b', date: null });
+    expect(first).toMatchObject({ velocity: 50, midiPitch: null });
+    expect(second).toMatchObject({ id: null, xmlId: 'b', date: null, millisecondsDate: 7 });
+  });
+
+  it("finds an accidental's @value in no namespace only, and any other entry's by priority", () => {
+    const { record } = read(
+      '<msm><global><dated><keySignatureMap><keySignature date="0">' +
+        '<accidental xml:value="1"/></keySignature></keySignatureMap>' +
+        '<programChangeMap><programChange date="0" xml:value="40"/></programChangeMap>' +
+        '</dated></global></msm>',
+    );
+    const [keys, programs] = record.global!.dated!.maps;
+    expect(keys!.entries[0]!.children[0]).toMatchObject({ localName: 'accidental', value: null });
+    expect(programs!.entries[0]).toMatchObject({ value: 40 });
+  });
+
+  it("finds a priority row in the element's own namespace before XML's", () => {
+    const { record } = read(
+      '<msm xmlns="urn:own" xmlns:o="urn:own"><part><dated><score>' +
+        '<note xml:velocity="1" o:velocity="2"/></score></dated></part></msm>',
+    );
+    expect(scoreOf(record).entries[0]).toMatchObject({ velocity: 2 });
   });
 
   it('reads the elements inside an entry as entries', () => {
@@ -194,6 +217,19 @@ describe('writeMsm', () => {
     expect(
       xmlValueDifference(PRETTY.replace('date="0.0" duration', 'velocity="80" duration'), written),
     ).toBeNull();
+  });
+
+  it('writes a field under the name it was read under, keeping one of its name in another namespace', () => {
+    const text =
+      '<msm><part><dated><score><note date="0" xml:velocity="50" xml:date="9"/></score>' +
+      '</dated></part></msm>';
+    const { record, layout } = read(text);
+    const [note] = scoreOf(record).entries;
+    const written = writeMsm(withScore(record, [{ ...note!, velocity: 64 }]), layout);
+    expect(written).toContain('xml:velocity="64"');
+    expect(written).toContain('xml:date="9"');
+    expect(written).not.toContain(' velocity=');
+    expect(scoreOf(read(written).record).entries[0]).toMatchObject({ velocity: 64, date: 0 });
   });
 
   it('writes a malformed value as it was read', () => {

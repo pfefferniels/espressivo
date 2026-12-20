@@ -22,14 +22,15 @@ function record(text: string): MsmRecord {
   return okValue(readMsm(text)).record;
 }
 
-/** An MSM with one part on channel 0 whose score holds `notes`. */
+/** An MSM with one part on channel 0 whose score holds `notes`, after the part's `maps`. */
 function msmWith(
   notes: string,
   part = 'name="p" number="1" midi.channel="0" midi.port="0"',
+  maps = '',
 ): string {
   return (
     '<msm title="t" pulsesPerQuarter="720"><global><dated/></global>' +
-    `<part ${part}><dated><score>${notes}</score></dated></part></msm>`
+    `<part ${part}><dated>${maps}<score>${notes}</score></dated></part></msm>`
   );
 }
 
@@ -53,7 +54,29 @@ function noteOnVelocities(sequence: Sequence): number[] {
 }
 
 const CONTROL_CHANGE = 0xb0;
+const PROGRAM_CHANGE = 0xc0;
 const CHANNEL_VOLUME = 7;
+
+/** The ticks of the note-ons of `sequence`, in track order. */
+function noteOnTicks(sequence: Sequence): number[] {
+  return sequence.getTracks().flatMap((track) =>
+    Array.from({ length: track.size() }, (_, i) => track.get(i)).flatMap((event) => {
+      const m = event.getMessage();
+      return m.kind === 'short' && shortCommand(m) === NOTE_ON ? [event.getTick()] : [];
+    }),
+  );
+}
+
+/** The programs `sequence` changes to, in track order. */
+function programs(sequence: Sequence): number[] {
+  return sequence
+    .getTracks()
+    .flatMap((track) =>
+      Array.from({ length: track.size() }, (_, i) => track.get(i).getMessage()).flatMap((m) =>
+        m.kind === 'short' && shortCommand(m) === PROGRAM_CHANGE ? [shortData1(m)] : [],
+      ),
+    );
+}
 
 /** The channel volume changes of `sequence` as [tick, value], in track order. */
 function channelVolumes(sequence: Sequence): [number, number][] {
@@ -164,16 +187,32 @@ describe('fitVelocities', () => {
 });
 
 describe('the readings PARITY.md §13 records', () => {
-  it('reads @midi.channel in no namespace only', () => {
-    const msm = record(
+  it('reads an attribute meico reads with the one-argument getAttribute in no namespace only', () => {
+    const foreign = record(
       msmWith(performedNote(0), 'xmlns:x="urn:x" name="p" number="1" x:midi.channel="0"'),
     );
-    expect(exportMidi(msm).getSequence().getTracks()).toHaveLength(1);
+    expect(exportMidi(foreign).getSequence().getTracks()).toHaveLength(1);
+    const xmlName = record(
+      msmWith(performedNote(0), 'xml:name="Violin" number="1" midi.channel="0"'),
+    );
+    expect(programs(exportMidi(xmlName).getSequence())).toEqual([0]);
   });
 
-  it('reads @velocity in no namespace only', () => {
-    const msm = record(msmWith(performedNote(0, 'xml:velocity="50"')));
-    expect(noteOnVelocities(exportExpressiveMidi(msm).getSequence())).toEqual([100]);
+  it("reads @velocity and a volume's @value by meico's three lookups, in XML's namespace too", () => {
+    const msm = record(
+      msmWith(
+        performedNote(0, 'xml:velocity="50"'),
+        undefined,
+        '<channelVolumeMap><volume date="0" milliseconds.date="0" xml:value="50"/></channelVolumeMap>',
+      ),
+    );
+    expect(noteOnVelocities(exportExpressiveMidi(msm).getSequence())).toEqual([50]);
+    expect(channelVolumes(exportExpressiveMidi(msm).getSequence())).toEqual([[0, 50]]);
+  });
+
+  it("reads @date in no namespace only, as meico's other readers of it do", () => {
+    const msm = record(msmWith('<note xml:date="5" duration="720" midi.pitch="60"/>'));
+    expect(noteOnTicks(exportMidi(msm).getSequence())).toEqual([NaN]);
   });
 
   it('quotes an entry in a diagnostic as the record holds it', () => {

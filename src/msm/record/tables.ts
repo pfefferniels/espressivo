@@ -9,15 +9,27 @@ import {
   STRING_CODEC,
   type AttributeCodec,
 } from '../../xml/attributeTable.js';
+import type { AttributeLookup } from '../../xml/attributeLookup.js';
 
-/** A row read with `codec` from the attribute `name`, which no MSM element is required to carry. */
-function row<V>(name: string, codec: AttributeCodec<V>) {
-  return { name, codec, required: false } as const;
+/**
+ * A row read with `codec` from the attribute `name`, which no MSM element is required to carry,
+ * found by `lookup`.
+ */
+function row<V>(name: string, codec: AttributeCodec<V>, lookup: AttributeLookup) {
+  return { name, codec, required: false, lookup } as const;
 }
 
-const NUMBER = (name: string) => row(name, NUMBER_CODEC);
-const INTEGER = (name: string) => row(name, INTEGER_CODEC);
-const STRING = (name: string) => row(name, STRING_CODEC);
+// [knowledge] Each row finds its attribute as meico's readers of it do (`attributeLookup.ts`):
+// by `Helper.getAttribute`'s three lookups (`priority`), or in no namespace alone (`exact`) where
+// any of them reads it with XOM's one-argument `getAttribute`, or an XPath `@name`. Where meico's
+// readers of one attribute disagree, a record holds what all of them find; PARITY.md §13 lists the
+// readings that leaves out.
+const NUMBER = (name: string, lookup: AttributeLookup = 'priority') =>
+  row(name, NUMBER_CODEC, lookup);
+const INTEGER = (name: string, lookup: AttributeLookup = 'priority') =>
+  row(name, INTEGER_CODEC, lookup);
+const STRING = (name: string, lookup: AttributeLookup = 'priority') =>
+  row(name, STRING_CODEC, lookup);
 
 // [knowledge] A number some reader parses with `parseInt` is held as an integer: an integer
 // field keeps every text `parseInt` reads differently from `parseFloat` (`1e3`, `4.5`, `.5`) as
@@ -32,10 +44,10 @@ export const MSM_TABLE = {
 
 /** A `<part>`. */
 export const PART_TABLE = {
-  name: STRING('name'),
+  name: STRING('name', 'exact'),
   number: INTEGER('number'),
-  midiChannel: INTEGER('midi.channel'),
-  midiPort: INTEGER('midi.port'),
+  midiChannel: INTEGER('midi.channel', 'exact'),
+  midiPort: INTEGER('midi.port', 'exact'),
 } as const;
 
 /**
@@ -46,19 +58,19 @@ export const PART_TABLE = {
  * attributes it has, and null for the rest.
  */
 export const ENTRY_TABLE = {
-  date: NUMBER('date'),
-  dateEnd: NUMBER('date.end'),
-  duration: NUMBER('duration'),
+  date: NUMBER('date', 'exact'),
+  dateEnd: NUMBER('date.end', 'exact'),
+  duration: NUMBER('duration', 'exact'),
   midiPitch: NUMBER('midi.pitch'),
-  numerator: NUMBER('numerator'),
-  denominator: INTEGER('denominator'),
+  numerator: NUMBER('numerator', 'exact'),
+  denominator: INTEGER('denominator', 'exact'),
   value: NUMBER('value'),
   controller: STRING('controller'),
   mandatory: STRING('mandatory'),
-  message: STRING('message'),
-  activity: STRING('activity'),
-  targetDate: NUMBER('target.date'),
-  targetId: STRING('target.id'),
+  message: STRING('message', 'exact'),
+  activity: STRING('activity', 'exact'),
+  targetDate: NUMBER('target.date', 'exact'),
+  targetId: STRING('target.id', 'exact'),
   datePerf: NUMBER('date.perf'),
   durationPerf: NUMBER('duration.perf'),
   dateEndPerf: NUMBER('date.end.perf'),
@@ -88,7 +100,7 @@ export const ENTRY_TABLE = {
   ornamentAnchor: STRING('ornament.anchor'),
   ornamentAnchorDate: NUMBER('ornament.anchor.date'),
   id: STRING('id'),
-  xmlId: STRING('xml:id'),
+  xmlId: STRING('xml:id', 'exact'),
 } as const;
 
 /**
@@ -97,7 +109,14 @@ export const ENTRY_TABLE = {
  */
 export const PROGRAM_CHANGE_TABLE = { ...ENTRY_TABLE, value: INTEGER('value') } as const;
 
+/**
+ * {@link ENTRY_TABLE} with `@value` in no namespace alone: an `<accidental>`'s, which the MIDI
+ * export reads with XOM's one-argument `getAttribute`.
+ */
+export const ACCIDENTAL_TABLE = { ...ENTRY_TABLE, value: NUMBER('value', 'exact') } as const;
+
 /** The table an entry named `localName` is read and written with. O(1). */
 export function entryTable(localName: string): typeof ENTRY_TABLE {
-  return localName === 'programChange' ? PROGRAM_CHANGE_TABLE : ENTRY_TABLE;
+  if (localName === 'programChange') return PROGRAM_CHANGE_TABLE;
+  return localName === 'accidental' ? ACCIDENTAL_TABLE : ENTRY_TABLE;
 }

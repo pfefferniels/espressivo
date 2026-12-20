@@ -285,7 +285,15 @@ export const ORNAMENT_TABLE = {
       writeDefault: DEFAULT_ORNAMENT_SCALE,
       readDefault: DEFAULT_ORNAMENT_SCALE,
     },
-    noteOrder: { name: 'note.order', codec: NOTE_ORDER_CODEC, required: false },
+    // [knowledge] Found in any namespace, by local or qualified name, as the renderer's
+    // `OrnamentationMap` reads it with this port's one-argument `Element.getAttribute`: a record
+    // that found it otherwise would disagree with what is performed.
+    noteOrder: {
+      name: 'note.order',
+      codec: NOTE_ORDER_CODEC,
+      required: false,
+      lookup: 'anyNamespace',
+    },
     repetitions: { name: 'repetitions', codec: absentAt(0, NUMBER_CODEC), required: false },
     id: { name: 'xml:id', codec: NON_EMPTY_STRING_CODEC, required: false },
   },

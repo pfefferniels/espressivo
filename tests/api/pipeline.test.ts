@@ -447,6 +447,13 @@ describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)
     expect(() => performMsm({ msm: noPitch, mpm: MPM_EMPTY })).toThrow(ParseError);
   });
 
+  it("checks a score note's attributes as the record finds them (PARITY.md §13)", () => {
+    const xmlDate = msmWith('<note xml:id="n1" xml:date="0" duration="720" midi.pitch="60" />');
+    expect(() => renderMidi({ msm: xmlDate })).toThrow(/lacks the attribute 'date'/);
+    const xmlPitch = msmWith('<note xml:id="n1" date="0" duration="720" xml:midi.pitch="60" />');
+    expect(renderMidi({ msm: xmlPitch }).length).toBeGreaterThan(0);
+  });
+
   it('reads an MSM without notes as an empty performance, not an unperformed one', () => {
     const data = performMsmToData({ msm: msmWith(''), mpm: MPM_EMPTY });
     expect(partAt(data).notes).toEqual([]);

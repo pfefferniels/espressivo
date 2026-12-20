@@ -64,7 +64,8 @@ An MSM reads the same way: `readMsm(msmText)` gives the record of the score and 
 `writeMsm` writes a record back through the layout. A part's `dated.maps` holds every map of its
 `<dated>`, and a map's `entries` every element in it, a note, a rest, a time signature or a
 volume, each an `MsmEntryRecord` of one table with a field per attribute a reader of MSM reads
-(`entry.date`, `entry.midiPitch`, `entry.millisecondsDate`, `entry.xmlId`); `exportMidi` and
+(`entry.date`, `entry.midiPitch`, `entry.millisecondsDate`, `entry.xmlId`), found in the namespaces
+meico's readers find it in (`src/xml/attributeLookup.ts`); `exportMidi` and
 `exportExpressiveMidi` render a record as MIDI. `perform` still takes and returns an `Msm`, whose
 text `msm.toXML()` reads into a record like any other.
 

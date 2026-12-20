@@ -2101,8 +2101,8 @@ renders under once, through the readers of `src/mpm/render/`, and pass one of or
 performs each ornament's definition as `ornamentDefinitionOf` reads it. The facade reads the MPM
 text once with `readMpm`, and the map classes' own render methods read their element as a record
 (`GenericMap.renderReading`). The record holds a number by its value and not its spelling, and
-finds an attribute by `attribute`'s namespace priority (no namespace, then the element's own, then
-XML's). Where an element reader read the text, the renderer now reads what the record holds. No
+finds an attribute by meico's namespace priority (no namespace, then the element's own, then
+XML's; `src/xml/attributeLookup.ts`). Where an element reader read the text, the renderer now reads what the record holds. No
 reference fixture holds an input below, and the gate is unchanged; each row is pinned by a test
 that fails on the element readers.
 
@@ -2131,22 +2131,25 @@ expanded or not").
 
 The MIDI export is a pair of functions over the MSM record (`exportMidi` and `exportExpressiveMidi`
 in `src/msm/midi.ts`), and `Msm.exportMidi` and `Msm.exportExpressiveMidi` read their tree as a
-record (`readMsmElement`) and call them. The record holds an attribute by its exact name, in no
-namespace and `xml:id` in the XML namespace. The element readers found most attributes by
-`Helper.getAttribute`'s three lookups (no namespace, the element's own, XML's), as meico does, and
-some by this port's one-argument `Element.getAttribute`, which matches a local name in any namespace
-where Java's XOM matches no namespace only; the second row departs from meico, the first from the
-port alone. The record holds a number by its value, and `parseInt` and `parseFloat` read it as they
-read its text (`parsedInteger`, `parsedNumber`). No reference fixture holds an input below, and the
-gate is unchanged; each row is pinned by a test that fails on the element readers.
+record (`readMsmElement`) and call them. The record finds each attribute as meico's readers of it
+do (`src/xml/attributeLookup.ts`, the lookups of `src/msm/record/tables.ts`): by
+`Helper.getAttribute`'s three lookups (no namespace, the element's own, XML's), or in no namespace
+alone where one of them reads it with XOM's one-argument `getAttribute`. The element readers read
+some attributes with this port's one-argument `Element.getAttribute`, which matches a local name in
+any namespace; the first row departs from the port alone, toward meico. Where meico's readers of
+one attribute disagree, the record holds what all of them find; the second row departs from meico.
+The record holds a number by its value, and `parseInt` and `parseFloat` read it as they read its
+text (`parsedInteger`, `parsedNumber`). No reference fixture holds an input below, and the gate is
+unchanged; each row is pinned by a test that fails on the element readers.
 
-| Input                                                                                       | Reading before          | Reading now                                                                                                               |
-| ------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| a `<part>` with `x:midi.channel`, `x` bound to a foreign namespace                          | a track on that channel | no channel, so no track; likewise `@midi.port`, `@name`, `@numerator`, …                                                  |
-| a performed `<note>` with `xml:velocity="50"` and no `@velocity`                            | velocity 50             | velocity 100, the default for a note without `@velocity`                                                                  |
-| an entry without `@milliseconds.date` or `@milliseconds.date.end`, quoted in the diagnostic | the element as written  | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
+| Input                                                                                                                                                                        | Reading before                                                  | Reading now                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| a `<part>` with `x:midi.channel` or `xml:name`, `x` bound to any namespace; likewise `@midi.port`, `@numerator`, `@denominator`, `@message` and an `<accidental>`'s `@value` | read, as by a local name: a track on that channel, that program | absent, as in meico: no channel, so no track; Acoustic Grand Piano                                                        |
+| an entry with `xml:date` or `xml:duration` and no attribute of that name in no namespace                                                                                     | read, as meico's MIDI export reads it: a note at that date      | absent, as meico's `convertPPQ` and its sequencing find it: a note at no date, which the facade refuses in a score        |
+| an entry without `@milliseconds.date` or `@milliseconds.date.end`, quoted in the diagnostic                                                                                  | the element as written                                          | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
 
-_Pinned:_ `tests/msm/midi.test.ts` ("the readings PARITY.md §13 records").
+_Pinned:_ `tests/msm/midi.test.ts` ("the readings PARITY.md §13 records"), and for the facade
+`tests/api/pipeline.test.ts` ("checks a score note's attributes as the record finds them").
 
 `Msm.exportExpressiveMidi` without a performance still fits the velocities of its own document
 into the MIDI range in place, as meico does; `exportExpressiveMidi` leaves the record it exports

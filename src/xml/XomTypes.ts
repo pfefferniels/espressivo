@@ -645,6 +645,19 @@ export class Element extends XomNode {
   }
 
   /**
+   * Append an attribute, replacing first only one of the same local name and namespace, as XOM's
+   * own `addAttribute` does; {@link addAttribute} also replaces one of the same local name in
+   * another namespace. O(attributes).
+   */
+  putAttribute(attr: Attribute): void {
+    const ns = attr.getNamespaceURI();
+    const existing = this.getAttribute(attr.getLocalName(), ns);
+    if (existing) this.removeAttribute(existing);
+    attr._xomParent = this;
+    this._attributes.push(attr);
+  }
+
+  /**
    * Remove an attribute by identity, falling back to a name+namespace match for
    * callers holding an equivalent but distinct instance.
    *
