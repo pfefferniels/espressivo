@@ -12,8 +12,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
-import { readPerformances } from '../../src/mpm/read/mpmTree.js';
+import { performancesOf } from '../../src/mpm/record/view.js';
+import { mpmReadOf } from '../support/documents.js';
 import { documentDateToQuarters, readComparisonPair } from '../../src/comparison/document.js';
 import {
   PerformanceSelectionAmbiguousError,
@@ -35,7 +35,7 @@ import { elementAt } from '../../src/prelude/index.js';
 
 /** The sole performance of a hand-built document, checked. */
 const solePerformance = (text: string) =>
-  elementAt(readPerformances(parseMpmRoot(text)), 0, 'the document’s performances');
+  elementAt(performancesOf(mpmReadOf(text).record), 0, 'the document’s performances');
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const fixture = (name: string) => readFileSync(join(FIXTURES, `${name}.mpm`), 'utf-8');
@@ -53,7 +53,7 @@ const globalDoc = (dated: string, ppq = '720') =>
 describe('ppq normalization', () => {
   it('reads a declared grid and reports it as declared', () => {
     const performance = solePerformance(globalDoc(''));
-    expect(readPpq(performance.element)).toEqual({
+    expect(readPpq(performance.performance)).toEqual({
       value: 720,
       declared: true,
       unusableDeclaration: null,
@@ -64,7 +64,7 @@ describe('ppq normalization', () => {
     const text =
       '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p"><global/></performance></mpm>';
     const performance = solePerformance(text);
-    expect(readPpq(performance.element)).toEqual({
+    expect(readPpq(performance.performance)).toEqual({
       value: DEFAULT_PPQ,
       declared: false,
       unusableDeclaration: null,
@@ -75,11 +75,18 @@ describe('ppq normalization', () => {
     // fallbackUsed means exactly "declared none". A document that wrote something
     // unusable did declare one, so it must not be reported as silent.
     const performance = solePerformance(globalDoc('', 'lots'));
-    expect(readPpq(performance.element)).toEqual({
+    expect(readPpq(performance.performance)).toEqual({
       value: DEFAULT_PPQ,
       declared: true,
       unusableDeclaration: 'lots',
     });
+  });
+
+  it('carries a well-formed unusable declaration in its integer’s spelling', () => {
+    const unusable = (ppq: string) =>
+      readPpq(solePerformance(globalDoc('', ppq)).performance).unusableDeclaration;
+    expect(unusable('-0')).toBe('0');
+    expect(unusable('-5')).toBe('-5');
   });
 
   it('computes the lcm grid with integer factors on the real 720/480 pair', () => {
@@ -316,7 +323,7 @@ describe('scopes, matching and map resolution', () => {
 
     // Destructured and checked rather than indexed: `tests/` runs with
     // `noUncheckedIndexedAccess`, under which `[0]` is an error.
-    const [performance] = readPerformances(parseMpmRoot(unnumbered));
+    const [performance] = performancesOf(mpmReadOf(unnumbered).record);
     if (performance === undefined) throw new Error('no performance');
 
     const scopes = readScopes(performance);
@@ -359,7 +366,22 @@ describe('scopes, matching and map resolution', () => {
     expect(resolved).toBeDefined();
     // The part's own empty element, not the global one with an instruction in it.
     expect(part!.views.get('dynamicsMap')?.entries).toHaveLength(0);
-    expect(resolved?.getChildElements().size()).toBe(0);
+    expect(resolved?.entries).toHaveLength(0);
+  });
+
+  it('reads a map nested in another map as the outer map’s content, not as a map', () => {
+    // The record gives each element one node (src/mpm/record/schema.ts); `Dated` would also
+    // index the inner map, which no schema-valid document nests.
+    const text =
+      '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+      '<global><header/><dated><tempoMap><tempo date="0.0" bpm="90" beatLength="0.25"/>' +
+      '<dynamicsMap><dynamics date="0.0" volume="40"/></dynamicsMap></tempoMap>' +
+      '</dated></global></performance></mpm>';
+
+    const scopes = readScopes(solePerformance(text));
+    const global = elementAt(scopes, 0, 'the document’s scopes');
+    expect([...global.maps.keys()]).toEqual(['tempoMap']);
+    expect(global.views.get('tempoMap')?.entries).toHaveLength(1);
   });
 
   it('inherits the global map wholesale where the part declares none', () => {

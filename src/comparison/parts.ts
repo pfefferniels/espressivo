@@ -14,8 +14,9 @@
  *   part header declaring `styleDef name="A"` hides the global `"A"` entirely, defs and all,
  *   with no per-def merge, while leaving the global `"B"` visible.
  *
- * Only the first rule is implemented here. The second is `styleScope`'s and must stay so —
- * the design says resolution "must go through `styleScope`, never through a direct header scan" — so
+ * Only the first rule is implemented here. The second is `findStyleDef`'s (`mpm/record/view`)
+ * and must stay so — the design says resolution "must go through the style scope, never through
+ * a direct header scan" — so
  * this module carries the environments a level resolution needs and never resolves one itself.
  *
  * ## Which parts exist at all
@@ -28,11 +29,10 @@
  * structural note — which is correct: it is not performed". A non-renderable part is therefore
  * excluded from matching and flagged, not compared against neutral.
  */
-import { filterMap, partitionWith } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
-import type { MpmEnvironment, PerformanceView } from '../mpm/read/mpmTree.js';
-import { isRenderableMpmPart } from '../mpm/read/parts.js';
+import { elementAt, filterMap, partitionWith } from '../prelude/index.js';
+import type { MapRecord, PartRecord } from '../mpm/record/document.js';
+import { isMalformed } from '../mpm/record/fields.js';
+import type { EnvironmentView, PerformanceView } from '../mpm/record/view.js';
 import { mapViewOf, type OrderedMapView } from './mapView.js';
 
 /**
@@ -59,19 +59,29 @@ export interface ComparisonScope {
    */
   readonly renderable: boolean;
   /** The environment this scope reads its own maps and style collections from. */
-  readonly environment: MpmEnvironment;
-  /** Map local name → element, after wholesale part-over-global resolution. */
-  readonly maps: ReadonlyMap<string, Element>;
-  /** Map local name → the view of that element, one per entry of {@link maps}. */
+  readonly environment: EnvironmentView;
+  /** Map local name → map, after wholesale part-over-global resolution. */
+  readonly maps: ReadonlyMap<string, MapRecord>;
+  /** Map local name → the view of that map, one per entry of {@link maps}. */
   readonly views: ReadonlyMap<string, OrderedMapView>;
 }
 
 /** `@number` the way `Part.parseData:108` reads it, with its rejection rule applied first. */
-function readPartNumber(element: Element): number | null {
-  const raw = attribute('number', element);
-  if (raw === null || raw.getValue() === '') return null;
-  const parsed = parseInt(raw.getValue());
+function readPartNumber(part: PartRecord): number | null {
+  const number = part.number;
+  if (number === null) return null;
+  const parsed = isMalformed(number) ? parseInt(number.malformed) : number;
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Whether the renderer renders `part`: it carries `@number`, `@midi.channel` and `@midi.port`,
+ * none of them empty (`isRenderableMpmPart`'s rule). O(1).
+ */
+function isRenderablePart(part: PartRecord): boolean {
+  return [part.number, part.midiChannel, part.midiPort].every(
+    (field) => field !== null && !(isMalformed(field) && field.malformed === ''),
+  );
 }
 
 /**
@@ -79,18 +89,18 @@ function readPartNumber(element: Element): number | null {
  *
  * The union of both environments' map names rather than the renderer's fixed twelve fields: on
  * those twelve this is exactly `resolvePartMaps`, and on a map name the model does not define —
- * the surveyed corpus has a `gestureMap` — it keeps the element visible for reporting.
+ * the surveyed corpus has a `gestureMap` — it keeps the map visible for reporting.
  * `spanEndRuleOf` later decides that such a map has no law to apply.
  *
- * `part.maps.has(name)` rather than a truthiness test on the element: that *is* the
- * empty-map-shadows rule, since an empty `<dynamicsMap/>` is a good element and must win over
+ * `part.maps.has(name)` rather than a truthiness test on the map: that *is* the
+ * empty-map-shadows rule, since an empty `<dynamicsMap/>` is a good map and must win over
  * the global one.
  */
 export function resolveScopeMaps(
-  part: MpmEnvironment,
-  global: MpmEnvironment,
-): ReadonlyMap<string, Element> {
-  const resolved = new Map<string, Element>();
+  part: EnvironmentView,
+  global: EnvironmentView,
+): ReadonlyMap<string, MapRecord> {
+  const resolved = new Map<string, MapRecord>();
   for (const [name, element] of global.maps) resolved.set(name, element);
   for (const [name, element] of part.maps) resolved.set(name, element);
   return resolved;
@@ -108,8 +118,8 @@ export function resolveScopeMaps(
  * on its element alone. O(maps) views, each {@link mapViewOf}'s cost.
  */
 export function readScopes(performance: PerformanceView): readonly ComparisonScope[] {
-  const viewed = new Map<Element, OrderedMapView>();
-  const viewsOf = (maps: ReadonlyMap<string, Element>): ReadonlyMap<string, OrderedMapView> =>
+  const viewed = new Map<MapRecord, OrderedMapView>();
+  const viewsOf = (maps: ReadonlyMap<string, MapRecord>): ReadonlyMap<string, OrderedMapView> =>
     new Map(
       [...maps].map(([name, element]) => {
         const view = viewed.get(element) ?? mapViewOf(name, element);
@@ -123,7 +133,7 @@ export function readScopes(performance: PerformanceView): readonly ComparisonSco
     scope: 'global',
     partIndex: null,
     number: null,
-    name: attribute('name', performance.element)?.getValue() ?? null,
+    name: performance.performance.name,
     renderable: true,
     environment: performance.global,
     maps: globalMaps,
@@ -131,14 +141,14 @@ export function readScopes(performance: PerformanceView): readonly ComparisonSco
   };
 
   const parts = performance.parts.map((environment, partIndex): ComparisonScope => {
-    const element = environment.element;
+    const part = elementAt(performance.performance.parts, partIndex, 'the performance part list');
     const maps = resolveScopeMaps(environment, performance.global);
     return {
       scope: 'part',
       partIndex,
-      number: readPartNumber(element),
-      name: attribute('name', element)?.getValue() ?? null,
-      renderable: isRenderableMpmPart(element),
+      number: readPartNumber(part),
+      name: part.name,
+      renderable: isRenderablePart(part),
       environment,
       maps,
       views: viewsOf(maps),

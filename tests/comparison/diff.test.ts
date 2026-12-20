@@ -446,6 +446,23 @@ describe('the ops carry what the design says they carry', () => {
     }
   });
 
+  it('lists an attribute whose value differs, not one whose spelling alone does', () => {
+    const tempo = (bpm: string, beatLength: string) =>
+      ('<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+        `<global><header/><dated><tempoMap><tempo date="0.0" bpm="${bpm}" ` +
+        `beatLength="${beatLength}"/></tempoMap></dated></global></performance></mpm>`) as XmlText;
+    const spelled = diffMpm({
+      a: tempo('90', '0.25'),
+      b: tempo('100', '0.250'),
+      performanceA: 0,
+      performanceB: 0,
+      window: SHORT,
+    }).report;
+
+    const ops = spelled.scripts.flatMap((script) => script.ops);
+    expect(ops.map((op) => op.attributes.map((entry) => entry.name))).toEqual([['bpm']]);
+  });
+
   it('carries measure positions exactly when an MSM is supplied', () => {
     const msm = readFileSync(join(FIXTURES, 'vulpius-die-helle-sonn.msm'), 'utf-8') as XmlText;
     const withMsm = diffMpm({

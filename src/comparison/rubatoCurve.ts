@@ -43,12 +43,11 @@
  */
 import { filterMap, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
 import { RUBATO_MAP, RUBATO_STYLE } from '../mpm/names.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
-import { findStyleDef } from '../mpm/read/styleScope.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type { DefRecord, RubatoDefRecord, RubatoRecord } from '../mpm/record/document.js';
+import type { Field } from '../mpm/record/fields.js';
+import { parsedNumber } from '../mpm/record/read.js';
+import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
 import { coveringSegmentAt } from './segments.js';
@@ -56,26 +55,28 @@ import { coveringSegmentAt } from './segments.js';
 /**
  * The `<rubatoDef name="…">` a `<rubato name.ref="…">` inherits from, or null.
  *
- * Style resolution goes through `styleScope.findStyleDef`, which the design requires: a part header
+ * Style resolution goes through `findStyleDef`, which the design requires: a part header
  * declaring `styleDef name="A"` hides the global `"A"` entirely, defs and all, and a direct
- * header scan gets that wrong in a way that changes a rendered warp. The def element is then
- * read RAW — constructing `RubatoDef` would add `intensity`/`lateStart`/`earlyEnd` to the
+ * header scan gets that wrong in a way that changes a rendered warp. The def is then read from
+ * its record — constructing `RubatoDef` would add `intensity`/`lateStart`/`earlyEnd` to the
  * document and respell present values (`"1.0"` → `"1"`, the `RubatoDef` constructor), which
  * the design forbids.
  */
 function findRubatoDef(
   nameRef: string | null,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
-): Element | null {
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
+): RubatoDefRecord | null {
   if (nameRef === null || nameRef === '') return null;
   const style = findStyleDef(RUBATO_STYLE, styleName, environment, globalEnvironment);
   if (style === null) return null;
-  let found: Element | null = null;
-  for (const candidate of style.styleDef.getChildElements('rubatoDef'))
-    if (attribute('name', candidate)?.getValue() === nameRef) found = candidate;
-  return found;
+  return (
+    style.styleDef.defs.findLast(
+      (candidate: DefRecord): candidate is RubatoDefRecord =>
+        candidate.kind === 'rubatoDef' && candidate.name === nameRef,
+    ) ?? null
+  );
 }
 
 /**
@@ -178,38 +179,35 @@ type RawRubato =
  * null exactly where `getRubatoDataOf` does — no `@frameLength` from either source.
  */
 function readRawRubato(
-  element: Element,
+  rubato: RubatoRecord,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): RawRubato | null {
-  const def = findRubatoDef(
-    readAttributeValue(element, 'name.ref'),
-    styleName,
-    environment,
-    globalEnvironment,
-  );
+  const def = findRubatoDef(rubato.nameRef, styleName, environment, globalEnvironment);
 
   // `getRubatoDataOf` tests the attribute's PRESENCE, not its usability:
   // `if (att !== null) rd.x = parseFloat(att.getValue()); else if (def) rd.x = def.getX();`
   // So a present-but-unusable value keeps its `NaN` and the def is NEVER consulted for it
   // (MINOR-4, confirmed at source and through `performMsm`). An "unusable, so inherit" reading
   // would silently perform the def's warp where the renderer performs none at all.
-  const resolved = (name: string): { present: boolean; value: number } => {
-    const own = readAttributeValue(element, name);
-    if (own !== null) return { present: true, value: parseFloat(own) };
+  const resolved = (
+    field: (site: RubatoRecord | RubatoDefRecord) => Field<number>,
+  ): { present: boolean; value: number } => {
+    const own = parsedNumber(field(rubato));
+    if (own !== null) return { present: true, value: own };
     if (def !== null) {
-      const inherited = readAttributeValue(def, name);
-      if (inherited !== null) return { present: true, value: parseFloat(inherited) };
+      const inherited = parsedNumber(field(def));
+      if (inherited !== null) return { present: true, value: inherited };
     }
     return { present: false, value: NaN };
   };
 
-  const frame = resolved('frameLength');
+  const frame = resolved((site) => site.frameLength);
   // `else return null` — no `@frameLength` from either source is the one skip the renderer makes.
   if (!frame.present) return null;
 
-  const loop = readAttributeValue(element, 'loop') === 'true';
+  const loop = rubato.loop === true;
 
   // An UNUSABLE frame length poisons the whole span even without `@loop`: the render loop's
   // guard is `!loop && date >= startDate + frameLength`, and `NaN` fails it, so every note in
@@ -222,9 +220,9 @@ function readRawRubato(
   // existing skip-to-a-neutral-gap reading.
   if (frame.value <= 0) return frame.value === 0 && loop ? { poisoned: 'span', loop } : null;
 
-  const intensityRaw = resolved('intensity');
-  const lateStartRaw = resolved('lateStart');
-  const earlyEndRaw = resolved('earlyEnd');
+  const intensityRaw = resolved((site) => site.intensity);
+  const lateStartRaw = resolved((site) => site.lateStart);
+  const earlyEndRaw = resolved((site) => site.earlyEnd);
 
   const { lateStart, earlyEnd } = clampWindow(
     lateStartRaw.present ? lateStartRaw.value : 0,
@@ -249,8 +247,8 @@ function readRawRubato(
 export function readRubatoSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): RubatoCurve {
   assertSpanEndRule(RUBATO_MAP, 'same-local-name');
 
@@ -258,12 +256,12 @@ export function readRubatoSegments(
 
   // Read each entry, skipping what is not a dated `<rubato>`.
   const raws = filterMap(view.entries, (entry, index) => {
-    if (entry.element.getLocalName() !== 'rubato') return null;
+    if (entry.instruction.kind !== 'rubato') return null;
     if (!Number.isFinite(entry.date)) return null;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     return {
       dateTicks: entry.date * resolution.scaleFactor,
-      element: entry.element,
+      rubato: entry.instruction,
       styleName: optionAt(view.styleNames, index, 'a map view style-name list'),
       environment: resolution.environment,
       globalEnvironment: resolution.globalEnvironment,
@@ -282,12 +280,7 @@ export function readRubatoSegments(
   // for the last, whose span then runs to `Infinity` at the point of use.
   for (const [raw, next] of withNext(raws)) {
     const endTicks = next?.dateTicks ?? Number.POSITIVE_INFINITY;
-    const parsed = readRawRubato(
-      raw.element,
-      raw.styleName,
-      raw.environment,
-      raw.globalEnvironment,
-    );
+    const parsed = readRawRubato(raw.rubato, raw.styleName, raw.environment, raw.globalEnvironment);
     breakpoints.add(raw.dateTicks);
 
     if (parsed === null) {

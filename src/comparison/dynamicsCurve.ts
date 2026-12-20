@@ -36,10 +36,11 @@
  */
 import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
 import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
-import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type { DynamicsRecord } from '../mpm/record/document.js';
+import type { Field } from '../mpm/record/fields.js';
+import { levelText, parsedNumber } from '../mpm/record/read.js';
+import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { DYNAMICS_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
@@ -117,9 +118,9 @@ export function neutralDynamicsCurve(): DynamicsCurve {
  * entirely (see {@link readDynamicsSegments}). ABSENT is still 0.0, `resolveDynamics`'s own
  * initializer.
  */
-function shapeParameter(element: Element, name: string, low: number, high: number): number {
-  if (readAttributeValue(element, name) === null) return 0;
-  const value = readNumericAttributeValue(element, name);
+function shapeParameter(field: Field<number>, low: number, high: number): number {
+  const value = parsedNumber(field);
+  if (value === null) return 0;
   if (!Number.isFinite(value)) return value;
   return Math.min(high, Math.max(low, value));
 }
@@ -197,21 +198,21 @@ interface RawDynamics {
 export function readDynamicsSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): DynamicsCurve {
   assertSpanEndRule(DYNAMICS_MAP, 'same-local-name');
 
   if (view === null) return neutralDynamicsCurve();
 
   const raws: readonly RawDynamics[] = filterMap(view.entries, (entry, index) => {
-    const element: Element = entry.element;
-    if (element.getLocalName() !== 'dynamics') return null;
+    if (entry.instruction.kind !== 'dynamics') return null;
+    const element: DynamicsRecord = entry.instruction;
     if (!Number.isFinite(entry.date)) return null;
 
     const styleName = optionAt(view.styleNames, index, 'a map view style-name list');
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
-    const volumeText = readAttributeValue(element, 'volume');
+    const volumeText = levelText(element.volume);
 
     if (volumeText === null) {
       // The renderer skips it but still ends the previous span with it.
@@ -233,7 +234,7 @@ export function readDynamicsSegments(
       resolution.environment,
       resolution.globalEnvironment,
     );
-    const transitionToText = readAttributeValue(element, 'transition.to');
+    const transitionToText = levelText(element.transitionTo);
     const transitionTo =
       transitionToText === null
         ? null
@@ -251,9 +252,9 @@ export function readDynamicsSegments(
       transitionTo: transitionTo === null ? null : transitionTo.value,
       // Read ONLY in the transition branch, and defaulted to 0.0 there — not 0.4, which is
       // <movement>'s default and a different family.
-      curvature: shapeParameter(element, 'curvature', 0, 1),
-      protraction: shapeParameter(element, 'protraction', -1, 1),
-      subNoteDynamics: readAttributeValue(element, 'subNoteDynamics') === 'true',
+      curvature: shapeParameter(element.curvature, 0, 1),
+      protraction: shapeParameter(element.protraction, -1, 1),
+      subNoteDynamics: element.subNoteDynamics === true,
       rendererDefault:
         volume.source === 'renderer-default' ||
         (transitionTo !== null && transitionTo.source === 'renderer-default'),

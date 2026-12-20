@@ -35,6 +35,7 @@ import type { RegistryRow, RowSpace } from '../../src/expression/registry.js';
 import { compareMpm, performMsm, type XmlText } from '../../src/api/index.js';
 import { forwardInSpace } from '../../src/expression/transforms.js';
 import { elementAt } from '../../src/prelude/index.js';
+import { SCHEMA_OF_KIND } from '../../src/mpm/record/schema.js';
 
 /** The dimensions with rows. */
 const COVERED_DIMENSIONS: readonly ComparisonDimension[] = [
@@ -630,6 +631,23 @@ function comparisonSpaceOfExpressionRow(space: RowSpace): string {
   if (tag === 'joint-trim') return 'gain';
   return tag;
 }
+
+describe('the record the rows are read from', () => {
+  // The comparison reads a row's attribute by its XML name off the record, and a name the
+  // element's table lacks reads as absent: a row naming one would be silently ⊥ everywhere.
+  it('models the attribute of every row at every site', () => {
+    const unmodelled = COMPARISON_REGISTRY_ROWS.flatMap((row) =>
+      row.sites.flatMap((site) => {
+        const kind = site.element.startsWith('distribution.') ? 'distribution' : site.element;
+        const fields = Object.values(SCHEMA_OF_KIND.get(kind)?.fields ?? {});
+        return fields.some((field) => field.name === row.attribute)
+          ? []
+          : [`${site.element}@${row.attribute}`];
+      }),
+    );
+    expect(unmodelled).toEqual([]);
+  });
+});
 
 describe('superset of the expression registry — at this wave’s coverage', () => {
   const coveredExpressionDimensions = new Set(

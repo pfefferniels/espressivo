@@ -670,9 +670,6 @@ function stateEditScript<S>(
 ): DimensionEditScript {
   const viewA = viewOf(a, plan.container);
   const viewB = viewOf(b, plan.container);
-  // The view's `element` is its map, which no reader consults; either document's will do, and a
-  // state with no instruction at all reads as the absent map it performs like.
-  const fallback = viewA?.element ?? viewB?.element ?? null;
 
   const ticksPerQuarter = settings.ticksPerQuarter;
   const normWindow = (
@@ -696,7 +693,7 @@ function stateEditScript<S>(
   const instructionsB = editInstructionsOf('b', viewB, resolutionOf(b));
   const represent = (state: readonly EditInstruction[]): S =>
     plan.represent(
-      editView(plan.container, state, fallback),
+      editView(plan.container, state),
       state.some((instruction) => instruction.side === 'a'),
     );
   const localizable =

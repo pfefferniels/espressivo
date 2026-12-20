@@ -199,10 +199,15 @@ const LAYER_ZONES = [
     // scale-space maps `T` live in `expression/transforms.ts` so they sit beside the closed
     // forms they are property-tested against, and comparison is their only consumer.
     //
-    // Three carve-outs, all narrow, all measured:
+    // Four carve-outs, all narrow, all measured:
     //   - `mpm/names.js`, exactly as the expression zone carves it out — the format's
     //     spelling, from a leaf that imports nothing.
-    //   - `mpm/read/*`, the raw MPM readers, exactly as the expression zone carves them out.
+    //   - `mpm/record/*`, the MPM record the comparison reads, and its XML adapter.
+    //   - six modules of `mpm/read/`, for what they hold besides their element readers: rules
+    //     over values and texts (`articulation`, `frame`, `ornament`, `temporalValue`) and the
+    //     MSM facts and part identities (`msmFacts`, `parts`). The rest of `read/` takes
+    //     elements only. With `src/xml/` closed but for its errors, the comparison holds no
+    //     element to hand any reader: it reads records only.
     //   - `mpm/elements/maps/data/bezier.js`, the ideal-curve math the dynamics and pedal
     //     comparisons measure against rather than transliterating another copy of. Safe for
     //     the same reason: it imports nothing, so it drags in neither `Mpm.js` nor the map
@@ -215,21 +220,33 @@ const LAYER_ZONES = [
     // Re-including each ancestor and re-excluding its contents is gitignore's own idiom for
     // "everything under here except this one file". Verified by negative control: the bezier
     // import is allowed while `mpm/Mpm.js`, `mpm/elements/GenericMap.js`,
-    // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/tempo.js` still error.
+    // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/tempo.js` still error, and
+    // `mpm/record/view.js`, `mpm/read/frame.js` and `xml/errors.js` are allowed while
+    // `mpm/read/mpmTree.js`, `mpm/read/attributes.js` and `xml/XomTypes.js` error.
     forbidden: [
       '**/api/**',
       '**/midi/**',
       '**/msm/**',
       '**/mei/**',
       '**/musicxml/**',
+      '**/xml/**',
+      '!**/xml/errors.js',
       // Named here as well as in the `why` below: a zone that is stated but not enforced
       // drifts silently, since nothing catches it until an import turns it into a defect.
       '**/music/**',
       '**/units.js',
       '**/mpm/**',
       '!**/mpm/names.js',
+      '!**/mpm/record',
+      '!**/mpm/record/*',
       '!**/mpm/read',
-      '!**/mpm/read/*',
+      '**/mpm/read/*',
+      '!**/mpm/read/articulation.js',
+      '!**/mpm/read/frame.js',
+      '!**/mpm/read/msmFacts.js',
+      '!**/mpm/read/ornament.js',
+      '!**/mpm/read/parts.js',
+      '!**/mpm/read/temporalValue.js',
       '!**/mpm/elements',
       '**/mpm/elements/*',
       '!**/mpm/elements/maps',
@@ -239,10 +256,11 @@ const LAYER_ZONES = [
       '!**/mpm/elements/maps/data/bezier.js',
     ],
     why:
-      'src/comparison/** reads two MPM documents and writes none: it may use src/xml/**, ' +
-      'src/supplementary/**, src/expression/** (the forward scale-space maps), ' +
-      'the MPM name constants, the raw MPM readers in src/mpm/read/** and the ' +
-      'dependency-free Bézier math, and nothing else. The ban ' +
+      'src/comparison/** reads the records of two MPM documents and writes none: it may use ' +
+      'src/xml/errors.ts, src/supplementary/**, src/expression/** (the forward scale-space ' +
+      'maps), the MPM name constants, the MPM record in src/mpm/record/**, the value rules of ' +
+      'six raw readers in src/mpm/read/** and the dependency-free Bézier math, and nothing ' +
+      'else: no element and no XML tree. The ban ' +
       'on the renderer classes is the same one the expression zone carries and for the same ' +
       'reason — `new Mpm(text)` runs the mutating def parsers in its CONSTRUCTOR, so merely ' +
       'parsing a document rewrites it, and a comparison that mutates its input is not one. ' +

@@ -246,7 +246,10 @@ export interface ComparisonReport {
     /** Exactly one thing: a document declared no `@pulsesPerQuarter`. */
     readonly fallbackUsed: boolean;
     readonly assumed: number | null;
-    /** the third state: the raw text of a declared-but-unusable value, per document. */
+    /**
+     * the third state: a declared-but-unusable value, per document — a malformed text as
+     * written, a well-formed integer in its `String` spelling.
+     */
     readonly unusableDeclaration: { readonly a: string | null; readonly b: string | null };
   };
   /** The two documents' own `<part>` sets, matched by `@number` — a fact about the MPMs. */

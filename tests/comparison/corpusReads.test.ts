@@ -2,7 +2,7 @@
  * The corpus reads each item once per scale factor, whatever the number of pairs (RULE T3:
  * the reads are counted, never timed).
  *
- * Two readers are counted. `orderedEntries` is the navigation every map view is built by, so
+ * Two readers are counted. `orderedEntriesOf` is the navigation every map view is built by, so
  * its count is the number of map views the run built; `readTempoSegments` is called once per
  * scope reading (`reading.ts`'s `readScope`), so its count is the number of scope readings. The
  * expected counts are computed here from the documents alone — the distinct map elements each
@@ -18,17 +18,16 @@ import type { XmlText } from '../../src/api/types.js';
 import { prepareDocument, type PreparedDocument } from '../../src/comparison/document.js';
 import { evaluableScopes } from '../../src/comparison/reading.js';
 import { readTempoSegments } from '../../src/comparison/tempoCurve.js';
-import { orderedEntries } from '../../src/mpm/read/datedView.js';
-import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
-import { readPerformances } from '../../src/mpm/read/mpmTree.js';
+import { orderedEntriesOf, performancesOf } from '../../src/mpm/record/view.js';
+import { mpmReadOf } from '../support/documents.js';
 
 vi.mock('../../src/comparison/tempoCurve.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/comparison/tempoCurve.js')>();
   return { ...actual, readTempoSegments: vi.fn(actual.readTempoSegments) };
 });
-vi.mock('../../src/mpm/read/datedView.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/mpm/read/datedView.js')>();
-  return { ...actual, orderedEntries: vi.fn(actual.orderedEntries) };
+vi.mock('../../src/mpm/record/view.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/mpm/record/view.js')>();
+  return { ...actual, orderedEntriesOf: vi.fn(actual.orderedEntriesOf) };
 });
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -46,7 +45,7 @@ interface Item {
 
 /** What the corpus prepares for `item`, prepared here independently. */
 const preparedOf = (item: Item): PreparedDocument =>
-  prepareDocument(readPerformances(parseMpmRoot(item.mpm)), item.performance, 'a');
+  prepareDocument(performancesOf(mpmReadOf(item.mpm).record), item.performance, 'a');
 
 /** The number of distinct map elements `document`'s scopes resolve — one view each. */
 const viewCountOf = (document: PreparedDocument): number =>
@@ -60,11 +59,11 @@ const factorsOf = (p: number, grids: readonly number[]): ReadonlySet<number> =>
 
 /** The counts a run over `items` makes, with every counter reset first. */
 function countReads(items: readonly Item[]): { readonly views: number; readonly scopes: number } {
-  vi.mocked(orderedEntries).mockClear();
+  vi.mocked(orderedEntriesOf).mockClear();
   vi.mocked(readTempoSegments).mockClear();
   compareMpmCorpus({ items, window: { start: 0, end: 8 } });
   return {
-    views: vi.mocked(orderedEntries).mock.calls.length,
+    views: vi.mocked(orderedEntriesOf).mock.calls.length,
     scopes: vi.mocked(readTempoSegments).mock.calls.length,
   };
 }
@@ -93,7 +92,7 @@ const BACH = fixture('bach-bwv1007-minuet2');
 
 describe('a corpus reads each item once per scale factor', () => {
   beforeEach(() => {
-    vi.mocked(orderedEntries).mockClear();
+    vi.mocked(orderedEntriesOf).mockClear();
     vi.mocked(readTempoSegments).mockClear();
   });
 
@@ -140,11 +139,11 @@ describe('a corpus reads each item once per scale factor', () => {
       { mpm: TELEMANN, performance: 'Romantic', label: 'T-Romantic' },
     ];
     const expected = expectedReads(items);
-    vi.mocked(orderedEntries).mockClear();
+    vi.mocked(orderedEntriesOf).mockClear();
     vi.mocked(readTempoSegments).mockClear();
     compareMpmCorpus({ items, window: { start: 0, end: 8 }, scape: { bins: 4 } });
     expect({
-      views: vi.mocked(orderedEntries).mock.calls.length,
+      views: vi.mocked(orderedEntriesOf).mock.calls.length,
       scopes: vi.mocked(readTempoSegments).mock.calls.length,
     }).toEqual(expected);
   });

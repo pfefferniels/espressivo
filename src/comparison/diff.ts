@@ -28,9 +28,10 @@
  * mpmify's matcher is greedy-nearest with a tolerance while this one is a cost-minimizing DP.
  */
 import { filterMap } from '../prelude/index.js';
-import { attribute } from '../xml/tree.js';
-import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
-import { serializeMpmRoot, parseMpmRoot } from '../mpm/read/mpmDocument.js';
+import type { InstructionRecord } from '../mpm/record/document.js';
+import { attributeText } from '../mpm/record/schema.js';
+import { localNameOf } from '../mpm/record/view.js';
+import { writeMpm, type MpmRead } from '../mpm/record/xml.js';
 import {
   effectiveJnd,
   epsilonRecord,
@@ -50,7 +51,7 @@ import {
 import type { EditInstruction } from './editState.js';
 import type { EditStep } from './editScript.js';
 import { invertSteps } from './editScript.js';
-import { readComparisonPair } from './document.js';
+import { readComparisonPair, readSource } from './document.js';
 import { beatGridOf, measurePositionAt, readComparisonMsm, type ComparisonMsm } from './msm.js';
 import {
   COMPARISON_DIMENSIONS,
@@ -62,7 +63,6 @@ import {
 } from './registry.js';
 import { CompensatedSum } from './quadrature.js';
 import { bottom, valued, type Valued } from './values.js';
-import type { Element } from '../xml/XomTypes.js';
 import type {
   ComparisonNote,
   ComparisonSiteRef,
@@ -85,9 +85,9 @@ export interface InteriorDiffOptions extends InteriorCompareOptions {
 /**
  * the canonical key: the document's canonical serialization, then the performance selector.
  *
- * `serializeMpmRoot` is what `canonicalMpm` is built on — the facade's function cannot be used
- * here, since the comparison layer may not import `src/api` (MINOR-5's zone) — so the bytes are
- * the same bytes a caller would see from `canonicalMpm`. The selector joins with `U+0000`,
+ * `writeMpm` of a document as read writes the bytes `canonicalMpm` returns for its text — the
+ * facade's function cannot be used here, since the comparison layer may not import `src/api`
+ * (MINOR-5's zone). The selector joins with `U+0000`,
  * which no XML serialization contains, so no selector can forge a key boundary.
  *
  * The separator is written as the escape `\u0000` and never as the character itself. A raw NUL
@@ -95,20 +95,20 @@ export interface InteriorDiffOptions extends InteriorCompareOptions {
  * reports "Binary files differ" and shows no lines, `grep` and `rg` skip it in silence, and
  * `file` calls it data. `clustering.ts` writes the same separator the same way.
  */
-function orientationKey(root: Element, selector: string | number | undefined): string {
-  return `${serializeMpmRoot(root)}\u0000${selector === undefined ? '' : String(selector)}`;
+function orientationKey(read: MpmRead, selector: string | number | undefined): string {
+  return `${writeMpm(read.record, read.layout)}\u0000${selector === undefined ? '' : String(selector)}`;
 }
 
 /** True where the caller's `(a, b)` is already the canonical order and no inversion is needed. */
 function callerIsCanonical(
-  rootA: Element,
+  readA: MpmRead,
   selectorA: string | number | undefined,
-  rootB: Element,
+  readB: MpmRead,
   selectorB: string | number | undefined,
 ): boolean {
   // Code-unit order (`<`), never `localeCompare`, which is locale-dependent and would break
   // the byte-identity across environments — the module's own ban, applied to itself.
-  return orientationKey(rootA, selectorA) <= orientationKey(rootB, selectorB);
+  return orientationKey(readA, selectorA) <= orientationKey(readB, selectorB);
 }
 
 // ---------------------------------------------------------------------------
@@ -116,22 +116,17 @@ function callerIsCanonical(
 // ---------------------------------------------------------------------------
 
 export function diffInterior(options: InteriorDiffOptions): DiffReport {
-  const rootA = typeof options.a === 'string' ? parseMpmRoot(options.a) : options.a;
-  const rootB =
-    options.b === undefined
-      ? rootA
-      : typeof options.b === 'string'
-        ? parseMpmRoot(options.b)
-        : options.b;
+  const readA = readSource(options.a);
+  const readB = options.b === undefined ? readA : readSource(options.b);
 
-  const canonical = callerIsCanonical(rootA, options.performanceA, rootB, options.performanceB);
+  const canonical = callerIsCanonical(readA, options.performanceA, readB, options.performanceB);
 
   const forward: InteriorDiffOptions = canonical
-    ? { ...options, a: rootA, b: rootB }
+    ? { ...options, a: readA, b: readB }
     : {
         ...options,
-        a: rootB,
-        b: rootA,
+        a: readB,
+        b: readA,
         performanceA: options.performanceB,
         performanceB: options.performanceA,
         invariance: options.invariance,
@@ -390,7 +385,7 @@ function editOpOf(
       // something a reader can look at rather than an arbitrary first field. Empty where the op
       // changes no priced attribute at all, which a pure element insertion can be.
       attribute: attributes[0]?.name ?? '',
-      xmlId: anchor === null ? null : readAttributeValue(anchor.entry.element, 'id'),
+      xmlId: anchor === null ? null : anchor.entry.instruction.id,
     },
     dateA,
     dateB,
@@ -420,9 +415,8 @@ function attributeDeltas(
   step: EditStep<EditInstruction>,
   rows: readonly ComparisonRegistryRow[],
 ): readonly EditOpAttribute[] {
-  const elementA = step.a?.entry.element ?? null;
-  const elementB = step.b?.entry.element ?? null;
-  const localName = (elementA ?? elementB)?.getLocalName() ?? '';
+  const instructionA = step.a?.entry.instruction ?? null;
+  const instructionB = step.b?.entry.instruction ?? null;
 
   // The three guards precede `localDistance`, the only arithmetic here, so a row no guard admits
   // is never priced.
@@ -430,32 +424,41 @@ function attributeDeltas(
     // An op's two elements can differ in local name — a `<style>` substituted for an
     // `<articulation>` is a legal DP move — so a row applies where it names either side's
     // element, and the absent side reads `⊥` exactly as an absent attribute does.
-    if (
-      row.element !== localName &&
-      row.element !== elementA?.getLocalName() &&
-      row.element !== elementB?.getLocalName()
-    )
-      return null;
-    const rawA = elementA === null ? null : readAttributeValue(elementA, row.attribute);
-    const rawB = elementB === null ? null : readAttributeValue(elementB, row.attribute);
-    if (rawA === null && rawB === null) return null;
-    if (rawA === rawB) return null;
+    if (!namesEither(row, instructionA, instructionB)) return null;
+    const textA = textOf(instructionA, row);
+    const textB = textOf(instructionB, row);
+    if (textA === null && textB === null) return null;
+    if (textA === textB) return null;
 
     return {
       key: row.key,
       name: row.attribute,
-      valueA: rawA === null ? null : (readValue(elementA, row) ?? rawA),
-      valueB: rawB === null ? null : (readValue(elementB, row) ?? rawB),
-      deltaJnd: localDistance(row, readValued(elementA, row), readValued(elementB, row)).distance,
+      valueA: textA === null ? null : (numberOf(textA) ?? textA),
+      valueB: textB === null ? null : (numberOf(textB) ?? textB),
+      deltaJnd: localDistance(row, valuedOf(textA, row), valuedOf(textB, row)).distance,
     };
   }).toSorted((x, y) => y.deltaJnd - x.deltaJnd);
 }
 
-/** The row's value as a number, or null where the attribute is absent or not numeric. */
-function readValue(element: Element | null, row: ComparisonRegistryRow): number | null {
-  if (element === null) return null;
-  if (attribute(row.attribute, element) === null) return null;
-  const value = readNumericAttributeValue(element, row.attribute);
+/** True where `row` names the element of either side of an op. */
+function namesEither(
+  row: ComparisonRegistryRow,
+  a: InstructionRecord | null,
+  b: InstructionRecord | null,
+): boolean {
+  return (
+    (a !== null && row.element === localNameOf(a)) || (b !== null && row.element === localNameOf(b))
+  );
+}
+
+/** The text of the row's attribute on one side, or null where the side or the attribute is absent. */
+function textOf(instruction: InstructionRecord | null, row: ComparisonRegistryRow): string | null {
+  return instruction === null ? null : attributeText(instruction, row.attribute);
+}
+
+/** An attribute text as a number under `parseFloat`, or null where it reads as none. */
+function numberOf(text: string): number | null {
+  const value = parseFloat(text);
   return Number.isFinite(value) ? value : null;
 }
 
@@ -466,8 +469,8 @@ function readValue(element: Element | null, row: ComparisonRegistryRow): number 
  * the edit path — "no comparable value gets a metric-safe price instead of a hole in the
  * domain" — and it prices at `δ_row`, the same figure the report's `⊥` carries everywhere else.
  */
-function readValued(element: Element | null, row: ComparisonRegistryRow): Valued<number> {
-  const value = readValue(element, row);
+function valuedOf(text: string | null, row: ComparisonRegistryRow): Valued<number> {
+  const value = text === null ? null : numberOf(text);
   if (value === null) return bottom('renderer-error');
   return row.valueDomain(value) ? valued(value) : bottom('renderer-error');
 }

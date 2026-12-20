@@ -1,21 +1,25 @@
 /**
  * A map as the comparison reads it: its entries in the renderer's order, the style in scope at
- * each, and its span law. Built once per map element when a document is prepared
+ * each, and its span law. Built once per map when a document is prepared
  * (`parts.ts`'s `readScopes`) and read by every dimension reader after that.
  */
 import { elementAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { orderedEntries, styleNamesOf, type DatedEntry } from '../mpm/read/datedView.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type { MapRecord } from '../mpm/record/document.js';
+import {
+  orderedEntriesOf,
+  styleNamesOf,
+  type EnvironmentView,
+  type OrderedEntry,
+} from '../mpm/record/view.js';
 import { spanEndRuleOf, type SpanEndRule } from './spanEnds.js';
 
 /**
  * One map, ordered the way the renderer reads it, with its span law attached.
  *
- * `entries` is `datedView`'s date-stable view, NOT document order: `GenericMap.parseData`
+ * `entries` is `orderedEntriesOf`'s date-stable view, NOT document order: `GenericMap.parseData`
  * indexes by a backwards insertion scan and then rewrites the document to match, so the renderer
  * sees this order and a comparison using document order would integrate the wrong curve over the
- * wrong interval. The view is computed in memory and the tree is left exactly as parsed.
+ * wrong interval. The view is computed from the record, which it leaves as read.
  *
  * `styleNames[i]` is the style in scope at view position `i` by the POSITIONAL rule
  * (`GenericMap.findStyleSwitchAt`), which is what `TempoMap`/`DynamicsMap` call — not the public
@@ -24,8 +28,7 @@ import { spanEndRuleOf, type SpanEndRule } from './spanEnds.js';
  */
 export interface OrderedMapView {
   readonly mapName: string;
-  readonly element: Element;
-  readonly entries: readonly DatedEntry[];
+  readonly entries: readonly OrderedEntry[];
   /** Index-aligned with `entries`; null before the map's first `<style>` switch. */
   readonly styleNames: readonly (string | null)[];
   /** Null for a map name the MPM model does not define (e.g. a corpus `gestureMap`). */
@@ -50,19 +53,18 @@ export interface OrderedMapView {
 /** What one entry of a mixed view resolves against; see {@link OrderedMapView.entryResolutions}. */
 export interface EntryResolution {
   readonly scaleFactor: number;
-  readonly environment: MpmEnvironment;
-  readonly globalEnvironment: MpmEnvironment;
+  readonly environment: EnvironmentView;
+  readonly globalEnvironment: EnvironmentView;
 }
 
 /**
- * The view of the map `element`, filed under `mapName`. O(n²) worst case in the map's n entries,
- * `orderedEntries`' insertion scan.
+ * The view of `map`, filed under `mapName`. O(n²) worst case in the map's n entries,
+ * `orderedEntriesOf`' insertion scan.
  */
-export function mapViewOf(mapName: string, element: Element): OrderedMapView {
-  const entries = orderedEntries(element);
+export function mapViewOf(mapName: string, map: MapRecord): OrderedMapView {
+  const entries = orderedEntriesOf(map);
   return {
     mapName,
-    element,
     entries,
     styleNames: styleNamesOf(entries),
     spanEndRule: spanEndRuleOf(mapName),
@@ -79,8 +81,8 @@ export function resolutionAt(
   view: OrderedMapView,
   index: number,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): EntryResolution {
   return (
     view.entryResolutions?.[index] ?? {

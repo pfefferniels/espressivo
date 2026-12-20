@@ -34,8 +34,8 @@
  * need note data, which this dimension does not have — the enumerated non-goals.
  */
 import { withNext } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
+import { parsedNumber } from '../mpm/record/read.js';
+import { localNameOf } from '../mpm/record/view.js';
 import { bottom, valued, type Valued } from './values.js';
 import { ASYNCHRONY_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
@@ -87,7 +87,7 @@ export function readAsynchronySegments(
   // at each of the three places the span walk reads a date.
   const entries = view.entries
     .map((entry, index) => ({
-      element: entry.element,
+      instruction: entry.instruction,
       ticks: entry.date * (view.entryResolutions?.[index]?.scaleFactor ?? scaleFactor),
       date: entry.date,
     }))
@@ -102,7 +102,7 @@ export function readAsynchronySegments(
   // runs to the end of time.
   for (const [entry, next] of withNext(entries)) {
     const endTicks = next?.ticks ?? Number.POSITIVE_INFINITY;
-    const element: Element = entry.element;
+    const instruction = entry.instruction;
     const startTicks = entry.ticks;
 
     breakpoints.add(startTicks);
@@ -110,9 +110,8 @@ export function readAsynchronySegments(
     // A non-<asynchrony> entry (a <style>, say) is read for an offset it does not have, so the
     // renderer NaN-poisons its whole span — the missing-@milliseconds.offset condition reached
     // through a different element.
-    const isAsynchrony = element.getLocalName() === 'asynchrony';
-    const raw = isAsynchrony ? readAttributeValue(element, 'milliseconds.offset') : null;
-    const parsed = raw === null ? NaN : parseFloat(raw);
+    const isAsynchrony = instruction.kind === 'asynchrony';
+    const parsed = (isAsynchrony ? parsedNumber(instruction.millisecondsOffset) : null) ?? NaN;
 
     if (!Number.isFinite(parsed)) {
       segments.push({ startTicks, endTicks, offset: bottom('renderer-error') });
@@ -122,7 +121,7 @@ export function readAsynchronySegments(
         detail: isAsynchrony
           ? 'no usable @milliseconds.offset: the renderer computes NaN and every note in the ' +
             'span vanishes from the MIDI export, so the span is ⊥ rather than 0'
-          : `<${element.getLocalName()}> in an asynchronyMap: the map reads an offset off it ` +
+          : `<${localNameOf(instruction)}> in an asynchronyMap: the map reads an offset off it ` +
             'with no local-name test, gets NaN, and every note in the span vanishes from the ' +
             'MIDI export — the NaN condition through a foreign element',
       });

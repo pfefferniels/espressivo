@@ -221,10 +221,12 @@ export type PerformanceRecord = ElementRecord<
   readonly parts: readonly PartRecord[];
 };
 
-/** A document: its performances, in document order. */
+/** A document: its root element's name, and its performances in document order. */
 export interface MpmRecord {
   readonly kind: 'mpm';
   readonly ref: NodeRef | null;
+  /** The root element's local name, `mpm` in an MPM document. */
+  readonly localName: string;
   readonly performances: readonly PerformanceRecord[];
 }
 

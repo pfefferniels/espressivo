@@ -74,8 +74,9 @@
  * 3. The two correlated families have no single marginal — see {@link CORRELATED_MARGINAL_NOTE}.
  */
 import { filterMap, withNext } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
+import type { DistributionRecord } from '../mpm/record/document.js';
+import { isMalformed, type Field } from '../mpm/record/fields.js';
+import { parsedNumber } from '../mpm/record/read.js';
 import { bottom, valued, type Valued } from './values.js';
 import {
   DELTA_ZERO,
@@ -262,7 +263,7 @@ export function readImprecisionSpans(
   // each of the three sites the any-entry span walk reads a date.
   const entries = view.entries
     .map((entry, index) => ({
-      element: entry.element,
+      instruction: entry.instruction,
       ticks: entry.date * (view.entryResolutions?.[index]?.scaleFactor ?? scaleFactor),
       date: entry.date,
     }))
@@ -278,13 +279,13 @@ export function readImprecisionSpans(
   // last entry has no successor and its span runs to `+Infinity`, i.e. to the end of time.
   for (const [entry, next] of withNext(entries)) {
     const endTicks = next?.ticks ?? Number.POSITIVE_INFINITY;
-    const element: Element = entry.element;
+    const distribution = entry.instruction;
     const startTicks = entry.ticks;
 
     breakpoints.add(startTicks);
 
-    const family = element.getLocalName();
-    if (!family.startsWith('distribution.')) continue;
+    if (distribution.kind !== 'distribution') continue;
+    const family = distribution.localName;
 
     // A zero-width span performs nothing at all: the renderer's note loop breaks on the very
     // first entry because `key >= endDate` already holds. Measured with two distributions at
@@ -298,7 +299,7 @@ export function readImprecisionSpans(
       continue;
     }
 
-    const read = readDistribution(element, family, domain);
+    const read = readDistribution(distribution, domain);
     if (read.note !== null) notes.push({ ...read.note, dateTicks: startTicks });
     spans.push({
       startTicks,
@@ -339,11 +340,14 @@ type NumericReading =
   | { readonly kind: 'absent' }
   | { readonly kind: 'unusable'; readonly raw: string };
 
-function readNumeric(element: Element, name: string): NumericReading {
-  const raw = readAttributeValue(element, name);
-  if (raw === null) return { kind: 'absent' };
-  const value = parseFloat(raw);
-  return Number.isFinite(value) ? { kind: 'present', value } : { kind: 'unusable', raw };
+/** A numeric field's reading; a well-formed number is finite (`NUMBER_CODEC`). */
+function readNumeric(field: Field<number>): NumericReading {
+  if (field === null) return { kind: 'absent' };
+  if (!isMalformed(field)) return { kind: 'present', value: field };
+  const value = parseFloat(field.malformed);
+  return Number.isFinite(value)
+    ? { kind: 'present', value }
+    : { kind: 'unusable', raw: field.malformed };
 }
 
 /** The renderer's coercion: absent means the number 0. */
@@ -380,19 +384,19 @@ export function seedPoisonsSpan(family: string, hasSeed: boolean): boolean {
 }
 
 function readDistribution(
-  element: Element,
-  family: string,
+  distribution: DistributionRecord,
   domain: ImprecisionDomain,
 ): DistributionReading {
-  const lowerLimit = readNumeric(element, 'limit.lower');
-  const upperLimit = readNumeric(element, 'limit.upper');
-  const lowerClip = readNumeric(element, 'clip.lower');
-  const upperClip = readNumeric(element, 'clip.upper');
-  const mode = readNumeric(element, 'mode');
-  const deviation = readNumeric(element, 'deviation.standard');
-  const stepWidth = readNumeric(element, 'stepWidth.max');
-  const correlation = readNumeric(element, 'degreeOfCorrelation');
-  const basis = readNumeric(element, 'milliseconds.timingBasis');
+  const family = distribution.localName;
+  const lowerLimit = readNumeric(distribution.lowerLimit);
+  const upperLimit = readNumeric(distribution.upperLimit);
+  const lowerClip = readNumeric(distribution.lowerClip);
+  const upperClip = readNumeric(distribution.upperClip);
+  const mode = readNumeric(distribution.mode);
+  const deviation = readNumeric(distribution.standardDeviation);
+  const stepWidth = readNumeric(distribution.maxStepWidth);
+  const correlation = readNumeric(distribution.degreeOfCorrelation);
+  const basis = readNumeric(distribution.millisecondsTimingBasis);
 
   const unusable = [
     ['limit.lower', lowerLimit],
@@ -405,7 +409,7 @@ function readDistribution(
     ['degreeOfCorrelation', correlation],
   ] as const;
 
-  const values = listValues(element);
+  const values = listValues(distribution);
 
   // 1. An unusable numeric attribute is `NaN` all the way to `milliseconds.date="NaN"`.
   for (const [name, reading] of unusable)
@@ -435,7 +439,7 @@ function readDistribution(
     );
 
   // 3. `@seed` on a correlated family — the divergence.
-  const hasSeed = readAttributeValue(element, 'seed') !== null;
+  const hasSeed = distribution.seed !== null;
   if (seedPoisonsSpan(family, hasSeed))
     return bottomReading(
       'seeded',
@@ -576,12 +580,10 @@ function bottomReading(cause: ImprecisionBottomCause, detail: string): Distribut
 }
 
 /** The `<measurement value="…">` children, in document order — `DistributionData`'s own read. */
-function listValues(element: Element): readonly number[] {
-  return filterMap(element.getChildElements('measurement'), (child) => {
-    const raw = readAttributeValue(child, 'value');
-    if (raw === null) return null;
-    const value = parseFloat(raw);
-    return Number.isFinite(value) ? value : null;
+function listValues(distribution: DistributionRecord): readonly number[] {
+  return filterMap(distribution.measurements, (measurement) => {
+    const value = parsedNumber(measurement.value);
+    return value !== null && Number.isFinite(value) ? value : null;
   });
 }
 

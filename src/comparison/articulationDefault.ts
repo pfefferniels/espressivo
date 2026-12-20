@@ -46,12 +46,9 @@
  * reader guesses wrong, because an unknown *def* name looks like an unknown *style* name.
  */
 import { findLast, head, isNonEmpty, withNext } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import { allChildElements, attribute } from '../xml/tree.js';
 import { ARTICULATION_STYLE } from '../mpm/names.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
-import { findStyleDef } from '../mpm/read/styleScope.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type { ArticulationDefRecord, DefRecord } from '../mpm/record/document.js';
+import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /** Why a switch left no default in force — the two cancelling dispositions. */
@@ -63,7 +60,7 @@ export interface DefaultArticulationStep {
   /** Until the next switch that survived the style test; `+∞` for the last one. */
   readonly endTicks: number;
   /** The `<articulationDef>` in force, or null where this switch cancelled the default. */
-  readonly def: Element | null;
+  readonly def: ArticulationDefRecord | null;
   /** `@defaultArticulation` as written, whether or not it resolved. */
   readonly name: string | null;
   readonly cancelCause: DefaultCancelCause | null;
@@ -103,26 +100,26 @@ export function neutralDefaultArticulation(): DefaultArticulationCurve {
 export function readDefaultArticulation(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): DefaultArticulationCurve {
   if (view === null) return neutralDefaultArticulation();
 
   const notes: DefaultArticulationNote[] = [];
   const raw: {
     dateTicks: number;
-    def: Element | null;
+    def: ArticulationDefRecord | null;
     name: string | null;
     cause: DefaultCancelCause | null;
   }[] = [];
 
   for (const [index, entry] of view.entries.entries()) {
-    const element = entry.element;
-    if (element.getLocalName() !== 'style') continue;
+    const element = entry.instruction;
+    if (element.kind !== 'style') continue;
 
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     const dateTicks = entry.date * resolution.scaleFactor;
-    const styleName = readAttributeValue(element, 'name.ref');
+    const styleName = element.nameRef;
     const style = findStyleDef(
       ARTICULATION_STYLE,
       styleName,
@@ -143,7 +140,7 @@ export function readDefaultArticulation(
       continue;
     }
 
-    const name = readAttributeValue(element, 'defaultArticulation');
+    const name = element.defaultArticulation;
 
     // Disposition 2: no attribute at all — a null is pushed, and the default is cancelled.
     if (name === null) {
@@ -160,8 +157,11 @@ export function readDefaultArticulation(
 
     // last wins where two defs share a name, as in `Style.indexDefs`
     const def = findLast(
-      allChildElements(style.styleDef, 'articulationDef'),
-      (candidate) => attribute('name', candidate)?.getValue() === name,
+      style.styleDef.defs.filter(
+        (candidate: DefRecord): candidate is ArticulationDefRecord =>
+          candidate.kind === 'articulationDef',
+      ),
+      (candidate) => candidate.name === name,
     );
 
     // Disposition 3: the def name does not resolve — also a null, with a warning.
@@ -223,13 +223,13 @@ export function readDefaultArticulation(
  * above takes every `<style>` entry whose style resolves, `dateTicks = entry.date * scaleFactor`
  * and all, so a `<style>` with an unparseable `@date` reaches `raw` with a `NaN` date.
  *
- * One such entry is harmless: `datedView` sorts it to the front (`orderedEntries`) and
+ * One such entry is harmless: `orderedEntriesOf` sorts it to the front and
  * The first step's start is forced to 0 regardless. Two are not — both sort to the front,
  * so `steps[1].startTicks` is `NaN` and the non-monotonicity sits in the middle of the array,
  * out of reach of the leading-`NaN` argument that the bound can only examine index 0 when no
  * later index satisfies the predicate.
  *
- * `editInstructionsOf` in `editState.ts` states the opposite as settled — "`datedView` sorts
+ * `editInstructionsOf` in `editState.ts` states the opposite as settled — "`orderedEntriesOf` sorts
  * such entries to the front and every reader skips them". Every reader but this one. Adding the
  * guard changes what a malformed document reads as, so it needs a ruling.
  */
@@ -238,7 +238,7 @@ export function readDefaultArticulation(
 export function defaultArticulationAt(
   curve: DefaultArticulationCurve,
   ticks: number,
-): Element | null {
+): ArticulationDefRecord | null {
   for (const step of curve.steps) {
     if (ticks < step.startTicks) break;
     if (ticks < step.endTicks) return step.def;

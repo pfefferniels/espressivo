@@ -15,7 +15,7 @@
  *
  * ## The renderer's fabricated 100.0
  *
- * `styleScope.readLevel` answers `def | literal | unresolvable` and refuses to invent a value
+ * `readLevel` answers `def | literal | unresolvable` and refuses to invent a value
  * for the third (`LevelReading`'s `unresolvable`). That refusal is right for the *write*
  * transform it was built for: exaggerating around a level the author never wrote would move
  * every other level. It is wrong here.
@@ -26,9 +26,8 @@
  * difference an audience hears. A comparison of what is *performed* must therefore resolve to
  * 100.0 and say so through the `renderer-default-level` note channel, with no span excluded.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { resolveLevel, type LevelDomain } from '../mpm/read/styleScope.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type { DynamicsDefRecord, TempoDefRecord } from '../mpm/record/document.js';
+import { resolveLevel, type EnvironmentView, type LevelDomain } from '../mpm/record/view.js';
 
 /**
  * Why a side has no comparable value.
@@ -93,7 +92,7 @@ export interface ResolvedComparisonLevel {
   /** The attribute text as written, for the report's note. */
   readonly raw: string;
   /** The `<*Def>` the value came from, when `source === 'def'`; else null. */
-  readonly def: Element | null;
+  readonly def: TempoDefRecord | DynamicsDefRecord | null;
 }
 
 /**
@@ -113,8 +112,8 @@ export function resolveComparisonLevel(
   levelString: string,
   domain: LevelDomain,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): ResolvedComparisonLevel {
   const reading = resolveLevel(levelString, domain, styleName, environment, globalEnvironment);
   // A `switch` on `kind`, not `matchKind`: the three arms build three differently-shaped

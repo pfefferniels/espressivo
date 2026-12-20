@@ -81,9 +81,9 @@ import {
   type NonEmptyArray,
 } from '../prelude/index.js';
 import { coveringSegmentAt } from './segments.js';
-import type { Element } from '../xml/XomTypes.js';
 import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
+import type { MovementRecord } from '../mpm/record/document.js';
+import { parsedNumber } from '../mpm/record/read.js';
 import { MOVEMENT_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { idealCurveParameter } from './dynamicsCurve.js';
@@ -213,11 +213,10 @@ interface RawMovement {
 function inheritedPosition(entries: OrderedMapView['entries'], index: number): number | null {
   const previous = findLast(
     entries.slice(0, index),
-    (entry) => entry.element.getLocalName() === 'movement',
+    (entry) => entry.instruction.kind === 'movement',
   );
   if (previous === null) return 0;
-  const transitionTo = readAttributeValue(previous.element, 'transition.to');
-  return transitionTo === null ? null : parseFloat(transitionTo);
+  return parsedNumber((previous.instruction as MovementRecord).transitionTo);
 }
 
 /**
@@ -231,7 +230,7 @@ function inheritedPosition(entries: OrderedMapView['entries'], index: number): n
  */
 function movementPositions(entries: OrderedMapView['entries']): readonly number[] {
   return filterMap(entries, (entry, index) =>
-    entry.element.getLocalName() === 'movement' ? index : null,
+    entry.instruction.kind === 'movement' ? index : null,
   );
 }
 
@@ -273,10 +272,10 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
   const raws: RawMovement[] = [];
 
   for (const [index, entry] of entries.entries()) {
-    const element: Element = entry.element;
-    if (element.getLocalName() !== 'movement') continue;
+    const movement = entry.instruction;
+    if (movement.kind !== 'movement') continue;
 
-    const controller = readAttributeValue(element, 'controller') ?? DEFAULT_CONTROLLER;
+    const controller = movement.controller ?? DEFAULT_CONTROLLER;
     const dateTicks = entryTicksAt(view, index, scaleFactor);
 
     // The guard is `movementIndex < size() - 1` over ENTRIES, so what excludes a
@@ -304,9 +303,9 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
       continue;
     }
 
-    const positionText = readAttributeValue(element, 'position');
+    const positionValue = parsedNumber(movement.position);
     let position: number;
-    if (positionText === null) {
+    if (positionValue === null) {
       const fallback = inheritedPosition(entries, index);
       if (fallback === null) {
         notes.push({
@@ -329,11 +328,10 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
           'the scan stepping over any entry that is not one (MovementMap.getPreviousPosition)',
       });
     } else {
-      position = parseFloat(positionText);
+      position = positionValue;
     }
 
-    const transitionToText = readAttributeValue(element, 'transition.to');
-    const transitionTo = transitionToText === null ? null : parseFloat(transitionToText);
+    const transitionTo = parsedNumber(movement.transitionTo);
 
     const clampedPosition = clampPosition(position);
     const clampedTransitionTo = transitionTo === null ? null : clampPosition(transitionTo);
@@ -368,8 +366,8 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
       endTicks: endTicksOf(view, movements, index, scaleFactor),
       position: clampedPosition,
       transitionTo: clampedTransitionTo,
-      curvature: readNumericOr(element, 'curvature', DEFAULT_MOVEMENT_CURVATURE),
-      protraction: readNumericOr(element, 'protraction', DEFAULT_MOVEMENT_PROTRACTION),
+      curvature: parsedNumber(movement.curvature) ?? DEFAULT_MOVEMENT_CURVATURE,
+      protraction: parsedNumber(movement.protraction) ?? DEFAULT_MOVEMENT_PROTRACTION,
       controller,
     });
   }
@@ -377,12 +375,6 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
   if (!isNonEmpty(raws)) return { ...neutralPedalCurve(), notes, controllers };
 
   return assembleTimeline(raws, notes, controllers);
-}
-
-/** An attribute's number, or the renderer's field default where it is absent. */
-function readNumericOr(element: Element, name: string, fallback: number): number {
-  const text = readAttributeValue(element, name);
-  return text === null ? fallback : parseFloat(text);
 }
 
 /**

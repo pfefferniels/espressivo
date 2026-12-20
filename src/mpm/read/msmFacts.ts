@@ -53,13 +53,30 @@ export interface MsmPart {
   /** Position among the MSM's `<part>` children. */
   readonly index: number;
   readonly identity: PartIdentity;
+  /** Whether the part has a `<dated>`, without which the renderer renders nothing of it. */
+  readonly hasDated: boolean;
   readonly notes: readonly MsmNote[];
 }
 
-/** Everything `estimates.ts` may know about the score. */
+/**
+ * One `<timeSignature>` of the global `timeSignatureMap`, each attribute under `parseFloat`
+ * and NaN where absent.
+ */
+export interface MsmTimeSignature {
+  readonly date: number;
+  readonly numerator: number;
+  readonly denominator: number;
+}
+
+/** Everything the expression estimates and the comparison may know about the score. */
 export interface MsmFacts {
   readonly ppq: number;
   readonly parts: readonly MsmPart[];
+  /**
+   * The global `timeSignatureMap`'s `<timeSignature>`s, in document order: the first `<global>`'s
+   * first `<dated>`'s first map, empty where any of them is missing.
+   */
+  readonly timeSignatures: readonly MsmTimeSignature[];
 }
 
 /**
@@ -84,11 +101,33 @@ export function readMsmFacts(root: Element): MsmFacts {
       .getChildElements('part')
       .toArray()
       .map((part, index) => readPart(part, index)),
+    timeSignatures: readTimeSignatures(root),
   };
 }
 
+/** {@link MsmFacts.timeSignatures} of `root`. O(time signatures). */
+function readTimeSignatures(root: Element): readonly MsmTimeSignature[] {
+  const global = root.getFirstChildElement('global');
+  const dated = global?.getFirstChildElement('dated') ?? null;
+  const map = dated?.getFirstChildElement('timeSignatureMap') ?? null;
+  if (map === null) return [];
+  return map
+    .getChildElements('timeSignature')
+    .toArray()
+    .map((element) => ({
+      date: readNumericAttributeValue(element, 'date'),
+      numerator: readNumericAttributeValue(element, 'numerator'),
+      denominator: readNumericAttributeValue(element, 'denominator'),
+    }));
+}
+
 function readPart(part: Element, index: number): MsmPart {
-  return { index, identity: partIdentity(part), notes: noteElements(part).map(readNote) };
+  return {
+    index,
+    identity: partIdentity(part),
+    hasDated: part.getFirstChildElement('dated') !== null,
+    notes: noteElements(part).map(readNote),
+  };
 }
 
 /** `<part><dated><score><note>`, navigated with child walkers that scan one child list. */

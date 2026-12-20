@@ -72,7 +72,9 @@ import {
   type MsmPartScope,
 } from './msm.js';
 import type { ComparisonScope } from './parts.js';
-import { correspondingPart, partIdentity } from '../mpm/read/parts.js';
+import { correspondingPart } from '../mpm/read/parts.js';
+import { partIdentityOf } from '../mpm/record/view.js';
+import type { PartRecord } from '../mpm/record/document.js';
 import { plausibilityFindings, type PlausibleRanges } from './plausibility.js';
 import {
   containerOf,
@@ -94,7 +96,7 @@ import {
   type JndOverrides,
 } from './registry.js';
 import { refinementGridTicks } from './window.js';
-import type { Element } from '../xml/XomTypes.js';
+import type { MsmFacts } from '../mpm/read/msmFacts.js';
 import type {
   ComparisonNote,
   ComparisonNoteKind,
@@ -234,8 +236,8 @@ export interface InteriorCompareOptions {
   readonly b?: MpmSource;
   readonly performanceA?: PerformanceSelector;
   readonly performanceB?: PerformanceSelector;
-  /** Already parsed by the facade, so a parse failure is typed before this runs. */
-  readonly msm?: Element | null;
+  /** Already parsed and read by the facade, so a parse failure is typed before this runs. */
+  readonly msm?: MsmFacts | null;
   readonly window?: { readonly start: number; readonly end: number } | null;
   readonly corpusEndQuarters?: number | null;
   readonly weights: DimensionWeights;
@@ -783,7 +785,8 @@ function correspondingScope(
 ): ComparisonScope | null {
   const parts = document.scopes.filter((scope) => scope.scope === 'part' && scope.renderable);
   return correspondingPart(part.identity, parts, (scope) =>
-    partIdentity(scope.environment.element),
+    // Sound: a part scope's environment is a part's, which holds its part.
+    partIdentityOf(scope.environment.part as PartRecord),
   );
 }
 

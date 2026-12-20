@@ -57,7 +57,8 @@ import {
   type PairWindowInputs,
   type PreparedDocument,
 } from './document.js';
-import { readPerformances, type PerformanceView } from '../mpm/read/mpmTree.js';
+import { performancesOf, type PerformanceView } from '../mpm/record/view.js';
+import type { MpmRead } from '../mpm/record/xml.js';
 import { readComparisonMsm, type ComparisonMsm } from './msm.js';
 import { normalizePpq, type PpqReading } from './ppq.js';
 import { evaluableScopes, readDocumentAt, type DocumentReading } from './reading.js';
@@ -69,7 +70,6 @@ import {
   type ComparisonDimension,
   type ComparisonJndKey,
 } from './registry.js';
-import type { Element } from '../xml/XomTypes.js';
 import type {
   ComparisonNote,
   ComparisonNoteKind,
@@ -79,9 +79,9 @@ import type {
   ResolvedComparisonSettings,
 } from './report.js';
 
-/** One item as the facade hands it over: already parsed, selectors unresolved. */
+/** One item as the facade hands it over: already read, selectors unresolved. */
 export interface InteriorCorpusItem {
-  readonly root: Element;
+  readonly document: MpmRead;
   readonly performance?: string | number;
   readonly label?: string;
 }
@@ -111,7 +111,7 @@ export interface InteriorCorpusOptions extends Omit<
 
 /** One expanded row of the corpus: a document, a performance in it, and its label. */
 interface ExpandedItem {
-  /** `readPerformances(root)`, navigated once per document and shared by its expansions. */
+  /** `performancesOf(record)`, navigated once per document and shared by its expansions. */
   readonly performances: readonly PerformanceView[];
   readonly itemIndex: number;
   readonly performance: string;
@@ -131,7 +131,7 @@ function expand(items: readonly InteriorCorpusItem[]): readonly ExpandedItem[] {
   const expanded: ExpandedItem[] = [];
   for (const [itemIndex, item] of items.entries()) {
     const docLabel = item.label ?? `items[${String(itemIndex)}]`;
-    const performances = readPerformances(item.root);
+    const performances = performancesOf(item.document.record);
 
     if (item.performance !== undefined) {
       // A caller's `performance: 7` is a question about the document, so a miss is an answer —

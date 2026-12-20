@@ -1977,8 +1977,11 @@ converter's clock at the group.
 
 The expression transform's estimates and the comparison each read an MPM document without
 rendering it, and each had readings of its own for facts the renderer also reads. Those readings
-now come from one place, the read layer (`src/mpm/read/`), and the renderer is the truth: where
-a reader disagreed with it, the reader changed. The renderer's own bytes do not move — the gate
+now follow one set of rules, the read layer's (`src/mpm/read/`), and the renderer is the truth:
+where a reader disagreed with it, the reader changed. The comparison reads records, and applies
+the ornament rules through `src/mpm/record/ornament.ts`, which
+`tests/mpm/record/ornament.test.ts` holds to the read layer's answer for every ornament under
+`tests/` and for each rule's edges. The renderer's own bytes do not move — the gate
 is unchanged, and it goes red when the shared reader is broken, so the renderer really reads
 through it. None of the inputs below occurs in a reference fixture; each is pinned by a test that
 fails on the reader it replaced.

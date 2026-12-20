@@ -411,7 +411,7 @@ describe('the default articulation step function', () => {
     expect(performedAt(map, DATES)).toEqual([50, 50, 50, 50]);
     const curve = defaultsOf(map);
     expect(curve.steps).toHaveLength(1);
-    expect(defaultArticulationAt(curve, 1080)?.getAttributeValue('name')).toBe('stacc');
+    expect(defaultArticulationAt(curve, 1080)?.name).toBe('stacc');
     expect(curve.notes.some((note) => note.kind === 'unresolved-style')).toBe(true);
   });
 

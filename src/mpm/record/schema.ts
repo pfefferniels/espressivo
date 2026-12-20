@@ -1,0 +1,331 @@
+/**
+ * Which elements the MPM record models, and under which key: one schema per element kind, naming
+ * its attribute table and the slots its record children are found in. The XML adapter reads and
+ * writes by it, and a reader that addresses attributes by name, as the comparison registry does,
+ * finds a node's field by it.
+ */
+import { isMapName, isStyleCollectionName } from '../names.js';
+import { isMalformed, type Field, type NodeRef } from './fields.js';
+import type { RecordNode } from './document.js';
+import {
+  ACCENTUATION_PATTERN_DEF_TABLE,
+  ACCENTUATION_PATTERN_TABLE,
+  ACCENTUATION_TABLE,
+  ARTICULATION_DEF_TABLE,
+  ARTICULATION_TABLE,
+  ASYNCHRONY_TABLE,
+  DISTRIBUTION_FIELDS,
+  DISTRIBUTION_TABLES,
+  DYNAMICS_DEF_TABLE,
+  DYNAMICS_GRADIENT_TABLE,
+  DYNAMICS_TABLE,
+  MEASUREMENT_TABLE,
+  MOVEMENT_TABLE,
+  NO_FIELDS,
+  ORNAMENT_DEF_TABLE,
+  ORNAMENT_TABLE,
+  PART_TABLE,
+  PERFORMANCE_TABLE,
+  POOL_NOTE_TABLE,
+  RUBATO_DEF_TABLE,
+  RUBATO_TABLE,
+  STYLE_DEF_TABLE,
+  STYLE_SWITCH_TABLE,
+  TEMPO_DEF_TABLE,
+  TEMPO_TABLE,
+  TEMPORAL_SPREAD_TABLE,
+  UNMODELLED_FIELDS,
+} from './tables.js';
+
+/** A table row with its value type erased, so that one walk reads every table. */
+export interface ErasedRow {
+  readonly name: string;
+  readonly codec: {
+    encode(value: unknown): string | undefined;
+    decode(text: string): unknown;
+    wellFormed?(text: string): boolean;
+  };
+  readonly writeDefault?: unknown;
+}
+
+/** An attribute table with its value types erased. */
+export type Rows = Readonly<Record<string, ErasedRow>>;
+
+/** Where a node's record children of one kind are found, and under which key it holds them. */
+export interface Slot {
+  readonly key: string;
+  /** True where the node holds at most one, the first the document has. */
+  readonly single: boolean;
+  /**
+   * True where they are found among all descendants, not descending into one found; false
+   * where among the element children only.
+   */
+  readonly descendants: boolean;
+  /** The schema of an element of `localName` this slot holds, or null for one it does not. */
+  readonly select: (localName: string) => Schema | null;
+}
+
+/** An element kind the record models. */
+export interface Schema {
+  readonly kind: string;
+  readonly fields: Rows;
+  /** The local name of every element of the kind, or null where the node carries its own. */
+  readonly localName: string | null;
+  /** The table a new element of `localName` is written with; {@link fields} where absent. */
+  readonly writeFields?: (localName: string) => Rows;
+  readonly slots: readonly Slot[];
+}
+
+/** A schema for the elements named `localName` with attribute table `fields`. */
+function leaf(kind: string, fields: Rows, slots: readonly Slot[] = []): Schema {
+  return { kind, fields, localName: kind, slots };
+}
+
+/** A slot holding the element children named `localName`, each read with `schema`. */
+function childrenNamed(key: string, localName: string, schema: Schema): Slot {
+  return {
+    key,
+    single: false,
+    descendants: false,
+    select: (n) => (n === localName ? schema : null),
+  };
+}
+
+/** A slot holding the first element child named `localName`, read with `schema`. */
+function firstNamed(key: string, localName: string, schema: Schema): Slot {
+  return {
+    key,
+    single: true,
+    descendants: false,
+    select: (n) => (n === localName ? schema : null),
+  };
+}
+
+/** A slot holding every element child, each read with the schema `bySchema` picks. */
+function allChildren(key: string, bySchema: (localName: string) => Schema): Slot {
+  return { key, single: false, descendants: false, select: bySchema };
+}
+
+const UNMODELLED: Schema = {
+  kind: 'unmodelled',
+  fields: UNMODELLED_FIELDS,
+  localName: null,
+  slots: [],
+};
+
+const POOL_NOTE = leaf('note', POOL_NOTE_TABLE.attributes);
+const MEASUREMENT = leaf('measurement', MEASUREMENT_TABLE.attributes);
+const ACCENTUATION = leaf('accentuation', ACCENTUATION_TABLE.attributes);
+const TEMPORAL_SPREAD = leaf('temporalSpread', TEMPORAL_SPREAD_TABLE.attributes);
+const DYNAMICS_GRADIENT = leaf('dynamicsGradient', DYNAMICS_GRADIENT_TABLE.attributes);
+
+/** The table each known family's element is written with, by local name: its own, then the id. */
+const DISTRIBUTION_TABLE_OF: ReadonlyMap<string, Rows> = new Map(
+  Object.values(DISTRIBUTION_TABLES).map(
+    (table) => [table.localName, { ...table.attributes, id: DISTRIBUTION_FIELDS.id }] as const,
+  ),
+);
+
+const DISTRIBUTION: Schema = {
+  kind: 'distribution',
+  fields: DISTRIBUTION_FIELDS,
+  localName: null,
+  writeFields: (localName) => DISTRIBUTION_TABLE_OF.get(localName) ?? DISTRIBUTION_FIELDS,
+  slots: [childrenNamed('measurements', 'measurement', MEASUREMENT)],
+};
+
+/** The instruction kinds a map holds, by local name; `distribution.*` is matched by prefix. */
+const INSTRUCTIONS: ReadonlyMap<string, Schema> = new Map(
+  [
+    leaf('tempo', TEMPO_TABLE.attributes),
+    leaf('dynamics', DYNAMICS_TABLE.attributes),
+    leaf('articulation', ARTICULATION_TABLE.attributes),
+    leaf('rubato', RUBATO_TABLE.attributes),
+    leaf('asynchrony', ASYNCHRONY_TABLE.attributes),
+    leaf('accentuationPattern', ACCENTUATION_PATTERN_TABLE.attributes),
+    leaf('movement', MOVEMENT_TABLE.attributes),
+    leaf('ornament', ORNAMENT_TABLE.attributes, [childrenNamed('notes', 'note', POOL_NOTE)]),
+    leaf('style', STYLE_SWITCH_TABLE.attributes),
+  ].map((schema) => [schema.kind, schema] as const),
+);
+
+/** The schema of a map's element child named `localName`. */
+function instructionSchema(localName: string): Schema {
+  if (localName.startsWith('distribution.')) return DISTRIBUTION;
+  return INSTRUCTIONS.get(localName) ?? UNMODELLED;
+}
+
+/** The definition kinds a style holds, by local name. */
+const DEFS: ReadonlyMap<string, Schema> = new Map(
+  [
+    leaf('tempoDef', TEMPO_DEF_TABLE.attributes),
+    leaf('dynamicsDef', DYNAMICS_DEF_TABLE.attributes),
+    leaf('articulationDef', ARTICULATION_DEF_TABLE.attributes),
+    leaf('rubatoDef', RUBATO_DEF_TABLE.attributes),
+    leaf('accentuationPatternDef', ACCENTUATION_PATTERN_DEF_TABLE.attributes, [
+      childrenNamed('accentuations', 'accentuation', ACCENTUATION),
+    ]),
+    leaf('ornamentDef', ORNAMENT_DEF_TABLE.attributes, [
+      childrenNamed('temporalSpreads', 'temporalSpread', TEMPORAL_SPREAD),
+      childrenNamed('dynamicsGradients', 'dynamicsGradient', DYNAMICS_GRADIENT),
+    ]),
+  ].map((schema) => [schema.kind, schema] as const),
+);
+
+const MAP: Schema = {
+  kind: 'map',
+  fields: NO_FIELDS,
+  localName: null,
+  slots: [allChildren('entries', instructionSchema)],
+};
+
+const STYLE_DEF = leaf('styleDef', STYLE_DEF_TABLE.attributes, [
+  allChildren('defs', (localName) => DEFS.get(localName) ?? UNMODELLED),
+]);
+
+const STYLE_COLLECTION: Schema = {
+  kind: 'styleCollection',
+  fields: NO_FIELDS,
+  localName: null,
+  slots: [childrenNamed('styleDefs', 'styleDef', STYLE_DEF)],
+};
+
+// [knowledge] Maps and style collections are found among all descendants of their `<dated>`
+// and `<header>`, as the renderer and the raw readers find them, but not inside one another:
+// every element belongs to at most one record node, so a map nested in a map is content of the
+// outer one, kept in the layout, where the raw readers would also index the inner one.
+const HEADER = leaf('header', NO_FIELDS, [
+  {
+    key: 'styleCollections',
+    single: false,
+    descendants: true,
+    select: (localName) => (isStyleCollectionName(localName) ? STYLE_COLLECTION : null),
+  },
+]);
+
+const DATED = leaf('dated', NO_FIELDS, [
+  {
+    key: 'maps',
+    single: false,
+    descendants: true,
+    select: (localName) => (isMapName(localName) ? MAP : null),
+  },
+]);
+
+/** The slots of a global or a part environment. */
+const ENVIRONMENT_SLOTS: readonly Slot[] = [
+  firstNamed('header', 'header', HEADER),
+  firstNamed('dated', 'dated', DATED),
+];
+
+const GLOBAL = leaf('global', NO_FIELDS, ENVIRONMENT_SLOTS);
+const PART = leaf('part', PART_TABLE.attributes, ENVIRONMENT_SLOTS);
+
+const PERFORMANCE = leaf('performance', PERFORMANCE_TABLE.attributes, [
+  firstNamed('global', 'global', GLOBAL),
+  childrenNamed('parts', 'part', PART),
+]);
+
+/** The schema of the document root, whatever its name: its `<performance>` children. */
+export const ROOT: Schema = {
+  kind: 'mpm',
+  fields: NO_FIELDS,
+  localName: null,
+  slots: [childrenNamed('performances', 'performance', PERFORMANCE)],
+};
+
+/** Every schema by the kind of the node it reads, for writing a node by its kind. */
+export const SCHEMA_OF_KIND: ReadonlyMap<string, Schema> = new Map(
+  [
+    ROOT,
+    PERFORMANCE,
+    GLOBAL,
+    PART,
+    HEADER,
+    DATED,
+    STYLE_COLLECTION,
+    STYLE_DEF,
+    MAP,
+    DISTRIBUTION,
+    UNMODELLED,
+    POOL_NOTE,
+    MEASUREMENT,
+    ACCENTUATION,
+    TEMPORAL_SPREAD,
+    DYNAMICS_GRADIENT,
+    ...INSTRUCTIONS.values(),
+    ...DEFS.values(),
+  ].map((schema) => [schema.kind, schema] as const),
+);
+
+/** A record node's properties, keyed as its type declares them. */
+export interface NodeProperties {
+  readonly kind: string;
+  readonly ref: NodeRef | null;
+  /** The element's local name, for a kind whose elements are not all named alike. */
+  readonly localName?: string;
+  readonly [key: string]: unknown;
+}
+
+/** The child nodes `node` holds in `slot`, in order. */
+export function slotNodes(node: NodeProperties, slot: Slot): readonly NodeProperties[] {
+  const held = node[slot.key];
+  // Sound: a slot's key holds a node or null where single, an array of nodes otherwise, as
+  // `readNode` builds it and the record types declare it.
+  if (slot.single) return held === null || held === undefined ? [] : [held as NodeProperties];
+  return held as readonly NodeProperties[];
+}
+
+/** The schema a node of the record is written with. */
+export function schemaOf(node: NodeProperties): Schema {
+  const schema = SCHEMA_OF_KIND.get(node.kind);
+  if (schema === undefined) throw new Error(`no record node has kind ${node.kind}`);
+  return schema;
+}
+
+/** A table's key and row, as found by the attribute name the row writes. */
+type KeyedRow = readonly [key: string, row: ErasedRow];
+
+/** Every kind's rows by the attribute name each writes; a table names each attribute once. */
+const ROWS_BY_NAME: ReadonlyMap<string, ReadonlyMap<string, KeyedRow>> = new Map(
+  [...SCHEMA_OF_KIND].map(([kind, schema]) => [
+    kind,
+    new Map(Object.entries(schema.fields).map(([key, row]) => [row.name, [key, row] as const])),
+  ]),
+);
+
+/** The key and row of `node`'s table that write `attribute`, or undefined. */
+function rowOf(node: NodeProperties, attribute: string): KeyedRow | undefined {
+  const rows = ROWS_BY_NAME.get(node.kind);
+  if (rows === undefined) throw new Error(`no record node has kind ${node.kind}`);
+  return rows.get(attribute);
+}
+
+/**
+ * The field `node` holds for the attribute named `attribute` (its qualified name, `xml:id` for
+ * the id), or undefined where the node's kind has no row for it.
+ */
+export function attributeField(node: RecordNode, attribute: string): Field<unknown> | undefined {
+  // Sound: every record node is a tree of `NodeProperties`, its fields under its schema's keys.
+  const properties = node as unknown as NodeProperties;
+  const found = rowOf(properties, attribute);
+  return found === undefined ? undefined : properties[found[0]];
+}
+
+/**
+ * The text of the attribute named `attribute` that `node` holds a field for: a malformed text as
+ * read, and a value as its codec spells it, or as `String` spells a value the codec writes as no
+ * attribute (`0`, `false`, `''`). Null where the field is absent and where the node's kind has
+ * no row for the attribute.
+ */
+export function attributeText(node: RecordNode, attribute: string): string | null {
+  // Sound: as in `attributeField`.
+  const properties = node as unknown as NodeProperties;
+  const found = rowOf(properties, attribute);
+  if (found === undefined) return null;
+  const [key, row] = found;
+  const field = properties[key];
+  if (field === null || field === undefined) return null;
+  if (isMalformed(field)) return field.malformed;
+  return row.codec.encode(field) ?? String(field);
+}

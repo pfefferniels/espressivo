@@ -15,7 +15,8 @@
  * The 4/4 case is the control: it passes under both spellings.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonMsm, measurePositionAt, parseMsmRoot } from '../../src/comparison/msm.js';
+import { readComparisonMsm, measurePositionAt } from '../../src/comparison/msm.js';
+import { msmFactsOf } from '../support/documents.js';
 
 const PPQ = 720;
 
@@ -37,7 +38,7 @@ const msmWith = (numerator: number, denominator: number, bars: number): string =
 };
 
 const gridOf = (numerator: number, denominator: number, bars: number) =>
-  readComparisonMsm(parseMsmRoot(msmWith(numerator, denominator, bars))).measures;
+  readComparisonMsm(msmFactsOf(msmWith(numerator, denominator, bars))).measures;
 
 describe('the measure grid is first + k·length, not a running sum', () => {
   it('places every 5/6 bar exactly where the multiplication puts it', () => {

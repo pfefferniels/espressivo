@@ -53,12 +53,14 @@
 import { filterMap, head, isNonEmpty, last, withNext } from '../prelude/index.js';
 import { elementAt, optionAt } from '../prelude/seq.js';
 import { coveringSegmentAt } from './segments.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
 import { METRICAL_ACCENTUATION_MAP, METRICAL_ACCENTUATION_STYLE } from '../mpm/names.js';
-import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
-import { findStyleDef } from '../mpm/read/styleScope.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type {
+  AccentuationPatternDefRecord,
+  AccentuationPatternRecord,
+  DefRecord,
+} from '../mpm/record/document.js';
+import { numberOrNaN } from '../mpm/record/read.js';
+import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { bottom, valued, type Valued } from './values.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
@@ -149,29 +151,26 @@ export function neutralAccentuationCurve(): AccentuationCurve {
  * document order — what the parser's backwards insertion scan produces, and the order the
  * renderer applies tied accentuations in.
  */
-export function readAccentuationPattern(def: Element): AccentuationPattern {
-  const rawLength = readNumericAttributeValue(def, 'length');
+export function readAccentuationPattern(def: AccentuationPatternDefRecord): AccentuationPattern {
+  const rawLength = numberOrNaN(def.length);
 
   // The sort is on `@beat` alone, so the tie order is one document's own and no a/b orientation
   // can reach the result.
-  const points: readonly PatternPoint[] = filterMap(
-    def.getChildElements('accentuation'),
-    (child) => {
-      const beat = readNumericAttributeValue(child, 'beat');
-      if (Number.isNaN(beat)) return null;
-      const value = readNumericAttributeValue(child, 'value');
-      const resolvedValue = Number.isNaN(value) ? 0 : value;
-      const from = readNumericAttributeValue(child, 'transition.from');
-      const resolvedFrom = Number.isNaN(from) ? resolvedValue : from;
-      const to = readNumericAttributeValue(child, 'transition.to');
-      return {
-        beat,
-        value: resolvedValue,
-        transitionFrom: resolvedFrom,
-        transitionTo: Number.isNaN(to) ? resolvedFrom : to,
-      };
-    },
-  ).toSorted((a, b) => a.beat - b.beat);
+  const points: readonly PatternPoint[] = filterMap(def.accentuations, (child) => {
+    const beat = numberOrNaN(child.beat);
+    if (Number.isNaN(beat)) return null;
+    const value = numberOrNaN(child.value);
+    const resolvedValue = Number.isNaN(value) ? 0 : value;
+    const from = numberOrNaN(child.transitionFrom);
+    const resolvedFrom = Number.isNaN(from) ? resolvedValue : from;
+    const to = numberOrNaN(child.transitionTo);
+    return {
+      beat,
+      value: resolvedValue,
+      transitionFrom: resolvedFrom,
+      transitionTo: Number.isNaN(to) ? resolvedFrom : to,
+    };
+  }).toSorted((a, b) => a.beat - b.beat);
 
   return {
     length: Number.isFinite(rawLength) ? rawLength : DEFAULT_PATTERN_LENGTH,
@@ -273,6 +272,11 @@ export function beatAt(
   return 1 + (offset % cycle) / ticksPerBeat;
 }
 
+/** `@stickToMeasures`, whose absent default is true: only a written `false` turns it off. */
+function stickToMeasures(instruction: AccentuationPatternRecord): boolean {
+  return instruction.stickToMeasures !== false;
+}
+
 /**
  * Build the performed accentuation curve of one scope.
  *
@@ -288,20 +292,20 @@ export function beatAt(
 export function readAccentuationSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
   timeSignatureSource: TimeSignatureSource = 'renderer-default',
 ): AccentuationCurve {
   assertSpanEndRule(METRICAL_ACCENTUATION_MAP, 'same-local-name');
   if (view === null) return neutralAccentuationCurve();
 
   const raws = filterMap(view.entries, (entry, index) => {
-    if (entry.element.getLocalName() !== 'accentuationPattern') return null;
+    if (entry.instruction.kind !== 'accentuationPattern') return null;
     if (!Number.isFinite(entry.date)) return null;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     return {
       dateTicks: entry.date * resolution.scaleFactor,
-      element: entry.element,
+      instruction: entry.instruction,
       styleName: optionAt(view.styleNames, index, 'a map view style-name list'),
       environment: resolution.environment,
       globalEnvironment: resolution.globalEnvironment,
@@ -318,8 +322,8 @@ export function readAccentuationSegments(
     const endTicks = next?.dateTicks ?? Number.POSITIVE_INFINITY;
     breakpoints.add(raw.dateTicks);
 
-    const nameRef = readAttributeValue(raw.element, 'name.ref');
-    const scale = readNumericAttributeValue(raw.element, 'scale');
+    const nameRef = raw.instruction.accentuationPatternDefName;
+    const scale = numberOrNaN(raw.instruction.scale);
 
     if (nameRef === null || Number.isNaN(scale)) {
       notes.push({
@@ -351,17 +355,19 @@ export function readAccentuationSegments(
       continue;
     }
 
-    let def: Element | null = null;
-    for (const candidate of style.styleDef.getChildElements('accentuationPatternDef'))
-      if (attribute('name', candidate)?.getValue() === nameRef) def = candidate;
+    const def =
+      style.styleDef.defs.findLast(
+        (candidate: DefRecord): candidate is AccentuationPatternDefRecord =>
+          candidate.kind === 'accentuationPatternDef' && candidate.name === nameRef,
+      ) ?? null;
 
     if (def === null) {
       segments.push({
         startTicks: raw.dateTicks,
         endTicks,
         scale,
-        stickToMeasures: readAttributeValue(raw.element, 'stickToMeasures') !== 'false',
-        loop: readAttributeValue(raw.element, 'loop') === 'true',
+        stickToMeasures: stickToMeasures(raw.instruction),
+        loop: raw.instruction.loop === true,
         pattern: bottom('renderer-error'),
       });
       notes.push({
@@ -380,8 +386,8 @@ export function readAccentuationSegments(
       endTicks,
       scale,
       // Default TRUE — the one boolean here whose absent-default is not false.
-      stickToMeasures: readAttributeValue(raw.element, 'stickToMeasures') !== 'false',
-      loop: readAttributeValue(raw.element, 'loop') === 'true',
+      stickToMeasures: stickToMeasures(raw.instruction),
+      loop: raw.instruction.loop === true,
       pattern: valued(readAccentuationPattern(def)),
     });
   }

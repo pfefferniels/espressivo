@@ -67,7 +67,7 @@ export type FrameFormat = 'v2' | 'v3';
  * a malformed *v3* value, answered with log-and-default rather than a silent slide back onto the
  * v2 `parseFloat` path.
  */
-const V3_UNIT_SUFFIX = /(?:ms|%|ticks)$/;
+export const V3_UNIT_SUFFIX = /(?:ms|%|ticks)$/;
 
 /**
  * Decide whether one `<temporalSpread>` is v2 or v3 syntax.
@@ -280,7 +280,7 @@ export function readFrame(read: AttributeReader, spread: Element): Result<Frame,
  * The v2 frame's value for an absent bound: `TemporalSpread`'s field initialisers, the Java
  * reference's own (`OrnamentDef.java:235-257`).
  */
-const V2_ABSENT_BOUND = 0.0;
+export const V2_ABSENT_BOUND = 0.0;
 
 /**
  * The `frame.offset` default, `0.0ticks` (`att.time.frame.xml:16`). Applied only on the v3

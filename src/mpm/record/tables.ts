@@ -433,10 +433,11 @@ export const DISTRIBUTION_TABLES = {
 } as const;
 
 /**
- * Every attribute any family has, each once: what the record reads from a `distribution.*`
- * element whatever its family, a family this port does not know included. A reader that knows
- * the family takes only that family's fields; the adapter writes a new element with
- * {@link DISTRIBUTION_TABLES}' table for its family, in that family's order.
+ * Every attribute any family has, each once, and the `xml:id` any element may carry: what the
+ * record reads from a `distribution.*` element whatever its family, a family this port does not
+ * know included. A reader that knows the family takes only that family's fields; the adapter
+ * writes a new element with {@link DISTRIBUTION_TABLES}' table for its family, in that family's
+ * order, and its id last.
  */
 export const DISTRIBUTION_FIELDS = {
   date: DATE,
@@ -450,6 +451,7 @@ export const DISTRIBUTION_FIELDS = {
   upperClip: UPPER_CLIP,
   millisecondsTimingBasis: TIMING_BASIS,
   seed: SEED,
+  id: ID,
 } as const;
 
 /** One `<measurement>` of a distribution list, as `appendMeasurements` writes it. */

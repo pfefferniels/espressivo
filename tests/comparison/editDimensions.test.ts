@@ -539,7 +539,7 @@ describe('a <style> is an instruction, because the any-entry maps perform it', (
     expect(script?.script.replayResidual).toBe(0);
     // Non-vacuity: the `<style>` really is the whole difference, and it is priced.
     expect(evaluated.distance).toBeGreaterThan(0);
-    expect(script?.script.steps.some((step) => step.a?.entry.element.getLocalName() === 'style'));
+    expect(script?.script.steps.some((step) => step.a?.entry.instruction.kind === 'style'));
   });
 });
 

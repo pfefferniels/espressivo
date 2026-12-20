@@ -254,7 +254,7 @@ function compareDelivery<I extends EditableInstruction>(
  *
  * Sorted by date, with a surviving A instruction placed BEFORE a co-dated B one and ties inside
  * one side keeping that side's own order. The side preference is renderer-derived:
- * `datedView.orderedEntries` reproduces `GenericMap.parseData`'s backwards insertion scan, which
+ * `orderedEntriesOf` reproduces `GenericMap.parseData`'s backwards insertion scan, which
  * finds the last position whose date is `<=` the new one, so an element added to a map lands
  * AFTER the children already sitting at its date. A state is A's map with some of B's
  * instructions added to it, so B's sit after A's survivors — and since a co-dated predecessor

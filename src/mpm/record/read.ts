@@ -1,0 +1,58 @@
+/**
+ * Lenient readings of record fields: each the rule a raw reader applies to an attribute's text,
+ * applied to the field the record holds for it.
+ *
+ * A well-formed number reads as its value under `parseFloat` and Java's `Double.parseDouble`
+ * alike (`NUMBER_CODEC`), so only a malformed text needs its own spelling read; these functions
+ * read it as the raw readers do, and answer what they answer for every text.
+ */
+import { parseJavaDouble } from '../../supplementary/parseJavaDouble.js';
+import { isMalformed, type Field } from './fields.js';
+
+/**
+ * `field` as `parseFloat` reads the attribute: its value, `parseFloat` of a malformed text, or
+ * null where absent. O(text).
+ */
+export function parsedNumber(field: Field<number>): number | null {
+  if (field === null) return null;
+  return isMalformed(field) ? parseFloat(field.malformed) : field;
+}
+
+/** {@link parsedNumber}, with NaN for an absent attribute, as `readNumericAttributeValue`. */
+export function numberOrNaN(field: Field<number>): number {
+  return parsedNumber(field) ?? NaN;
+}
+
+/**
+ * `field` as `Double.parseDouble` reads the attribute: its value, a malformed text's Java
+ * reading, or null where absent or where Java would throw. O(text).
+ */
+export function javaDouble(field: Field<number>): number | null {
+  if (field === null) return null;
+  if (!isMalformed(field)) return field;
+  try {
+    return parseJavaDouble(field.malformed, 'an MPM numeric attribute');
+  } catch {
+    // [knowledge] The raw readers answer "no value" for a text Java refuses (`readDefValue`);
+    // the refusal itself is not part of any reading.
+    return null;
+  }
+}
+
+/**
+ * The text a numeric field stands for: a malformed text as written, a number as `String` spells
+ * it, null where absent. O(1).
+ */
+export function numberText(field: Field<number>): string | null {
+  if (field === null) return null;
+  return isMalformed(field) ? field.malformed : String(field);
+}
+
+/**
+ * The text of a number-or-name attribute (`@bpm`, `@volume`, `@transition.to`): its codec reads
+ * a number only where `String` writes it back as written, so the text is the number's `String`
+ * spelling or the name itself, exactly as written. Null where absent. O(1).
+ */
+export function levelText(field: Field<number | string>): string | null {
+  return typeof field === 'number' ? String(field) : field;
+}

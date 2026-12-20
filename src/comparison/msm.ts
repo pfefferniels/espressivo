@@ -25,13 +25,9 @@
  * supplied grid — never in the MSM's own ticks, which nothing downstream knows how to read.
  */
 import { filterMap, head, isNonEmpty, withNext } from '../prelude/index.js';
-import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
+import type { MsmFacts, MsmTimeSignature } from '../mpm/read/msmFacts.js';
 import type { PartIdentity } from '../mpm/read/parts.js';
-import { readNumericAttributeValue } from '../mpm/read/attributes.js';
-import type { Element } from '../xml/XomTypes.js';
 import type { BeatGrid } from './accentuationCurve.js';
-
-export { parseMsmRoot } from '../mpm/read/msmFacts.js';
 
 /** One `<timeSignature>` of the global map, in quarters. */
 export interface TimeSignatureEntry {
@@ -89,15 +85,14 @@ export interface ComparisonMsm {
 const MAX_MEASURES = 100000;
 
 /**
- * Read an MSM tree into what the comparison needs.
+ * Read an MSM's facts into what the comparison needs.
  *
  * A `<timeSignature>` with an unusable `@numerator`/`@denominator` is DROPPED rather than
  * repaired: the measure grid is a reporting product, and a measure length derived from `NaN`
  * would put `NaN` into every position it labels. The renderer's own default (4/4 at 0) stands
  * in when no usable entry survives, which is also what an MSM with no map gets.
  */
-export function readComparisonMsm(root: Element): ComparisonMsm {
-  const facts = readMsmFacts(root);
+export function readComparisonMsm(facts: MsmFacts): ComparisonMsm {
   const ppq = facts.ppq;
 
   let endTicks = 0;
@@ -110,17 +105,15 @@ export function readComparisonMsm(root: Element): ComparisonMsm {
       if (end > endTicks) endTicks = end;
     }
 
-  const timeSignatures = readTimeSignatures(root, ppq);
+  const timeSignatures = readTimeSignatures(facts.timeSignatures, ppq);
   const endQuarters = endTicks / ppq;
 
-  // The `<dated>` test is read from the tree rather than from `MsmFacts`, which carries notes
-  // and not the element: `renderParts` skips a part with no `<dated>` before it renders
-  // anything, so a part that carries one is a scope even when its score is empty.
-  const elements = root.getChildElements('part').toArray();
+  // `renderParts` skips a part with no `<dated>` before it renders anything, so a part that
+  // carries one is a scope even when its score is empty.
   const parts = facts.parts.map((part): MsmPartScope => ({
     index: part.index,
     identity: part.identity,
-    rendered: elements[part.index]?.getFirstChildElement('dated') != null,
+    rendered: part.hasDated,
   }));
 
   return {
@@ -133,19 +126,14 @@ export function readComparisonMsm(root: Element): ComparisonMsm {
   };
 }
 
-function readTimeSignatures(root: Element, ppq: number): readonly TimeSignatureEntry[] {
-  const global = root.getFirstChildElement('global');
-  const dated = global?.getFirstChildElement('dated') ?? null;
-  const map = dated?.getFirstChildElement('timeSignatureMap') ?? null;
-  if (map === null) return [];
-
+function readTimeSignatures(
+  entries: readonly MsmTimeSignature[],
+  ppq: number,
+): readonly TimeSignatureEntry[] {
   // Sorted on date only: two `<timeSignature>` entries at one date keep document order, which is
   // what the renderer's own forward walk sees. One document, so no orientation leaks. The sort is
   // `toSorted` because `filterMap` returns a `ReadonlyArray`, which carries no in-place `sort`.
-  return filterMap(map.getChildElements('timeSignature'), (element) => {
-    const date = readNumericAttributeValue(element, 'date');
-    const numerator = readNumericAttributeValue(element, 'numerator');
-    const denominator = readNumericAttributeValue(element, 'denominator');
+  return filterMap(entries, ({ date, numerator, denominator }) => {
     if (!Number.isFinite(date) || !(numerator > 0) || !(denominator > 0)) return null;
     return { startQuarters: date / ppq, numerator, denominator };
   }).toSorted((x, y) => x.startQuarters - y.startQuarters);

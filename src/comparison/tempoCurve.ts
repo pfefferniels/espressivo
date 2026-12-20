@@ -34,10 +34,9 @@
  */
 import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
-import { readAttributeValue, readNumericAttributeValue } from '../mpm/read/attributes.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type { TempoRecord } from '../mpm/record/document.js';
+import { levelText, numberOrNaN } from '../mpm/record/read.js';
+import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { TEMPO_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
@@ -113,7 +112,7 @@ function quarterBpm(bpm: number, beatLength: number): number {
 }
 
 interface RawTempo {
-  readonly element: Element;
+  readonly element: TempoRecord;
   readonly dateTicks: number;
   /** Null when the renderer would skip this instruction (`@bpm` or `@beatLength` absent). */
   readonly parsed: {
@@ -133,21 +132,20 @@ interface RawTempo {
  * renderer's fabricated 100.0 — while a missing attribute is.
  */
 function readRawTempo(
-  element: Element,
+  element: TempoRecord,
   dateTicks: number,
   scaleFactor: number,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): RawTempo {
-  const bpmText = readAttributeValue(element, 'bpm');
-  const beatLengthText = readAttributeValue(element, 'beatLength');
-  if (bpmText === null || beatLengthText === null) return { element, dateTicks, parsed: null };
+  const bpmText = levelText(element.bpm);
+  if (bpmText === null || element.beatLength === null) return { element, dateTicks, parsed: null };
 
-  const beatLength = parseFloat(beatLengthText);
+  const beatLength = numberOrNaN(element.beatLength);
   const bpm = resolveComparisonLevel(bpmText, 'tempo', styleName, environment, globalEnvironment);
 
-  const transitionToText = readAttributeValue(element, 'transition.to');
+  const transitionToText = levelText(element.transitionTo);
   const transitionTo =
     transitionToText === null
       ? null
@@ -159,7 +157,7 @@ function readRawTempo(
           globalEnvironment,
         );
 
-  const meanTempoAtRaw = readNumericAttributeValue(element, 'meanTempoAt');
+  const meanTempoAtRaw = numberOrNaN(element.meanTempoAt);
 
   return {
     element,
@@ -248,8 +246,8 @@ function segmentFor(
 export function readTempoSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): TempoCurve {
   assertSpanEndRule(TEMPO_MAP, 'same-local-name');
 
@@ -258,11 +256,11 @@ export function readTempoSegments(
   // Read each entry, skipping the ones that are not a dated `<tempo>`. The index addresses the
   // view's PARALLEL arrays (`styleNames`, `entryResolutions`), not the entries.
   const raws = filterMap(view.entries, (entry, index) => {
-    if (entry.element.getLocalName() !== 'tempo') return null;
+    if (entry.instruction.kind !== 'tempo') return null;
     if (!Number.isFinite(entry.date)) return null;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     return readRawTempo(
-      entry.element,
+      entry.instruction,
       entry.date,
       resolution.scaleFactor,
       optionAt(view.styleNames, index, 'a map view style-name list'),
@@ -423,9 +421,4 @@ export function quarterBpmOverCell(
  */
 export function segmentAt(curve: TempoCurve, ticks: number): TempoSegment | null {
   return heldSegmentAt(curve.segments, ticks);
-}
-
-/** Whether `element` is a `<tempo>` the renderer would skip — exported for the grid. */
-export function isSkippedTempo(element: Element): boolean {
-  return attribute('bpm', element) === null || attribute('beatLength', element) === null;
 }

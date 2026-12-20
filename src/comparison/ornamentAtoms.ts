@@ -93,25 +93,29 @@
  * atom's inline modifiers survive an unresolvable name. An ornament naming an unknown def
  * likewise performs nothing.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
+import { findLast } from '../prelude/index.js';
 import { ORNAMENTATION_MAP, ORNAMENTATION_STYLE } from '../mpm/names.js';
-import { readAttributeValue, readParsed } from '../mpm/read/attributes.js';
-import { readPerformedFrame, v3OffsetOnFrameClock } from '../mpm/read/frame.js';
+import { v3OffsetOnFrameClock } from '../mpm/read/frame.js';
 import {
   ABSENT_ORNAMENT_SCALE,
   hasV3NoteOrderGrammar,
   noteOrderList,
-  performedTransformer,
-  readGradientEndpoints,
-  readNoteOrderText,
-  readOrnamentScale,
-  readSpreadIntensity,
 } from '../mpm/read/ornament.js';
-import { parseOrnamentRepetitions, readOrnamentNotePool } from '../mpm/read/ornamentPool.js';
 import type { TemporalDomain } from '../mpm/read/temporalValue.js';
-import { findStyleDef } from '../mpm/read/styleScope.js';
-import type { MpmEnvironment } from '../mpm/read/mpmTree.js';
+import type { OrnamentDefRecord, OrnamentRecord, StyleDefRecord } from '../mpm/record/document.js';
+import {
+  gradientEndpointsOf,
+  isUsablePoolNote,
+  noteOrderTextOf,
+  ornamentScaleOf,
+  performedFrameOf,
+  performedGradientOf,
+  performedSpreadOf,
+  repetitionsOf,
+  spreadIntensityOf,
+} from '../mpm/record/ornament.js';
+import { numberText } from '../mpm/record/read.js';
+import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { bottom, valued, type Valued } from './values.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
@@ -249,9 +253,9 @@ function classifyNoteOrder(text: string | null): NoteOrder | null {
  * reading (`readOrnamentNotePool`): whether any USABLE note is left, so a pool of only unusable
  * notes, which the renderer drops, leaves the ornament v2-shaped.
  */
-function shapeOf(element: Element, noteOrderKind: NoteOrderKind | null): OrnamentShape {
-  if (readOrnamentNotePool(element).length > 0) return 'v3';
-  if (readAttributeValue(element, 'repetitions') !== null) return 'v3';
+function shapeOf(ornament: OrnamentRecord, noteOrderKind: NoteOrderKind | null): OrnamentShape {
+  if (ornament.notes.some(isUsablePoolNote)) return 'v3';
+  if (ornament.repetitions !== null) return 'v3';
   return noteOrderKind === 'v3-grammar' ? 'v3' : 'v2';
 }
 
@@ -264,13 +268,13 @@ function shapeOf(element: Element, noteOrderKind: NoteOrderKind | null): Ornamen
  * A one-note pool's ramp is flat at `to·scale`.
  */
 function gradientOf(
-  def: Element,
+  def: OrnamentDefRecord,
   scale: number,
   single: boolean,
 ): Valued<PerformedGradient> | null {
-  const element = performedTransformer(def, 'dynamicsGradient');
-  if (element === null) return null;
-  const { from, to } = readGradientEndpoints(readParsed, element);
+  const gradient = performedGradientOf(def);
+  if (gradient === null) return null;
+  const { from, to } = gradientEndpointsOf(gradient);
   if (single) {
     const end = to * scale;
     return Number.isFinite(end) ? valued({ from: end, to: end }) : bottom('renderer-error');
@@ -284,17 +288,17 @@ function gradientOf(
  * Read the `<temporalSpread>` a def performs into the frame the renderer performs, through the
  * renderer's own frame reader: generation detection, v3 defaults, clamps and domain fallback.
  */
-function spreadOf(def: Element, single: boolean): Valued<PerformedSpread> | null {
-  const element = performedTransformer(def, 'temporalSpread');
-  if (element === null) return null;
+function spreadOf(def: OrnamentDefRecord, single: boolean): Valued<PerformedSpread> | null {
+  const spread = performedSpreadOf(def);
+  if (spread === null) return null;
 
   // Every chord but the last sits at `(i/(n−1))^intensity` of the frame, so over several chords
   // a NaN or negative exponent writes a NaN or infinite onset at `i = 0`; `+Infinity` and `-0`
   // do not. A lone chord never reads it.
-  const intensity = readSpreadIntensity(readParsed, element);
+  const intensity = spreadIntensityOf(spread);
   if (!single && !(intensity >= 0)) return bottom('renderer-error');
 
-  const frame = readPerformedFrame(element);
+  const frame = performedFrameOf(spread);
   if (frame.format === 'v2') {
     // Non-finite after the reader's clamp is a NaN or infinite date offset, which erases the
     // note (the condition). A negative length, `-Infinity` included, is clamped to 0 first: a
@@ -354,8 +358,8 @@ function collapseSpread(
 export function readOrnamentAtoms(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
   scope: 'global' | 'part' = 'part',
 ): OrnamentAtoms {
   assertSpanEndRule(ORNAMENTATION_MAP, 'event');
@@ -366,18 +370,18 @@ export function readOrnamentAtoms(
 
   // The style is CARRIED across entries, exactly as `OrnamentationMap.apply` carries it —
   // a per-entry lookup gets both scope branches wrong.
-  let carried: Element | null = null;
+  let carried: StyleDefRecord | null = null;
 
   for (const [index, entry] of view.entries.entries()) {
-    const element = entry.element;
+    const instruction = entry.instruction;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     const dateTicks = entry.date * resolution.scaleFactor;
 
-    if (element.getLocalName() === 'style') {
+    if (instruction.kind === 'style') {
       const found =
         findStyleDef(
           ORNAMENTATION_STYLE,
-          readAttributeValue(element, 'name.ref') ?? '',
+          instruction.nameRef,
           resolution.environment,
           resolution.globalEnvironment,
         )?.styleDef ?? null;
@@ -408,7 +412,8 @@ export function readOrnamentAtoms(
       continue;
     }
 
-    if (element.getLocalName() !== 'ornament') continue;
+    if (instruction.kind !== 'ornament') continue;
+    const ornament = instruction;
 
     if (carried === null) {
       notes.push({
@@ -422,11 +427,14 @@ export function readOrnamentAtoms(
       continue;
     }
 
-    const nameRef = readAttributeValue(element, 'name.ref');
-    let def: Element | null = null;
-    if (nameRef !== null)
-      for (const candidate of carried.getChildElements('ornamentDef'))
-        if (attribute('name', candidate)?.getValue() === nameRef) def = candidate;
+    const nameRef = ornament.nameRef;
+    const def =
+      nameRef === null
+        ? null
+        : findLast(
+            carried.defs.filter((candidate) => candidate.kind === 'ornamentDef'),
+            (candidate) => candidate.name === nameRef,
+          );
 
     if (def === null) {
       notes.push({
@@ -440,9 +448,9 @@ export function readOrnamentAtoms(
       continue;
     }
 
-    const noteOrder = readNoteOrderText(element);
+    const noteOrder = noteOrderTextOf(ornament);
     const order = classifyNoteOrder(noteOrder);
-    const shape = shapeOf(element, order?.kind ?? null);
+    const shape = shapeOf(ornament, order?.kind ?? null);
 
     // A v3-shaped ornament with no @note.order has no sequence to play and is skipped whole
     // (`prepareOrnament`), so it contributes no atom — it performs nothing at all.
@@ -469,7 +477,7 @@ export function readOrnamentAtoms(
           'principal note here, which needs the MSM.',
       });
 
-    const scale = readOrnamentScale(readParsed, element);
+    const scale = ornamentScaleOf(ornament);
     if (!Number.isFinite(scale))
       notes.push({
         kind: 'scale-unusable',
@@ -510,17 +518,13 @@ export function readOrnamentAtoms(
       });
     // The renderer's own reading, whose report becomes this reader's note: anything unusable or
     // below -1 is reported and read as 0.
-    const repetitionsText = readAttributeValue(element, 'repetitions');
-    const repetitions =
-      repetitionsText === null
-        ? 0
-        : parseOrnamentRepetitions(repetitionsText, () =>
-            notes.push({
-              kind: 'repetitions-unusable',
-              dateTicks,
-              detail: `repetitions="${repetitionsText}" is no usable repeat count; the renderer reports it and uses 0`,
-            }),
-          );
+    const repetitions = repetitionsOf(ornament, () =>
+      notes.push({
+        kind: 'repetitions-unusable',
+        dateTicks,
+        detail: `repetitions="${String(numberText(ornament.repetitions))}" is no usable repeat count; the renderer reports it and uses 0`,
+      }),
+    );
 
     if (order === null || order.poolBound === null)
       notes.push({
@@ -535,7 +539,7 @@ export function readOrnamentAtoms(
 
     atoms.push({
       dateTicks,
-      id: attribute('id', element)?.getValue() ?? null,
+      id: ornament.id,
       nameRef,
       shape,
       scale: Number.isFinite(scale) ? scale : DEFAULT_ORNAMENT_SCALE,
@@ -544,7 +548,7 @@ export function readOrnamentAtoms(
       noteOrderIds: order?.ids ?? null,
       poolBound: order?.poolBound ?? null,
       repetitions,
-      repetitionsPresent: repetitionsText !== null,
+      repetitionsPresent: ornament.repetitions !== null,
       gradient,
       spread,
     });

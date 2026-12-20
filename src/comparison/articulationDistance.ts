@@ -81,7 +81,7 @@ import {
 } from './articulationAtoms.js';
 import { defaultArticulationAt, type DefaultArticulationCurve } from './articulationDefault.js';
 import { bottom, valued, type Valued } from './values.js';
-import type { Element } from '../xml/XomTypes.js';
+import type { ArticulationDefRecord } from '../mpm/record/document.js';
 import type { ComparisonWindow } from './window.js';
 
 /** `x ↦ (replacement ?? x)·factor + offset` — the closed form both families take. */
@@ -544,7 +544,7 @@ export function defaultArticulationDistance(
 
   // One modifier per def, not per cell: a default in force across twenty steps would otherwise
   // resolve the same element twenty times, and the resolution is the expensive half.
-  const modifiers = new Map<Element | null, EffectiveModifier>();
+  const modifiers = new Map<ArticulationDefRecord, EffectiveModifier>();
   const modifierAt = (curve: DefaultArticulationCurve, ticks: number): EffectiveModifier => {
     const def = defaultArticulationAt(curve, ticks);
     if (def === null) return NEUTRAL_MODIFIER;

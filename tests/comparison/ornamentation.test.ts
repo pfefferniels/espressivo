@@ -318,6 +318,13 @@ describe('the pool and the repeat count, read by the renderer’s own reader', (
       expect(read.notes.map((note) => note.kind)).toContain('repetitions-unusable');
     },
   );
+
+  it('quotes a well-formed unusable repeat count in its number’s spelling', () => {
+    const read = atomsOf(GRAD, repeated('-2.0'));
+    expect(ornamentAt(read).repetitions).toBe(0);
+    const note = read.notes.find((candidate) => candidate.kind === 'repetitions-unusable');
+    expect(note?.detail).toMatch(/^repetitions="-2" /);
+  });
 });
 
 describe('@note.order', () => {

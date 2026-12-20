@@ -22,15 +22,14 @@
  *
  * ## Every dated entry is an instruction, `<style>` included
  *
- * the design takes both instruction sequences date-ordered by the `datedView` rules, and that view
- * carries `<style>` switches (those with a `@name.ref`; `GenericMap.parseData` drops the rest
- * before indexing). Under the ANY-ENTRY span rule that `asynchronyMap` and the three
+ * the design takes both instruction sequences date-ordered by `orderedEntriesOf`'s rules, and
+ * that order carries `<style>` switches (those with a `@name.ref`; `GenericMap.parseData` drops
+ * the rest before indexing). Under the ANY-ENTRY span rule that `asynchronyMap` and the three
  * `imprecisionMap`s follow, a `<style>` ENDS a span, so a state that dropped
  * it would not perform what its document performs and `S(0,0)` would not be `A`.
  */
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import type { DatedEntry } from '../mpm/read/datedView.js';
+import type { OrderedEntry } from '../mpm/record/view.js';
 import { spanEndRuleOf } from './spanEnds.js';
 import type { EditableInstruction } from './editScript.js';
 import type { EntryResolution, OrderedMapView } from './mapView.js';
@@ -41,7 +40,7 @@ export interface EditInstruction extends EditableInstruction {
   /** The date on the COMMON grid, which is the order `editScript` works in. */
   readonly dateTicks: number;
   /** The entry as its own document's view holds it — own-tick date and document index. */
-  readonly entry: DatedEntry;
+  readonly entry: OrderedEntry;
   /** The `<style>` in scope at this entry's position in its OWN map (`styleNames[i]`). */
   readonly styleName: string | null;
   readonly resolution: EntryResolution;
@@ -49,19 +48,11 @@ export interface EditInstruction extends EditableInstruction {
   readonly index: number;
 }
 
-/** The map element an edit view borrows its identity from; null when neither side has the map. */
-function templateElementOf(
-  instructions: readonly EditInstruction[],
-  fallback: Element | null,
-): Element | null {
-  return instructions[0]?.entry.element.getParent() ?? fallback;
-}
-
 /**
  * One document's map as an editable sequence, in common-tick order.
  *
- * The order is the view's own — `datedView`'s date-stable insertion order — scaled onto the
- * common grid. It is already ascending, since scaling is monotone.
+ * The order is the view's own — `orderedEntriesOf`'s date-stable insertion order — scaled onto
+ * the common grid. It is already ascending, since scaling is monotone.
  */
 export function editInstructionsOf(
   side: 'a' | 'b',
@@ -71,8 +62,9 @@ export function editInstructionsOf(
   if (view === null) return [];
   const instructions: EditInstruction[] = [];
   for (const [index, entry] of view.entries.entries()) {
-    // A `NaN` date has no place on the timeline; `datedView` sorts such entries to the front and
-    // every reader skips them, so carrying one would price a difference no renderer performs.
+    // A `NaN` date has no place on the timeline; `orderedEntriesOf` sorts such entries to the
+    // front and every reader skips them, so carrying one would price a difference no renderer
+    // performs.
     if (!Number.isFinite(entry.date)) continue;
     instructions.push({
       side,
@@ -96,15 +88,10 @@ export function editInstructionsOf(
 export function editView(
   mapName: string,
   instructions: readonly EditInstruction[],
-  fallbackElement: Element | null = null,
 ): OrderedMapView | null {
   if (instructions.length === 0) return null;
-  const element = templateElementOf(instructions, fallbackElement);
-  if (element === null) return null;
-
   return {
     mapName,
-    element,
     entries: instructions.map((instruction) => instruction.entry),
     styleNames: instructions.map((instruction) => instruction.styleName),
     spanEndRule: spanEndRuleOf(mapName),

@@ -14,19 +14,19 @@
  *
  * ## Reading discipline
  *
- * The parse is `mpm/read/mpmDocument`'s raw `Builder` (`parseMpmRoot`), because `new
- * Mpm(text)` rewrites the document in its own constructor: `rubatoDef` gains
+ * A document is read into its record (`mpm/record`'s `readMpm`), never through `new
+ * Mpm(text)`, which rewrites the document in its own constructor: `rubatoDef` gains
  * `intensity`/`lateStart`/`earlyEnd` and has present values respelled,
  * `accentuationPatternDef` gains `length="4"` and has its children reordered,
  * `GenericMap.parseData` ends in an unconditional `sortXml()`, and
  * `Dated.addMap`/`Header.addStyleType` delete duplicates. The design forbids mutating an input, and a
  * reader that provoked those edits could not honestly report what the document says.
  *
- * Navigation is `mpm/read/mpmTree` (which reproduces `Header`/`Dated`'s descendant-axis,
- * last-one-wins discovery without repairing anything) and ordering is `mpm/read/datedView`
- * (which reproduces `GenericMap.parseData`'s insertion loop including its NaN-to-front
- * behaviour, and the positional `<style>` scope the renderer actually uses rather than the
- * public date-based lookup).
+ * Navigation and ordering are `mpm/record/view`'s: `performancesOf` reproduces
+ * `Header`/`Dated`'s descendant-axis, last-one-wins discovery without repairing anything, and
+ * `orderedEntriesOf` reproduces `GenericMap.parseData`'s insertion loop including its
+ * NaN-to-front behaviour, with the positional `<style>` scope the renderer actually uses rather
+ * than the public date-based lookup.
  *
  * ## What this layer does not do
  *
@@ -36,9 +36,8 @@
  */
 import { head, isNonEmpty } from '../prelude/index.js';
 import { elementAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { parseMpmRoot } from '../mpm/read/mpmDocument.js';
-import { readPerformances, type PerformanceView } from '../mpm/read/mpmTree.js';
+import { readMpm, type MpmRead } from '../mpm/record/xml.js';
+import { performancesOf, type PerformanceView } from '../mpm/record/view.js';
 import {
   PerformanceSelectionAmbiguousError,
   PerformanceSelectionNotFoundError,
@@ -64,7 +63,7 @@ export type PerformanceSelector = string | number;
  * does not depend on the document it is compared with.
  */
 export interface PreparedDocument {
-  /** The selected `<performance>`, as `mpmTree` sees it. */
+  /** The selected `<performance>`, as `performancesOf` sees it. */
   readonly performance: PerformanceView;
   readonly ppq: PpqReading;
   /** Global scope first, then every `<part>` in document order, each with its map views. */
@@ -111,14 +110,14 @@ export interface ComparisonPair {
 }
 
 /**
- * A document, as text or as a root the caller already parsed.
+ * A document, as text or as the record and layout the caller already read.
  *
- * The facade parses `a`, then `b`, then the MSM so that the FIRST failure reported is the
- * earliest one and each carries its document's role — a text this layer parsed itself
- * could only report "one of them". Passing the root through rather than the text is what keeps
- * that from costing a second parse of a 300 KB document.
+ * The facade reads `a`, then `b`, then the MSM so that the FIRST failure reported is the
+ * earliest one and each carries its document's role — a text this layer read itself
+ * could only report "one of them". Passing the read document through rather than the text is
+ * what keeps that from costing a second parse of a 300 KB document.
  */
-export type MpmSource = string | Element;
+export type MpmSource = string | MpmRead;
 
 export interface ReadComparisonPairOptions {
   readonly a: MpmSource;
@@ -201,13 +200,13 @@ function summarize(scopes: readonly ComparisonScope[]): {
 }
 
 /**
- * Read the performance `selector` picks from `performances` (a document's `readPerformances`):
+ * Read the performance `selector` picks from `performances` (a document's `performancesOf`):
  * its tick grid, its scopes with the view of every map they resolve, its last dated instruction
  * and its instruction count.
  *
  * Throws the performance-selection errors, naming `role`, when `selector` picks nothing or is
- * ambiguous. Reads the tree as parsed and writes nothing. O(maps · entries²) worst case, one
- * `orderedEntries` per map element.
+ * ambiguous. Reads the record and writes nothing. O(maps · entries²) worst case, one
+ * `orderedEntriesOf` per map.
  */
 export function prepareDocument(
   performances: readonly PerformanceView[],
@@ -216,7 +215,7 @@ export function prepareDocument(
 ): PreparedDocument {
   const performance = selectPerformance(performances, selector, role);
   const scopes = readScopes(performance);
-  return { performance, ppq: readPpq(performance.element), scopes, ...summarize(scopes) };
+  return { performance, ppq: readPpq(performance.performance), scopes, ...summarize(scopes) };
 }
 
 /** What a pair's window is taken from besides its two documents; each null when absent. */
@@ -302,23 +301,32 @@ export function pairDocuments(
  * earliest one.
  */
 export function readComparisonPair(options: ReadComparisonPairOptions): ComparisonPair {
-  const rootA = typeof options.a === 'string' ? parseMpmRoot(options.a) : options.a;
-  const rootB =
-    options.b === undefined
-      ? rootA
-      : typeof options.b === 'string'
-        ? parseMpmRoot(options.b)
-        : options.b;
+  const readA = readSource(options.a);
+  const readB = options.b === undefined ? readA : readSource(options.b);
 
   return pairDocuments(
-    prepareDocument(readPerformances(rootA), options.performanceA, 'a'),
-    prepareDocument(readPerformances(rootB), options.performanceB, 'b'),
+    prepareDocument(performancesOf(readA.record), options.performanceA, 'a'),
+    prepareDocument(performancesOf(readB.record), options.performanceB, 'b'),
     {
       msmEndQuarters: options.msmEndQuarters ?? null,
       window: options.window ?? null,
       corpusEndQuarters: options.corpusEndQuarters ?? null,
     },
   );
+}
+
+/**
+ * `source` read: a document already read as it is, MPM text through `readMpm`.
+ *
+ * Precondition: text is well-formed XML; the facade parses and reports first (RULE E4), so a
+ * text reaching here unread is a test's or an interior caller's literal.
+ * O(text) for text, O(1) otherwise.
+ */
+export function readSource(source: MpmSource): MpmRead {
+  if (typeof source !== 'string') return source;
+  const read = readMpm(source);
+  if (!read.ok) throw new Error(`MPM text is not well-formed: ${read.error.message}`);
+  return read.value;
 }
 
 /** A date in one document's own ticks, expressed in quarters on the common grid. */
