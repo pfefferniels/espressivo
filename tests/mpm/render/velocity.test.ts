@@ -56,7 +56,7 @@ function expectOnlyChanged(before: PerformedNotes, after: PerformedNotes, change
     if (changed.includes(i)) {
       expect(note).not.toBe(was);
       expect(withoutVelocity(note)).toEqual(withoutVelocity(was));
-      expect(note.element).toBe(was.element);
+      expect(note.entry).toBe(was.entry);
     } else expect(note).toBe(was);
   });
 }
@@ -234,7 +234,7 @@ describe('figureVelocities', () => {
       [0, null],
       [720, null],
     ]);
-    expect(standIns.map((s) => s.element)).toEqual([at(notes, 2).element, at(notes, 1).element]);
+    expect(standIns.map((s) => s.entry)).toEqual([at(notes, 2).entry, at(notes, 1).entry]);
   });
 
   it('orders a NaN anchor as a GenericMap indexes it: in front of the rows added before it', () => {

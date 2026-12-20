@@ -432,7 +432,9 @@ and no inheritance or incidental data structures. In order:
    (`src/mpm/render/rubato.ts`), ornamentation's markers (`src/mpm/render/ornamentation.ts`), tempo
    (`src/mpm/render/tempo.ts`), asynchrony (`src/mpm/render/asynchrony.ts`), the millisecond halves
    of articulation and ornamentation, and imprecision (`src/mpm/render/imprecision.ts`) map the
-   tables of `src/mpm/render/performedNotes.ts`. Each scope reads every map it renders into a table
+   tables of `src/mpm/render/performedNotes.ts`, whose rows hold the record of the entry each
+   performs (`readMsmEntry`) and no element; a table is written back onto the map it was read
+   from, row and element paired by position. Each scope reads every map it renders into a table
    once and writes the tables back once, after its last pass; the map classes' `render*ToMap`
    adapters, which read one map, run one pass and write it back, serve callers outside `perform`.
    Remaining:

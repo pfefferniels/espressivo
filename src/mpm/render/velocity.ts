@@ -210,12 +210,12 @@ export function figureVelocities(
   );
   if (standIns.length === 0) return notes;
   const loud = new Map(
-    filterMap(loudness(inMapOrder(standIns)), ({ element, velocity }) =>
-      velocity === null ? null : ([element, velocity] as const),
+    filterMap(loudness(inMapOrder(standIns)), ({ entry, velocity }) =>
+      velocity === null ? null : ([entry, velocity] as const),
     ),
   );
   return notes.map((note) => {
-    const velocity = loud.get(note.element);
+    const velocity = loud.get(note.entry);
     return velocity === undefined ? note : { ...note, velocity };
   });
 }

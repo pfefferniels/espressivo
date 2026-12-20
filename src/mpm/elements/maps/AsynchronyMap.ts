@@ -147,7 +147,7 @@ export class AsynchronyMap extends GenericMap {
    */
   renderAsynchronyToMap(map: GenericMap | null): void {
     if (map === null || this.size() === 0) return;
-    writePerformedNotes(this.renderAsynchrony(readPerformedNotes(map)));
+    writePerformedNotes(map, this.renderAsynchrony(readPerformedNotes(map)));
   }
 
   static renderAsynchronyToMap(map: GenericMap | null, asynchronyMap: AsynchronyMap | null): void {

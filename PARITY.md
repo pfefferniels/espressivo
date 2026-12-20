@@ -19,8 +19,8 @@ of the reference deliberately **not** ported (§9). §10 is a record the convert
 what it skips — grace notes — and moves no byte of what it converts. §11 lists where the
 expression and comparison layers read a document differently from the renderer and now read it
 as the renderer does; no renderer byte moves there either. §12 lists where the renderer's own
-reading changed when it came to read the MPM record, and §13 where the MIDI export's did when it
-came to read the MSM record. Nothing is undocumented, and this file is
+reading changed when it came to read the MPM record, §13 where the MIDI export's did when it
+came to read the MSM record, and §14 where the renderer's did. Nothing is undocumented, and this file is
 the audit trail for [README.md](README.md#equivalence-with-java-meico)'s equivalence claim.
 
 **One divergence is large enough to change what the claim covers.** §9 removes the MEI → MPM
@@ -2154,3 +2154,21 @@ _Pinned:_ `tests/msm/midi.test.ts` ("the readings PARITY.md §13 records"), and 
 `Msm.exportExpressiveMidi` without a performance still fits the velocities of its own document
 into the MIDI range in place, as meico does; `exportExpressiveMidi` leaves the record it exports
 as it was and plays the fitted velocities (`fitVelocities`).
+
+## 14. The renderer reads MSM entries as records
+
+The render passes read each MSM entry they perform as its record (`readMsmEntry`), and a row of
+their tables (`PerformedNote` in `src/mpm/render/performedNotes.ts`) holds that record and no
+element: the facts a pass reads are the record's fields, found as §13 says, and a
+diagnostic quotes the record. Where the element readers found an attribute by
+`Helper.getAttribute`'s three lookups and another reader of meico finds it in no namespace alone,
+the record holds what all of them find. No reference fixture holds an input below, and the gate
+is unchanged.
+
+| Input                                                                                | Reading before                                                          | Reading now                                                                                                               |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| an entry with `xml:duration` or `xml:date.end` and no attribute of that name in none | read, as meico's renderer reads it: `duration.perf`, `date.end.perf`    | absent, as meico's `convertPPQ` finds it: no `duration.perf` or `date.end.perf` from it                                   |
+| the referee note an articulation's date does not match, quoted in the diagnostic     | the element as written, with the performance attributes the passes gave | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
+
+_Pinned:_ `tests/mpm/render/performedNotes.test.ts` ("reads @duration and @date.end in no
+namespace only", "quotes a row as its entry").

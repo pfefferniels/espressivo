@@ -16,8 +16,8 @@ import { firstEntryDifference, performedEntries } from '../../support/performedE
 import {
   readPerformedNotes,
   revise,
+  performedXml,
   seedPerformance,
-  writePerformedNotes,
   type PerformedNote,
 } from '../../../src/mpm/render/performedNotes.js';
 import {
@@ -56,10 +56,9 @@ function articulation(overrides: Partial<Articulation> = {}): Articulation {
   };
 }
 
-/** The XML `note` writes back as. */
+/** The text of `note`'s entry as the row holds it. */
 function written(note: PerformedNote): string {
-  writePerformedNotes([note]);
-  return note.element.toXML();
+  return performedXml(note);
 }
 
 describe('articulatedByDef', () => {
@@ -189,7 +188,7 @@ describe('articulate', () => {
   it('gives a named note its instructions only, every other the default in force', () => {
     const halve = def({ relativeDuration: '0.5' });
     const explicit = new Map([
-      [at(rows, 1).element, [articulation({ absoluteDelay: 1 }), articulation({ xmlId: 'b' })]],
+      [at(rows, 1).entry, [articulation({ absoluteDelay: 1 }), articulation({ xmlId: 'b' })]],
     ]);
     const out = articulate(rows, explicit, [
       { key: 0, value: null },

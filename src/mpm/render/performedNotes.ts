@@ -1,13 +1,16 @@
-import { lowerBoundBy, upperBoundBy } from '../../prelude/index.js';
+import { elementAt, lowerBoundBy, upperBoundBy } from '../../prelude/index.js';
 import { Attribute, type Element } from '../../xml/XomTypes.js';
 import { attributeNames, attributes, getAttributeValue } from '../../xml/tree.js';
+import { parsedNumber } from '../../fields/read.js';
+import type { MsmEntryRecord } from '../../msm/record/document.js';
+import { entryText, readMsmEntry } from '../../msm/record/xml.js';
 import type { GenericMap } from '../elements/maps/GenericMap.js';
 
 /**
  * The table of performed notes: one plain, immutable row per entry of an MSM map, which the pure
  * render passes (`./velocity.ts`) map to new rows, and the one place a table is read from the
- * tree and written back to it. A row holds numbers; the write-back writes each as `String` spells
- * it.
+ * MSM and written back to it. A row holds the entry record it was read from and numbers; the
+ * write-back writes each number as `String` spells it.
  */
 
 /**
@@ -93,14 +96,14 @@ export interface OrnamentMarkers {
  * One entry of an MSM map, as the render passes see it: what the score says, which no pass
  * writes, and the {@link PerformedValues} the passes write.
  *
- * `element` is the entry this row performs and is held for identity alone: the passes neither
- * read it nor write it, and only {@link writePerformedNotes} does.
+ * `entry` is the record this row performs, as the table read it: the passes read none of its
+ * fields but through the row's own, and a row's identity within its table is its entry's.
  */
 export interface PerformedNote extends PerformedValues {
-  readonly element: Element;
+  readonly entry: MsmEntryRecord;
   /** Whether the entry is a `<note>`; the dynamics passes give velocities to notes alone. */
   readonly isNote: boolean;
-  /** `xml:id`, or null where the entry has none. */
+  /** `@id`, else `xml:id`, as `Helper.getAttribute` finds `id`; null where the entry has neither. */
   readonly id: string | null;
   /** `@date`, in ticks: the symbolic date the map is ordered and keyed by. */
   readonly date: number;
@@ -121,8 +124,8 @@ export interface PerformedNote extends PerformedValues {
 
 /**
  * The rows of one map, in its date order (the order of `GenericMap.getAllElements`), one per entry
- * and each holding a distinct element. The render that reads a table owns it until it writes it
- * back; nothing else holds one.
+ * and each holding a distinct entry record. The render that reads a table owns it until it writes
+ * it back; nothing else holds one.
  */
 export type PerformedNotes = readonly PerformedNote[];
 
@@ -189,68 +192,8 @@ export function doneAll(revisions: readonly Revision[]): PerformedNotes {
   return revisions.map((revision) => revision.done());
 }
 
-/** The score's facts and the ornament markers a row is read from, after its slots. */
-const FACT_NAMES = [
-  'id',
-  'date',
-  'duration',
-  'date.end',
-  'midi.pitch',
-  'ornament.anchor.date',
-  'ornament.dynamics',
-  'ornament.date.offset',
-  'ornament.duration',
-  'ornament.noteoff.shift',
-  'ornament.milliseconds.date.offset',
-  'ornament.milliseconds.fromend.offset',
-  'ornament.milliseconds.duration',
-] as const;
-
-/** The slots alone, at their index in {@link SLOTS}: what the write-back finds on an element. */
+/** The slots, at their index in {@link SLOTS}: what the write-back finds on an element. */
 const WRITTEN = attributeNames(SLOT_NAMES);
-
-/** Every attribute a row is read from: the slots first, at their index in {@link SLOTS}. */
-const READ = attributeNames([...SLOT_NAMES, ...FACT_NAMES]);
-
-/** Where `READ` puts a fact. */
-function at(name: (typeof FACT_NAMES)[number]): number {
-  return SLOTS.length + FACT_NAMES.indexOf(name);
-}
-
-/** Where `READ` puts a slot. */
-function slotAt(slot: Slot): number {
-  return SLOTS.indexOf(slot);
-}
-
-const ID = at('id');
-const DURATION = at('duration');
-const DATE_END = at('date.end');
-const PITCH = at('midi.pitch');
-const ANCHOR_DATE = at('ornament.anchor.date');
-const MARKERS = {
-  dynamics: at('ornament.dynamics'),
-  dateOffset: at('ornament.date.offset'),
-  duration: at('ornament.duration'),
-  noteoffShift: at('ornament.noteoff.shift'),
-  millisecondsDateOffset: at('ornament.milliseconds.date.offset'),
-  millisecondsFromEndOffset: at('ornament.milliseconds.fromend.offset'),
-  millisecondsDuration: at('ornament.milliseconds.duration'),
-} as const;
-const READ_SLOT = {
-  datePerf: slotAt('datePerf'),
-  durationPerf: slotAt('durationPerf'),
-  dateEndPerf: slotAt('dateEndPerf'),
-  modified: slotAt('modified'),
-  velocity: slotAt('velocity'),
-  articulationAbsoluteDelayMs: slotAt('articulationAbsoluteDelayMs'),
-  articulationAbsoluteDurationMs: slotAt('articulationAbsoluteDurationMs'),
-  articulationAbsoluteDurationChangeMs: slotAt('articulationAbsoluteDurationChangeMs'),
-  detuneCents: slotAt('detuneCents'),
-  detuneHz: slotAt('detuneHz'),
-  millisecondsDate: slotAt('millisecondsDate'),
-  millisecondsDateEnd: slotAt('millisecondsDateEnd'),
-  tuningOffset: slotAt('tuningOffset'),
-} as const satisfies Readonly<Record<Slot, number>>;
 
 /** The markers of a note that carries none, shared: the common case reads into no new object. */
 const NO_MARKERS: OrnamentMarkers = {
@@ -263,82 +206,80 @@ const NO_MARKERS: OrnamentMarkers = {
   millisecondsDuration: null,
 };
 
-type Found = readonly (Attribute | null)[];
-
-/** The attribute at `i` of `read` by `parseFloat`, or null where the element does not carry it. */
-function numberOf(read: Found, i: number): number | null {
-  const a = read[i] ?? null;
-  return a === null ? null : parseFloat(a.getValue());
-}
-
-function ornamentMarkersOf(read: Found): OrnamentMarkers {
+function ornamentMarkersOf(entry: MsmEntryRecord): OrnamentMarkers {
   const none =
-    read[MARKERS.dynamics] === null &&
-    read[MARKERS.dateOffset] === null &&
-    read[MARKERS.duration] === null &&
-    read[MARKERS.noteoffShift] === null &&
-    read[MARKERS.millisecondsDateOffset] === null &&
-    read[MARKERS.millisecondsFromEndOffset] === null &&
-    read[MARKERS.millisecondsDuration] === null;
+    entry.ornamentDynamics === null &&
+    entry.ornamentDateOffset === null &&
+    entry.ornamentDuration === null &&
+    entry.ornamentNoteoffShift === null &&
+    entry.ornamentMillisecondsDateOffset === null &&
+    entry.ornamentMillisecondsFromendOffset === null &&
+    entry.ornamentMillisecondsDuration === null;
   if (none) return NO_MARKERS;
   return {
-    dynamics: numberOf(read, MARKERS.dynamics),
-    dateOffset: numberOf(read, MARKERS.dateOffset),
-    duration: numberOf(read, MARKERS.duration),
-    noteoffShift: read[MARKERS.noteoffShift] !== null,
-    millisecondsDateOffset: numberOf(read, MARKERS.millisecondsDateOffset),
-    millisecondsFromEndOffset: numberOf(read, MARKERS.millisecondsFromEndOffset),
-    millisecondsDuration: numberOf(read, MARKERS.millisecondsDuration),
+    dynamics: parsedNumber(entry.ornamentDynamics),
+    dateOffset: parsedNumber(entry.ornamentDateOffset),
+    duration: parsedNumber(entry.ornamentDuration),
+    noteoffShift: entry.ornamentNoteoffShift !== null,
+    millisecondsDateOffset: parsedNumber(entry.ornamentMillisecondsDateOffset),
+    millisecondsFromEndOffset: parsedNumber(entry.ornamentMillisecondsFromendOffset),
+    millisecondsDuration: parsedNumber(entry.ornamentMillisecondsDuration),
   };
 }
 
 /**
- * Read `element`, an entry of an MSM map dated `date`, into a row as it stands: each slot holds
- * the attribute the element carries, by `parseFloat`.
+ * `entry`, an entry of an MSM map dated `date`, as a row: each slot holds the field the entry
+ * carries, by `parseFloat`.
  *
- * Precondition: `date` is `parseFloat` of the element's `@date`, as a `GenericMap` keys it.
- * Reads the tree, in one scan of the element's attributes, and writes nothing. O(attributes).
+ * Precondition: `date` is the date the map is ordered by at the entry: `parseFloat` of its
+ * `@date`. O(1).
  */
-export function readPerformedNote(element: Element, date: number): PerformedNote {
-  return rowOf(element, date, attributes(READ, element), false);
+export function performedNoteOf(entry: MsmEntryRecord, date: number): PerformedNote {
+  return rowOf(entry, date, false);
 }
 
 /**
- * The row {@link readPerformedNote} reads from `element`, whose attributes `read` holds, and with
- * `seed`, that row as {@link seedPerformance} seeds it.
+ * Read `element`, an entry of an MSM map dated `date`, into a row as it stands
+ * ({@link performedNoteOf} of its record, `readMsmEntry`).
+ *
+ * Precondition: `date` is `parseFloat` of the element's `@date`, as a `GenericMap` keys it.
+ * Reads the tree and writes nothing. O(attributes).
  */
-function rowOf(element: Element, date: number, read: Found, seed: boolean): PerformedNote {
-  const isNote = element.getLocalName() === 'note';
-  const id = read[ID] ?? null;
-  const duration = numberOf(read, DURATION);
-  const dateEnd = numberOf(read, DATE_END);
-  const modified = read[READ_SLOT.modified] ?? null;
+export function readPerformedNote(element: Element, date: number): PerformedNote {
+  return rowOf(readMsmEntry(element), date, false);
+}
+
+/**
+ * The row {@link performedNoteOf} makes of `entry`, and with `seed`, that row as
+ * {@link seedPerformance} seeds it.
+ */
+function rowOf(entry: MsmEntryRecord, date: number, seed: boolean): PerformedNote {
+  const isNote = entry.localName === 'note';
+  const duration = parsedNumber(entry.duration);
+  const dateEnd = parsedNumber(entry.dateEnd);
   return {
-    element,
+    entry,
     isNote,
-    id: id === null ? null : id.getValue(),
+    id: entry.id ?? entry.xmlId,
     date,
     duration,
     dateEnd,
-    pitch: numberOf(read, PITCH),
-    anchorDate: isNote ? numberOf(read, ANCHOR_DATE) : null,
-    ornament: isNote ? ornamentMarkersOf(read) : null,
-    datePerf: seed ? date : numberOf(read, READ_SLOT.datePerf),
-    durationPerf: seed && duration !== null ? duration : numberOf(read, READ_SLOT.durationPerf),
-    dateEndPerf: seed && dateEnd !== null ? dateEnd : numberOf(read, READ_SLOT.dateEndPerf),
-    modified: seed ? '' : modified === null ? null : modified.getValue(),
-    velocity: numberOf(read, READ_SLOT.velocity),
-    articulationAbsoluteDelayMs: numberOf(read, READ_SLOT.articulationAbsoluteDelayMs),
-    articulationAbsoluteDurationMs: numberOf(read, READ_SLOT.articulationAbsoluteDurationMs),
-    articulationAbsoluteDurationChangeMs: numberOf(
-      read,
-      READ_SLOT.articulationAbsoluteDurationChangeMs,
-    ),
-    detuneCents: numberOf(read, READ_SLOT.detuneCents),
-    detuneHz: numberOf(read, READ_SLOT.detuneHz),
-    millisecondsDate: numberOf(read, READ_SLOT.millisecondsDate),
-    millisecondsDateEnd: numberOf(read, READ_SLOT.millisecondsDateEnd),
-    tuningOffset: numberOf(read, READ_SLOT.tuningOffset),
+    pitch: parsedNumber(entry.midiPitch),
+    anchorDate: isNote ? parsedNumber(entry.ornamentAnchorDate) : null,
+    ornament: isNote ? ornamentMarkersOf(entry) : null,
+    datePerf: seed ? date : parsedNumber(entry.datePerf),
+    durationPerf: seed && duration !== null ? duration : parsedNumber(entry.durationPerf),
+    dateEndPerf: seed && dateEnd !== null ? dateEnd : parsedNumber(entry.dateEndPerf),
+    modified: seed ? '' : entry.modified,
+    velocity: parsedNumber(entry.velocity),
+    articulationAbsoluteDelayMs: parsedNumber(entry.articulationAbsoluteDelayMs),
+    articulationAbsoluteDurationMs: parsedNumber(entry.articulationAbsoluteDurationMs),
+    articulationAbsoluteDurationChangeMs: parsedNumber(entry.articulationAbsoluteDurationChangeMs),
+    detuneCents: parsedNumber(entry.detuneCents),
+    detuneHz: parsedNumber(entry.detuneHz),
+    millisecondsDate: parsedNumber(entry.millisecondsDate),
+    millisecondsDateEnd: parsedNumber(entry.millisecondsDateEnd),
+    tuningOffset: parsedNumber(entry.tuningOffset),
   };
 }
 
@@ -362,9 +303,7 @@ export function readPerformedNotes(map: GenericMap | null): PerformedNotes {
  */
 export function readSeededPerformedNotes(map: GenericMap | null): PerformedNotes {
   if (map === null) return [];
-  return map
-    .getAllElements()
-    .map(({ key, value }) => rowOf(value, key, attributes(READ, value), true));
+  return map.getAllElements().map(({ key, value }) => rowOf(readMsmEntry(value), key, true));
 }
 
 function rowDate(note: PerformedNote): number {
@@ -432,30 +371,29 @@ export function seedPerformance(notes: PerformedNotes): PerformedNotes {
 }
 
 /**
- * Write a table back onto its elements, once: every slot with a value is written, and every slot
- * without one is removed. A number is written as `String` spells it. Attributes the table does
- * not hold are left alone.
+ * Write a table back onto the elements of the map it was read from, once: every slot with a
+ * value is written, and every slot without one is removed. A number is written as `String`
+ * spells it. Attributes the table does not hold are left alone.
  *
- * Precondition: `notes` was read from the elements it holds. Postcondition: every element carries
- * exactly its row's slots. Writes the elements in place (RULE I1, boundary 3).
+ * Precondition: `notes` was read from `map` ({@link readPerformedNotes}), and `map` has not
+ * changed since: row and element pair by position. Postcondition: every element carries exactly
+ * its row's slots. Writes the elements in place (RULE I1, boundary 3).
  * O(rows × slots × attributes).
  */
-export function writePerformedNotes(notes: PerformedNotes): void {
-  for (const note of notes) writeOnto(note.element, note);
+export function writePerformedNotes(map: GenericMap | null, notes: PerformedNotes): void {
+  if (map === null) return;
+  const elements = map.getAllElements();
+  notes.forEach((note, i) => {
+    writePerformedNote(elementAt(elements, i, 'the entry a row was read from').value, note);
+  });
 }
 
 /**
- * The XML of `note`'s element as {@link writePerformedNotes} would leave it, for a diagnostic that
- * quotes the entry mid-render. Writes a copy, never the element. O(slots × attributes).
+ * Write `note`'s slots onto `element`, as {@link writePerformedNotes} writes a row.
+ * Precondition: `note` was read from `element` ({@link readPerformedNote}).
+ * O(slots × attributes).
  */
-export function performedXml(note: PerformedNote): string {
-  const copy = note.element.copy();
-  writeOnto(copy, note);
-  return copy.toXML();
-}
-
-/** Write `note`'s slots onto `element`, the element it was read from or a copy of it. */
-function writeOnto(element: Element, note: PerformedNote): void {
+export function writePerformedNote(element: Element, note: PerformedNote): void {
   const carried = attributes(WRITTEN, element);
   SLOTS.forEach((slot, i) => {
     const attribute = carried[i] ?? null;
@@ -468,6 +406,37 @@ function writeOnto(element: Element, note: PerformedNote): void {
       attribute.setValue(String(value));
     }
   });
+}
+
+/**
+ * `note`'s entry with its slots as the row holds them: the record a write-back leaves for the
+ * row. O(fields).
+ */
+export function performedEntry(note: PerformedNote): MsmEntryRecord {
+  return {
+    ...note.entry,
+    datePerf: note.datePerf,
+    durationPerf: note.durationPerf,
+    dateEndPerf: note.dateEndPerf,
+    modified: note.modified,
+    velocity: note.velocity,
+    articulationAbsoluteDelayMs: note.articulationAbsoluteDelayMs,
+    articulationAbsoluteDurationMs: note.articulationAbsoluteDurationMs,
+    articulationAbsoluteDurationChangeMs: note.articulationAbsoluteDurationChangeMs,
+    detuneCents: note.detuneCents,
+    detuneHz: note.detuneHz,
+    millisecondsDate: note.millisecondsDate,
+    millisecondsDateEnd: note.millisecondsDateEnd,
+    tuningOffset: note.tuningOffset,
+  };
+}
+
+/**
+ * The text of `note`'s entry as a diagnostic quotes it mid-render: `entryText` of
+ * {@link performedEntry}, its fields as the row holds them. O(fields).
+ */
+export function performedXml(note: PerformedNote): string {
+  return entryText(performedEntry(note));
 }
 
 /** One `<timeSignature>` of an MSM `timeSignatureMap`, as metrical accentuation counts beats. */

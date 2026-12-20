@@ -493,7 +493,7 @@ function collectMaps(msmDated: Element | null, mapNames: readonly string[]): Col
 
 /** Every table of `tables`, written back onto its map ({@link writePerformedNotes}). */
 function writeTables(tables: readonly (MapTable | null)[]): void {
-  for (const table of tables) if (table !== null) writePerformedNotes(table.notes);
+  for (const table of tables) if (table !== null) writePerformedNotes(table.map, table.notes);
 }
 
 /** `collected` with the table at `index` mapped by `f`; every other table as it is. */
@@ -891,7 +891,7 @@ function renderGlobalFigureLoudness<P extends Phase>(
  * can follow it.
  */
 function writePart(state: At<VoicedPartTable, 'milliseconds'>): void {
-  writePerformedNotes(state.notes);
+  writePerformedNotes(state.collected.score, state.notes);
   writeTables([...state.collected.tables, state.channelVolume, state.position]);
 }
 
@@ -966,7 +966,7 @@ function renderPartOrnamentation(
   // a row read from the tree holds what a written row would have, so nothing it writes is lost.
   let { notes } = state;
   if (ornamentation.own) {
-    writePerformedNotes(notes);
+    writePerformedNotes(score, notes);
     applyOrnaments(
       ornamentation.ornaments,
       [score],

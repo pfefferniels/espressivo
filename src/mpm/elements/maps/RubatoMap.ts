@@ -151,7 +151,7 @@ export class RubatoMap extends GenericMap {
    */
   renderRubatoToMap(map: GenericMap | null): void {
     if (map === null || this.size() === 0) return;
-    writePerformedNotes(this.renderRubato(readPerformedNotes(map)));
+    writePerformedNotes(map, this.renderRubato(readPerformedNotes(map)));
   }
 
   static renderRubatoToMap(map: GenericMap | null, rubatoMap: RubatoMap | null): void {

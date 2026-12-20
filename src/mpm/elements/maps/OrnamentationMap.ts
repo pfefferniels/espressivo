@@ -357,7 +357,7 @@ export class OrnamentationMap extends GenericMap {
   renderOrnamentationToMap(map: GenericMap | null, ctx?: RenderContext): void {
     if (map === null) return;
     if (this.appliesToPartScore()) this.applyToScore(map, ctx);
-    writePerformedNotes(ornamentNotes(readPerformedNotes(map)));
+    writePerformedNotes(map, ornamentNotes(readPerformedNotes(map)));
   }
 
   /**
@@ -419,6 +419,6 @@ export class OrnamentationMap extends GenericMap {
     ornamentationMap: OrnamentationMap | null,
   ): void {
     if (ornamentationMap === null || map === null) return;
-    writePerformedNotes(ornamentMilliseconds(readPerformedNotes(map)));
+    writePerformedNotes(map, ornamentMilliseconds(readPerformedNotes(map)));
   }
 }

@@ -179,7 +179,7 @@ export class DynamicsMap extends GenericMap {
   renderDynamicsToMap(map: GenericMap | null, report: Report = discard): GenericMap | null {
     if (map === null) return null;
     const rendered = this.renderDynamics(readPerformedNotes(map), report);
-    writePerformedNotes(rendered.notes);
+    writePerformedNotes(map, rendered.notes);
     return rendered.channelVolumeMap;
   }
 
@@ -193,7 +193,7 @@ export class DynamicsMap extends GenericMap {
     dynamicsMap: DynamicsMap | null,
   ): GenericMap | null {
     if (dynamicsMap !== null) return dynamicsMap.renderDynamicsToMap(map);
-    writePerformedNotes(defaultVelocities(readPerformedNotes(map)));
+    writePerformedNotes(map, defaultVelocities(readPerformedNotes(map)));
     return null;
   }
 }

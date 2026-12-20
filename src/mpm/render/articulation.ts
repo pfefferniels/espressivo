@@ -7,7 +7,7 @@ import {
   type Report,
   type Reported,
 } from '../../prelude/index.js';
-import type { Element } from '../../xml/XomTypes.js';
+import type { MsmEntryRecord } from '../../msm/record/document.js';
 import { newAttribute } from '../../xml/attributes.js';
 import type { KeyValue } from '../../supplementary/KeyValue.js';
 import type { Articulation } from '../elements/maps/data/articulation.js';
@@ -252,7 +252,7 @@ export interface ArticulatedNotes {
  * instructions, in order, and only those; every other note gets the default articulation in force
  * at its date, if any.
  *
- * `explicit` holds the instructions filed under each note's element, in instruction order;
+ * `explicit` holds the instructions filed under each note's entry, in instruction order;
  * `defaults` the default def each style switch puts in force, in date order, null where a switch
  * names none or one that does not resolve. The default in force at a row is the last switch dated
  * at or before it, found by a cursor that only moves forward.
@@ -262,7 +262,7 @@ export interface ArticulatedNotes {
  */
 export function articulate(
   notes: PerformedNotes,
-  explicit: ReadonlyMap<Element, readonly Articulation[]>,
+  explicit: ReadonlyMap<MsmEntryRecord, readonly Articulation[]>,
   defaults: readonly KeyValue<number, ArticulationModifiers | null>[],
 ): ArticulatedNotes {
   // One revision a row, for all of a note's articulations, each reading what the last wrote.
@@ -273,7 +273,7 @@ export function articulate(
     const note = articulated.row;
     if (!note.isNote) continue;
 
-    const artics = explicit.get(note.element);
+    const artics = explicit.get(note.entry);
     if (artics !== undefined) {
       for (const artic of artics) timingChanged = articulateBy(artic, articulated) || timingChanged;
       continue;
@@ -459,8 +459,8 @@ export function renderArticulation(
   instructions: ArticulationInstructions,
   report: Report,
 ): ArticulatedNotes {
-  const explicit = new Map<Element, Articulation[]>();
-  const fileUnder = (note: Element, articulation: Articulation): void => {
+  const explicit = new Map<MsmEntryRecord, Articulation[]>();
+  const fileUnder = (note: MsmEntryRecord, articulation: Articulation): void => {
     const filed = explicit.get(note);
     if (filed === undefined) explicit.set(note, [articulation]);
     else filed.push(articulation);
@@ -476,11 +476,11 @@ export function renderArticulation(
         report(
           `articulation date and referee date do not match!\n    ${elementTextOf(entry.instruction)}\n    ${performedXml(referee)}`,
         );
-      fileUnder(referee.element, articulation);
+      fileUnder(referee.entry, articulation);
       continue;
     }
     for (const row of rowsAt(notes, articulation.date))
-      if (row.isNote) fileUnder(row.element, articulation);
+      if (row.isNote) fileUnder(row.entry, articulation);
   }
   return articulate(notes, explicit, replay(instructions.defaults, report));
 }

@@ -7,6 +7,7 @@ import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
 import {
   doneAll,
+  performedXml,
   readPerformedNotes,
   readSeededPerformedNotes,
   readTimeSignatures,
@@ -15,6 +16,7 @@ import {
   writePerformedNotes,
   type PerformedNote,
 } from '../../../src/mpm/render/performedNotes.js';
+import { readMsmEntry } from '../../../src/msm/record/xml.js';
 import { firstXmlDifference } from '../../support/xmlByValue.js';
 import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
 
@@ -57,6 +59,24 @@ const NO_MARKERS = {
 describe('readPerformedNotes', () => {
   it('reads the empty table from no map', () => {
     expect(readPerformedNotes(null)).toEqual([]);
+  });
+
+  it('reads @duration and @date.end in no namespace only, and @id as Helper.getAttribute does', () => {
+    const XML = 'http://www.w3.org/XML/1998/namespace';
+    const e = element('note', { date: '0', 'midi.pitch': '60' });
+    e.addAttribute(new Attribute('xml:duration', XML, '360'));
+    e.addAttribute(new Attribute('xml:date.end', XML, '360'));
+    e.addAttribute(new Attribute('xml:id', XML, 'n1'));
+    const [row] = readSeededPerformedNotes(mapOf('score', [e]));
+    expect(row).toMatchObject({ id: 'n1', duration: null, dateEnd: null, pitch: 60 });
+    expect(row).toMatchObject({ durationPerf: null, dateEndPerf: null });
+  });
+
+  it("quotes a row as its entry with the row's slots, fields in table order", () => {
+    const e = element('note', { foo: '1', velocity: '5', date: '0' });
+    e.appendChild(new Element('lyrics'));
+    const [row] = readSeededPerformedNotes(mapOf('score', [e]));
+    expect(performedXml(row!)).toBe('<note date="0" date.perf="0" modified="" velocity="5" />');
   });
 
   it("reads a note's ornament markers by value and the shift by presence", () => {
@@ -109,7 +129,7 @@ describe('readPerformedNotes', () => {
     const notes = readPerformedNotes(mapOf('score', [late, rest, early]));
     expect(notes).toEqual([
       {
-        element: early,
+        entry: readMsmEntry(early),
         id: null,
         isNote: true,
         date: 0,
@@ -126,7 +146,7 @@ describe('readPerformedNotes', () => {
         ...UNCARRIED,
       },
       {
-        element: rest,
+        entry: readMsmEntry(rest),
         id: null,
         isNote: false,
         date: 360,
@@ -143,7 +163,7 @@ describe('readPerformedNotes', () => {
         ...UNCARRIED,
       },
       {
-        element: late,
+        entry: readMsmEntry(late),
         id: 'n1',
         isNote: true,
         date: 720,
@@ -261,7 +281,8 @@ describe('writePerformedNotes', () => {
     edit: (note: PerformedNote) => PerformedNote = (note) => note,
   ): Record<string, string> {
     const e = element('note', attributes);
-    writePerformedNotes(seedPerformance(readPerformedNotes(mapOf('score', [e]))).map(edit));
+    const map = mapOf('score', [e]);
+    writePerformedNotes(map, seedPerformance(readPerformedNotes(map)).map(edit));
     return attributesOf(e);
   }
 
@@ -300,8 +321,10 @@ describe('writePerformedNotes', () => {
       written({ date: '0', duration: '1' }, (note) => revise(note).remove('durationPerf').done()),
     ).not.toHaveProperty('duration.perf');
     const e = element('note', { date: '0', velocity: '5', 'midi.pitch': '60' });
+    const map = mapOf('score', [e]);
     writePerformedNotes(
-      readPerformedNotes(mapOf('score', [e])).map((n) => revise(n).remove('velocity').done()),
+      map,
+      readPerformedNotes(map).map((n) => revise(n).remove('velocity').done()),
     );
     expect(attributesOf(e)).toEqual({ date: '0', 'midi.pitch': '60' });
   });
@@ -309,13 +332,15 @@ describe('writePerformedNotes', () => {
   it('writes a row as it was read back to the same values', () => {
     const e = element('note', { 'date.perf': '1.0', date: '0', modified: 'a', velocity: '7' });
     const before = e.toXML();
-    writePerformedNotes(readPerformedNotes(mapOf('score', [e])));
+    const map = mapOf('score', [e]);
+    writePerformedNotes(map, readPerformedNotes(map));
     expect(firstXmlDifference(e.toXML(), before)).toBeNull();
   });
 
   it('writes what every other attribute of the element says unchanged', () => {
     const e = element('note', { 'xml:id': 'n', date: '0.0', 'midi.pitch': '60.0', foo: 'bar' });
-    writePerformedNotes(seedPerformance(readPerformedNotes(mapOf('score', [e]))));
+    const map = mapOf('score', [e]);
+    writePerformedNotes(map, seedPerformance(readPerformedNotes(map)));
     expect(attributesOf(e)).toMatchObject({ 'xml:id': 'n', 'midi.pitch': '60.0', foo: 'bar' });
   });
 });
@@ -341,19 +366,22 @@ describe('the attribute work of reading a table and writing it back', () => {
 
   it('scans each entry once to read it and once to write it back, and looks up nothing', () => {
     const map = score({ velocity: '64' });
+    const reads = vi.spyOn(Element.prototype, 'getAttributeList');
     const scans = vi.spyOn(Element.prototype, 'findAttributesByNamespacePriority');
     const lookups = vi.spyOn(Element.prototype, 'findAttributeByNamespacePriority');
     const seeded = readSeededPerformedNotes(map);
+    expect(reads).toHaveBeenCalledTimes(5);
+    expect(scans).not.toHaveBeenCalled();
+    writePerformedNotes(map, seeded);
     expect(scans).toHaveBeenCalledTimes(5);
-    writePerformedNotes(seeded);
-    expect(scans).toHaveBeenCalledTimes(5 + 5);
     expect(lookups).not.toHaveBeenCalled();
   });
 
   it('adds each slot an entry did not carry once, and writes a carried one in place', () => {
-    const seeded = readSeededPerformedNotes(score({ velocity: '64', 'date.perf': '9' }));
+    const map = score({ velocity: '64', 'date.perf': '9' });
+    const seeded = readSeededPerformedNotes(map);
     const adds = vi.spyOn(Element.prototype, 'addAttribute');
-    writePerformedNotes(seeded);
+    writePerformedNotes(map, seeded);
     // `date.perf`, `duration.perf` and `modified` on each entry, less the carried `date.perf`.
     expect(adds).toHaveBeenCalledTimes(5 * 3 - 1);
   });

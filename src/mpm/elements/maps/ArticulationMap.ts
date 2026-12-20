@@ -223,7 +223,7 @@ export class ArticulationMap extends GenericMap {
   ): void {
     if (map === null) return;
     const { notes, timingChanged } = this.renderArticulation(readPerformedNotes(map), report);
-    writePerformedNotes(notes);
+    writePerformedNotes(map, notes);
     if (timingChanged) map.sort();
   }
 
@@ -242,7 +242,7 @@ export class ArticulationMap extends GenericMap {
    */
   renderArticulationToMap_millisecondModifiers(map: GenericMap | null): void {
     if (map === null) return;
-    writePerformedNotes(articulateMilliseconds(readPerformedNotes(map)));
+    writePerformedNotes(map, articulateMilliseconds(readPerformedNotes(map)));
   }
 
   static renderArticulationToMap_millisecondModifiers(

@@ -175,7 +175,7 @@ export class TempoMap extends GenericMap {
     report: Report = discard,
   ): void {
     if (map === null) return;
-    writePerformedNotes(TempoMap.renderTempo(readPerformedNotes(map), ppq, tempoMap, report));
+    writePerformedNotes(map, TempoMap.renderTempo(readPerformedNotes(map), ppq, tempoMap, report));
   }
 
   /** The milliseconds from `tempo`'s start to `date` (`computeDiffTiming`). */

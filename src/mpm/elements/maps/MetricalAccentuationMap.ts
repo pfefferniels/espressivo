@@ -226,6 +226,7 @@ export class MetricalAccentuationMap extends GenericMap {
   ): void {
     if (map === null) return;
     writePerformedNotes(
+      map,
       this.renderAccentuation(readPerformedNotes(map), readTimeSignatures(timeSignatureMap), ppq),
     );
   }

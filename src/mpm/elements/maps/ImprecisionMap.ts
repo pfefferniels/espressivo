@@ -507,7 +507,10 @@ export class ImprecisionMap extends GenericMap {
       this.skipImprecision(ctx);
       return;
     }
-    writePerformedNotes(this.renderImprecision(readPerformedNotes(map), shakePolyphonicPart, ctx));
+    writePerformedNotes(
+      map,
+      this.renderImprecision(readPerformedNotes(map), shakePolyphonicPart, ctx),
+    );
   }
 
   static renderImprecisionToMap(

@@ -2,7 +2,7 @@ import type { ArticulationModifiers } from '../../../record/definitions.js';
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../../xml/tree.js';
 import { articulatedByDef } from '../../../render/articulation.js';
-import { readPerformedNote, writePerformedNotes } from '../../../render/performedNotes.js';
+import { readPerformedNote, writePerformedNote } from '../../../render/performedNotes.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { parseJavaDouble } from '../../../../supplementary/parseJavaDouble.js';
 import { AbstractXmlSubtree } from '../../../../xml/AbstractXmlSubtree.js';
@@ -374,7 +374,7 @@ export class ArticulationDef extends AbstractXmlSubtree {
       this.modifiers(),
       readPerformedNote(note, parseFloat(getAttributeValue('date', note))),
     );
-    writePerformedNotes([articulated]);
+    writePerformedNote(note, articulated);
     return dateChanged;
   }
 }

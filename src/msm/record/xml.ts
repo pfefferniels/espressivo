@@ -367,6 +367,15 @@ export function readMsmElement(root: Element): MsmRecord {
   return readRoot(root, { refOf: new Map(), names: null });
 }
 
+/**
+ * The record the MSM entry `element` reads as, every ref null, its element children read as
+ * entries: what {@link readMsmElement} reads for an element in a map. `element` is left as it is.
+ * O(subtree).
+ */
+export function readMsmEntry(element: Element): MsmEntryRecord {
+  return readEntry(element, { refOf: new Map(), names: null });
+}
+
 /** The rows `node`'s fields are written with; null for a node that holds none. */
 function rowsOfNode(node: Node): Rows | null {
   switch (node.kind) {

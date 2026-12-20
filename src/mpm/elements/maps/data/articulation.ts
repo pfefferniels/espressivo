@@ -2,7 +2,7 @@ import type { Element } from '../../../../xml/XomTypes.js';
 import { getAttributeValue } from '../../../../xml/tree.js';
 import type { ArticulationModifiers } from '../../../record/definitions.js';
 import { articulatedBy } from '../../../render/articulation.js';
-import { readPerformedNote, writePerformedNotes } from '../../../render/performedNotes.js';
+import { readPerformedNote, writePerformedNote } from '../../../render/performedNotes.js';
 
 /**
  * One `<articulation>` as the renderer applies it: the def it names, resolved against the
@@ -97,6 +97,6 @@ export function articulateNote(articulation: Articulation, note: Element | null)
     articulation,
     readPerformedNote(note, parseFloat(getAttributeValue('date', note))),
   );
-  writePerformedNotes([articulated]);
+  writePerformedNote(note, articulated);
   return dateChanged;
 }
