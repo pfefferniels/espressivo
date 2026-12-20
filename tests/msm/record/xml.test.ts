@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   readMsm,
   readMsmElement,
@@ -9,7 +9,7 @@ import {
   type MsmRead,
 } from '../../../src/msm/record/xml.js';
 import type { MsmEntryRecord, MsmMapRecord, MsmRecord } from '../../../src/msm/record/document.js';
-import { Builder } from '../../../src/xml/XomTypes.js';
+import { Builder, Element } from '../../../src/xml/XomTypes.js';
 import { xmlValueDifference } from '../../support/xmlValues.js';
 
 /** Every `.msm` file under `directory`, by path relative to the repository root. */
@@ -303,6 +303,28 @@ describe('writeMsm', () => {
     expect(writeMsm(edited, ordered)).toContain(
       '<score><note date="0" /><note date="360" />\n  <rest />\n  \n</score>',
     );
+  });
+
+  it('places the children of each container in one pass, looking up none by position', () => {
+    const { record, layout } = read(PRETTY);
+    const [n1, n2] = scoreOf(record).entries;
+    const volumes = Array.from({ length: 100 }, (_, date) => entry('volume', { date, value: 100 }));
+    const edited = withMap(
+      withScore(record, [n1!, entry('rest', { date: 360 }), n2!]),
+      'channelVolumeMap',
+      { kind: 'map', ref: null, localName: 'channelVolumeMap', entries: volumes },
+    );
+    const lookups = vi.spyOn(Element.prototype, 'indexOf');
+    const inserts = vi.spyOn(Element.prototype, 'insertChild');
+    try {
+      const written = read(writeMsm(edited, layout)).record;
+      expect(written.parts[0]!.dated!.maps[1]!.entries).toHaveLength(100);
+      expect(lookups).not.toHaveBeenCalled();
+      expect(inserts).not.toHaveBeenCalled();
+    } finally {
+      lookups.mockRestore();
+      inserts.mockRestore();
+    }
   });
 
   it('reads back what it wrote', () => {

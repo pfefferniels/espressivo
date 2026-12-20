@@ -14,7 +14,7 @@
  * it. An attribute no row finds is the layout's.
  */
 import type { AttributeCodec } from '../../xml/attributeTable.js';
-import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
+import { Attribute, Builder, Element, type XomNode } from '../../xml/XomTypes.js';
 import {
   attributeNameOf,
   putField,
@@ -61,6 +61,8 @@ type Rows = Readonly<Record<string, ErasedRow>>;
 interface TableRead {
   readonly keys: readonly string[];
   readonly rows: readonly ErasedRow[];
+  /** Each row with its key, in table order: what the writer walks. */
+  readonly fields: readonly (readonly [string, ErasedRow])[];
   readonly lookups: RowLookups;
   readonly template: Readonly<Record<string, unknown>>;
 }
@@ -78,6 +80,7 @@ function tableRead(
   return {
     keys,
     rows: ordered,
+    fields: Object.entries(rows),
     lookups: rowLookups(ordered),
     // [knowledge] Built whole and copied by spread, never key by key: V8 turns an object that
     // gains more than a dozen properties by computed-key stores into a hash table, which makes a
@@ -433,15 +436,15 @@ export function mapElement(map: MsmMapRecord): Element {
   return element;
 }
 
-/** The rows `node`'s fields are written with; null for a node that holds none. */
-function rowsOfNode(node: Node): Rows | null {
+/** The table read `node`'s fields are written with; null for a node that holds none. */
+function tableOfNode(node: Node): TableRead | null {
   switch (node.kind) {
     case 'msm':
-      return rowsOf(MSM_TABLE);
+      return MSM_READ;
     case 'part':
-      return rowsOf(PART_TABLE);
+      return PART_READ;
     case 'entry':
-      return rowsOf(entryTable(node.localName));
+      return entryRead(node.localName);
     case 'global':
     case 'dated':
     case 'map':
@@ -478,9 +481,9 @@ function writeFields(
   spell: typeof writtenText,
   names?: ReadonlyMap<string, AttributeName>,
 ): void {
-  const rows = rowsOfNode(node);
-  if (rows === null) return;
-  for (const [key, row] of Object.entries(rows)) {
+  const table = tableOfNode(node);
+  if (table === null) return;
+  for (const [key, row] of table.fields) {
     const text = spell(row.codec, fieldOf(node, key));
     if (text === undefined) continue;
     putField(element, row.name, names?.get(row.name), text);
@@ -496,12 +499,6 @@ export function entryText(entry: MsmEntryRecord): string {
   const element = new Element(entry.localName);
   writeFields(element, entry, writtenText);
   return element.toXML();
-}
-
-/** Put `element` right before `next` in `container`, or last where there is none. */
-function insertBefore(element: Element, next: Element | null, container: Element): void {
-  if (next === null) container.appendChild(element);
-  else container.insertChild(element, container.indexOf(next));
 }
 
 /** The state of one {@link writeMsm} call: the skeleton's elements, and the layout's names and orders. */
@@ -520,27 +517,59 @@ interface Fill {
 function writeChildren(element: Element, node: Node, fill: Fill): readonly Element[] {
   const children = childrenOf(node);
   const elements: Element[] = [];
-  let next: Element | null = null;
+  const kept = new Set<Element>();
   let reached = Infinity;
   for (let index = children.length - 1; index >= 0; index -= 1) {
     const child = elementAt(children, index, 'a record child');
-    let childElement: Element;
     if (child.ref === null) {
-      childElement = createElement(child, fill);
-      insertBefore(childElement, next, element);
-    } else {
-      childElement = elementAt(fill.order, child.ref, 'the layout of a record node');
-      if (childElement.getParent() === element && child.ref < reached) reached = child.ref;
-      else {
-        childElement.detach();
-        insertBefore(childElement, next, element);
-      }
-      writeNode(childElement, child, fill);
+      elements.push(createElement(child, fill));
+      continue;
     }
+    const childElement = elementAt(fill.order, child.ref, 'the layout of a record node');
+    if (childElement.getParent() !== element) childElement.detach();
+    else if (child.ref < reached) {
+      reached = child.ref;
+      kept.add(childElement);
+    }
+    writeNode(childElement, child, fill);
     elements.push(childElement);
-    next = childElement;
   }
-  return elements.reverse();
+  elements.reverse();
+  element.reorderChildren(placed(element, elements, kept));
+  return elements;
+}
+
+/**
+ * The child nodes of `element` once `elements`, its record children in record order, are in
+ * place: each of `kept` where it is, every other one right before the next record child kept
+ * after it, or last where none is, and every node that is no record child where it is.
+ * O(children).
+ */
+function placed(
+  element: Element,
+  elements: readonly Element[],
+  kept: ReadonlySet<Element>,
+): readonly XomNode[] {
+  const before = new Map<Element, readonly Element[]>();
+  let pending: Element[] = [];
+  for (const child of elements) {
+    if (!kept.has(child)) pending.push(child);
+    else {
+      before.set(child, pending);
+      pending = [];
+    }
+  }
+  const moved = new Set(elements.filter((child) => !kept.has(child)));
+  const nodes: XomNode[] = [];
+  for (let index = 0; index < element.getChildCount(); index += 1) {
+    const child = element.getChild(index);
+    if (child instanceof Element && moved.has(child)) continue;
+    const run = child instanceof Element ? before.get(child) : undefined;
+    if (run !== undefined) nodes.push(...run);
+    nodes.push(child);
+  }
+  nodes.push(...pending);
+  return nodes;
 }
 
 /** A new element for `node`, in no namespace, holding its fields and children. O(subtree). */
