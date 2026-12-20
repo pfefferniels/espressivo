@@ -1155,6 +1155,47 @@ describe('DynamicsMap', () => {
       ]);
     });
   });
+
+  /**
+   * The CC 7 reset at an ordinary instruction, which no fixture reaches after a sub-note curve
+   * that ends at 100 (RULE T4): the curve's last entry holds 100 already, so Java, which writes it
+   * `100.0` and tests the text against `100.0`, adds no reset there.
+   */
+  describe('the channel volume reset at an ordinary instruction', () => {
+    function channelVolumes(...instructions: Parameters<DynamicsMap['addDynamics']>[0][]) {
+      const dynamics = DynamicsMap.createDynamicsMap();
+      instructions.forEach((instruction) => dynamics.addDynamics(instruction));
+      const score = okValue(GenericMap.createGenericMap('score'));
+      const volumes = dynamics.renderDynamicsToMap(score);
+      if (volumes === null) throw new Error('no channelVolumeMap');
+      return volumes.getAllElements().map(({ key, value }) => ({
+        date: key,
+        value: parseFloat(value.getAttributeValue('value') ?? 'NaN'),
+        mandatory: value.getAttributeValue('mandatory') === 'true',
+      }));
+    }
+
+    it('follows a sub-note curve that ends at 100 with no reset', () => {
+      const volumes = channelVolumes(
+        { date: 0, volume: '40', transitionTo: '100', subNoteDynamics: true },
+        { date: 720, volume: '60' },
+      );
+      expect(volumes.at(-1)).toEqual({ date: 720, value: 100, mandatory: false });
+      expect(volumes.filter((v) => v.date === 720)).toHaveLength(1);
+    });
+
+    it('resets a sub-note curve that ends elsewhere, and only once for a run of instructions', () => {
+      const volumes = channelVolumes(
+        { date: 0, volume: '40', transitionTo: '90', subNoteDynamics: true },
+        { date: 720, volume: '60' },
+        { date: 1440, volume: '70' },
+      );
+      expect(volumes.slice(-2)).toEqual([
+        { date: 720, value: 90, mandatory: false },
+        { date: 720, value: 100, mandatory: true },
+      ]);
+    });
+  });
 });
 
 describe('getDynamicsOptionsOf / updateDynamicsAt', () => {

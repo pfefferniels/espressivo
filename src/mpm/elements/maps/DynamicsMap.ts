@@ -240,9 +240,9 @@ export class DynamicsMap extends GenericMap {
   /**
    * The CC 7 curve of the sub-note spans, as `<volume>` entries.
    *
-   * The channel volume is pinned back to 100.0 at the start of every ordinary span, but only when
-   * it is not already there, so that a run of ordinary instructions does not emit a redundant
-   * CC 7 event apiece. Those entries carry `mandatory="true"`, which stops the MIDI export from
+   * The channel volume is pinned back to 100 at the start of every ordinary span, but only when
+   * the map's last entry does not already hold 100, so that a run of ordinary instructions, or a
+   * sub-note curve that ends at 100, does not emit a redundant CC 7 event. Those entries carry `mandatory="true"`, which stops the MIDI export from
    * optimising them away; without it, the reset after a sub-note curve could be dropped and the
    * curve's final volume would leak into the following notes.
    *
@@ -258,9 +258,11 @@ export class DynamicsMap extends GenericMap {
         DynamicsMap.generateSubNoteDynamics(dd, chanVolMap);
         continue;
       }
+      // [knowledge] Compared by value: Java compares the text with "100.0", which is how Java
+      // spells every 100 it writes, and this port writes it "100".
       if (
         chanVolMap.isEmpty() ||
-        getAttributeValue('value', chanVolMap.getLastElement()) !== '100.0'
+        parseFloat(getAttributeValue('value', chanVolMap.getLastElement())) !== 100
       ) {
         const volE = new Element('volume', chanVolMap.getXml().getNamespaceURI());
         volE.addAttribute(new Attribute('date', String(dd.startDate)));
