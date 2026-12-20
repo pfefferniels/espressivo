@@ -126,13 +126,13 @@ that fail if the fix is reverted, and proven not to touch fixture bytes.
 
 ### `articulateNote` no longer hangs
 
-|                           |                                                   |
-| ------------------------- | ------------------------------------------------- |
-| Item                      | `TD1`, approved 2026-08-08                        |
-| Java                      | `ArticulationData.java:197`                       |
-| TypeScript                | `src/mpm/render/articulation.ts`, `articulatedBy` |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`      |
-| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`  |
+|                           |                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------- |
+| Item                      | `TD1`, approved 2026-08-08                                                                |
+| Java                      | `ArticulationData.java:197`                                                               |
+| TypeScript                | `src/mpm/render/articulation.ts`, `articulatedBy`                                         |
+| Guard tests               | `tests/mpm/render/articulation.test.ts`, "absoluteDurationChange, the halving TD1 guards" |
+| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`                                          |
 
 Java writes the `absoluteDurationChange` loop as
 `for (double reduce = 2.0; durNew >= 0.0; reduce *= 2.0)` with no guard, **and that loop never
@@ -289,12 +289,12 @@ DISCOVERED note.
 
 ### P2 — a movement that cannot inherit a position is skipped, not placed at 0
 
-|             |                                                                        |
-| ----------- | ---------------------------------------------------------------------- |
-| Item        | `TD2`                                                                  |
-| Java        | `MovementMap.java:200`                                                 |
-| TypeScript  | `src/mpm/elements/maps/MovementMap.ts`, `getPreviousPosition`          |
-| Guard tests | `tests/mpm/elements/MovementMap.test.ts`, "position inheritance" block |
+|             |                                                                   |
+| ----------- | ----------------------------------------------------------------- |
+| Item        | `TD2`                                                             |
+| Java        | `MovementMap.java:200`                                            |
+| TypeScript  | `src/mpm/elements/maps/MovementMap.ts`, `getPreviousPosition`     |
+| Guard tests | `tests/mpm/render/movement.test.ts`, "position inheritance" block |
 
 A `<movement>` with no `position` inherits the preceding movement's `transition.to`. If that
 preceding movement has no `transition.to` either, Java dereferences null and throws a
@@ -374,7 +374,7 @@ hangs-or-overflows.
 | Item                      | `TD3`, ground-truth regeneration approved 2026-08-09                                                                                  |
 | Java                      | `pfefferniels/meico@1d662105`, "Fix getAccentuationAt segment-end selection (dead condition)" — `AccentuationPatternDef.java:316-320` |
 | TypeScript                | `src/mpm/elements/styles/defs/AccentuationPatternDef.ts` — `getAccentuationAt` at `:261`, the corrected guard at `:272`               |
-| Guard tests               | `tests/mpm/elements/styles/defs/AccentuationPatternDef.test.ts`, `tests/mpm/elements/styles/Styles.test.ts`                           |
+| Guard tests               | `tests/mpm/record/definitions.test.ts`, "accentuationAt"                                                                              |
 | Reachable from a fixture? | **Yes** — `metrical_accentuation` and `all_maps`, both regenerated                                                                    |
 
 `segmentEnd` is meant to become the _next_ accentuation's beat, so that each transition ramps to
@@ -462,7 +462,7 @@ A prefixed element declares its own prefix and leaves the default namespace in s
 | Item                      | `TD4`                                                                                                                                                   |
 | Java                      | `nu.xom.Attribute.detach()` — XOM removes the attribute from its parent unconditionally; an attribute in a parsed XOM document always knows its element |
 | TypeScript                | `src/xml/XomTypes.ts` — `Element.wrap` at `:389`, the parent wiring at `:418`, `Attribute.detach` at `:264`                                             |
-| Guard tests               | `tests/xml/XomTypes.test.ts` (9), `tests/mpm/elements/styles/defs/OrnamentDef.test.ts` (4), `tests/xml/AbstractXmlSubtree.test.ts` (1)                  |
+| Guard tests               | `tests/xml/XomTypes.test.ts` (9), `tests/xml/AbstractXmlSubtree.test.ts` (1)                                                                            |
 | Reachable from a fixture? | **No** — no conversion or rendering path detaches a parser-sourced attribute; proven by probe, see below                                                |
 
 A port bug, and the second half of one that was only ever half fixed. This layer emulates XOM on
@@ -510,13 +510,13 @@ document, which is the bug stated as a measurement.
 
 ### Two map reads that skipped attributes Java reads, and the fixture blind spot that hid them
 
-|                           |                                                                                                                                                                                                                         |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Item                      | `E1`/`E2` — reported by the mpmify v4 data generator, from outside this port                                                                                                                                            |
-| Java                      | `ArticulationMap.java:310-356`, `DynamicsMap.java:344-350`                                                                                                                                                              |
-| TypeScript                | `src/mpm/elements/maps/ArticulationMap.ts`, `getArticulationDataOf`; `src/mpm/elements/maps/DynamicsMap.ts`, `getDynamicsDataOf`                                                                                        |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`, "reads the inline numeric modifiers" (6); `tests/mpm/elements/DynamicsMap.test.ts`, "reads curvature and protraction" (4) + "addDynamics clamps the curve parameters" (3) |
-| Reachable from a fixture? | **No** — for a reason worth reading, see below                                                                                                                                                                          |
+|                           |                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | `E1`/`E2` — reported by the mpmify v4 data generator, from outside this port                                                           |
+| Java                      | `ArticulationMap.java:310-356`, `DynamicsMap.java:344-350`                                                                             |
+| TypeScript                | `src/mpm/elements/maps/ArticulationMap.ts`, `getArticulationDataOf`; `src/mpm/elements/maps/DynamicsMap.ts`, `getDynamicsDataOf`       |
+| Guard tests               | `tests/mpm/render/articulation.test.ts`, "readArticulationInstructions"; `tests/mpm/data/dynamics.test.ts`, "readDynamicsInstructions" |
+| Reachable from a fixture? | **No** — for a reason worth reading, see below                                                                                         |
 
 Two port bugs of the same shape: a map's `get…DataOf` stopped short of attributes its Java
 counterpart reads, so the values were silently dropped on the way in.
@@ -736,7 +736,7 @@ carries the three arrangements the swap got wrong plus a stability case.
 reasoning above had never been checked against the corpus. Instrumenting `sort()` to compare the
 key sequence before and after itself, and running the whole of `tests/integration` and
 `tests/mpm`: **28 calls, 26 of them no-ops.** The two that reordered anything were both in
-`tests/mpm/elements/GenericMap.test.ts` — the test that edits `@date` by hand, and the test that
+the `GenericMap` unit tests — the test that edits `@date` by hand, and the test that
 pinned this very defect, which produced `100,200,300 -> 1,3,2`, a sort whose output is not
 sorted. Across every MEI fixture, every all-maps fixture and every render in the suite, `sort()`
 never once changed an order.
@@ -792,7 +792,7 @@ Java-fork patch is needed for this one.
 | Item                      | GH issue #14, fixed 2026-08-22                                            |
 | Java                      | `ArticulationMap.java:293`, fixed in the fork at `meico@c1f3fffd`         |
 | TypeScript                | `src/mpm/elements/maps/ArticulationMap.ts`, `getArticulationDataOf`       |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`, the `xml:id` block          |
+| Guard tests               | `tests/mpm/render/articulation.test.ts`, "readArticulationInstructions"   |
 | Reachable from a fixture? | No — every fixture articulation carries `name.ref`/`noteid`/`xml:id` only |
 
 The last of the three sites `68ccd3b8` opened. `Helper.getAttribute` matches **local** names, so
@@ -824,13 +824,13 @@ asserted date and def name but not the id, and so stayed green over a round-trip
 
 ### The position-inheritance scan stopped one entry short
 
-|                           |                                                                  |
-| ------------------------- | ---------------------------------------------------------------- |
-| Item                      | GH issue #2, fixed 2026-08-25                                    |
-| Java                      | `MovementMap.java:200`, fixed in the fork at `meico@c13e7ae4`    |
-| TypeScript                | `src/mpm/elements/maps/MovementMap.ts`, `getPreviousPosition`    |
-| Guard tests               | `tests/mpm/elements/MovementMap.test.ts`, "position inheritance" |
-| Reachable from a fixture? | No — every fixture `<movement>` carries an explicit `@position`  |
+|                           |                                                                 |
+| ------------------------- | --------------------------------------------------------------- |
+| Item                      | GH issue #2, fixed 2026-08-25                                   |
+| Java                      | `MovementMap.java:200`, fixed in the fork at `meico@c13e7ae4`   |
+| TypeScript                | `src/mpm/elements/maps/MovementMap.ts`, `getPreviousPosition`   |
+| Guard tests               | `tests/mpm/render/movement.test.ts`, "position inheritance"     |
+| Reachable from a fixture? | No — every fixture `<movement>` carries an explicit `@position` |
 
 `for (int j = index - 1; j > 0; --j)` where the loop means `j >= 0`, so **entry 0 was never
 examined**. A `<movement>` with no `@position` whose nearest preceding `<movement>` was the map's
@@ -868,7 +868,7 @@ renderer's own `<position>` events at the inheriting date against it.
 | Item                      | fixed 2026-11-09, on the maintainer's request                                                                      |
 | Java                      | `OrnamentationMap.java`, the v2 chord sequence: one single-note chord per note                                     |
 | TypeScript                | `src/mpm/render/unisons.ts`, called from `applyOrnaments` (`src/mpm/render/ornaments.ts`)                          |
-| Guard tests               | `tests/mpm/elements/OrnamentationMap.test.ts`, "unisons share a slot"; `tests/mpm/elements/maps/unisons.test.ts`   |
+| Guard tests               | `tests/mpm/render/passOne.test.ts`, "unisons share a slot"; `tests/mpm/render/unisons.test.ts`                     |
 | Reachable from a fixture? | No — no fixture has two notes of one pitch at the date of a v2 ornament, and no v2 `note.order` names a note twice |
 
 A score writes a note shared by two voices, two layers or two parts as two `<note>`s of one
@@ -979,8 +979,8 @@ then throws away.
   side: the code is unreachable there, so nothing observable in meico is wrong. **Unreachable
   from rendering here too** — `apply()` re-reads the same data inline so that it can carry the
   style forward across entries — so no fixture, probe or performance can see it; it is visible
-  only to a caller who invokes it. Eighteen unit tests in
-  `tests/mpm/elements/OrnamentationMap.test.ts` pin the returned shape, including the v3 fields.
+  only to a caller who invokes it, and no test pins the returned shape: every field it reads is
+  pinned where rendering reads it, in `tests/mpm/record/ornament.test.ts`.
   Found by a survey of v2 ornamentation semantics as the last ornamentation divergence this
   ledger had not recorded; recorded now.
 
@@ -991,7 +991,7 @@ then throws away.
 | Item                      | `XB1` (`src/xml`)                                                                                                       |
 | Java                      | `XmlBase`'s string constructor: `try { data = builder.build(xml); } catch (ParsingException e) { print; data = null; }` |
 | TypeScript                | the `Mei`, `Msm` and `Mpm` constructors, and `Builder.build` in `src/xml/XomTypes.ts`                                   |
-| Guard tests               | `tests/mei/Mei.test.ts`, "construction"; `tests/mpm/Mpm.test.ts`                                                        |
+| Guard tests               | `tests/mei/Mei.test.ts`, "construction"; `tests/mpm/record/xml.test.ts`, "refuses a text that is not well-formed XML"   |
 | Reachable from a fixture? | No fixture is malformed. Reachable from any caller who hands a document type text that is not well-formed XML           |
 
 Java's XOM `Builder` throws `ParsingException` for malformed XML, `XmlBase` catches it, and the
@@ -1155,9 +1155,8 @@ thing with a NullPointerException. Not repaired here: making the lookup match on
 would change **which element a def is written into** for any document with two same-named
 collections in different namespaces, and the exact lookup is deliberate — the comment that used
 to sit at the call site said so. The two `!`s that spelled it are gone; the throw is now a
-`MissingNodeError` naming the missing collection, and `tests/mpm/elements/Header.test.ts`
-builds such a header and pins both aborts, so neither half can be "tidied" into agreement with
-the other by accident.
+`MissingNodeError` naming the missing collection. No render path reaches either writer, and no
+test pins the aborts.
 
 ### `attribute()` matched qualified names — and the divergence was Java's bug, not ours
 
@@ -1187,7 +1186,7 @@ third lookup while leaving `attribute()` itself faithful to XOM. **24 `_raw.mid`
 regenerated** from the fixed fork; the change is confined to text-event payloads, with event
 counts identical (`simple_notes_raw.mid` 177 → 193 bytes, eight `FF 01 00` becoming `n1`…`n8`).
 No `.msm` reference moved, because no fixture's asynchrony instruction has an id to record —
-`tests/mpm/elements/AsynchronyMap.test.ts` pins that case instead.
+`tests/mpm/render/asynchrony.test.ts` pins that case instead.
 
 `imprecision_timing_augmented.msm` and `imprecision_timing_expressive.mid` were deliberately **not**
 replaced: those two are nondeterministic in Java itself, so a diff there is expected and carries no
@@ -1200,7 +1199,8 @@ measured, it moved **zero reference bytes**. §1 has the entry.
 `OrnamentationMap.java:200` has the identical misspelling upstream, but the port does not
 reproduce it: `OrnamentationMap.ts`'s two `OrnamentData.xmlId` reads both ask `attribute('id',
 xml)`, not `'xml:id'`, and so resolve correctly through `attribute()`'s third lookup (pinned by
-`tests/mpm/elements/OrnamentationMap.test.ts`, "should parse the xml:id from XML"). That's a
+`tests/mpm/render/ornamentInstantiation.test.ts`, "a global ornamentation map", where each
+generated note's `ornament.ref` is its ornament's `xml:id`). That's a
 deliberate divergence from the Java fork, predating #14 — MPM v3's `ornament.ref` /
 `ornament.anchor` provenance depends on reading a real id — not an unfixed carryover.
 
@@ -1270,7 +1270,7 @@ criterion**.
 **What replaces it.** Every number this feature produces is derived by hand from the
 specification before it is asserted, and the derivation is written above the assertion — the
 arithmetic in `tests/integration/ornamentation-v3.test.ts` and
-`tests/mpm/elements/maps/ornamentInstantiation.test.ts` is the readable part of this section's
+`tests/mpm/render/ornamentInstantiation.test.ts` is the readable part of this section's
 claim. The v3 inputs live in their own directory, `tests/integration/fixtures-v3/` (nine
 hand-authored MSM + MPM pairs), kept apart from the Java-generated ground truth in
 `tests/integration/fixtures/`, which the whole feature leaves untouched.
@@ -1318,7 +1318,7 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   both transformers are skipped, and the generated elements never reach MIDI export either —
   a seven-note cluster stacked on one instant, silent. `note` is also now accepted by
   `isMpmElementName`, which was already a deliberate superset of Java's vocabulary (§1).
-  _Pinned:_ `tests/mpm/elements/maps/data/OrnamentNote.test.ts`, `tests/mpm/names.test.ts`.
+  _Pinned:_ `tests/mpm/record/ornament.test.ts`, "poolOf"; `tests/mpm/names.test.ts`.
 - **D3 — unit suffixes are parsed, and a suffix-less value still reads.** This is the reference's
   worst defect, and it is worth stating at full strength: `frameLength="80%"` — the spec's own
   spelling — reaches a bare `Double.parseDouble`, whose `NumberFormatException` propagates out of
@@ -1331,7 +1331,7 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   takes the legacy `time.unit` if the element still carries one and ticks otherwise, and
   `frame.start` is accepted as the old name of `frame.offset`. Reading is lenient, writing is
   canonical v3. _Pinned:_ `tests/mpm/read/temporalGrammar.test.ts`,
-  `tests/mpm/elements/styles/defs/OrnamentDef.test.ts`, and end to end on
+  `tests/mpm/record/ornament.test.ts`, and end to end on
   `fixtures-v3/legacy-timeunit`.
 - **D4 — `%` resolves against the principal note's TICK duration**, where the reference uses its
   millisecond duration. Three reasons, in the order they carry weight: the ODD's pipeline
@@ -1349,13 +1349,13 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   already fixed by then. One millisecond marker is new (`ornament.milliseconds.fromend.offset`,
   for an end-aligned millisecond frame whose anchor does not exist before the tempo pass); it
   lands in both copies of the duplicated millisecond pass, and three tests compare the two copies
-  token for token so they cannot drift. _Pinned:_ `tests/mpm/elements/maps/ornamentInstantiation.test.ts`,
+  token for token so they cannot drift. _Pinned:_ `tests/mpm/render/ornamentInstantiation.test.ts`,
   `fixtures-v3/atend-ms`.
 - **D9 — `repetitions` plays every group `r + 1` times.** The reference reuses its
   fill-the-frame loop with a note budget and charges the non-repeated slots against it, so
   `#a |: #b #c :| #d` with `repetitions="2"` gives six slots where the spec's own wording ("three
   times … so it is played four times") gives eight. Multiple repeat groups each expand; the
-  reference supports one. _Pinned:_ `tests/mpm/elements/maps/data/ornamentExpansion.test.ts`.
+  reference supports one. _Pinned:_ `tests/mpm/data/ornamentExpansion.test.ts`.
 - **D9 — dedup never reaches inside a chord.** Consecutive duplicate pitches are dropped (unless
   the whole sequence is one pitch, which preserves tremolos), but the reference's "last note"
   cursor persists across `[` and `]`, so it mutilates chords. Ours treats a chord as one slot
@@ -1622,8 +1622,7 @@ deliberate exemption:
   them, and then rejected by this port's own finiteness check — a pitch or a repeat count must be
   a number a note can be played at. A rejected pool note is logged and skipped (never thrown, per
   the v3 error policy); a rejected `repetitions` falls back to the schema default `0` with a log.
-  _Pinned:_ `tests/mpm/elements/maps/data/OrnamentNote.test.ts`,
-  `tests/mpm/elements/OrnamentationMap.test.ts`.
+  _Pinned:_ `tests/mpm/record/ornament.test.ts`, "repetitionsOf" and "poolOf".
 
 The MSM attribute reads inside the renderer stay on `parseFloat`, which is what every other
 renderer in this port uses for MSM note attributes; `P1`'s closing note lists that family as open
@@ -2130,9 +2129,7 @@ The render writes nothing into the MPM. A note-generating ornament no longer lea
 `note.order.perf` attribute on its `<ornament>`, the expanded sequence written back for
 downstream visibility: the generated notes carry the same sequence as their `ornament.source`
 and `ornament.slot` (§6.4). No reference fixture holds a v3 ornament. _Pinned:_
-`tests/integration/ornamentation-v3.test.ts` ("leaves the ornament element as written") and
-`tests/mpm/elements/OrnamentationMap.test.ts` ("should leave the ornamentation map as it went in,
-expanded or not").
+`tests/integration/ornamentation-v3.test.ts` ("leaves the ornament element as written").
 
 ## 13. The MIDI export reads the MSM record
 

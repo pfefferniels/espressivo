@@ -31,7 +31,7 @@ import {
   reverseDescendantElements,
 } from '../../src/xml/tree.js';
 import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
+import { rootOf } from '../support/xom.js';
 import { bestGrowthRatio } from '../support/growthGuard.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -52,8 +52,7 @@ for (const [dir, ext] of [
 ] as const) {
   for (const file of readdirSync(dir).filter((f) => f.endsWith(ext))) {
     const text = readFileSync(join(dir, file), 'utf-8');
-    const doc = ext === '.msm' ? new Msm(text) : new Mpm(text);
-    const root = doc.getRootElement();
+    const root = ext === '.msm' ? new Msm(text).getRootElement() : rootOf(text);
     if (root !== null) documents.push({ name: `${file}`, root });
   }
 }

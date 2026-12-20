@@ -1,11 +1,11 @@
 /**
  * PARITY.md §1, "A doubled note is struck once", end to end: through the facade, a note written in
  * two parts at one date comes out of a v2 arpeggio at one onset and one velocity, and the
- * arpeggio is spaced over the keys rather than over the notes. The map-level cases are in
- * `tests/mpm/elements/OrnamentationMap.test.ts` ("unisons share a slot").
+ * arpeggio is spaced over the keys rather than over the notes. The pass-one cases are in
+ * `tests/mpm/render/passOne.test.ts` ("unisons share a slot").
  */
 import { describe, it, expect } from 'vitest';
-import { performMsmToData } from '../../../../src/api/index.js';
+import { performMsmToData } from '../../../src/api/index.js';
 
 /** one score note */
 const note = (id: string, pitch: number, duration = 1440): string =>

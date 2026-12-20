@@ -1,24 +1,26 @@
 import { describe, it, expect } from 'vitest';
 import { at } from '../../support/at.js';
-import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import { rubatoAt, type Rubato } from '../../../src/mpm/data/rubato.js';
-import { Mpm } from '../../../src/mpm/Mpm.js';
-import { Msm } from '../../../src/msm/Msm.js';
 import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
+import { entryRow } from '../../support/msmMaps.js';
+import { performedText } from '../../support/perform.js';
 import {
-  readPerformedNote,
   revise,
   seedPerformance,
   type PerformedNote,
 } from '../../../src/mpm/render/performedNotes.js';
-import { rubatoNotes } from '../../../src/mpm/render/rubato.js';
+import {
+  readRubatoInstructions,
+  renderRubato,
+  rubatoNotes,
+  type RubatoInstructions,
+} from '../../../src/mpm/render/rubato.js';
+import { discard } from '../../../src/prelude/index.js';
+import { mapReadingOf } from '../../support/documents.js';
 
 /** A seeded row of one `<note>` dated `date` and carrying `attributes`. */
 function seeded(date: number, attributes: Record<string, string> = {}): PerformedNote {
-  const e = new Element('note');
-  e.addAttribute(new Attribute('date', String(date)));
-  Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
-  return at(seedPerformance([readPerformedNote(e, date)]), 0);
+  return at(seedPerformance([entryRow(attributes, 'note', date)]), 0);
 }
 
 /** A rubato over the full window of its frame. */
@@ -121,8 +123,7 @@ describe('the part render warps its table', () => {
     '</rubatoMap></dated></global></performance></mpm>';
 
   it('warps a made end and a carried one alike', () => {
-    const performance = at(new Mpm(MPM).getAllPerformances(), 0, 'performance');
-    const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
+    const xml = performedText(MSM, MPM);
     expect(
       firstEntryDifference(performedEntries(xml), [
         '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0" duration.perf="180" modified="" velocity="100.0" detuneCents="-5" date.end.perf="45" milliseconds.date="0" milliseconds.date.end="45" />',
@@ -132,5 +133,134 @@ describe('the part render warps its table', () => {
         '<note xml:id="d" date="1800.0" duration="360.0" midi.pitch="65.0" date.perf="1949.1168824543142" duration.perf="360.0" modified="" velocity="100.0" date.end.perf="2160" milliseconds.date="1949.1168824543142" milliseconds.date.end="2160" />',
       ]),
     ).toBeNull();
+  });
+});
+
+/** The `<rubatoMap>` holding `rubatos`, under `header`, as the rubato pass reads it. */
+function instructionsOf(rubatos: string, header = ''): RubatoInstructions {
+  const { map, scope } = mapReadingOf(`<rubatoMap>${rubatos}</rubatoMap>`, header);
+  return readRubatoInstructions(map, scope, discard);
+}
+
+/** The rubato entry `index` of `rubatos` reads as; null where it reads as none. */
+function rubatoOf(rubatos: string, index = 0, header = ''): Rubato | null {
+  return at(instructionsOf(rubatos, header).rubatos, index, 'reading');
+}
+
+describe('readRubatoInstructions', () => {
+  it('reads every warp parameter an instruction declares', () => {
+    expect(
+      rubatoOf(
+        '<rubato date="100" frameLength="360" intensity="0.5" lateStart="0.2" earlyEnd="0.8" loop="false"/>',
+      ),
+    ).toEqual({
+      startDate: 100,
+      endDate: Number.MAX_VALUE,
+      frameLength: 360,
+      intensity: 0.5,
+      lateStart: 0.2,
+      earlyEnd: 0.8,
+      loop: false,
+    });
+  });
+
+  it('ends a rubato at the next one, and never where none follows', () => {
+    const rubatos =
+      '<rubato date="0" frameLength="720" intensity="2"/><rubato date="1440" frameLength="720"/>';
+    expect(rubatoOf(rubatos, 0)?.endDate).toBe(1440);
+    expect(rubatoOf(rubatos, 1)?.endDate).toBe(Number.MAX_VALUE);
+  });
+
+  it('takes what the instruction leaves out from the rubatoDef it names', () => {
+    const header =
+      '<rubatoStyles><styleDef name="s"><rubatoDef name="r" frameLength="360" intensity="2" ' +
+      'lateStart="0.2" earlyEnd="0.8"/></styleDef></rubatoStyles>';
+    expect(
+      rubatoOf(
+        '<style date="0" name.ref="s"/><rubato date="0" name.ref="r" intensity="3"/>',
+        1,
+        header,
+      ),
+    ).toMatchObject({ frameLength: 360, intensity: 3, lateStart: 0.2, earlyEnd: 0.8 });
+  });
+
+  it('reads an instruction with no frame from either source, and an entry that is none, as none', () => {
+    expect(instructionsOf('<style date="0" name.ref="s"/><rubato date="0"/>').rubatos).toEqual([
+      null,
+      null,
+    ]);
+  });
+});
+
+/**
+ * The warp, end to end from a `<rubatoMap>`: with `localDate = (date - startDate) % frameLength`,
+ * `d = (pow(localDate / frameLength, intensity) * (earlyEnd - lateStart) + lateStart) *
+ * frameLength`, and the onset moves by `d - localDate`.
+ */
+describe('renderRubato, the power curve', () => {
+  /** The performed onsets of notes dated `dates`, warped by `rubatos`. */
+  function warped(rubatos: string, dates: readonly number[]): number[] {
+    return renderRubato(
+      dates.map((date) => seeded(date)),
+      instructionsOf(rubatos),
+    ).map((note) => note.datePerf ?? NaN);
+  }
+
+  /** A looping `<rubato>` over a frame of 720 ticks, its other parameters as given. */
+  const rubatoAt0 = (parameters: string, date = 0) =>
+    `<rubato date="${String(date)}" frameLength="720" ${parameters} loop="true"/>`;
+
+  it.each([
+    [
+      'the identity, intensity 1 over the whole frame',
+      'intensity="1"',
+      [0, 180, 360, 540],
+      [0, 180, 360, 540],
+    ],
+    ['quadratic, intensity 2', 'intensity="2"', [0, 180, 360, 540], [0, 45, 180, 405]],
+    ['cubic, intensity 3', 'intensity="3"', [360], [90]],
+    [
+      'a window from 0.1 to 0.9',
+      'intensity="1" lateStart="0.1" earlyEnd="0.9"',
+      [0, 360],
+      [72, 360],
+    ],
+    ['a window and intensity 2', 'intensity="2" lateStart="0.1" earlyEnd="0.9"', [360], [216]],
+    ['the frame boundary, which wraps to the next frame', 'intensity="2"', [720], [720]],
+    ['a later frame of a looping rubato', 'intensity="2"', [900], [765]],
+  ])('warps %s', (_label, parameters, dates, expected) => {
+    warped(rubatoAt0(parameters), dates).forEach((date, i) =>
+      expect(date).toBeCloseTo(at(expected, i), 3),
+    );
+  });
+
+  it('warps a frame start to itself, whatever the intensity', () => {
+    for (const intensity of ['0.1', '0.5', '1', '2', '5'])
+      expect(at(warped(rubatoAt0(`intensity="${intensity}"`), [0]), 0)).toBeCloseTo(0, 5);
+  });
+
+  it('expands the first half and compresses the second at intensity 0.5', () => {
+    const [start, quarter, half] = warped(rubatoAt0('intensity="0.5"'), [0, 180, 360]);
+    expect(start).toBeCloseTo(0, 5);
+    expect(quarter).toBeCloseTo(360, 3);
+    expect(half).toBeCloseTo(509.117, 1);
+  });
+
+  it('measures the frame from the instruction’s date, and leaves what comes before it', () => {
+    // localDate = (840 - 480) % 720 = 360, d = 180, so 840 - 180 = 660.
+    expect(warped(rubatoAt0('intensity="2"', 480), [0, 240, 840])).toEqual([0, 240, 660]);
+  });
+
+  it('warps one frame of a rubato that does not loop', () => {
+    expect(
+      warped(
+        '<rubato date="0" frameLength="720" intensity="2" loop="false"/>',
+        [0, 360, 720, 1080],
+      ),
+    ).toEqual([0, 180, 720, 1080]);
+  });
+
+  it('leaves the notes alone under a map of no entries', () => {
+    expect(warped('', [0, 360, 720])).toEqual([0, 360, 720]);
   });
 });

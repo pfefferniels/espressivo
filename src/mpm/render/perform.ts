@@ -302,7 +302,7 @@ interface GlobalRender {
  * symbolic half before rubato, rubato before tempo, every millisecond pass after tempo,
  * articulation's and ornamentation's millisecond halves after their symbolic ones).
  *
- * Written down only, and pinned by `Performance.test.ts`'s "stage order" block:
+ * Written down only, and pinned by `tests/mpm/render/perform.test.ts`'s "stage order" block:
  *
  * - *asynchrony before timing imprecision*, in both millisecond stages. Not a commuting pair,
  *   although two additive millisecond shifts look like one: an imprecision draw is indexed on

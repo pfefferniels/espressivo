@@ -1,11 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { at } from '../../support/at.js';
-import { Attribute, Element } from '../../../src/xml/XomTypes.js';
-import { Mpm } from '../../../src/mpm/Mpm.js';
-import { Msm } from '../../../src/msm/Msm.js';
 import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
+import { entryRow } from '../../support/msmMaps.js';
+import { performedText } from '../../support/perform.js';
 import {
-  readPerformedNote,
   revise,
   seedPerformance,
   type PerformedNote,
@@ -14,10 +12,7 @@ import { ornamentNotes } from '../../../src/mpm/render/ornamentation.js';
 
 /** A seeded row of one entry named `name`, dated 360 and carrying `attributes`, velocity 60. */
 function seeded(attributes: Record<string, string>, name = 'note'): PerformedNote {
-  const e = new Element(name);
-  e.addAttribute(new Attribute('date', '360'));
-  Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
-  const row = at(seedPerformance([readPerformedNote(e, 360)]), 0);
+  const row = at(seedPerformance([entryRow(attributes, name, 360)]), 0);
   return revise(row).set('velocity', 60).done();
 }
 
@@ -67,6 +62,20 @@ describe('ornamentNotes', () => {
     expect(absorbed.dateEndPerf).toBe(null);
   });
 
+  it('leaves a note without a velocity without one', () => {
+    const row = at(seedPerformance([entryRow({ 'ornament.dynamics': '5' }, 'note', 360)]), 0);
+    expect(at(ornamentNotes([row]), 0).velocity).toBe(null);
+  });
+
+  it('keeps the duration under a note-off shift, and an end the note lacks absent', () => {
+    const shifted = ornamented({
+      duration: '360',
+      'ornament.date.offset': '30',
+      'ornament.noteoff.shift': 'true',
+    });
+    expect([shifted.datePerf, shifted.durationPerf, shifted.dateEndPerf]).toEqual([390, 360, null]);
+  });
+
   it('writes nothing to the rows it was given', () => {
     const row = seeded({ 'ornament.dynamics': '5', 'ornament.date.offset': '10' });
     const before = { ...row };
@@ -95,8 +104,7 @@ describe('the part render folds the ornament markers into its table', () => {
     '<global><dated><ornamentationMap/></dated></global></performance></mpm>';
 
   it('performs each marker on the note that carries it', () => {
-    const performance = at(new Mpm(MPM).getAllPerformances(), 0, 'performance');
-    const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
+    const xml = performedText(MSM, MPM);
     expect(
       firstEntryDifference(performedEntries(xml), [
         '<note xml:id="x" date="0.0" midi.pitch="60.0" ornament.date.offset="10" ornament.duration="100.0" date.perf="10" modified="" velocity="100.0" duration.perf="100.0" date.end.perf="110" milliseconds.date="10" milliseconds.date.end="110" />',
@@ -138,8 +146,7 @@ describe("the part render folds in what its own ornaments' first pass wrote", ()
     '</ornamentationMap></dated></part></performance></mpm>';
 
   it('performs the markers and the generated notes', () => {
-    const performance = at(new Mpm(MPM).getAllPerformances(), 0, 'performance');
-    const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
+    const xml = performedText(MSM, MPM);
     const notes = performedEntries(xml).map((n) => n.replace(/meico_[0-9a-f-]+/, 'ID'));
     expect(
       firstEntryDifference(notes, [

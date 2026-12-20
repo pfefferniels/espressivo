@@ -11,6 +11,7 @@ import {
   frameOf,
   gradientEndpointsOf,
   noteOrderTextOf,
+  ornamentDefinitionOf,
   ornamentScaleOf,
   performedFrameOf,
   performedGradientOf,
@@ -21,7 +22,7 @@ import {
 } from '../../../src/mpm/record/ornament.js';
 import { schemaOf, slotNodes, type NodeProperties } from '../../../src/mpm/record/schema.js';
 import { readElement, readMpm } from '../../../src/mpm/record/xml.js';
-import { elementAt } from '../../../src/prelude/index.js';
+import { elementAt, reporting } from '../../../src/prelude/index.js';
 import { okValue } from '../../support/result.js';
 import { rootOf } from '../../support/xom.js';
 
@@ -271,6 +272,9 @@ describe('repetitionsOf', () => {
     ['repetitions="-2"', 0, 1],
     ['repetitions="2abc"', 0, 1],
     ['repetitions="Infinity"', 0, 1],
+    ['repetitions="NaN"', 0, 1],
+    ['repetitions=""', 0, 1],
+    ['repetitions="0x10"', 0, 1],
   ] as const)('reads %j as %d, reporting %d time(s)', (attributes, value, reports) => {
     const messages: string[] = [];
     expect(repetitionsOf(ornamentOf(attributes), (message) => messages.push(message))).toBe(value);
@@ -316,6 +320,27 @@ describe('poolOf', () => {
     );
     expect(pool).toEqual([{ id: 'a', pitchSpec: { kind: 'midi', value: 64 } }]);
     expect(messages).toHaveLength(1);
+  });
+
+  // PARITY.md D1 and D16: the pool child is `<note>`, and a pitch reads as Double.parseDouble
+  // reads it, then must be finite.
+  it.each([
+    ['<ornamentNote xml:id="a" midi.pitch="62"/>', [], 0],
+    ['<note xml:id="a" interval.chromatic="0.5"/>', [{ kind: 'chromatic', value: 0.5 }], 0],
+    ['<note xml:id="a" interval.chromatic="1d"/>', [{ kind: 'chromatic', value: 1 }], 0],
+    ['<note xml:id="a" interval.chromatic=""/>', [], 1],
+    ['<note xml:id="a" midi.pitch="NaN"/>', [], 1],
+    ['<note xml:id="a" midi.pitch="Infinity"/>', [], 1],
+    [
+      '<note xml:id="a" interval.chromatic="2" interval.diatonic="1"/>',
+      [{ kind: 'chromatic', value: 2 }],
+      1,
+    ],
+  ] as const)('reads %s as %j, reporting %d time(s)', (child, pitches, reports) => {
+    const messages: string[] = [];
+    const pool = poolOf(ornamentOf('', child), (message) => messages.push(message));
+    expect(pool.map(({ pitchSpec }) => pitchSpec)).toEqual(pitches);
+    expect(messages).toHaveLength(reports);
   });
 
   it('answers an empty pool for an ornament with no children', () => {
@@ -443,5 +468,104 @@ describe('frameOf — each bound on the renderer’s clock', () => {
   ] as const)('counts the bounds of %j the renderer uses: %j', (attributes, used) => {
     const frame = frameWith(attributes);
     expect(frame.ok && usedFrameBounds(frame.value).map((bound) => bound.attribute)).toEqual(used);
+  });
+});
+
+/** The `<ornamentDef ${attributes}>` holding `body`, read, with what reading it reported. */
+function definitionOf(attributes: string, body = '') {
+  const text = withDefs(`<ornamentDef ${attributes}>${body}</ornamentDef>`);
+  // Sound: a node of kind `ornamentDef` is an `OrnamentDefRecord`.
+  const def = elementAt(
+    nodesOfKind(text, 'ornamentDef'),
+    0,
+    'the def',
+  ) as unknown as OrnamentDefRecord;
+  return reporting((report) => ornamentDefinitionOf(def, report));
+}
+
+describe('ornamentDefinitionOf', () => {
+  it('reads a def with no transformer as anchored at its start, in v2', () => {
+    expect(definitionOf('name="trill"')).toEqual({
+      value: {
+        name: 'trill',
+        spread: null,
+        gradient: null,
+        alignment: 'at start',
+        sourceFormat: 'v2',
+      },
+      reports: [],
+    });
+  });
+
+  it('reads the gradient, its end the start where it states none', () => {
+    expect(
+      definitionOf('name="d"', '<dynamicsGradient transition.from="-1" transition.to="1"/>').value
+        ?.gradient,
+    ).toEqual({ from: -1, to: 1 });
+    expect(
+      definitionOf('name="d"', '<dynamicsGradient transition.from="3"/>').value?.gradient,
+    ).toEqual({ from: 3, to: 3 });
+  });
+
+  it('performs the last spread, its intensity and its note-off shift', () => {
+    const { value } = definitionOf(
+      'name="d"',
+      '<temporalSpread frameLength="10" intensity="3"/>' +
+        '<temporalSpread frame.start="-22.0" frameLength="44.0" intensity="2" noteoff.shift="monophonic"/>',
+    );
+    expect(value?.spread).toMatchObject({ intensity: 2, noteOffShift: 'monophonic' });
+    expect(value?.sourceFormat).toBe('v2');
+  });
+
+  it.each([
+    ['the def', 'alignment="at end"', '', 'at end'],
+    [
+      'its spread, as the reference implementation writes it',
+      '',
+      '<temporalSpread alignment="at end"/>',
+      'at end',
+    ],
+    [
+      'the def over its spread',
+      'alignment="at start"',
+      '<temporalSpread alignment="at end"/>',
+      'at start',
+    ],
+  ])('reads the alignment %s states, as v3', (_, own, body, alignment) => {
+    const { value, reports } = definitionOf(`name="turn" ${own}`, body);
+    expect([value?.alignment, value?.sourceFormat, reports]).toEqual([alignment, 'v3', []]);
+  });
+
+  it('reads a def whose spread is v3 as v3, anchored at its start', () => {
+    const { value } = definitionOf('name="turn"', '<temporalSpread frame.offset="0ticks"/>');
+    expect([value?.alignment, value?.sourceFormat]).toEqual(['at start', 'v3']);
+  });
+
+  it('passes over an illegal alignment, reported, to the spread’s, else the start', () => {
+    const fallsBack = definitionOf(
+      'name="turn" alignment="AT END"',
+      '<temporalSpread alignment="at end"/>',
+    );
+    expect(fallsBack.value?.alignment).toBe('at end');
+    expect(fallsBack.reports).toEqual([
+      'attribute alignment="AT END" of an ornamentDef element is no legal alignment ("at start" or "at end"); the attribute is ignored.',
+    ]);
+    const neither = definitionOf(
+      'name="turn" alignment="left"',
+      '<temporalSpread alignment="right"/>',
+    );
+    // the def was still written as v3: the attribute was there
+    expect([neither.value?.alignment, neither.value?.sourceFormat]).toEqual(['at start', 'v3']);
+    expect(neither.reports).toEqual([
+      'attribute alignment="right" of a temporalSpread element is no legal alignment ("at start" or "at end"); the attribute is ignored.',
+      'attribute alignment="left" of an ornamentDef element is no legal alignment ("at start" or "at end"); the attribute is ignored.',
+    ]);
+  });
+
+  it('refuses a def with no name, and says so', () => {
+    expect(definitionOf('', '<dynamicsGradient transition.from="1"/>')).toEqual({
+      value: null,
+      reports: ['Cannot generate OrnamentDef object. Missing name attribute.'],
+    });
   });
 });

@@ -8,7 +8,7 @@ import { attribute } from './tree.js';
  * tables of `attributeTable.ts`, from which the MPM maps' `add<X>` / `get<X>OptionsOf` /
  * `update<X>At` derive, and the MSM element readers. A writer turns an options object into
  * attributes with `String(value)`; these read that spelling back. The law they hold, asserted
- * with `tests/support/optionsRoundTrip.ts` and in `tests/msm/writingSurface.test.ts`:
+ * in `tests/xml/attributeTable.test.ts` and `tests/msm/writingSurface.test.ts`:
  *
  * > for any element `add<X>` produced, `add<X>(get<X>OptionsOf(…))` produces the same element,
  * > attribute for attribute and byte for byte.

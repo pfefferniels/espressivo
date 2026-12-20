@@ -5,8 +5,7 @@ import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
 import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
 import { writeMsm } from '../../src/msm/record/xml.js';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
+import { performedText } from '../support/perform.js';
 import { firstXmlDifference } from '../support/xmlByValue.js';
 
 /**
@@ -90,21 +89,15 @@ describe('<pedal> against the Java reference', () => {
   });
 
   it('renders the pedalMap through perform() as Java does', () => {
-    const msm = new Msm(read('pedal.msm'));
-    const mpm = new Mpm(read('pedal.mpm'));
-    const performance = mpm.getAllPerformances()[0]!;
-    const augmented = performance.perform(msm);
+    const augmented = performedText(read('pedal.msm'), read('pedal.mpm'));
 
-    expect(firstXmlDifference(augmented.toXML(), read('pedal_augmented.msm'))).toBeNull();
+    expect(firstXmlDifference(augmented, read('pedal_augmented.msm'))).toBeNull();
   });
 
   it('gives every pedal the performance attributes the render pass writes', () => {
     // No other fixture reaches the render stages that touch a pedalMap, so this states what
     // they must produce rather than trusting the byte comparison to notice.
-    const msm = new Msm(read('pedal.msm'));
-    const mpm = new Mpm(read('pedal.mpm'));
-    const augmented = mpm.getAllPerformances()[0]!.perform(msm);
-    const tags = pedalTags(augmented.toXML());
+    const tags = pedalTags(performedText(read('pedal.msm'), read('pedal.mpm')));
 
     expect(tags).toHaveLength(5);
     for (const tag of tags) {

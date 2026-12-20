@@ -35,7 +35,6 @@ import { readFileSync, readdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
 import { Midi } from '../../src/midi/Midi.js';
 import {
   ShortMessage,
@@ -45,6 +44,7 @@ import {
   shortData2,
   metaPayload,
 } from '../../src/midi/MidiTypes.js';
+import { performedMidi } from '../support/perform.js';
 
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
 const MEI_DIR = join(__dirname2, 'fixtures', 'mei');
@@ -198,12 +198,10 @@ describe('Expressive MIDI event-level equivalence (MEI fixtures)', () => {
       const refPath = join(PERF_REF, `${fixture}_expressive.mid`);
       expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-      const msm = new Msm(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
-      const mpm = new Mpm(readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'));
-      const perf = mpm.getAllPerformances()[0];
-
-      const tsMidi = msm.exportExpressiveMidi(perf, true)!;
-      expect(tsMidi).not.toBeNull();
+      const tsMidi = performedMidi(
+        readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'),
+        readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'),
+      );
 
       const refBytes = new Uint8Array(readFileSync(refPath));
       const refMidi = Midi.fromBytes(refBytes);
@@ -257,14 +255,10 @@ describe('Expressive MIDI event-level equivalence (all-maps fixtures)', () => {
       const refPath = join(MAPS_REF, `${fixture}_expressive.mid`);
       expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-      const msmXml = readFileSync(join(MAPS_REF, `${fixture}.msm`), 'utf-8');
-      const mpmXml = readFileSync(join(MAPS_REF, `${fixture}.mpm`), 'utf-8');
-      const msm = new Msm(msmXml);
-      const mpm = new Mpm(mpmXml);
-      const perf = mpm.getAllPerformances()[0];
-
-      const tsMidi = msm.exportExpressiveMidi(perf, true)!;
-      expect(tsMidi).not.toBeNull();
+      const tsMidi = performedMidi(
+        readFileSync(join(MAPS_REF, `${fixture}.msm`), 'utf-8'),
+        readFileSync(join(MAPS_REF, `${fixture}.mpm`), 'utf-8'),
+      );
 
       const refBytes = new Uint8Array(readFileSync(refPath));
       const refMidi = Midi.fromBytes(refBytes);

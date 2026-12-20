@@ -5,8 +5,6 @@
  */
 import { describe, it, expect } from 'vitest';
 import { performMsmToData } from '../../../src/api/index.js';
-import { Mpm } from '../../../src/mpm/Mpm.js';
-import { Msm } from '../../../src/msm/Msm.js';
 import { readMsm } from '../../../src/msm/record/xml.js';
 import { readMpm } from '../../../src/mpm/record/xml.js';
 import { perform } from '../../../src/mpm/render/perform.js';
@@ -100,7 +98,8 @@ describe('a diagnostic that quotes an instruction', () => {
       '<articulationMap><articulation date="1440.0" noteid="#b" relativeDuration="2.0"/></articulationMap>',
     );
     const reports: string[] = [];
-    new Mpm(mpm).getPerformance(0)?.perform(new Msm(MSM), { onDiagnostic: (m) => reports.push(m) });
+    const performance = elementAt(okValue(readMpm(mpm)).record.performances, 0, 'the performance');
+    perform(performance, okValue(readMsm(MSM)).record, { onDiagnostic: (m) => reports.push(m) });
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain('date="1440" noteid="#b" relativeDuration="2"');
   });

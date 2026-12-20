@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { at } from '../../support/at.js';
 import {
   parseNoteOrder,
   type NoteOrder,
   type RepeatGroup,
-} from '../../../../../src/mpm/data/noteOrder.js';
+} from '../../../src/mpm/data/noteOrder.js';
 import {
   expandOrnament,
   resolveDiatonicPitch,
@@ -12,7 +13,7 @@ import {
   type ExpansionResult,
   type PitchSpec,
   type Slot,
-} from '../../../../../src/mpm/data/ornamentExpansion.js';
+} from '../../../src/mpm/data/ornamentExpansion.js';
 
 type NoteOrderList = Extract<NoteOrder, { kind: 'list' }>;
 type Expanded = Extract<ExpansionResult, { ok: true }>;
@@ -98,7 +99,7 @@ function chords(result: ExpansionResult): number[][] {
 function pitches(result: ExpansionResult): number[] {
   return chords(result).map((slot) => {
     expect(slot).toHaveLength(1);
-    return slot[0];
+    return at(slot, 0);
   });
 }
 
@@ -108,17 +109,17 @@ function landings(result: ExpansionResult): boolean[] {
 
 describe('expandOrnament — reference resolution (rule 1)', () => {
   it('resolves a pool id against the pool, and reports the source', () => {
-    const [note] = ok(run('#up')).slots[0].notes;
+    const [note] = at(ok(run('#up')).slots, 0).notes;
     expect(note).toEqual({ ref: 'up', midiPitch: 61, source: 'pool' });
   });
 
   it('resolves the principal id to the principal pitch', () => {
-    const [note] = ok(run('#P')).slots[0].notes;
+    const [note] = at(ok(run('#P')).slots, 0).notes;
     expect(note).toEqual({ ref: 'P', midiPitch: 60, source: 'principal' });
   });
 
   it('resolves a non-pool id against the MSM notes', () => {
-    const [note] = ok(run('#msm')).slots[0].notes;
+    const [note] = at(ok(run('#msm')).slots, 0).notes;
     expect(note).toEqual({ ref: 'msm', midiPitch: 67, source: 'msm' });
   });
 
@@ -131,13 +132,21 @@ describe('expandOrnament — reference resolution (rule 1)', () => {
       pool: new Map<string, PitchSpec>([['same', { kind: 'midi', value: 42 }]]),
       msmNotes: new Map([['same', 99]]),
     });
-    expect(ok(result).slots[0].notes[0]).toEqual({ ref: 'same', midiPitch: 42, source: 'pool' });
+    expect(at(ok(result).slots, 0).notes[0]).toEqual({
+      ref: 'same',
+      midiPitch: 42,
+      source: 'pool',
+    });
   });
 
   it('answers the principal id as the principal even when the MSM map also knows it', () => {
     // The principal *is* an MSM note, so this overlap is the normal case, not a corner one.
     const result = run('#P', { msmNotes: new Map([['P', 12]]) });
-    expect(ok(result).slots[0].notes[0]).toEqual({ ref: 'P', midiPitch: 60, source: 'principal' });
+    expect(at(ok(result).slots, 0).notes[0]).toEqual({
+      ref: 'P',
+      midiPitch: 60,
+      source: 'principal',
+    });
   });
 
   it('drops an unknown reference with a warning and keeps the rest of the chord', () => {
@@ -394,7 +403,7 @@ describe('expandOrnament — landing (rule 4)', () => {
   it('fires on a pool unison too — the reference implementation\'s intm=="0.0hs" case', () => {
     const result = run('|: #uni #up :|', { repetitions: 1 });
     expect(pitches(result)).toEqual([60, 61, 60, 61, 60]);
-    expect(ok(result).slots[4].notes[0]).toEqual({
+    expect(at(ok(result).slots, 4).notes[0]).toEqual({
       ref: 'uni',
       midiPitch: 60,
       source: 'pool',
@@ -675,7 +684,7 @@ describe('expandOrnament — properties', () => {
       }),
     );
     expect(result.slots).toHaveLength(MAX_EXPANDED_SLOTS);
-    expect(result.slots[MAX_EXPANDED_SLOTS - 1].notes[0].midiPitch).toBe(41);
+    expect(at(at(result.slots, MAX_EXPANDED_SLOTS - 1).notes, 0).midiPitch).toBe(41);
   });
 
   it('terminates on a one-slot group filled to the ceiling', { timeout: 10_000 }, () => {
@@ -751,7 +760,7 @@ describe('expandOrnament — repetitionPass (D10 provenance extension)', () => {
     // the group opens on `uni`, a pool unison with the principal, so the landing rule fires
     const result = ok(run('|: #uni #up :|', { repetitions: 1 }));
     expect(result.slots.map((slot) => slot.repetitionPass ?? null)).toEqual([0, 0, 1, 1, null]);
-    expect(result.slots[result.slots.length - 1].notes[0].landing).toBe(true);
+    expect(at(at(result.slots, result.slots.length - 1).notes, 0).landing).toBe(true);
   });
 
   it('keeps the surviving slot’s own pass when dedup collapses a repetition', () => {
@@ -759,7 +768,7 @@ describe('expandOrnament — repetitionPass (D10 provenance extension)', () => {
     // consecutive 61s collapse to the first, so the survivor reports pass 0 — the pass it was
     // emitted in, not the one that was dropped onto it.
     const result = ok(run('#abs |: #up :|', { repetitions: 1 }));
-    expect(result.slots.map((slot) => slot.notes[0].midiPitch)).toEqual([64, 61]);
+    expect(result.slots.map((slot) => at(slot.notes, 0).midiPitch)).toEqual([64, 61]);
     expect(passes(result)).toEqual([null, 0]);
   });
 

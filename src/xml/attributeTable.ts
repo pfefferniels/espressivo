@@ -13,10 +13,10 @@ import { javaDoubleOrNull } from '../supplementary/parseJavaDouble.js';
  * checks each row against its field: the codec against the field's type, `required` against the
  * field's optionality.
  *
- * The derived functions hold the law of `attributes.ts`, asserted with
- * `tests/support/optionsRoundTrip.ts`: for any element {@link writeAttributes} produced,
- * {@link writeAttributes} applied to what {@link readAttributes} answers produces the same
- * element, byte for byte.
+ * The derived functions hold the law of `attributes.ts`, asserted in
+ * `tests/xml/attributeTable.test.ts`, "readAttributes": for any element {@link writeAttributes}
+ * produced, {@link writeAttributes} applied to what {@link readAttributes} answers produces the
+ * same element, byte for byte.
  */
 
 // [knowledge] A table's key order is the order its attributes are written in: `Object.keys`

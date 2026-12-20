@@ -1,20 +1,15 @@
 /**
  * The metrical-accentuation curve.
  *
- * `accentuationAt` is a transliteration of `AccentuationPatternDef.getAccentuationAt`, so it is
- * checked against the real thing across a beat sweep; hand-computed expectations would pin a
- * reading of the renderer rather than the renderer.
- *
- * The renderer class is constructed on a `copy()`: parsing an `accentuationPatternDef` adds
- * `length="4"` and reorders its children (`AccentuationPatternDef.parseData`), the
- * mutation the design forbids on a caller's document and the reason the comparison reader reads the
- * element raw.
+ * `accentuationAt` is a transliteration of the renderer's `accentuationAt`
+ * (`src/mpm/record/definitions.ts`), so it is checked against the real thing across a beat
+ * sweep; hand-computed expectations would pin a reading of the renderer rather than the renderer.
  */
 import { describe, it, expect } from 'vitest';
-import { okValue } from '../support/result.js';
-import { Builder } from '../../src/xml/XomTypes.js';
-import '../../src/mpm/Mpm.js';
-import { AccentuationPatternDef } from '../../src/mpm/elements/styles/defs/AccentuationPatternDef.js';
+import {
+  accentuationAt as rendererAccentuationAt,
+  accentuationPatternOf,
+} from '../../src/mpm/record/definitions.js';
 import { readComparisonPair } from '../../src/comparison/document.js';
 import type { AccentuationPatternDefRecord } from '../../src/mpm/record/document.js';
 import { defRecordOf } from '../support/documents.js';
@@ -42,8 +37,6 @@ const NS = 'http://www.cemfi.de/mpm/ns/1.0';
 
 const defXml = (body: string, length = '4.0') =>
   `<accentuationPatternDef xmlns="${NS}" name="p" length="${length}">${body}</accentuationPatternDef>`;
-
-const parseDef = (xml: string) => new Builder().build(xml).getRootElement();
 
 const patternDefOf = (xml: string): AccentuationPatternDefRecord => {
   const def = defRecordOf('metricalAccentuationStyles', xml);
@@ -106,15 +99,15 @@ describe('accentuationAt agrees with the renderer, bit for bit', () => {
     ],
   ];
 
-  it.each(PATTERNS)('matches getAccentuationAt across a beat sweep: %s', (_label, xml) => {
+  it.each(PATTERNS)('matches the renderer across a beat sweep: %s', (_label, xml) => {
     const mine = readAccentuationPattern(patternDefOf(xml));
-    // Building the def adds @length and reorders children of the element it is given.
-    const renderer = okValue(AccentuationPatternDef.fromXml(parseDef(xml)));
+    const renderer = accentuationPatternOf(patternDefOf(xml));
+    if (renderer === null) throw new Error('the renderer refuses the pattern');
 
     for (let beat = 0; beat <= 6.02; beat += 0.01) {
       const position = Math.round(beat * 100) / 100;
       expect(accentuationAt(mine, position), `beat ${String(position)}`).toBe(
-        renderer.getAccentuationAt(position),
+        rendererAccentuationAt(renderer.definition, position),
       );
     }
   });

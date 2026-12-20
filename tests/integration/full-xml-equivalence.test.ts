@@ -6,11 +6,11 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
 import type { Element } from '../../src/xml/XomTypes.js';
 import { descendantElements } from '../../src/xml/tree.js';
+import { performedText } from '../support/perform.js';
 import { canonicalMeicoUuids, firstXmlDifference } from '../support/xmlByValue.js';
+import { rootOf } from '../support/xom.js';
 
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
 const MEI_DIR = join(__dirname2, 'fixtures', 'mei');
@@ -19,11 +19,11 @@ const REF_DIR = join(__dirname2, 'fixtures', 'reference');
 
 /** The augmented MSM `perform` makes of a fixture's MSM and MPM, and Java's, as text. */
 function performed(fixture: string): { ours: string; theirs: string } {
-  const msm = new Msm(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
-  const mpm = new Mpm(readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'));
-  const augmented = mpm.getAllPerformances()[0].perform(msm);
   return {
-    ours: augmented.getRootElement()!.toXML(),
+    ours: performedText(
+      readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'),
+      readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'),
+    ),
     theirs: readFileSync(join(PERF_REF_DIR, `${fixture}_augmented.msm`), 'utf-8'),
   };
 }
@@ -58,11 +58,7 @@ describe('Full XML equivalence: augmented MSM (TS vs Java)', () => {
 
 describe('Attribute-level coverage audit', () => {
   /** The rendered MSM of `fixture`, as the port's own tree. */
-  const augmentedRoot = (fixture: string): Element => {
-    const msm = new Msm(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
-    const mpm = new Mpm(readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'));
-    return mpm.getAllPerformances()[0].perform(msm).getRootElement()!;
-  };
+  const augmentedRoot = (fixture: string): Element => rootOf(performed(fixture).ours);
   const has = (element: Element, name: string): boolean => element.getAttribute(name) !== null;
 
   it('should verify all performance-specific attributes are present on notes', () => {

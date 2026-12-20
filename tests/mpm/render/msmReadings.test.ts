@@ -1,14 +1,13 @@
 /**
  * PARITY.md §14, "The renderer renders the MSM record": the readings in which the record and the
- * element trees the renderer read before differ, pinned through the facade and the class
- * adapter. Each case fails on the element trees.
+ * element trees the renderer read before differ, pinned through the facade and the record path
+ * of `tests/support/perform.ts`. Each case fails on the element trees.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { performMsm } from '../../../src/api/index.js';
-import { Mpm } from '../../../src/mpm/Mpm.js';
-import { Msm } from '../../../src/msm/Msm.js';
+import { performedText } from '../../support/perform.js';
 
 const INTEGRATION = join(import.meta.dirname, '..', '..', 'integration');
 
@@ -30,7 +29,7 @@ const valuesOf = (text: string, attribute: string): string[] =>
 /** The diagnostics a render of `msm` under the first performance of `mpm` reports. */
 function diagnostics(msm: string, mpm: string): string[] {
   const reports: string[] = [];
-  new Mpm(mpm).getPerformance(0)?.perform(new Msm(msm), { onDiagnostic: (m) => reports.push(m) });
+  performedText(msm, mpm, { onDiagnostic: (m) => reports.push(m) });
   return reports;
 }
 

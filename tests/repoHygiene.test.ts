@@ -176,3 +176,27 @@ describe('the root documents stay current', () => {
     expect(defined.has('Z9')).toBe(false);
   });
 });
+
+/**
+ * RULE M4: nothing in `src/` is imported for its side effects alone. vitest does not tree-shake,
+ * so a module that registers itself on import works here and silently drops out of a bundle
+ * built with `treeshake.moduleSideEffects: false`. The bundle is the evidence and needs a
+ * bundler; what this suite can hold is the invariant behind it.
+ */
+describe('no module is imported for its side effects alone', () => {
+  it('leaves package.json with no sideEffects field to maintain', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    expect(pkg).not.toHaveProperty('sideEffects');
+  });
+
+  it('finds no bare import in src/', () => {
+    const offenders = walk(join(ROOT, 'src'))
+      .filter((path) => path.endsWith('.ts'))
+      .filter((path) => /^import\s+['"]/m.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(ROOT, path));
+    expect(offenders).toEqual([]);
+  });
+});

@@ -118,7 +118,8 @@ describe('attributes', () => {
 
   /** Elements that exercise every rung of `attribute`'s priority, in both insertion orders. */
   function elements(): Element[] {
-    const bare = el('note', { dur: '4', date: '0' });
+    // `pitch` is a name nobody asked for, which the scan passes over.
+    const bare = el('note', { dur: '4', pitch: '60', date: '0' });
     const xmlOnly = new Element('note');
     xmlOnly.addAttribute(new Attribute('xml:id', XML, 'x'));
     const bareThenXml = el('note', { id: 'bare' });

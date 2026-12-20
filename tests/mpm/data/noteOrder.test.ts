@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { at } from '../../support/at.js';
 import {
   parseNoteOrder,
   formatNoteOrder,
   formatNoteOrderPerf,
   MAX_NOTE_ORDER_WARNINGS,
   type NoteOrder,
-} from '../../../../../src/mpm/data/noteOrder.js';
+} from '../../../src/mpm/data/noteOrder.js';
 
 type NoteOrderList = Extract<NoteOrder, { kind: 'list' }>;
 
@@ -222,7 +223,7 @@ describe('parseNoteOrder — chords and groups', () => {
     const [first, second] = order.groups;
     expect(first).toEqual({ start: 0, end: 1 });
     expect(second).toEqual({ start: 2, end: 2 });
-    expect(second.start).toBeGreaterThan(first.end);
+    expect(at(order.groups, 1).start).toBeGreaterThan(at(order.groups, 0).end);
   });
 });
 

@@ -314,7 +314,7 @@ export class AccentuationPatternDef extends AbstractXmlSubtree {
    * this line changed together; PARITY.md §1 carries the measurement.
    *
    * The comparison chain and the loop direction are load-bearing, and
-   * `tests/mpm/elements/styles/defs/AccentuationPatternDef.test.ts` pins both halves of the
+   * `tests/mpm/record/definitions.test.ts` pins both halves of the
    * asymmetry — reverting the guard fails them.
    *
    * Throws if the pattern has no accentuations at all — callers such as

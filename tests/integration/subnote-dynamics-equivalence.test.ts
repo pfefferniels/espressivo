@@ -2,8 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
+import { performedText } from '../support/perform.js';
 import { firstXmlDifference } from '../support/xmlByValue.js';
 
 /**
@@ -27,9 +26,7 @@ const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures-subnote-dyna
 const read = (name: string): string => readFileSync(join(FIX, name), 'utf-8');
 
 function perform(base: string): string {
-  const msm = new Msm(read(`${base}.msm`));
-  const mpm = new Mpm(read(`${base}.mpm`));
-  return mpm.getAllPerformances()[0]!.perform(msm).toXML();
+  return performedText(read(`${base}.msm`), read(`${base}.mpm`));
 }
 
 const volumes = (xml: string): string[] => [...xml.matchAll(/<volume [^>]*>/g)].map((m) => m[0]);

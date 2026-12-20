@@ -8,8 +8,8 @@
  * map's at 0. An estimate of the notes before the governing map's first instruction therefore
  * names the part that governs: 1 for part 0, 2 for part 1, 0 for the global map.
  */
-import { Mpm } from '../../src/mpm/Mpm.js';
-import { Builder } from '../../src/xml/XomTypes.js';
+import { performedEntries } from './performedEntries.js';
+import { performedText } from './perform.js';
 
 const MPM_NS = 'http://www.cemfi.de/mpm/ns/1.0';
 
@@ -88,13 +88,15 @@ export function partCaseMsm(c: PartCase): string {
   );
 }
 
-/** The case's performance, with the dynamics maps the module header describes. */
-export function partCaseMpm(c: PartCase): string {
+/**
+ * The case's performance, each part's `<dated>` holding `partDynamics(index)` and the global one
+ * a dynamics of 100 at 0.
+ */
+function performanceOf(c: PartCase, partDynamics: (index: number) => string): string {
   const parts = c.mpmParts.map(
     ({ attributes, refused }, index) =>
       `<part ${attributes}${refused === true ? '' : ' midi.channel="0" midi.port="0"'}><header/>` +
-      `<dated><dynamicsMap><dynamics date="${index === 0 ? '360.0' : '100000.0'}" ` +
-      `volume="40.0"/></dynamicsMap></dated></part>`,
+      `<dated><dynamicsMap>${partDynamics(index)}</dynamicsMap></dated></part>`,
   );
   return (
     `<mpm xmlns="${MPM_NS}"><performance name="p" pulsesPerQuarter="720"><global><header/>` +
@@ -103,18 +105,26 @@ export function partCaseMpm(c: PartCase): string {
   );
 }
 
-/** Which MPM part, by position, the renderer itself takes the case's MSM part to. */
+/** The case's performance, with the dynamics maps the module header describes. */
+export function partCaseMpm(c: PartCase): string {
+  return performanceOf(
+    c,
+    (index) => `<dynamics date="${index === 0 ? '360.0' : '100000.0'}" volume="40.0"/>`,
+  );
+}
+
+/**
+ * Which MPM part, by position, the renderer itself takes the case's MSM part to: the case
+ * performed with each part's dynamics at 0 set to one more than its position, so that the
+ * velocity of the first note names the part, and the global 100 names none.
+ */
 export function rendererPartIndex(c: PartCase): number | null {
-  const performance = new Mpm(partCaseMpm(c)).getPerformance(0);
-  if (performance === null) throw new Error('the case has no performance');
-  const msmPart = new Builder()
-    .build(partCaseMsm(c))
-    .getRootElement()
-    .getChildElements('part')
-    .get(0);
-  const part = performance.getCorrespondingPart(msmPart);
-  if (part === null) return null;
-  return performance.getXml().getChildElements('part').toArray().indexOf(part.getXml());
+  const mpm = performanceOf(c, (index) => `<dynamics date="0.0" volume="${String(index + 1)}"/>`);
+  const [first] = performedEntries(performedText(partCaseMsm(c), mpm));
+  if (first === undefined) throw new Error('the case performs no note');
+  const velocity = /velocity="([^"]*)"/.exec(first)?.[1];
+  if (velocity === undefined) throw new Error('the first performed note has no velocity');
+  return parseFloat(velocity) === 100 ? null : parseFloat(velocity) - 1;
 }
 
 /** The `unreachableLevels` estimate that names `index` as the governing part (header above). */

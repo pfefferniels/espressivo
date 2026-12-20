@@ -1,7 +1,7 @@
 /**
  * `correspondingPart`, `partIdentity` and the record's `isRenderablePart` and `partIdentityOf`:
- * the one rule by which an MSM part finds the MPM part that performs it, pinned against
- * `Part.fromXml` and the renderer on separate parses.
+ * the one rule by which an MSM part finds the MPM part that performs it, pinned against the
+ * renderer on separate parses.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -17,7 +17,6 @@ import { readMpm } from '../../../src/mpm/record/xml.js';
 import { elementAt } from '../../../src/prelude/index.js';
 import { rootOf } from '../../support/xom.js';
 import { okValue } from '../../support/result.js';
-import { Part } from '../../../src/mpm/elements/Part.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 import type { Element } from '../../../src/xml/XomTypes.js';
 import {
@@ -70,24 +69,25 @@ describe('msmPartIdentity — the same reading of an MSM part record', () => {
   });
 });
 
-describe('isRenderablePart — Part.fromXml’s refusal rule', () => {
+describe('isRenderablePart — meico’s refusal rule for a <part>', () => {
+  // A part needs @number, @midi.channel and @midi.port, each present and non-empty; what the
+  // number says is the identity's business, not the refusal's.
   it.each([
-    'number="1" midi.channel="0" midi.port="0"',
-    'number="abc" midi.channel="0" midi.port="0"',
-    'midi.channel="0" midi.port="0"',
-    'number="" midi.channel="0" midi.port="0"',
-    'number="1" midi.port="0"',
-    'number="1" midi.channel="" midi.port="0"',
-    'number="1" midi.channel="0"',
-    'number="1" midi.channel="0" midi.port=""',
-  ])('agrees with Part.fromXml on %j', (attributes) => {
-    expect(isRenderablePart(partRecord(attributes))).toBe(Part.fromXml(part(attributes)).ok);
+    ['number="1" midi.channel="0" midi.port="0"', true],
+    ['number="abc" midi.channel="0" midi.port="0"', true],
+    ['midi.channel="0" midi.port="0"', false],
+    ['number="" midi.channel="0" midi.port="0"', false],
+    ['number="1" midi.port="0"', false],
+    ['number="1" midi.channel="" midi.port="0"', false],
+    ['number="1" midi.channel="0"', false],
+    ['number="1" midi.channel="0" midi.port=""', false],
+  ] as const)('reads %j as renderable: %s', (attributes, renderable) => {
+    expect(isRenderablePart(partRecord(attributes))).toBe(renderable);
   });
 
-  // `<header>` and `<dated>` are parsed inside `attemptParse`, whose `err` arm a parsed document
-  // does not reach: every map and every styleDef is read through its own `Result` and skipped
-  // with a report. A part with a well-formed attribute set is therefore parsed whatever its
-  // children hold, which is why the predicate reads attributes alone.
+  // A part with a well-formed attribute set is renderable whatever its children hold: every map
+  // and every styleDef is read on its own and skipped with a report, which is why the predicate
+  // reads attributes alone.
   it.each([
     ['an unknown map', '<dated><fooMap><bar/></fooMap></dated>'],
     ['a map nested in a map', '<dated><tempoMap><dynamicsMap/></tempoMap></dated>'],
@@ -104,9 +104,7 @@ describe('isRenderablePart — Part.fromXml’s refusal rule', () => {
     ['a map in the <header>', '<header><tempoMap/></header>'],
   ])('parses a renderable part with %s', (_, children) => {
     const attributes = 'number="1" midi.channel="0" midi.port="0"';
-    const xml = rootOf(`<part xmlns="${MPM_NAMESPACE}" ${attributes}>${children}</part>`);
     expect(isRenderablePart(partRecord(attributes, children))).toBe(true);
-    expect(Part.fromXml(xml).ok).toBe(true);
   });
 });
 

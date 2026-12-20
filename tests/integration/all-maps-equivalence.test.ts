@@ -3,18 +3,18 @@
  * movement, imprecision (timing, dynamics), and a combined all-maps fixture.
  *
  * The inputs are pre-built MSM+MPM XML, so no MEI conversion is in the loop. Each is run
- * through `Performance.perform()` and the augmented MSM is compared attribute by attribute
+ * through `perform` on the record path and the augmented MSM is compared attribute by attribute
  * against the Java reference.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
 import type { Element } from '../../src/xml/XomTypes.js';
 import { descendantElements } from '../../src/xml/tree.js';
+import { performedText } from '../support/perform.js';
 import { firstXmlDifference } from '../support/xmlByValue.js';
+import { rootOf } from '../support/xom.js';
 
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
 const REF_DIR = join(__dirname2, 'fixtures', 'all-maps-reference');
@@ -32,13 +32,11 @@ function loadAndPerform(name: string): { ours: Element; tsXml: string; refXml: s
   const refPath = join(REF_DIR, `${name}_augmented.msm`);
   expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-  const msm = new Msm(readFileSync(join(REF_DIR, `${name}.msm`), 'utf-8'));
-  const mpm = new Mpm(readFileSync(join(REF_DIR, `${name}.mpm`), 'utf-8'));
-  const performances = mpm.getAllPerformances();
-  expect(performances.length).toBeGreaterThan(0);
-
-  const ours = performances[0].perform(msm).getRootElement()!;
-  return { ours, tsXml: ours.toXML(), refXml: readFileSync(refPath, 'utf-8') };
+  const tsXml = performedText(
+    readFileSync(join(REF_DIR, `${name}.msm`), 'utf-8'),
+    readFileSync(join(REF_DIR, `${name}.mpm`), 'utf-8'),
+  );
+  return { ours: rootOf(tsXml), tsXml, refXml: readFileSync(refPath, 'utf-8') };
 }
 
 // Deterministic tests (no imprecision randomness)

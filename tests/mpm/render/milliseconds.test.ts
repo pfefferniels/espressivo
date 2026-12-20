@@ -1,19 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { at } from '../../support/at.js';
-import { Attribute, Element } from '../../../src/xml/XomTypes.js';
-import { Mpm } from '../../../src/mpm/Mpm.js';
-import { Msm } from '../../../src/msm/Msm.js';
 import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
-import { readPerformedNote, type PerformedNote } from '../../../src/mpm/render/performedNotes.js';
+import { type PerformedNote } from '../../../src/mpm/render/performedNotes.js';
+import { entryRow } from '../../support/msmMaps.js';
+import { performedText } from '../../support/perform.js';
 import { articulatedInMilliseconds } from '../../../src/mpm/render/articulation.js';
 import { ornamentMilliseconds } from '../../../src/mpm/render/ornamentation.js';
 
 /** A row of one entry named `name`, dated 0 and carrying `attributes` as read. */
 function row(attributes: Record<string, string>, name = 'note'): PerformedNote {
-  const e = new Element(name);
-  e.addAttribute(new Attribute('date', '0'));
-  Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
-  return readPerformedNote(e, 0);
+  return entryRow(attributes, name);
 }
 
 describe('articulatedInMilliseconds', () => {
@@ -92,6 +88,32 @@ describe('ornamentMilliseconds', () => {
     expect(out.millisecondsDateEnd).toEqual(2910);
   });
 
+  // The v3 "at end" frame (D5 amendment): an offset from the note's millisecond end.
+  it.each([
+    // 2000 - 90 = 1910; with no duration and no note-off shift the end stays put
+    [{}, [1910, 2000]],
+    // the effective shift 1910 - 1000 = 910 moves the end 2000 to 2910
+    [{ 'ornament.noteoff.shift': 'true' }, [1910, 2910]],
+    // 1910 + 40 = 1950
+    [{ 'ornament.milliseconds.duration': '40' }, [1910, 1950]],
+  ])('places the onset from the end, with %o', (attributes, [date, end]) => {
+    const out = ornamented({
+      'milliseconds.date': '1000',
+      'milliseconds.date.end': '2000',
+      'ornament.milliseconds.fromend.offset': '-90',
+      ...attributes,
+    });
+    expect([out.millisecondsDate, out.millisecondsDateEnd]).toEqual([date, end]);
+  });
+
+  it('leaves a note with an offset from its end but no end as it was', () => {
+    const out = ornamented({
+      'milliseconds.date': '1000',
+      'ornament.milliseconds.fromend.offset': '-90',
+    });
+    expect(out.millisecondsDate).toEqual(1000);
+  });
+
   it('leaves the end to absorb the shift without a note-off shift', () => {
     const out = ornamented({
       'milliseconds.date': '100',
@@ -130,8 +152,7 @@ describe('the part render folds in the deferred halves', () => {
     '</articulationMap><ornamentationMap/></dated></global></performance></mpm>';
 
   it('keeps what it applies, drops what it cannot, and makes a missing end', () => {
-    const performance = at(new Mpm(MPM).getAllPerformances(), 0, 'performance');
-    const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
+    const xml = performedText(MSM, MPM);
     expect(
       firstEntryDifference(performedEntries(xml), [
         '<note xml:id="a" date="0.0" duration="720.0" midi.pitch="60.0" date.perf="0.0" duration.perf="720.0" modified="" velocity="100.0" milliseconds.date="30" date.end.perf="720" milliseconds.date.end="700" />',

@@ -1,20 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { okValue } from '../../support/result.js';
 import { at } from '../../support/at.js';
-import { Attribute, Element } from '../../../src/xml/XomTypes.js';
-import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
-import { ArticulationDef } from '../../../src/mpm/elements/styles/defs/ArticulationDef.js';
 import { type Articulation } from '../../../src/mpm/data/articulation.js';
 import {
   NEUTRAL_ARTICULATION_MODIFIERS,
+  articulationDefinitionOf,
   type ArticulationModifiers,
 } from '../../../src/mpm/record/definitions.js';
-import { Mpm } from '../../../src/mpm/Mpm.js';
-import { Msm } from '../../../src/msm/Msm.js';
+import { defRecordOf, mapReadingOf } from '../../support/documents.js';
+import { reporting } from '../../../src/prelude/index.js';
+import { attributeList, rowsOf } from '../../support/msmMaps.js';
+import { performedText } from '../../support/perform.js';
 import { firstXmlDifference } from '../../support/xmlByValue.js';
 import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';
 import {
-  readPerformedNotes,
   revise,
   performedXml,
   seedPerformance,
@@ -24,24 +22,26 @@ import {
   articulate,
   articulatedBy,
   articulatedByDef,
+  readArticulationInstructions,
+  type ArticulationInstructions,
 } from '../../../src/mpm/render/articulation.js';
 
 /** A seeded row of one `<note>` carrying `attributes`, with a velocity a pass gave. */
 function seeded(attributes: Record<string, string>): PerformedNote {
-  const e = new Element('note');
-  Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
-  const map = okValue(GenericMap.createGenericMap('score'));
-  map.addElement(e);
-  return revise(at(seedPerformance(readPerformedNotes(map)), 0))
+  return revise(at(seedPerformance(rowsOf(`<note${attributeList(attributes)}/>`)), 0))
     .set('velocity', 60)
     .done();
 }
 
 function def(attributes: Record<string, string>): ArticulationModifiers {
-  const e = new Element('articulationDef');
-  e.addAttribute(new Attribute('name', 'd'));
-  Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
-  return okValue(ArticulationDef.createArticulationDef(e)).modifiers();
+  const record = defRecordOf(
+    'articulationStyles',
+    `<articulationDef name="d"${attributeList(attributes)}/>`,
+  );
+  if (record.kind !== 'articulationDef') throw new Error(`read a ${record.kind}`);
+  const read = articulationDefinitionOf(record);
+  if (read === null) throw new Error('the definition is refused');
+  return read.definition;
 }
 
 function articulation(overrides: Partial<Articulation> = {}): Articulation {
@@ -138,12 +138,6 @@ describe('articulatedBy', () => {
     expect(out.note.durationPerf).toEqual(150);
   });
 
-  it('shortens no duration that is not positive, and records no modification for it', () => {
-    const zero = seeded({ date: '0', duration: '0' });
-    const out = articulatedBy(articulation({ absoluteDurationChange: -5 }), zero);
-    expect(out.note).toBe(zero);
-  });
-
   it('parks its millisecond modifiers and writes its detuning, recording its id', () => {
     const out = articulatedBy(
       articulation({
@@ -225,8 +219,7 @@ describe('the part render articulates its table', () => {
     '</articulationMap></dated></global></performance></mpm>';
 
   it('articulates each note by its instructions or the default in force', () => {
-    const performance = at(new Mpm(MPM).getAllPerformances(), 0, 'performance');
-    const xml = performance.perform(new Msm(MSM)).getRootElement().toXML();
+    const xml = performedText(MSM, MPM);
     expect(
       firstEntryDifference(performedEntries(xml), [
         '<note xml:id="a" date="0.0" duration="360.0" midi.pitch="60.0" date.perf="0.0" duration.perf="180" modified="" velocity="100.0" detuneCents="-5" milliseconds.date="4" date.end.perf="180" milliseconds.date.end="180" />',
@@ -235,4 +228,224 @@ describe('the part render articulates its table', () => {
       ]),
     ).toBeNull();
   });
+});
+
+const STACCATO_STYLE =
+  '<articulationStyles><styleDef name="s">' +
+  '<articulationDef name="stacc" relativeDuration="0.5" absoluteVelocityChange="-5.0" />' +
+  '</styleDef></articulationStyles>';
+
+/** The `<articulationMap>` holding `entries`, under `header`, read with what reading it reported. */
+function instructionsOf(entries: string, header = '') {
+  const { map, scope } = mapReadingOf(`<articulationMap>${entries}</articulationMap>`, header);
+  return reporting((report) => readArticulationInstructions(map, scope, report));
+}
+
+/** The articulation entry `index` of `instructions` reads as, checked. */
+function articulationAt(instructions: ArticulationInstructions, index = 0): Articulation {
+  const entry = at(instructions.articulations, index, 'entry');
+  if (entry === null) throw new Error(`entry ${String(index)} reads as no articulation`);
+  return entry.articulation;
+}
+
+// These read literal attributes off an <articulation>, which no fixture does: every fixture
+// articulation carries name.ref and noteid only, so the gate stays green with this read missing
+// and every inline modifier rendering as the identity.
+describe('readArticulationInstructions', () => {
+  it('reads all twelve inline modifiers', () => {
+    const read = articulationAt(
+      instructionsOf(
+        '<articulation date="0.0" absoluteVelocity="88.5" relativeVelocity="0.75"' +
+          ' absoluteVelocityChange="20.5" absoluteDuration="600.0"' +
+          ' absoluteDurationChange="-30.0" relativeDuration="0.66" absoluteDelay="-12.0"' +
+          ' absoluteDurationMs="160.0" absoluteDurationChangeMs="-40.0"' +
+          ' absoluteDelayMs="25.0" detuneCents="14.0" detuneHz="3.5" />',
+      ).value,
+    );
+    expect(read).toMatchObject({
+      absoluteVelocity: 88.5,
+      relativeVelocity: 0.75,
+      absoluteVelocityChange: 20.5,
+      absoluteDuration: 600,
+      absoluteDurationChange: -30,
+      relativeDuration: 0.66,
+      absoluteDelay: -12,
+      absoluteDurationMs: 160,
+      absoluteDurationChangeMs: -40,
+      absoluteDelayMs: 25,
+      detuneCents: 14,
+      detuneHz: 3.5,
+    });
+  });
+
+  it('leaves an absent modifier at its neutral', () => {
+    const read = articulationAt(
+      instructionsOf('<articulation date="0.0" relativeDuration="0.5" />').value,
+    );
+    expect(read).toEqual(articulation({ xmlId: null, relativeDuration: 0.5 }));
+  });
+
+  it('reads a zero modifier as 0, not as absent', () => {
+    // relativeVelocity="0" is a silenced note and must not fall back to 1.0.
+    const read = articulationAt(
+      instructionsOf('<articulation date="0.0" relativeVelocity="0.0" relativeDuration="0.0" />')
+        .value,
+    );
+    expect([read.relativeVelocity, read.relativeDuration]).toEqual([0, 0]);
+  });
+
+  it('reads the xml:id, and the noteid without its #', () => {
+    const { articulations } = instructionsOf(
+      '<articulation date="0.0" name.ref="stacc" noteid="#n1" xml:id="a1" />' +
+        '<articulation date="0.0" name.ref="stacc" />',
+    ).value;
+    expect(articulations.map((e) => [e?.articulation.xmlId, e?.articulation.noteid])).toEqual([
+      ['a1', 'n1'],
+      [null, null],
+    ]);
+  });
+
+  it('resolves name.ref in the style in force, and the inline modifiers apply on top', () => {
+    const { value } = instructionsOf(
+      '<style date="0.0" name.ref="s" />' +
+        '<articulation date="0.0" name.ref="stacc" relativeDuration="0.9" absoluteVelocity="100.0" />',
+      STACCATO_STYLE,
+    );
+    expect(at(value.articulations, 0)).toBeNull();
+    const read = articulationAt(value, 1);
+    expect(read.articulationDefName).toBe('stacc');
+    expect(read.articulationDef).toEqual(
+      def({ relativeDuration: '0.5', absoluteVelocityChange: '-5.0' }),
+    );
+    // 720 * 0.5 (def) * 0.9 (inline): the inline factor multiplies the def's result. The def's
+    // -5 lands the velocity on 59 and the inline absolute replaces it outright.
+    const { note } = articulatedBy(
+      read,
+      revise(at(seedPerformance(rowsOf('<note date="0" duration="720"/>')), 0))
+        .set('velocity', 64)
+        .done(),
+    );
+    expect([note.durationPerf, note.velocity]).toEqual([324, 100]);
+  });
+
+  it('reads no def for a name.ref outside any style', () => {
+    const read = articulationAt(
+      instructionsOf('<articulation date="0.0" name.ref="stacc" />', STACCATO_STYLE).value,
+    );
+    expect([read.articulationDefName, read.articulationDef]).toEqual(['stacc', null]);
+  });
+
+  it('puts in force the default each switch names, none, or an unknown one it reports', () => {
+    const { value, reports } = instructionsOf(
+      '<style date="0.0" name.ref="s" defaultArticulation="stacc" />' +
+        '<style date="720.0" name.ref="s" />' +
+        '<style date="1440.0" name.ref="s" defaultArticulation="tenuto" />',
+      STACCATO_STYLE,
+    );
+    expect(value.defaults.value).toEqual([
+      { key: 0, value: def({ relativeDuration: '0.5', absoluteVelocityChange: '-5.0' }) },
+      { key: 720, value: null },
+      { key: 1440, value: null },
+    ]);
+    expect(value.defaults.reports).toEqual([
+      'attribute defaultArticulation="tenuto" in style element refers to an unknown articulationDef.',
+    ]);
+    expect(reports).toEqual([]);
+  });
+
+  it('puts no default in force, silently, for a switch to a style the header does not define', () => {
+    const { value, reports } = instructionsOf(
+      '<style date="0.0" name.ref="nowhere" defaultArticulation="stacc" />',
+      STACCATO_STYLE,
+    );
+    expect(value.defaults.value).toEqual([]);
+    expect([reports, value.defaults.reports]).toEqual([[], []]);
+  });
+});
+
+describe('articulatedByDef, a row without a velocity', () => {
+  it('gives no velocity to a row that has none', () => {
+    const rest = at(seedPerformance(rowsOf('<rest date="0" duration="400"/>')), 0);
+    const out = articulatedByDef(def({ absoluteVelocity: '70', relativeVelocity: '2' }), rest);
+    expect(out.note.velocity).toBeNull();
+  });
+});
+
+/**
+ * `change` as a number that counts its reads and throws past `maxReads` (RULE T2). The halving
+ * loop reads its change once an iteration, so a loop that spins trips this rather than hanging
+ * the run, which a per-test timeout cannot interrupt: a synchronous loop never yields to the
+ * timer.
+ */
+function watched(change: number, maxReads = 100_000): number {
+  let reads = 0;
+  const counting = {
+    valueOf(): number {
+      if (++reads > maxReads)
+        throw new Error(
+          `the halving did not terminate: its change was read ${String(reads)} times`,
+        );
+      return change;
+    },
+  };
+  return counting as unknown as number;
+}
+
+// DELIBERATE DIVERGENCE #1 — PARITY.md, TD1. Java's halving loop never terminates; the port
+// guards it on a positive duration and loops while the result is not positive. Each case runs
+// under the watchdog, so undoing either half fails here rather than hangs.
+describe('absoluteDurationChange, the halving TD1 guards', () => {
+  const art1 = (fields: Partial<Articulation>): Articulation =>
+    articulation({ xmlId: 'art1', ...fields });
+  const lasting = (duration: string): PerformedNote => seeded({ date: '0', duration });
+
+  it('shortens a positive duration and records the articulation', () => {
+    const out = articulatedBy(art1({ absoluteDurationChange: watched(-70) }), lasting('200'));
+    expect([out.note.durationPerf, out.note.modified]).toEqual([130, 'art1']);
+  }, 5000);
+
+  it('halves the change until the duration stays positive', () => {
+    // -400 -> -200 -> -100 (duration 0, still not positive) -> -50 => 50.
+    const out = articulatedBy(art1({ absoluteDurationChange: watched(-400) }), lasting('100'));
+    expect([out.note.durationPerf, out.note.modified]).toEqual([50, 'art1']);
+  }, 5000);
+
+  it.each(['0', '-10'])(
+    'leaves a duration of %s as it was, and records no modification',
+    (duration) => {
+      // A zero duration.perf is real: a reference output carries one. With the comparison
+      // flipped but no guard this case spins, as the result converges to 0 and stays <= 0.
+      const note = lasting(duration);
+      expect(articulatedBy(art1({ absoluteDurationChange: watched(-70) }), note).note).toBe(note);
+    },
+    5000,
+  );
+
+  it('lengthens without halving for a positive change', () => {
+    const out = articulatedBy(art1({ absoluteDurationChange: watched(50) }), lasting('200'));
+    expect(out.note.durationPerf).toEqual(250);
+  }, 5000);
+
+  it('computes from the duration read before relativeDuration wrote its own', () => {
+    // Computed from the original 200, not from the 100 relativeDuration wrote.
+    const out = articulatedBy(
+      art1({ relativeDuration: 0.5, absoluteDurationChange: watched(-70) }),
+      lasting('200'),
+    );
+    expect(out.note.durationPerf).toEqual(130);
+  }, 5000);
+
+  it.each(['0', '-10'])(
+    'leaves a duration of %s as it was under a def',
+    (duration) => {
+      const halving: ArticulationModifiers = {
+        ...def({}),
+        absoluteDurationChange: watched(-70),
+      };
+      expect(articulatedByDef(halving, lasting(duration)).note.durationPerf).toEqual(
+        Number(duration),
+      );
+    },
+    5000,
+  );
 });

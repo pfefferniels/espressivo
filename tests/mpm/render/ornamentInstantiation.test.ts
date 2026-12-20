@@ -1,47 +1,38 @@
 import { describe, it, expect } from 'vitest';
-import { collectInto, discard, type Report } from '../../../../src/prelude/index.js';
-import { renderContext, type RenderContext } from '../../../../src/mpm/RenderOptions.js';
-import { okValue } from '../../../support/result.js';
-import { OrnamentationMap } from '../../../../src/mpm/elements/maps/OrnamentationMap.js';
-import { GenericMap } from '../../../../src/mpm/elements/maps/GenericMap.js';
+import { collectInto, discard, type Report } from '../../../src/prelude/index.js';
 import {
-  applyGeneratedOrnament,
-  applyOrnament,
-} from '../../../../src/mpm/elements/maps/data/ornament.js';
-import { NO_V3_ORNAMENT_FIELDS, type Ornament } from '../../../../src/mpm/data/ornament.js';
-import { OrnamentNote } from '../../../../src/mpm/elements/maps/data/OrnamentNote.js';
+  DEFAULT_EXPAND_ORNAMENTS,
+  renderContext,
+  type RenderContext,
+} from '../../../src/mpm/RenderOptions.js';
+import { generatesNotesOf } from '../../../src/mpm/record/ornament.js';
+import { readElement, readMpm } from '../../../src/mpm/record/xml.js';
+import { globalEnvironmentOf, partEnvironmentsOf } from '../../../src/mpm/record/view.js';
+import { MPM_NAMESPACE as NS } from '../../../src/mpm/names.js';
+import { NoteOffShift } from '../../../src/mpm/read/frame.js';
+import type { OrnamentPitchSpec } from '../../../src/mpm/read/ornamentPool.js';
+import { TEMPORAL_DOMAIN_SUFFIX, type TemporalValue } from '../../../src/mpm/read/temporalValue.js';
+import { OrnamentScore } from '../../../src/mpm/render/ornamentScore.js';
 import {
-  chordSpacing,
-  readKeyFifths,
-} from '../../../../src/mpm/elements/maps/ornamentInstantiation.js';
-import { generatesNotesOf } from '../../../../src/mpm/record/ornament.js';
-import { readElement } from '../../../../src/mpm/record/xml.js';
-import { MPM_NAMESPACE as NS } from '../../../../src/mpm/names.js';
-import { rootOf } from '../../../support/xom.js';
-import { Element, Attribute } from '../../../../src/xml/XomTypes.js';
-import { Mpm } from '../../../../src/mpm/Mpm.js';
-import { Header } from '../../../../src/mpm/elements/Header.js';
-import { createStyle } from '../../../../src/mpm/elements/styles/style.js';
-import { OrnamentDef } from '../../../../src/mpm/elements/styles/defs/OrnamentDef.js';
-import {
-  FrameDomain,
-  NoteOffShift,
-  TemporalSpread,
-} from '../../../../src/mpm/elements/styles/defs/TemporalSpread.js';
-import type { OrnamentPitchSpec } from '../../../../src/mpm/read/ornamentPool.js';
-import type { TemporalValue } from '../../../../src/mpm/read/temporalValue.js';
-
-/** Where a render reports; a test that checks the reports points it at a list for one render. */
-let sink: Report = discard;
-
-/** A render context that reports to {@link sink}. */
-const reporting = (): RenderContext => renderContext({ onDiagnostic: sink });
+  applyOrnaments,
+  readOrnamentationInstructions,
+} from '../../../src/mpm/render/ornaments.js';
+import { StyleDefinitions } from '../../../src/mpm/render/scope.js';
+import { tableOf, writtenMap } from '../../../src/mpm/render/msmTables.js';
+import { ornamentNotes } from '../../../src/mpm/render/ornamentation.js';
+import { readMsmRecord } from '../../../src/msm/record/xml.js';
+import type { MsmEntryRecord, MsmMapRecord } from '../../../src/msm/record/document.js';
+import { ENTRY_TABLE } from '../../../src/msm/record/tables.js';
+import { elementAt } from '../../../src/prelude/index.js';
+import { at } from '../../support/at.js';
+import { attributeList } from '../../support/msmMaps.js';
+import { okValue } from '../../support/result.js';
+import { rootOf } from '../../support/xom.js';
 
 /**
- * The MPM v3 discrete-note renderer, driven end to end through
- * `OrnamentationMap.renderOrnamentationToMap` — the same entry point `Performance` calls, so
- * these tests exercise the real seam (`Ornament.apply`) and the real insertion path
- * rather than a helper.
+ * The MPM v3 discrete-note renderer, driven through pass one of ornamentation as a render drives
+ * it (`readOrnamentationInstructions`, `applyOrnaments`) over the score of one MSM part, or of
+ * several under a global map.
  *
  * Every expected number below is computed by hand in the comment above it, from the worked
  * vectors and the v2 spacing formula
@@ -52,26 +43,44 @@ const reporting = (): RenderContext => renderContext({ onDiagnostic: sink });
  * an expansion loop should fail the suite rather than hang it.
  */
 
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+/** Where a render reports; a test that checks the reports points it at a list for one render. */
+let sink: Report = discard;
+
+/** A render context that reports to {@link sink}. */
+const reporting = (): RenderContext => renderContext({ onDiagnostic: sink });
+
 const TIMEOUT = 5000;
 
 /** An MSM note as it looks when the pipeline reaches the symbolic ornamentation slot. */
-function makeNote(id: string, date: number, pitch: number, duration = 1440, velocity = 100) {
-  const note = new Element('note');
-  note.addAttribute(new Attribute('xml:id', XML_NS, id));
-  note.addAttribute(new Attribute('date', String(date)));
-  note.addAttribute(new Attribute('midi.pitch', String(pitch)));
-  note.addAttribute(new Attribute('duration', String(duration)));
-  note.addAttribute(new Attribute('date.perf', String(date)));
-  note.addAttribute(new Attribute('duration.perf', String(duration)));
-  note.addAttribute(new Attribute('velocity', String(velocity)));
-  return note;
+function makeNote(
+  id: string,
+  date: number,
+  pitch: number,
+  duration = 1440,
+  velocity = 100,
+  extra: Record<string, string> = {},
+): string {
+  return `<note${attributeList({
+    'xml:id': id,
+    date: String(date),
+    'midi.pitch': String(pitch),
+    duration: String(duration),
+    'date.perf': String(date),
+    'duration.perf': String(duration),
+    velocity: String(velocity),
+    ...extra,
+  })}/>`;
 }
 
-function makeScore(notes: Element[]): GenericMap {
-  const score = okValue(GenericMap.createGenericMap('score'));
-  for (const note of notes) score.addElement(note);
-  return score;
+/** One part's score: its notes and key signatures as written, and the map pass one leaves. */
+interface Score {
+  readonly notes: string;
+  readonly keySignatureMap: string;
+  performed: MsmMapRecord | null;
+}
+
+function makeScore(notes: readonly string[], keySignatureMap = ''): Score {
+  return { notes: notes.join(''), keySignatureMap, performed: null };
 }
 
 interface DefOptions {
@@ -79,7 +88,7 @@ interface DefOptions {
   readonly frameLength?: TemporalValue;
   readonly v2FrameStart?: number;
   readonly v2FrameLength?: number;
-  readonly v2Domain?: FrameDomain;
+  readonly v2Domain?: 'ticks' | 'milliseconds';
   readonly intensity?: number;
   readonly noteOffShift?: NoteOffShift;
   readonly alignment?: 'at start' | 'at end';
@@ -87,87 +96,250 @@ interface DefOptions {
   readonly noSpread?: boolean;
 }
 
-function makeDef(name: string, options: DefOptions = {}): OrnamentDef {
-  const def = okValue(OrnamentDef.createOrnamentDef(name));
-  if (options.gradient !== undefined)
-    def.setDynamicsGradientValues(options.gradient[0], options.gradient[1]);
-  if (options.noSpread !== true) {
-    const spread = new TemporalSpread();
-    if (options.v2FrameLength !== undefined) {
-      spread.frameStart = options.v2FrameStart ?? 0;
-      spread.setFrameLength(options.v2FrameLength);
-      spread.frameDomain = options.v2Domain ?? FrameDomain.Ticks;
-    } else {
-      spread.setFrameOffset(options.frameOffset ?? { value: 0, domain: 'ticks' });
-      spread.setFrameLengthValue(options.frameLength ?? { value: 100, domain: 'relative' });
-    }
-    spread.intensity = options.intensity ?? 1.0;
-    spread.noteOffShift = options.noteOffShift ?? NoteOffShift.False;
-    def.setTemporalSpread(spread);
-  }
-  if (options.alignment !== undefined) def.setAlignment(options.alignment);
-  return def;
+/** An `<ornamentDef>`, by name and as written. */
+interface Def {
+  readonly name: string;
+  readonly text: string;
 }
 
-function makeMap(defs: OrnamentDef[]): OrnamentationMap {
-  const header = okValue(Header.createHeader());
-  const style = createStyle('ornamentation', 'orn style');
-  for (const def of defs) style.addDef(def);
-  header.addStyleDef(Mpm.ORNAMENTATION_STYLE, style);
-  const map = OrnamentationMap.createOrnamentationMap();
-  map.setHeaders(null, header);
-  map.addStyleSwitch(0, 'orn style');
-  return map;
+/** A v3 temporal value as written, with its suffix. */
+const temporal = ({ value, domain }: TemporalValue): string =>
+  `${String(value)}${TEMPORAL_DOMAIN_SUFFIX[domain]}`;
+
+/**
+ * The `<ornamentDef>` `name` of `options`: a v2 frame where a v2 length is given, else a v3 one
+ * from `0ticks`, `100%` long; intensity 1 and no note-off shift unless stated.
+ */
+function makeDef(name: string, options: DefOptions = {}): Def {
+  const gradient =
+    options.gradient === undefined
+      ? ''
+      : `<dynamicsGradient${attributeList({
+          'transition.from': String(options.gradient[0]),
+          'transition.to': String(options.gradient[1]),
+        })}/>`;
+  const frame: Record<string, string> =
+    options.v2FrameLength !== undefined
+      ? {
+          'frame.start': String(options.v2FrameStart ?? 0),
+          frameLength: String(options.v2FrameLength),
+          'time.unit': options.v2Domain ?? 'ticks',
+        }
+      : {
+          'frame.offset': temporal(options.frameOffset ?? { value: 0, domain: 'ticks' }),
+          frameLength: temporal(options.frameLength ?? { value: 100, domain: 'relative' }),
+        };
+  const spread =
+    options.noSpread === true
+      ? ''
+      : `<temporalSpread${attributeList({
+          ...frame,
+          intensity: String(options.intensity ?? 1.0),
+          'noteoff.shift': options.noteOffShift ?? NoteOffShift.False,
+        })}/>`;
+  const alignment: Readonly<Record<string, string>> =
+    options.alignment === undefined ? {} : { alignment: options.alignment };
+  return {
+    name,
+    text: `<ornamentDef${attributeList({ name, ...alignment })}>${gradient}${spread}</ornamentDef>`,
+  };
 }
 
 function chromatic(value: number): OrnamentPitchSpec {
   return { kind: 'chromatic', value };
 }
 
-/** The score's notes, in document order, as plain records — the shape assertions read from. */
-function notesOf(score: GenericMap) {
-  return score.getAllElementsOfType('note').map((entry) => {
-    const note = entry.value;
+/** A note of an ornament's pool, as written. */
+function poolNote(id: string, pitch: OrnamentPitchSpec): string {
+  const attribute = {
+    midi: 'midi.pitch',
+    chromatic: 'interval.chromatic',
+    diatonic: 'interval.diatonic',
+  }[pitch.kind];
+  return `<note${attributeList({ 'xml:id': id, [attribute]: String(pitch.value) })}/>`;
+}
+
+/** Everything an `<ornament>` says, each written only where given. */
+interface OrnamentOptions {
+  readonly date: number;
+  readonly nameRef: string;
+  readonly scale?: number;
+  readonly noteOrder?: string;
+  readonly noteid?: string;
+  readonly repetitions?: number;
+  readonly notes?: readonly string[];
+  readonly id?: string;
+}
+
+/** The `<ornament>` of `options`: `scale` always, `repetitions` only where it is not 0. */
+function ornament(options: OrnamentOptions): string {
+  const attributes: Record<string, string> = {
+    date: String(options.date),
+    'name.ref': options.nameRef,
+    scale: String(options.scale ?? 0.0),
+  };
+  if (options.noteid !== undefined && options.noteid !== '') attributes['noteid'] = options.noteid;
+  if (options.noteOrder !== undefined && options.noteOrder !== '')
+    attributes['note.order'] = options.noteOrder;
+  if (options.repetitions !== undefined && options.repetitions !== 0)
+    attributes['repetitions'] = String(options.repetitions);
+  if (options.id !== undefined && options.id !== '') attributes['xml:id'] = options.id;
+  return `<ornament${attributeList(attributes)}>${(options.notes ?? []).join('')}</ornament>`;
+}
+
+/**
+ * An `<ornamentationMap>` switching to the style "orn style" at 0, under a header holding `defs`
+ * in that style: a part's map, or the global map, which reaches the notes of every part.
+ */
+class Ornamentation {
+  readonly #defs: readonly Def[];
+  readonly #where: 'part' | 'global';
+  readonly #entries: string[] = [];
+
+  constructor(defs: readonly Def[], where: 'part' | 'global') {
+    this.#defs = defs;
+    this.#where = where;
+  }
+
+  addOrnamentV3(options: OrnamentOptions): void {
+    this.#entries.push(ornament(options));
+  }
+
+  /** The v2 shape: an id list is written `#`-prefixed, a pitch keyword bare. */
+  addOrnamentV2(
+    date: number,
+    nameRef: string,
+    scale: number,
+    noteOrder: readonly string[],
+    id: string,
+  ): void {
+    const keyword = noteOrder.length === 1 && noteOrder[0]?.endsWith(' pitch') === true;
+    const order = keyword ? noteOrder.join('') : noteOrder.map((ref) => `#${ref}`).join(' ');
+    this.#entries.push(ornament({ date, nameRef, scale, noteOrder: order, id }));
+  }
+
+  /**
+   * Pass one of this part map over `score`, then its tick markers folded into the score's
+   * notes, as a part render does; `score` then holds the map that leaves.
+   */
+  renderOrnamentationToMap(score: Score, ctx: RenderContext): void {
+    this.renderToParts([score], ctx);
+    if (score.performed === null) throw new Error('the score was not rendered');
+    const table = tableOf(score.performed, null, false);
+    score.performed = writtenMap({ ...table, notes: ornamentNotes(table.notes) });
+  }
+
+  /** Pass one of this map over the scores of `scores`, one part each, as the global stage runs it. */
+  renderToParts(scores: readonly Score[], ctx: RenderContext = reporting()): void {
+    const styles =
+      `<ornamentationStyles><styleDef name="orn style">` +
+      `${this.#defs.map((def) => def.text).join('')}</styleDef></ornamentationStyles>`;
+    const map = `<ornamentationMap><style date="0" name.ref="orn style"/>${this.#entries.join('')}</ornamentationMap>`;
+    const global = this.#where === 'global';
+    const performance = elementAt(
+      okValue(
+        readMpm(
+          `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720">` +
+            `<global><header>${global ? styles : ''}</header><dated>${global ? map : ''}</dated></global>` +
+            `<part name="P" number="1" midi.channel="0" midi.port="0"><header>${global ? '' : styles}</header>` +
+            `<dated>${global ? '' : map}</dated></part></performance></mpm>`,
+        ),
+      ).record.performances,
+      0,
+      'performance',
+    );
+    const environment = global
+      ? globalEnvironmentOf(performance)
+      : elementAt(partEnvironmentsOf(performance), 0, 'part');
+    const mapRecord = environment.maps.get('ornamentationMap');
+    if (mapRecord === undefined) throw new Error('no ornamentationMap');
+    const scope = {
+      environment,
+      global: globalEnvironmentOf(performance),
+      definitions: new StyleDefinitions(),
+    };
+    const parts = scores
+      .map(
+        (score, i) =>
+          `<part name="P${String(i)}" number="${String(i + 1)}" midi.channel="0" midi.port="0">` +
+          `<dated>${score.keySignatureMap}<score>${score.notes}</score></dated></part>`,
+      )
+      .join('');
+    const msm = okValue(
+      readMsmRecord(
+        `<msm title="t" pulsesPerQuarter="720"><global><dated/></global>${parts}</msm>`,
+      ),
+    );
+    const ornamented = msm.parts.map((part) => {
+      const maps = part.dated?.maps ?? [];
+      const mapNamed = (name: string) => maps.find((m) => m.localName === name) ?? null;
+      const score = mapNamed('score');
+      if (score === null) throw new Error('a part without a score');
+      return new OrnamentScore(score, { local: mapNamed('keySignatureMap'), global: null });
+    });
+    applyOrnaments(
+      readOrnamentationInstructions(mapRecord, scope, ctx.report),
+      ornamented,
+      ctx.options.expandOrnaments ?? DEFAULT_EXPAND_ORNAMENTS,
+      ctx.report,
+    );
+    ornamented.forEach((score, i) => {
+      elementAt(scores, i, 'score').performed = score.map();
+    });
+  }
+}
+
+function makeMap(defs: readonly Def[], where: 'part' | 'global' = 'part'): Ornamentation {
+  return new Ornamentation(defs, where);
+}
+
+/** The attribute `name` of `entry` as written, or null where it has none. */
+function attributeOf(entry: MsmEntryRecord, name: string): string | null {
+  const key = (Object.keys(ENTRY_TABLE) as (keyof typeof ENTRY_TABLE)[]).find(
+    (k) => ENTRY_TABLE[k].name === name,
+  );
+  if (key === undefined) throw new Error(`no entry field is written ${name}`);
+  const value: unknown = entry[key];
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'object' && 'malformed' in value) return String(value.malformed);
+  return String(value);
+}
+
+/** The notes of the map pass one left in `score`, in its order. */
+function noteEntriesOf(score: Score): MsmEntryRecord[] {
+  if (score.performed === null) throw new Error('the score was not rendered');
+  return score.performed.entries.filter((entry) => entry.localName === 'note');
+}
+
+/** The score's notes, in map order, as plain records — the shape assertions read from. */
+function notesOf(score: Score) {
+  return noteEntriesOf(score).map((note) => {
     const number = (name: string) => {
-      const value = note.getAttributeValue(name);
+      const value = attributeOf(note, name);
       return value === null ? null : parseFloat(value);
     };
     return {
-      id: note.getAttributeValue('xml:id'),
+      id: attributeOf(note, 'xml:id'),
       date: number('date'),
       pitch: number('midi.pitch'),
       duration: number('duration'),
       datePerf: number('date.perf'),
       durationPerf: number('duration.perf'),
       velocity: number('velocity'),
-      generated: note.getAttributeValue('ornament.generated'),
-      carved: note.getAttributeValue('ornament.carved'),
-      ref: note.getAttributeValue('ornament.ref'),
-      source: note.getAttributeValue('ornament.source'),
-      slot: note.getAttributeValue('ornament.slot'),
-      pass: note.getAttributeValue('ornament.pass'),
-      anchor: note.getAttributeValue('ornament.anchor'),
+      generated: attributeOf(note, 'ornament.generated'),
+      carved: attributeOf(note, 'ornament.carved'),
+      ref: attributeOf(note, 'ornament.ref'),
+      source: attributeOf(note, 'ornament.source'),
+      slot: attributeOf(note, 'ornament.slot'),
+      pass: attributeOf(note, 'ornament.pass'),
+      anchor: attributeOf(note, 'ornament.anchor'),
       msOffset: number('ornament.milliseconds.date.offset'),
       msFromEnd: number('ornament.milliseconds.fromend.offset'),
       msDuration: number('ornament.milliseconds.duration'),
-      noteoffShift: note.getAttributeValue('ornament.noteoff.shift'),
+      noteoffShift: attributeOf(note, 'ornament.noteoff.shift'),
       dynamics: number('ornament.dynamics'),
     };
   });
-}
-
-/** An ornament with every field at the value a bare `<ornament>` reads as. */
-function orn(fields: Partial<Ornament> = {}): Ornament {
-  return {
-    xmlId: null,
-    date: 0.0,
-    scale: 0.0,
-    ornamentDefName: null,
-    ornamentDef: null,
-    noteOrder: null,
-    ...NO_V3_ORNAMENT_FIELDS,
-    ...fields,
-  };
 }
 
 describe('MPM v3 ornament instantiation', () => {
@@ -204,7 +376,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'turn',
         noteid: '#P',
         noteOrder: '#n2 #P #n3 #P',
-        notes: [new OrnamentNote('n2', chromatic(1)), new OrnamentNote('n3', chromatic(-1))],
+        notes: [poolNote('n2', chromatic(1)), poolNote('n3', chromatic(-1))],
         id: 'orn1',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -235,9 +407,9 @@ describe('MPM v3 ornament instantiation', () => {
     it("keeps the principal's xml:id on the first principal-pitch note (D10)", () => {
       const notes = render();
       // slot 1 is "#P", the first reference the expansion resolves from the principal itself
-      expect(notes[1].id).toBe('P');
+      expect(at(notes, 1).id).toBe('P');
       expect(notes.filter((note) => note.id === 'P')).toHaveLength(1);
-      for (const note of [notes[0], notes[2], notes[3]])
+      for (const note of [at(notes, 0), at(notes, 2), at(notes, 3)])
         expect(note.id).toMatch(/^meico_[0-9a-f-]{36}$/);
     });
 
@@ -253,22 +425,6 @@ describe('MPM v3 ornament instantiation', () => {
       const notes = render();
       expect(notes.map((note) => note.datePerf)).toEqual([0, 240, 480, 720]);
       expect(notes.map((note) => note.durationPerf)).toEqual([240, 240, 240, 720]);
-    });
-
-    it('leaves the ornamentation map as written', () => {
-      const score = makeScore([makeNote('P', 0, 64)]);
-      const map = makeMap([makeDef('turn', { frameLength: { value: 50, domain: 'relative' } })]);
-      map.addOrnamentV3({
-        date: 0,
-        nameRef: 'turn',
-        noteid: '#P',
-        noteOrder: '#n2 #P #n3 #P',
-        notes: [new OrnamentNote('n2', chromatic(1)), new OrnamentNote('n3', chromatic(-1))],
-      });
-      const written = map.getXml().toXML();
-      map.renderOrnamentationToMap(score, reporting());
-      expect(score.getAllElementsOfType('note').length).toBeGreaterThan(1);
-      expect(map.getXml().toXML()).toBe(written);
     });
   });
 
@@ -305,7 +461,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'turn',
         noteid: '#P',
         noteOrder: '#n2 #P #n3 #P',
-        notes: [new OrnamentNote('n2', chromatic(1)), new OrnamentNote('n3', chromatic(-1))],
+        notes: [poolNote('n2', chromatic(1)), poolNote('n3', chromatic(-1))],
         id: 'orn2',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -313,7 +469,7 @@ describe('MPM v3 ornament instantiation', () => {
     };
 
     it('leaves a head leftover [0, 720) carrying the principal id', () => {
-      const head = render()[0];
+      const head = at(render(), 0);
       expect(head.id).toBe('P');
       expect(head.date).toBe(0);
       expect(head.duration).toBe(720);
@@ -331,7 +487,7 @@ describe('MPM v3 ornament instantiation', () => {
      * anchor — it keeps the principal's own `xml:id`.
      */
     it('marks the leftover as carved, naming the ornament that did it', () => {
-      const head = render()[0];
+      const head = at(render(), 0);
       expect(head.carved).toBe('true');
       expect(head.ref).toBe('orn2');
       // it is altered, not generated, and it is not a member of the figure
@@ -361,7 +517,7 @@ describe('MPM v3 ornament instantiation', () => {
       expect(notes.filter((note) => note.id === 'P')).toHaveLength(1);
       // the heir is the second slot, `#P` — the first reference sourced from the principal —
       // and it keeps the id it drew, reaching its principal through the anchor
-      const heir = notes[2];
+      const heir = at(notes, 2);
       expect(heir.source).toBe('P');
       expect(heir.id).toMatch(/^meico_[0-9a-f-]{36}$/);
       expect(notes.slice(1).map((note) => note.anchor)).toEqual(['P', 'P', 'P', 'P']);
@@ -377,7 +533,7 @@ describe('MPM v3 ornament instantiation', () => {
     });
 
     it('shortens the leftover in the performance domain too', () => {
-      const head = render()[0];
+      const head = at(render(), 0);
       expect(head.datePerf).toBe(0);
       expect(head.durationPerf).toBe(720);
     });
@@ -418,7 +574,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteid: '#P',
         noteOrder: '|: #n1 #P :|',
         repetitions: 3,
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
         id: 'orn3',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -430,8 +586,8 @@ describe('MPM v3 ornament instantiation', () => {
       () => {
         const notes = render();
         expect(notes).toHaveLength(8);
-        expect(notes[0].date).toBe(360);
-        expect(notes[7].date).toBe(1080);
+        expect(at(notes, 0).date).toBe(360);
+        expect(at(notes, 7).date).toBe(1080);
       },
       TIMEOUT,
     );
@@ -534,7 +690,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'spreadMs',
         noteid: '#P',
         noteOrder: '#n1 #P #n2',
-        notes: [new OrnamentNote('n1', chromatic(-2)), new OrnamentNote('n2', chromatic(2))],
+        notes: [poolNote('n1', chromatic(-2)), poolNote('n2', chromatic(2))],
         id: 'ornMs',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -569,11 +725,11 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'spreadMs',
         noteid: '#P',
         noteOrder: '#n1 #P',
-        notes: [new OrnamentNote('n1', chromatic(-2))],
+        notes: [poolNote('n1', chromatic(-2))],
       });
       map.renderOrnamentationToMap(score, reporting());
-      for (const entry of score.getAllElementsOfType('note'))
-        expect(entry.value.getAttributeValue('ornament.date.offset')).toBeNull();
+      for (const entry of noteEntriesOf(score))
+        expect(attributeOf(entry, 'ornament.date.offset')).toBeNull();
     });
   });
 
@@ -602,7 +758,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'spreadMsEnd',
         noteid: '#P',
         noteOrder: '#n1 #P #n2',
-        notes: [new OrnamentNote('n1', chromatic(-2)), new OrnamentNote('n2', chromatic(2))],
+        notes: [poolNote('n1', chromatic(-2)), poolNote('n2', chromatic(2))],
         id: 'ornMsEnd',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -672,7 +828,7 @@ describe('MPM v3 ornament instantiation', () => {
           nameRef: 'spreadMsEndFlat',
           noteid: '#P',
           noteOrder: '#n1 #P #n2',
-          notes: [new OrnamentNote('n1', chromatic(-2)), new OrnamentNote('n2', chromatic(2))],
+          notes: [poolNote('n1', chromatic(-2)), poolNote('n2', chromatic(2))],
           id: 'ornMsFlat',
         });
         map.renderOrnamentationToMap(score, reporting());
@@ -703,7 +859,7 @@ describe('MPM v3 ornament instantiation', () => {
           nameRef: 'spreadMs',
           noteid: '#P',
           noteOrder: '#n1 #P',
-          notes: [new OrnamentNote('n1', chromatic(1))],
+          notes: [poolNote('n1', chromatic(1))],
         });
         map.renderOrnamentationToMap(score, reporting());
       } finally {
@@ -722,67 +878,6 @@ describe('MPM v3 ornament instantiation', () => {
       const notes = render(NoteOffShift.Monophonic);
       expect(notes.map((note) => note.msDuration)).toEqual([15, 45, null]);
     });
-
-    it('is consumed by the millisecond pass as end + value', () => {
-      // A note at ms 1000..2000 carrying fromend −90 lands at 2000 − 90 = 1910; with no
-      // absolute duration and no noteoff.shift the end stays put, so the duration absorbs it.
-      const score = makeScore([makeNote('x', 0, 64)]);
-      const note = score.getElement(0)!;
-      note.addAttribute(new Attribute('milliseconds.date', '1000'));
-      note.addAttribute(new Attribute('milliseconds.date.end', '2000'));
-      note.addAttribute(new Attribute('ornament.milliseconds.fromend.offset', '-90'));
-      OrnamentationMap.renderMillisecondsModifiersToMap(
-        score,
-        OrnamentationMap.createOrnamentationMap(),
-      );
-      expect(note.getAttributeValue('milliseconds.date')).toBe('1910');
-      expect(note.getAttributeValue('milliseconds.date.end')).toBe('2000');
-    });
-
-    it('shifts the end with the onset when noteoff.shift is present', () => {
-      // effective shift = 1910 − 1000 = 910, so the end moves 2000 ⇒ 2910 and the sounding
-      // duration is preserved — the v2 rule, applied to the resolved offset.
-      const score = makeScore([makeNote('x', 0, 64)]);
-      const note = score.getElement(0)!;
-      note.addAttribute(new Attribute('milliseconds.date', '1000'));
-      note.addAttribute(new Attribute('milliseconds.date.end', '2000'));
-      note.addAttribute(new Attribute('ornament.milliseconds.fromend.offset', '-90'));
-      note.addAttribute(new Attribute('ornament.noteoff.shift', 'true'));
-      OrnamentationMap.renderMillisecondsModifiersToMap(
-        score,
-        OrnamentationMap.createOrnamentationMap(),
-      );
-      expect(note.getAttributeValue('milliseconds.date')).toBe('1910');
-      expect(note.getAttributeValue('milliseconds.date.end')).toBe('2910');
-    });
-
-    it('sets an absolute end when the ornament states a duration', () => {
-      // 1910 + 40 = 1950
-      const score = makeScore([makeNote('x', 0, 64)]);
-      const note = score.getElement(0)!;
-      note.addAttribute(new Attribute('milliseconds.date', '1000'));
-      note.addAttribute(new Attribute('milliseconds.date.end', '2000'));
-      note.addAttribute(new Attribute('ornament.milliseconds.fromend.offset', '-90'));
-      note.addAttribute(new Attribute('ornament.milliseconds.duration', '40'));
-      OrnamentationMap.renderMillisecondsModifiersToMap(
-        score,
-        OrnamentationMap.createOrnamentationMap(),
-      );
-      expect(note.getAttributeValue('milliseconds.date')).toBe('1910');
-      expect(note.getAttributeValue('milliseconds.date.end')).toBe('1950');
-    });
-
-    it('leaves a note without a millisecond end untouched', () => {
-      const score = makeScore([makeNote('x', 0, 64)]);
-      const note = score.getElement(0)!;
-      note.addAttribute(new Attribute('milliseconds.date', '1000'));
-      note.addAttribute(new Attribute('ornament.milliseconds.fromend.offset', '-90'));
-      OrnamentationMap.renderMillisecondsModifiersToMap(
-        score,
-        OrnamentationMap.createOrnamentationMap(),
-      );
-      expect(note.getAttributeValue('milliseconds.date')).toBe('1000');
-    });
   });
 
   describe('noteoff.shift over generated notes (D10)', () => {
@@ -799,7 +894,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: '#P',
         noteOrder: '#n1 #P #n2',
-        notes: [new OrnamentNote('n1', chromatic(1)), new OrnamentNote('n2', chromatic(-1))],
+        notes: [poolNote('n1', chromatic(1)), poolNote('n2', chromatic(-1))],
       });
       map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
@@ -838,7 +933,7 @@ describe('MPM v3 ornament instantiation', () => {
         scale: 2,
         noteid: '#P',
         noteOrder: '#n1 #P #n2',
-        notes: [new OrnamentNote('n1', chromatic(1)), new OrnamentNote('n2', chromatic(-1))],
+        notes: [poolNote('n1', chromatic(1)), poolNote('n2', chromatic(-1))],
       });
       map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
@@ -866,7 +961,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'grace',
         noteid: '#P',
         noteOrder: '#g #P',
-        notes: [new OrnamentNote('g', chromatic(2))],
+        notes: [poolNote('g', chromatic(2))],
       });
       map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
@@ -882,7 +977,7 @@ describe('MPM v3 ornament instantiation', () => {
     const renderWith = (options: {
       noteid?: string;
       noteOrder: string;
-      notes?: OrnamentNote[];
+      notes?: readonly string[];
     }) => {
       const score = makeScore([makeNote('a', 0, 60), makeNote('b', 0, 67)]);
       const map = makeMap([makeDef('fig', { frameLength: { value: 100, domain: 'relative' } })]);
@@ -891,7 +986,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: options.noteid,
         noteOrder: options.noteOrder,
-        notes: options.notes ?? [new OrnamentNote('n1', chromatic(1))],
+        notes: options.notes ?? [poolNote('n1', chromatic(1))],
       });
       map.renderOrnamentationToMap(score, reporting());
       return notesOf(score);
@@ -931,8 +1026,8 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteOrder: '#n1 #n2',
         notes: [
-          new OrnamentNote('n1', { kind: 'midi', value: 72 }),
-          new OrnamentNote('n2', { kind: 'midi', value: 74 }),
+          poolNote('n1', { kind: 'midi', value: 72 }),
+          poolNote('n2', { kind: 'midi', value: 74 }),
         ],
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -941,7 +1036,7 @@ describe('MPM v3 ornament instantiation', () => {
       // is: offset 0 + length 480 ⇒ onsets 0 and 480, the existing note untouched
       expect(notes.map((note) => note.pitch)).toEqual([60, 72, 74]);
       expect(notes.map((note) => note.date)).toEqual([0, 0, 480]);
-      expect(notes[0].generated).toBeNull();
+      expect(at(notes, 0).generated).toBeNull();
     });
 
     it('skips an ornament whose relative pool notes have no principal', () => {
@@ -956,7 +1051,7 @@ describe('MPM v3 ornament instantiation', () => {
         date: 0,
         nameRef: 'fig',
         noteOrder: '#n1',
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
       });
       map.renderOrnamentationToMap(score, reporting());
       expect(notesOf(score)).toHaveLength(1);
@@ -987,7 +1082,7 @@ describe('MPM v3 ornament instantiation', () => {
         date: 0,
         nameRef: 'fig',
         noteOrder: '#n1',
-        notes: [new OrnamentNote('n1', { kind: 'midi', value: 72 })],
+        notes: [poolNote('n1', { kind: 'midi', value: 72 })],
         id: 'ornOrphan',
       });
       map.addOrnamentV3({
@@ -995,7 +1090,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: '#a',
         noteOrder: '[ #n2 ]',
-        notes: [new OrnamentNote('n2', chromatic(1))],
+        notes: [poolNote('n2', chromatic(1))],
         id: 'ornParented',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -1027,7 +1122,7 @@ describe('MPM v3 ornament instantiation', () => {
             nameRef: 'fig',
             noteid: '#P',
             noteOrder: '#n1 #P',
-            notes: [new OrnamentNote('n1', chromatic(1))],
+            notes: [poolNote('n1', chromatic(1))],
             id,
           });
         map.renderOrnamentationToMap(score, reporting());
@@ -1052,7 +1147,7 @@ describe('MPM v3 ornament instantiation', () => {
             nameRef: 'fig',
             noteid: '#P',
             noteOrder: '#n1 #P',
-            notes: [new OrnamentNote('n1', chromatic(1))],
+            notes: [poolNote('n1', chromatic(1))],
             id,
           });
         map.renderOrnamentationToMap(score, reporting());
@@ -1078,7 +1173,7 @@ describe('MPM v3 ornament instantiation', () => {
             nameRef,
             noteid: '#P',
             noteOrder: '#n1 #P',
-            notes: [new OrnamentNote('n1', chromatic(1))],
+            notes: [poolNote('n1', chromatic(1))],
             id: nameRef,
           });
         map.renderOrnamentationToMap(score, reporting());
@@ -1105,7 +1200,7 @@ describe('MPM v3 ornament instantiation', () => {
             nameRef,
             noteid: '#P',
             noteOrder: '#n1 #P',
-            notes: [new OrnamentNote('n1', chromatic(1))],
+            notes: [poolNote('n1', chromatic(1))],
             id: nameRef,
           });
         map.renderOrnamentationToMap(score, reporting());
@@ -1137,13 +1232,13 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: '#P',
         noteOrder: '#n1 #P',
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
       });
       map.renderOrnamentationToMap(score, reporting());
       // the principal is left alone: nothing replaced it
       const notes = notesOf(score);
       expect(notes).toHaveLength(1);
-      expect(notes[0].id).toBe('P');
+      expect(at(notes, 0).id).toBe('P');
     });
 
     it('clamps a generated note that straddles tick 0', () => {
@@ -1162,7 +1257,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: '#P',
         noteOrder: '#n1 #P',
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
       });
       map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
@@ -1217,10 +1312,10 @@ describe('MPM v3 ornament instantiation', () => {
         noteid: '#P',
         noteOrder: '#a #b #c #d',
         notes: [
-          new OrnamentNote('a', chromatic(1)),
-          new OrnamentNote('b', chromatic(2)),
-          new OrnamentNote('c', chromatic(3)),
-          new OrnamentNote('d', chromatic(4)),
+          poolNote('a', chromatic(1)),
+          poolNote('b', chromatic(2)),
+          poolNote('c', chromatic(3)),
+          poolNote('d', chromatic(4)),
         ],
         id: 'ornDrop',
       });
@@ -1277,10 +1372,10 @@ describe('MPM v3 ornament instantiation', () => {
         noteid: '#P',
         noteOrder: '#a #b #c #d',
         notes: [
-          new OrnamentNote('a', chromatic(1)),
-          new OrnamentNote('b', chromatic(2)),
-          new OrnamentNote('c', chromatic(3)),
-          new OrnamentNote('d', chromatic(4)),
+          poolNote('a', chromatic(1)),
+          poolNote('b', chromatic(2)),
+          poolNote('c', chromatic(3)),
+          poolNote('d', chromatic(4)),
         ],
         id: 'ornInf',
       });
@@ -1299,11 +1394,11 @@ describe('MPM v3 ornament instantiation', () => {
     it('keeps the one slot whose arithmetic is finite, with its expansion index', () => {
       const notes = render();
       expect(notes).toHaveLength(1);
-      expect(notes[0].date).toBe(0);
-      expect(notes[0].duration).toBe(1440);
-      expect(notes[0].pitch).toBe(68);
-      expect(notes[0].slot).toBe('3');
-      expect(notes[0].source).toBe('d');
+      expect(at(notes, 0).date).toBe(0);
+      expect(at(notes, 0).duration).toBe(1440);
+      expect(at(notes, 0).pitch).toBe(68);
+      expect(at(notes, 0).slot).toBe('3');
+      expect(at(notes, 0).source).toBe('d');
     });
 
     it('says how many notes it dropped and why', () => {
@@ -1347,7 +1442,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'unreadable',
         noteid: '#P',
         noteOrder: '#a #b',
-        notes: [new OrnamentNote('a', chromatic(1)), new OrnamentNote('b', chromatic(2))],
+        notes: [poolNote('a', chromatic(1)), poolNote('b', chromatic(2))],
         id: 'ornNaN',
       });
 
@@ -1361,10 +1456,10 @@ describe('MPM v3 ornament instantiation', () => {
 
       const notes = notesOf(score);
       expect(notes).toHaveLength(1);
-      expect(notes[0].date).toBe(720);
-      expect(notes[0].duration).toBe(720);
-      expect(notes[0].pitch).toBe(66);
-      expect(notes[0].slot).toBe('1');
+      expect(at(notes, 0).date).toBe(720);
+      expect(at(notes, 0).duration).toBe(720);
+      expect(at(notes, 0).pitch).toBe(66);
+      expect(at(notes, 0).slot).toBe('1');
       expect(logged.find((line) => line.includes('not a finite number'))).toContain(
         '1 of its 2 ornament notes',
       );
@@ -1387,7 +1482,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fill',
         noteid: '#P',
         noteOrder: '|: #P #u :|',
-        notes: [new OrnamentNote('u', chromatic(2))],
+        notes: [poolNote('u', chromatic(2))],
         repetitions: -1,
         id: 'ornFill',
       });
@@ -1407,8 +1502,8 @@ describe('MPM v3 ornament instantiation', () => {
 
       // nothing generated, and the principal is still the score's own note
       expect(notes).toHaveLength(1);
-      expect(notes[0].id).toBe('P');
-      expect(notes[0].generated).toBeNull();
+      expect(at(notes, 0).id).toBe('P');
+      expect(at(notes, 0).generated).toBeNull();
       expect(logged.join('\n')).toContain('needs a frame note budget of at least 1 slot; got null');
     });
 
@@ -1416,7 +1511,7 @@ describe('MPM v3 ornament instantiation', () => {
       const { notes, logged } = renderWithFrame({ value: 720, domain: 'ticks' });
 
       expect(notes).toHaveLength(1);
-      expect(notes[0].id).toBe('P');
+      expect(at(notes, 0).id).toBe('P');
       expect(logged.join('\n')).toContain('needs a frame note budget of at least 1 slot; got null');
     });
 
@@ -1520,16 +1615,14 @@ describe('MPM v3 ornament instantiation', () => {
       const map = makeMap([makeDef('arpeggio', { v2FrameStart: -22, v2FrameLength: 44 })]);
       map.addOrnamentV2(0, 'arpeggio', 1.0, ['a', 'b', 'c'], 'orn1');
       map.renderOrnamentationToMap(score, reporting());
-      const notes = score.getAllElementsOfType('note').map((entry) => entry.value);
+      const notes = noteEntriesOf(score);
       expect(notes).toHaveLength(3);
-      expect(notes.map((note) => note.getAttributeValue('ornament.date.offset'))).toEqual([
+      expect(notes.map((note) => attributeOf(note, 'ornament.date.offset'))).toEqual([
         '-22',
         '0',
         '22',
       ]);
-      expect(notes.every((note) => note.getAttributeValue('ornament.generated') === null)).toBe(
-        true,
-      );
+      expect(notes.every((note) => attributeOf(note, 'ornament.generated') === null)).toBe(true);
     });
   });
 
@@ -1541,13 +1634,12 @@ describe('MPM v3 ornament instantiation', () => {
     const triad = () =>
       makeScore([makeNote('a', 0, 60, 720), makeNote('b', 0, 64, 1440), makeNote('c', 0, 67, 360)]);
 
-    const render = (def: OrnamentDef, ornament: { noteOrder: string; noteid?: string }) => {
+    const render = (def: Def, ornament: { noteOrder: string; noteid?: string }) => {
       const score = triad();
       const map = makeMap([def]);
-      map.addOrnamentV3({ date: 0, nameRef: def.getName(), ...ornament });
+      map.addOrnamentV3({ date: 0, nameRef: def.name, ...ornament });
       map.renderOrnamentationToMap(score, reporting());
-      return (name: string) =>
-        score.getAllElementsOfType('note').map((entry) => entry.value.getAttributeValue(name));
+      return (name: string) => noteEntriesOf(score).map((entry) => attributeOf(entry, name));
     };
 
     it('spreads a keyword order as its v2 twin does', () => {
@@ -1598,53 +1690,23 @@ describe('MPM v3 ornament instantiation', () => {
   });
 
   describe('key signature reading (D8)', () => {
-    const scoreInPart = (accidentals: number[], date = 0) => {
-      const part = new Element('part');
-      const dated = new Element('dated');
-      const keySignatureMap = new Element('keySignatureMap');
-      const keySignature = new Element('keySignature');
-      keySignature.addAttribute(new Attribute('date', String(date)));
-      for (const value of accidentals) {
-        const accidental = new Element('accidental');
-        accidental.addAttribute(new Attribute('value', String(value)));
-        keySignature.appendChild(accidental);
-      }
-      keySignatureMap.appendChild(keySignature);
-      dated.appendChild(keySignatureMap);
-      const scoreXml = new Element('score');
-      dated.appendChild(scoreXml);
-      part.appendChild(dated);
-      return okValue(GenericMap.createGenericMap(scoreXml));
+    /** A part's `keySignatureMap` holding one key signature of `accidentals` at `date`. */
+    const keySignatureMap = (accidentals: number[], date = 0) => {
+      const values = accidentals.map((value) => `<accidental value="${String(value)}"/>`);
+      return `<keySignatureMap><keySignature date="${String(date)}">${values.join('')}</keySignature></keySignatureMap>`;
     };
-
-    it('counts sharps positive and flats negative', () => {
-      expect(readKeyFifths(scoreInPart([1, 1]), 0)).toBe(2);
-      expect(readKeyFifths(scoreInPart([-1, -1, -1]), 0)).toBe(-3);
-      expect(readKeyFifths(scoreInPart([]), 0)).toBe(0);
-    });
-
-    it('ignores a key signature that starts after the date asked for', () => {
-      expect(readKeyFifths(scoreInPart([1, 1], 960), 0)).toBe(0);
-      expect(readKeyFifths(scoreInPart([1, 1], 960), 960)).toBe(2);
-    });
-
-    it('answers 0 for a score with no part around it', () => {
-      expect(readKeyFifths(makeScore([]), 0)).toBe(0);
-      expect(readKeyFifths(null, 0)).toBe(0);
-    });
 
     it('resolves interval.diatonic against it', () => {
       // D major (two sharps, scale pitch classes 1 2 4 6 7 9 11). Principal F♯ = 66,
       // one diatonic step up ⇒ G = 67 (research: the worked example in resolveDiatonicPitch).
-      const score = scoreInPart([1, 1]);
-      score.addElement(makeNote('P', 0, 66));
+      const score = makeScore([makeNote('P', 0, 66)], keySignatureMap([1, 1]));
       const map = makeMap([makeDef('fig', { frameLength: { value: 100, domain: 'relative' } })]);
       map.addOrnamentV3({
         date: 0,
         nameRef: 'fig',
         noteid: '#P',
         noteOrder: '#n1 #P',
-        notes: [new OrnamentNote('n1', { kind: 'diatonic', value: 1 })],
+        notes: [poolNote('n1', { kind: 'diatonic', value: 1 })],
       });
       map.renderOrnamentationToMap(score, reporting());
       expect(notesOf(score).map((note) => note.pitch)).toEqual([67, 66]);
@@ -1658,49 +1720,25 @@ describe('MPM v3 ornament instantiation', () => {
    * must do, and neither is exercised by the per-part tests above.
    */
   describe('a global ornamentation map (Performance’s global stage)', () => {
-    /** An MSM `<part>` wrapping notes in `dated/score`, as the global stage receives it. */
-    function makePart(notes: Element[]): Element {
-      const part = new Element('part');
-      const dated = new Element('dated');
-      const score = new Element('score');
-      for (const note of notes) score.appendChild(note);
-      dated.appendChild(score);
-      part.appendChild(dated);
-      return part;
-    }
-
-    /** The `<note>` children of a part's score, in document order. */
-    function partNotes(part: Element): Element[] {
-      const dated = part.getFirstChildElement('dated')!;
-      return dated.getFirstChildElement('score')!.getChildElements('note').toArray();
-    }
-
-    /** A global map: its style comes from the GLOBAL header, so `apply` takes that branch. */
-    function makeGlobalMap(defs: OrnamentDef[]): OrnamentationMap {
-      const header = okValue(Header.createHeader());
-      const style = createStyle('ornamentation', 'orn style');
-      for (const def of defs) style.addDef(def);
-      header.addStyleDef(Mpm.ORNAMENTATION_STYLE, style);
-      const map = OrnamentationMap.createOrnamentationMap();
-      map.setHeaders(header, null);
-      map.addStyleSwitch(0, 'orn style');
-      return map;
-    }
+    /** The attribute `name` of every note of `score`, in map order. */
+    const partNotes = (score: Score, name: string) =>
+      noteEntriesOf(score).map((note) => attributeOf(note, name));
 
     it('puts each ornament’s notes into the part its principal lives in', () => {
       // Two parts, one global map, one ornament per part. Frame 100% over each principal
       // (duration 1440), two slots, intensity 1 ⇒ onsets 0 and 1440 in each part.
-      const partA = makePart([makeNote('a1', 0, 60)]);
-      const partB = makePart([makeNote('b1', 0, 72)]);
-      const map = makeGlobalMap([
-        makeDef('fig', { frameLength: { value: 100, domain: 'relative' } }),
-      ]);
+      const partA = makeScore([makeNote('a1', 0, 60)]);
+      const partB = makeScore([makeNote('b1', 0, 72)]);
+      const map = makeMap(
+        [makeDef('fig', { frameLength: { value: 100, domain: 'relative' } })],
+        'global',
+      );
       map.addOrnamentV3({
         date: 0,
         nameRef: 'fig',
         noteid: '#a1',
         noteOrder: '#n1 #a1',
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
         id: 'ornA',
       });
       map.addOrnamentV3({
@@ -1708,64 +1746,57 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: '#b1',
         noteOrder: '#n1 #b1',
-        notes: [new OrnamentNote('n1', chromatic(-1))],
+        notes: [poolNote('n1', chromatic(-1))],
         id: 'ornB',
       });
 
-      OrnamentationMap.renderGlobalOrnamentationToParts([partA, partB], map);
+      map.renderToParts([partA, partB]);
 
       // Part A keeps only its own ornament's notes, and part B only its own: nothing was
       // funnelled into the first map. 61/60 in A (principal 60, n1 = +1), 71/72 in B.
-      const a = partNotes(partA);
-      const b = partNotes(partB);
-      expect(a.map((note) => note.getAttributeValue('midi.pitch'))).toEqual(['61', '60']);
-      expect(b.map((note) => note.getAttributeValue('midi.pitch'))).toEqual(['71', '72']);
-      expect(a.map((note) => note.getAttributeValue('ornament.ref'))).toEqual(['ornA', 'ornA']);
-      expect(b.map((note) => note.getAttributeValue('ornament.ref'))).toEqual(['ornB', 'ornB']);
-      expect(a.map((note) => note.getAttributeValue('ornament.anchor'))).toEqual(['a1', 'a1']);
-      expect(b.map((note) => note.getAttributeValue('ornament.anchor'))).toEqual(['b1', 'b1']);
-      expect(a.map((note) => note.getAttributeValue('ornament.slot'))).toEqual(['0', '1']);
-      expect(b.map((note) => note.getAttributeValue('ornament.slot'))).toEqual(['0', '1']);
-      expect(a.map((note) => note.getAttributeValue('xml:id'))[1]).toBe('a1');
-      expect(b.map((note) => note.getAttributeValue('xml:id'))[1]).toBe('b1');
+      expect(partNotes(partA, 'midi.pitch')).toEqual(['61', '60']);
+      expect(partNotes(partB, 'midi.pitch')).toEqual(['71', '72']);
+      expect(partNotes(partA, 'ornament.ref')).toEqual(['ornA', 'ornA']);
+      expect(partNotes(partB, 'ornament.ref')).toEqual(['ornB', 'ornB']);
+      expect(partNotes(partA, 'ornament.anchor')).toEqual(['a1', 'a1']);
+      expect(partNotes(partB, 'ornament.anchor')).toEqual(['b1', 'b1']);
+      expect(partNotes(partA, 'ornament.slot')).toEqual(['0', '1']);
+      expect(partNotes(partB, 'ornament.slot')).toEqual(['0', '1']);
+      expect(partNotes(partA, 'xml:id')[1]).toBe('a1');
+      expect(partNotes(partB, 'xml:id')[1]).toBe('b1');
     });
 
     it('writes no performance attributes when the principal has none yet', () => {
       // The global stage runs before seedPerformance, so a principal has `date`
       // and `duration` but no `.perf` anything. A generated note must not invent them —
       // date.end.perf above all, which nothing downstream would ever correct.
-      const bare = new Element('note');
-      bare.addAttribute(new Attribute('xml:id', XML_NS, 'p1'));
-      bare.addAttribute(new Attribute('date', '0'));
-      bare.addAttribute(new Attribute('midi.pitch', '64'));
-      bare.addAttribute(new Attribute('duration', '1440'));
-      const part = makePart([bare]);
-
-      const map = makeGlobalMap([
-        makeDef('fig', { frameLength: { value: 100, domain: 'relative' } }),
-      ]);
+      const part = makeScore(['<note xml:id="p1" date="0" midi.pitch="64" duration="1440"/>']);
+      const map = makeMap(
+        [makeDef('fig', { frameLength: { value: 100, domain: 'relative' } })],
+        'global',
+      );
       map.addOrnamentV3({
         date: 0,
         nameRef: 'fig',
         noteid: '#p1',
         noteOrder: '#n1 #p1',
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
       });
 
-      OrnamentationMap.renderGlobalOrnamentationToParts([part], map);
+      map.renderToParts([part]);
 
-      const notes = partNotes(part);
+      const notes = noteEntriesOf(part);
       expect(notes).toHaveLength(2);
       for (const note of notes) {
-        expect(note.getAttributeValue('date.end.perf')).toBeNull();
-        expect(note.getAttributeValue('date.perf')).toBeNull();
-        expect(note.getAttributeValue('duration.perf')).toBeNull();
+        expect(attributeOf(note, 'date.end.perf')).toBeNull();
+        expect(attributeOf(note, 'date.perf')).toBeNull();
+        expect(attributeOf(note, 'duration.perf')).toBeNull();
         // the symbolic attributes are all there, which is what D13 requires
-        expect(note.getAttributeValue('date')).not.toBeNull();
-        expect(note.getAttributeValue('duration')).not.toBeNull();
-        expect(note.getAttributeValue('midi.pitch')).not.toBeNull();
+        expect(attributeOf(note, 'date')).not.toBeNull();
+        expect(attributeOf(note, 'duration')).not.toBeNull();
+        expect(attributeOf(note, 'midi.pitch')).not.toBeNull();
       }
-      expect(notes.map((note) => note.getAttributeValue('date'))).toEqual(['0', '1440']);
+      expect(partNotes(part, 'date')).toEqual(['0', '1440']);
     });
   });
 
@@ -1783,7 +1814,7 @@ describe('MPM v3 ornament instantiation', () => {
         noteid: '#P',
         noteOrder: '#P |: #n1 #P :|',
         repetitions: 1,
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
         id: 'ornT',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -1817,7 +1848,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: '#P',
         noteOrder: '#n1 #n2',
-        notes: [new OrnamentNote('n1', chromatic(1)), new OrnamentNote('n2', chromatic(2))],
+        notes: [poolNote('n1', chromatic(1)), poolNote('n2', chromatic(2))],
       });
       map.renderOrnamentationToMap(score, reporting());
       const notes = notesOf(score);
@@ -1838,8 +1869,8 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteOrder: '#n1 #n2',
         notes: [
-          new OrnamentNote('n1', { kind: 'midi', value: 72 }),
-          new OrnamentNote('n2', { kind: 'midi', value: 74 }),
+          poolNote('n1', { kind: 'midi', value: 72 }),
+          poolNote('n2', { kind: 'midi', value: 74 }),
         ],
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -1861,13 +1892,14 @@ describe('MPM v3 ornament instantiation', () => {
       // already augmented MSM (the second performance of one document, the same scenario the
       // `milliseconds.*` entries exist for) does arrive carrying the mark, and without the
       // entry every note generated from it would claim to be a carved head.
-      const first = makeNote('P', 0, 64);
-      first.addAttribute(new Attribute('ornament.generated', 'true'));
-      first.addAttribute(new Attribute('ornament.carved', 'true'));
-      first.addAttribute(new Attribute('ornament.ref', 'stale'));
-      first.addAttribute(new Attribute('ornament.anchor', 'staleAnchor'));
-      first.addAttribute(new Attribute('ornament.slot', '9'));
-      first.addAttribute(new Attribute('ornament.pass', '9'));
+      const first = makeNote('P', 0, 64, 1440, 100, {
+        'ornament.generated': 'true',
+        'ornament.carved': 'true',
+        'ornament.ref': 'stale',
+        'ornament.anchor': 'staleAnchor',
+        'ornament.slot': '9',
+        'ornament.pass': '9',
+      });
       const score = makeScore([first]);
       const map = makeMap([makeDef('fig', { frameLength: { value: 100, domain: 'relative' } })]);
       map.addOrnamentV3({
@@ -1875,7 +1907,7 @@ describe('MPM v3 ornament instantiation', () => {
         nameRef: 'fig',
         noteid: '#P',
         noteOrder: '#n1 #P',
-        notes: [new OrnamentNote('n1', chromatic(1))],
+        notes: [poolNote('n1', chromatic(1))],
         id: 'fresh',
       });
       map.renderOrnamentationToMap(score, reporting());
@@ -1885,40 +1917,6 @@ describe('MPM v3 ornament instantiation', () => {
       expect(notes.map((note) => note.slot)).toEqual(['0', '1']);
       expect(notes.map((note) => note.pass)).toEqual([null, null]);
       expect(notes.map((note) => note.carved)).toEqual([null, null]);
-    });
-  });
-
-  describe('the apply seam', () => {
-    it('returns the generated chords rather than an empty list', () => {
-      const data = orn({ ornamentDef: makeDef('fig', { noSpread: true }).definition() });
-      const one = new Element('note');
-      expect(applyGeneratedOrnament(data, { chords: [[one]], spacing: null })).toEqual([[one]]);
-    });
-
-    it('still returns nothing on the v2 path, and still writes the v2 marker', () => {
-      const data = orn({
-        ornamentDef: makeDef('fig', { v2FrameStart: -22, v2FrameLength: 44 }).definition(),
-      });
-      const one = new Element('note');
-      expect(applyOrnament(data, [[one]], chordSpacing(data, one, discard))).toEqual([]);
-      // a single chord goes to the *end* of the frame, −22 + 44 = 22: v2's out-of-loop
-      // placement of the last chord, which for n = 1 is the only one
-      expect(one.getAttributeValue('ornament.date.offset')).toBe('22');
-    });
-
-    it('runs the spacing writer after the gradient', () => {
-      const data = orn({
-        ornamentDef: makeDef('fig', { noSpread: true, gradient: [1, 1] }).definition(),
-        scale: 1,
-      });
-      const one = new Element('note');
-      const order: string[] = [];
-      applyGeneratedOrnament(data, {
-        chords: [[one]],
-        spacing: () => order.push(one.getAttributeValue('ornament.dynamics') ?? 'none'),
-      });
-      // the gradient has already written its marker by the time the spacing runs
-      expect(order).toEqual(['1']);
     });
   });
 });

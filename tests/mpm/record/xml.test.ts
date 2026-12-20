@@ -217,6 +217,22 @@ describe('writeMpm', () => {
     expect(written).not.toContain('xml:id');
   });
 
+  // The v2 list spelling of note.order: ids get one `#` each, a pitch keyword ends the list, and
+  // an empty list is no attribute at all.
+  it.each([
+    [['a', '#b', ' c '], ' note.order="#a #b #c"'],
+    [['a', 'descending pitch', 'b'], ' note.order="descending pitch"'],
+    [[], ''],
+  ])('writes the note.order list %j as%s', (noteOrder, attribute) => {
+    const text =
+      `<mpm xmlns="${NS}"><performance><global><dated><ornamentationMap>` +
+      '<ornament date="0" name.ref="trill"/></ornamentationMap></dated></global></performance></mpm>';
+    const { record, layout } = read(text);
+    const [ornament] = entriesOf(record) as [OrnamentRecord];
+    const written = writeMpm(withEntries(record, [{ ...ornament, noteOrder }]), layout);
+    expect(written).toMatch(new RegExp(`<ornament date="0" name.ref="trill"${attribute} ?/>`));
+  });
+
   it("keeps an attribute of a field's local name in another namespace", () => {
     const text =
       `<mpm xmlns="${NS}" xmlns:x="urn:x"><performance><global><dated><tempoMap>` +

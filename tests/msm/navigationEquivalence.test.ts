@@ -37,7 +37,7 @@ import {
 import { addUUID } from '../../src/xml/ids.js';
 import { getFilenameWithoutExtension as musicGetFilenameWithoutExtension } from '../../src/music/text.js';
 import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
+import { rootOf } from '../support/xom.js';
 
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const MEI_NS = 'http://www.music-encoding.org/ns/mei';
@@ -162,8 +162,7 @@ for (const [dir, ext] of [
 ] as const) {
   for (const file of readdirSync(dir).filter((f) => f.endsWith(ext))) {
     const text = readFileSync(join(dir, file), 'utf-8');
-    const doc = ext === '.msm' ? new Msm(text) : new Mpm(text);
-    const root = doc.getRootElement();
+    const root = ext === '.msm' ? new Msm(text).getRootElement() : rootOf(text);
     if (root !== null) documents.push({ name: file, root });
   }
 }

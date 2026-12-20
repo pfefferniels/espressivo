@@ -349,7 +349,7 @@ case. It does not test a precondition violation or restate the implementation.
 
 RULE T2 (non-termination). A path that can fail to terminate is tested under a watchdog that
 counts work and throws past a bound, with a per-test timeout as the outer net. A vitest timeout
-cannot interrupt a synchronous loop. `tests/mpm/elements/ArticulationMap.test.ts` has the pattern.
+cannot interrupt a synchronous loop. `tests/mpm/render/articulation.test.ts` has the pattern.
 
 RULE T3 (count work, not time). A complexity guarantee is tested by counting calls, visits or
 draws, never by timing. Timing belongs to `npm run bench`.

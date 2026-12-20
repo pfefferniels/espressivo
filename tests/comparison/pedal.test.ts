@@ -11,9 +11,10 @@
  * comparison puts on it.
  */
 import { describe, it, expect } from 'vitest';
-import { Builder } from '../../src/xml/XomTypes.js';
-import '../../src/mpm/Mpm.js';
-import { MovementMap } from '../../src/mpm/elements/maps/MovementMap.js';
+import { parsedNumber } from '../../src/fields/read.js';
+import { globalEnvironmentOf } from '../../src/mpm/record/view.js';
+import { readMovementInstructions, renderPositionMap } from '../../src/mpm/render/movement.js';
+import { performanceOf } from '../support/perform.js';
 import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
@@ -51,22 +52,16 @@ const curveFor = (map: string): PedalCurve => curveOf(readComparisonPair({ a: do
 
 /** The renderer's own `<position>` events for the same map body, as `[date, position]`. */
 function rendererEvents(map: string): readonly (readonly [number, number])[] {
-  const xml = new Builder().build(`<movementMap xmlns="${NS}">${map}</movementMap>`);
-  const movementMap = MovementMap.createMovementMap(xml.getRootElement());
-  const rendered = movementMap.ok ? movementMap.value.renderMovementToMap() : null;
-  if (rendered === null) return [];
-  return rendered
-    .getXml()
-    .getChildElements()
-    .toArray()
-    .map(
-      (element) =>
-        [
-          parseFloat(element.getAttributeValue('date')!),
-          // The renderer scales the normalized position into MIDI's 0..127 on the way out.
-          parseFloat(element.getAttributeValue('value')!) / 127,
-        ] as const,
-    );
+  const movementMap = globalEnvironmentOf(performanceOf(doc(map))).maps.get('movementMap');
+  if (movementMap === undefined) return [];
+  return renderPositionMap(readMovementInstructions(movementMap)).entries.map(
+    (position) =>
+      [
+        parsedNumber(position.date) ?? NaN,
+        // The renderer scales the normalized position into MIDI's 0..127 on the way out.
+        (parsedNumber(position.value) ?? NaN) / 127,
+      ] as const,
+  );
 }
 
 const windowOf = (endQuarters: number) => ({ start: 0, end: endQuarters });
@@ -370,7 +365,7 @@ describe('⊥ — where there is no date ↦ position function at all', () => {
       '<movement date="720.0" position="1.0"/>';
     expect(bottomAt(map, 360)).toBe(true);
 
-    // The emitted map is a GenericMap and inserts by date, so the backwards dates survive not
+    // The emitted map inserts by date (`madeMap`), so the backwards dates survive not
     // as an ordering defect but as a VALUE defect: sorted by date, an authored 0 → 1 ramp no
     // longer ascends. There is no date ↦ position function here, which is what the domain gate
     // is for.
