@@ -56,8 +56,8 @@ import type { ArticulationMap } from './maps/ArticulationMap.js';
 import type { MovementMap } from './maps/MovementMap.js';
 import {
   readPerformedNotes,
+  readSeededPerformedNotes,
   readTimeSignatures,
-  seedPerformance,
   writePerformedNotes,
   type PerformedNotes,
   type TimeSignature,
@@ -476,14 +476,14 @@ export class Performance extends AbstractXmlSubtree {
   }
 
   /**
-   * `map` read into a table and seeded ({@link seedPerformance}): `date.perf` (always), plus
+   * `map` read into a table and seeded (`seedPerformance`): `date.perf` (always), plus
    * `duration.perf` and `date.end.perf` where the symbolic counterparts exist, and an empty
    * `modified`. Every render pass edits these and leaves the symbolic `date`/`duration`/`date.end`
    * untouched, so the original musical time stays readable next to the performed time.
    * O(entries × attributes per entry).
    */
   private static seededTable(map: GenericMap): MapTable {
-    return { map, notes: seedPerformance(readPerformedNotes(map)) };
+    return { map, notes: readSeededPerformedNotes(map) };
   }
 
   /**
@@ -921,7 +921,7 @@ export class Performance extends AbstractXmlSubtree {
     // row's `date.perf` from its `date`, so nothing has displaced a performance date yet.
     return {
       collected: { ...others, score },
-      notes: seedPerformance(readPerformedNotes(score)),
+      notes: readSeededPerformedNotes(score),
     } as PartTable as At<PartTable, 'symbolic'>;
   }
 

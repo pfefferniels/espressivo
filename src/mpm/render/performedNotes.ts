@@ -1,6 +1,6 @@
-import { lowerBoundBy, upperBoundBy } from '../../prelude/index.js';
+import { assertNever, elementAt, lowerBoundBy, upperBoundBy } from '../../prelude/index.js';
 import { Attribute, type Element } from '../../xml/XomTypes.js';
-import { attribute, getAttributeValue, requireAttribute } from '../../xml/tree.js';
+import { attributeNames, attributes, getAttributeValue } from '../../xml/tree.js';
 import type { GenericMap } from '../elements/maps/GenericMap.js';
 
 /**
@@ -109,6 +109,26 @@ const SLOT_ATTRIBUTE: Readonly<Record<Slot, string>> = {
 
 const SLOTS = Object.keys(SLOT_ATTRIBUTE) as readonly Slot[];
 
+/** Each slot's index in {@link SLOTS}, for a slot named in the code. */
+const SLOT_INDEX = Object.fromEntries(SLOTS.map((slot, i) => [slot, i])) as Readonly<
+  Record<Slot, number>
+>;
+
+/**
+ * Each slot's index in {@link SLOTS}, for a slot held in a variable: `SLOT_INDEX[slot]` would be a
+ * keyed load whose key varies, the slowest property access V8 has.
+ */
+const SLOT_ORDINAL: ReadonlyMap<Slot, number> = new Map(SLOTS.map((slot, i) => [slot, i]));
+
+function slotIndex(slot: Slot): number {
+  const i = SLOT_ORDINAL.get(slot);
+  if (i === undefined) throw new RangeError(`not a slot: ${slot}`);
+  return i;
+}
+
+/** Each slot's attribute name, at its index in {@link SLOTS}. */
+const SLOT_NAMES: readonly string[] = SLOTS.map((slot) => SLOT_ATTRIBUTE[slot]);
+
 /**
  * The `ornament.*` markers ornamentation's first pass leaves on a note, for its tick-domain and
  * millisecond-domain passes to fold into the performance. No table pass writes them.
@@ -138,10 +158,16 @@ export interface OrnamentMarkers {
  * read it nor write it, and only {@link writePerformedNotes} does.
  *
  * Invariant: a slot that is not in `appended` and is not null holds the value of an attribute the
- * element carried when it was read.
+ * element carried when it was read, whose bit `carried` sets.
  */
 export interface PerformedNote extends PerformedValues {
   readonly element: Element;
+  /**
+   * The slots the element carried when it was read, bit `i` for the `i`th slot of
+   * {@link PerformedValues} in declaration order: the attributes the write-back writes in place or
+   * removes rather than appends.
+   */
+  readonly carried: number;
   /** Whether the entry is a `<note>`; the dynamics passes give velocities to notes alone. */
   readonly isNote: boolean;
   /** `xml:id`, or null where the entry has none. */
@@ -215,25 +241,162 @@ export function withRemoved(note: PerformedNote, slot: Slot): PerformedNote {
   return { ...note, [slot]: null, appended: note.appended.filter((s) => s !== slot) };
 }
 
-function spelledAttribute(name: string, element: Element): Spelled | null {
-  const a = attribute(name, element);
+/**
+ * The value of `slot` in `note`. A switch rather than `note[slot]`: a pass holds the slot in a
+ * variable, and a keyed load whose key varies is the slowest property access V8 has.
+ */
+function slotValue(note: PerformedValues, slot: Slot): Spelled | string | null {
+  switch (slot) {
+    case 'datePerf':
+      return note.datePerf;
+    case 'durationPerf':
+      return note.durationPerf;
+    case 'dateEndPerf':
+      return note.dateEndPerf;
+    case 'modified':
+      return note.modified;
+    case 'velocity':
+      return note.velocity;
+    case 'articulationAbsoluteDelayMs':
+      return note.articulationAbsoluteDelayMs;
+    case 'articulationAbsoluteDurationMs':
+      return note.articulationAbsoluteDurationMs;
+    case 'articulationAbsoluteDurationChangeMs':
+      return note.articulationAbsoluteDurationChangeMs;
+    case 'detuneCents':
+      return note.detuneCents;
+    case 'detuneHz':
+      return note.detuneHz;
+    case 'millisecondsDate':
+      return note.millisecondsDate;
+    case 'millisecondsDateEnd':
+      return note.millisecondsDateEnd;
+    case 'tuningOffset':
+      return note.tuningOffset;
+    default:
+      return assertNever(slot, 'slot');
+  }
+}
+
+/** The attribute `slot` names, by the switch {@link slotValue} reads by. */
+function slotAttribute(slot: Slot): string {
+  switch (slot) {
+    case 'datePerf':
+      return SLOT_ATTRIBUTE.datePerf;
+    case 'durationPerf':
+      return SLOT_ATTRIBUTE.durationPerf;
+    case 'dateEndPerf':
+      return SLOT_ATTRIBUTE.dateEndPerf;
+    case 'modified':
+      return SLOT_ATTRIBUTE.modified;
+    case 'velocity':
+      return SLOT_ATTRIBUTE.velocity;
+    case 'articulationAbsoluteDelayMs':
+      return SLOT_ATTRIBUTE.articulationAbsoluteDelayMs;
+    case 'articulationAbsoluteDurationMs':
+      return SLOT_ATTRIBUTE.articulationAbsoluteDurationMs;
+    case 'articulationAbsoluteDurationChangeMs':
+      return SLOT_ATTRIBUTE.articulationAbsoluteDurationChangeMs;
+    case 'detuneCents':
+      return SLOT_ATTRIBUTE.detuneCents;
+    case 'detuneHz':
+      return SLOT_ATTRIBUTE.detuneHz;
+    case 'millisecondsDate':
+      return SLOT_ATTRIBUTE.millisecondsDate;
+    case 'millisecondsDateEnd':
+      return SLOT_ATTRIBUTE.millisecondsDateEnd;
+    case 'tuningOffset':
+      return SLOT_ATTRIBUTE.tuningOffset;
+    default:
+      return assertNever(slot, 'slot');
+  }
+}
+
+/** The `appended` of every row as read: shared, as no edit writes an `appended` list in place. */
+const NOTHING_APPENDED: readonly Slot[] = [];
+
+/** The score's facts and the ornament markers a row is read from, after its slots. */
+const FACT_NAMES = [
+  'id',
+  'date',
+  'duration',
+  'date.end',
+  'midi.pitch',
+  'ornament.anchor.date',
+  'ornament.dynamics',
+  'ornament.date.offset',
+  'ornament.duration',
+  'ornament.noteoff.shift',
+  'ornament.milliseconds.date.offset',
+  'ornament.milliseconds.fromend.offset',
+  'ornament.milliseconds.duration',
+] as const;
+
+/** Every attribute a row is read from: the slots first, at their index in {@link SLOTS}. */
+const READ = attributeNames([...SLOT_NAMES, ...FACT_NAMES]);
+
+/** Where `READ` puts a fact. */
+function at(name: (typeof FACT_NAMES)[number]): number {
+  return SLOTS.length + FACT_NAMES.indexOf(name);
+}
+
+const ID = at('id');
+const DATE = at('date');
+const DURATION = at('duration');
+const DATE_END = at('date.end');
+const PITCH = at('midi.pitch');
+const ANCHOR_DATE = at('ornament.anchor.date');
+const MARKERS = {
+  dynamics: at('ornament.dynamics'),
+  dateOffset: at('ornament.date.offset'),
+  duration: at('ornament.duration'),
+  noteoffShift: at('ornament.noteoff.shift'),
+  millisecondsDateOffset: at('ornament.milliseconds.date.offset'),
+  millisecondsFromEndOffset: at('ornament.milliseconds.fromend.offset'),
+  millisecondsDuration: at('ornament.milliseconds.duration'),
+} as const;
+
+/** The markers of a note that carries none, shared: the common case reads into no new object. */
+const NO_MARKERS: OrnamentMarkers = {
+  dynamics: null,
+  dateOffset: null,
+  duration: null,
+  noteoffShift: false,
+  millisecondsDateOffset: null,
+  millisecondsFromEndOffset: null,
+  millisecondsDuration: null,
+};
+
+type Found = readonly (Attribute | null)[];
+
+function spelledOf(read: Found, i: number): Spelled | null {
+  const a = read[i] ?? null;
   return a === null ? null : spelledAs(a.getValue());
 }
 
-function numberAttribute(name: string, element: Element): number | null {
-  const a = attribute(name, element);
+function numberOf(read: Found, i: number): number | null {
+  const a = read[i] ?? null;
   return a === null ? null : parseFloat(a.getValue());
 }
 
-function readOrnamentMarkers(note: Element): OrnamentMarkers {
+function ornamentMarkersOf(read: Found): OrnamentMarkers {
+  const none =
+    read[MARKERS.dynamics] === null &&
+    read[MARKERS.dateOffset] === null &&
+    read[MARKERS.duration] === null &&
+    read[MARKERS.noteoffShift] === null &&
+    read[MARKERS.millisecondsDateOffset] === null &&
+    read[MARKERS.millisecondsFromEndOffset] === null &&
+    read[MARKERS.millisecondsDuration] === null;
+  if (none) return NO_MARKERS;
   return {
-    dynamics: numberAttribute('ornament.dynamics', note),
-    dateOffset: numberAttribute('ornament.date.offset', note),
-    duration: spelledAttribute('ornament.duration', note),
-    noteoffShift: attribute('ornament.noteoff.shift', note) !== null,
-    millisecondsDateOffset: numberAttribute('ornament.milliseconds.date.offset', note),
-    millisecondsFromEndOffset: numberAttribute('ornament.milliseconds.fromend.offset', note),
-    millisecondsDuration: numberAttribute('ornament.milliseconds.duration', note),
+    dynamics: numberOf(read, MARKERS.dynamics),
+    dateOffset: numberOf(read, MARKERS.dateOffset),
+    duration: spelledOf(read, MARKERS.duration),
+    noteoffShift: read[MARKERS.noteoffShift] !== null,
+    millisecondsDateOffset: numberOf(read, MARKERS.millisecondsDateOffset),
+    millisecondsFromEndOffset: numberOf(read, MARKERS.millisecondsFromEndOffset),
+    millisecondsDuration: numberOf(read, MARKERS.millisecondsDuration),
   };
 }
 
@@ -242,40 +405,59 @@ function readOrnamentMarkers(note: Element): OrnamentMarkers {
  * the attribute the element carries, spelled as it carries it, and nothing is appended.
  *
  * Precondition: `date` is `parseFloat` of the element's `@date`, as a `GenericMap` keys it.
- * Reads the tree and writes nothing. O(slots × attributes).
+ * Reads the tree, in one scan of the element's attributes, and writes nothing. O(attributes).
  */
 export function readPerformedNote(element: Element, date: number): PerformedNote {
+  return rowOf(element, date, attributes(READ, element), false);
+}
+
+/** The bits of `carried` for the slots `read` found. O(slots). */
+function carriedOf(read: Found): number {
+  return SLOTS.reduce((bits, _, i) => (read[i] === null ? bits : bits | (1 << i)), 0);
+}
+
+/**
+ * The row {@link readPerformedNote} reads from `element`, whose attributes `read` holds, and with
+ * `seed`, that row as {@link seedPerformance} seeds it.
+ */
+function rowOf(element: Element, date: number, read: Found, seed: boolean): PerformedNote {
   const isNote = element.getLocalName() === 'note';
-  const id = attribute('id', element);
-  const anchorDate = isNote ? numberAttribute('ornament.anchor.date', element) : null;
-  const modified = attribute(SLOT_ATTRIBUTE.modified, element);
-  const spelled = (slot: Exclude<Slot, 'modified'>): Spelled | null =>
-    spelledAttribute(SLOT_ATTRIBUTE[slot], element);
+  const id = read[ID] ?? null;
+  const dateAttribute = read[DATE] ?? null;
+  // As `getAttributeValue` reads it: an element read outside a map may carry no `@date`.
+  const dateText = dateAttribute === null ? '' : dateAttribute.getValue();
+  const duration = spelledOf(read, DURATION);
+  const dateEnd = spelledOf(read, DATE_END);
+  const modified = read[SLOT_INDEX.modified] ?? null;
   return {
     element,
+    carried: carriedOf(read),
     isNote,
     id: id === null ? null : id.getValue(),
     date,
-    dateText: getAttributeValue('date', element),
-    duration: spelledAttribute('duration', element),
-    dateEnd: spelledAttribute('date.end', element),
-    pitch: numberAttribute('midi.pitch', element),
-    anchorDate,
-    ornament: isNote ? readOrnamentMarkers(element) : null,
-    datePerf: spelled('datePerf'),
-    durationPerf: spelled('durationPerf'),
-    dateEndPerf: spelled('dateEndPerf'),
-    modified: modified === null ? null : modified.getValue(),
-    velocity: spelled('velocity'),
-    articulationAbsoluteDelayMs: spelled('articulationAbsoluteDelayMs'),
-    articulationAbsoluteDurationMs: spelled('articulationAbsoluteDurationMs'),
-    articulationAbsoluteDurationChangeMs: spelled('articulationAbsoluteDurationChangeMs'),
-    detuneCents: spelled('detuneCents'),
-    detuneHz: spelled('detuneHz'),
-    millisecondsDate: spelled('millisecondsDate'),
-    millisecondsDateEnd: spelled('millisecondsDateEnd'),
-    tuningOffset: spelled('tuningOffset'),
-    appended: [],
+    dateText,
+    duration,
+    dateEnd,
+    pitch: numberOf(read, PITCH),
+    anchorDate: isNote ? numberOf(read, ANCHOR_DATE) : null,
+    ornament: isNote ? ornamentMarkersOf(read) : null,
+    datePerf: seed ? spelledAs(dateText) : spelledOf(read, SLOT_INDEX.datePerf),
+    durationPerf: seed && duration !== null ? duration : spelledOf(read, SLOT_INDEX.durationPerf),
+    dateEndPerf: seed && dateEnd !== null ? dateEnd : spelledOf(read, SLOT_INDEX.dateEndPerf),
+    modified: seed ? '' : modified === null ? null : modified.getValue(),
+    velocity: spelledOf(read, SLOT_INDEX.velocity),
+    articulationAbsoluteDelayMs: spelledOf(read, SLOT_INDEX.articulationAbsoluteDelayMs),
+    articulationAbsoluteDurationMs: spelledOf(read, SLOT_INDEX.articulationAbsoluteDurationMs),
+    articulationAbsoluteDurationChangeMs: spelledOf(
+      read,
+      SLOT_INDEX.articulationAbsoluteDurationChangeMs,
+    ),
+    detuneCents: spelledOf(read, SLOT_INDEX.detuneCents),
+    detuneHz: spelledOf(read, SLOT_INDEX.detuneHz),
+    millisecondsDate: spelledOf(read, SLOT_INDEX.millisecondsDate),
+    millisecondsDateEnd: spelledOf(read, SLOT_INDEX.millisecondsDateEnd),
+    tuningOffset: spelledOf(read, SLOT_INDEX.tuningOffset),
+    appended: seed ? seededAppends(duration, dateEnd) : NOTHING_APPENDED,
   };
 }
 
@@ -289,6 +471,19 @@ export function readPerformedNotes(map: GenericMap | null): PerformedNotes {
   if (map === null) return [];
   // `key` is `parseFloat` of `@date`: `GenericMap` indexes no entry without one.
   return map.getAllElements().map(({ key, value }) => readPerformedNote(value, key));
+}
+
+/**
+ * `seedPerformance(readPerformedNotes(map))`, read into one row an entry rather than two: the
+ * table a render reads a map into before its first pass.
+ *
+ * Postcondition: equal to the composition, row for row. O(entries × attributes per entry).
+ */
+export function readSeededPerformedNotes(map: GenericMap | null): PerformedNotes {
+  if (map === null) return [];
+  return map
+    .getAllElements()
+    .map(({ key, value }) => rowOf(value, key, attributes(READ, value), true));
 }
 
 function rowDate(note: PerformedNote): number {
@@ -344,16 +539,45 @@ export function withModifiedBy(note: PerformedNote, id: string | null): Performe
  * Postcondition: the rows of `notes`, in order, with those slots replaced and appended. O(rows).
  */
 export function seedPerformance(notes: PerformedNotes): PerformedNotes {
-  return notes.map((note) => {
-    let seeded = withAppended(note, 'datePerf', spelledAs(note.dateText));
-    if (note.duration !== null) seeded = withAppended(seeded, 'durationPerf', note.duration);
-    if (note.dateEnd !== null) seeded = withAppended(seeded, 'dateEndPerf', note.dateEnd);
-    return withAppended(seeded, 'modified', '');
-  });
+  return notes.map(seeded);
 }
 
+/**
+ * The appends of {@link seedPerformance}, in their order, for a row with or without `@duration`
+ * and `@date.end`; shared, as no edit writes a row's `appended` in place.
+ */
+const SEEDED: readonly (readonly Slot[])[] = [
+  ['datePerf', 'modified'],
+  ['datePerf', 'durationPerf', 'modified'],
+  ['datePerf', 'dateEndPerf', 'modified'],
+  ['datePerf', 'durationPerf', 'dateEndPerf', 'modified'],
+];
+
+/** The appends of {@link seedPerformance} for a row with `duration` and `dateEnd`. */
+function seededAppends(duration: Spelled | null, dateEnd: Spelled | null): readonly Slot[] {
+  return elementAt(SEEDED, (duration === null ? 0 : 1) + (dateEnd === null ? 0 : 2), 'seed');
+}
+
+/** One row seeded, in one copy written with every seeded slot at once. */
+function seeded(note: PerformedNote): PerformedNote {
+  const { duration, dateEnd } = note;
+  const appends = seededAppends(duration, dateEnd);
+  return {
+    ...note,
+    datePerf: spelledAs(note.dateText),
+    durationPerf: duration === null ? note.durationPerf : duration,
+    dateEndPerf: dateEnd === null ? note.dateEndPerf : dateEnd,
+    modified: '',
+    appended:
+      note.appended.length === 0
+        ? appends
+        : [...note.appended.filter((slot) => !appends.includes(slot)), ...appends],
+  };
+}
+
+/** The text `note`'s attribute for `slot` carries, null where it carries none. */
 function slotText(note: PerformedNote, slot: Slot): string | null {
-  const value = note[slot];
+  const value = slotValue(note, slot);
   return value === null || typeof value === 'string' ? value : value.text;
 }
 
@@ -382,24 +606,32 @@ export function performedXml(note: PerformedNote): string {
   return copy.toXML();
 }
 
+/**
+ * Write `note` onto `element`, the element it was read from or a copy of it: the slots it carried
+ * that no pass appended in place, or removed, through the attributes themselves, then the appended
+ * ones re-added in order.
+ */
 function writeOnto(element: Element, note: PerformedNote): void {
   const { appended } = note;
-  for (const slot of SLOTS) {
-    if (appended.includes(slot)) continue;
-    const text = slotText(note, slot);
-    const name = SLOT_ATTRIBUTE[slot];
-    if (text === null) {
-      const stale = attribute(name, element);
-      if (stale !== null) element.removeAttribute(stale);
-      continue;
-    }
-    // Not appended, so read from this attribute (the invariant of `PerformedNote`).
-    const kept = requireAttribute(name, element);
-    if (kept.getValue() !== text) kept.setValue(text);
+  // A slot the element did not carry is null unless appended (the invariant of `PerformedNote`),
+  // so there is nothing to write in place or remove; a fresh score carries none of them.
+  const kept =
+    note.carried === 0
+      ? 0
+      : appended.reduce((bits, slot) => bits & ~(1 << slotIndex(slot)), note.carried);
+  if (kept !== 0) {
+    const read = attributes(READ, element);
+    SLOTS.forEach((slot, i) => {
+      const attribute = read[i] ?? null;
+      if ((kept & (1 << i)) === 0 || attribute === null) return;
+      const text = slotText(note, slot);
+      if (text === null) element.removeAttribute(attribute);
+      else if (attribute.getValue() !== text) attribute.setValue(text);
+    });
   }
   for (const slot of appended) {
     const text = slotText(note, slot);
-    if (text !== null) element.addAttribute(new Attribute(SLOT_ATTRIBUTE[slot], text));
+    if (text !== null) element.addAttribute(new Attribute(slotAttribute(slot), text));
   }
 }
 

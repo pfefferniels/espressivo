@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { okValue } from '../../support/result.js';
 import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
@@ -8,6 +8,7 @@ import { Msm } from '../../../src/msm/Msm.js';
 import {
   computed,
   readPerformedNotes,
+  readSeededPerformedNotes,
   readTimeSignatures,
   seedPerformance,
   spelledAs,
@@ -139,6 +140,8 @@ describe('readPerformedNotes', () => {
         modified: null,
         velocity: null,
         ...UNCARRIED,
+        // `duration.perf` and `date.end.perf`, the second and third slots.
+        carried: 0b110,
         appended: [],
       },
       {
@@ -158,6 +161,8 @@ describe('readPerformedNotes', () => {
         modified: 'x y',
         velocity: null,
         ...UNCARRIED,
+        // `date.perf` and `modified`.
+        carried: 0b1001,
         appended: [],
       },
       {
@@ -177,6 +182,8 @@ describe('readPerformedNotes', () => {
         modified: null,
         velocity: { value: 77.5, text: '77.50' },
         ...UNCARRIED,
+        // `velocity`.
+        carried: 0b10000,
         appended: [],
       },
     ]);
@@ -218,6 +225,26 @@ describe('seedPerformance', () => {
       dateEndPerf: null,
       appended: ['datePerf', 'modified'],
     });
+  });
+});
+
+describe('readSeededPerformedNotes', () => {
+  it('reads the empty table from no map', () => {
+    expect(readSeededPerformedNotes(null)).toEqual([]);
+  });
+
+  it('reads each entry as seedPerformance seeds the row readPerformedNotes reads', () => {
+    const entries = () => [
+      element('note', { date: '0.0', duration: '360', 'date.end': '360.0', velocity: '9' }),
+      element('rest', { date: '7', 'date.perf': '5', modified: 'x' }),
+      element('note', { date: '720', 'duration.perf': '1e2', 'xml:id': 'n' }),
+    ];
+    const fused = readSeededPerformedNotes(mapOf('score', entries()));
+    const composed = seedPerformance(readPerformedNotes(mapOf('score', entries())));
+    // The elements differ by construction; everything a pass or the write-back reads is equal.
+    const withoutElement = (notes: readonly PerformedNote[]) =>
+      notes.map((row) => ({ ...row, element: null }));
+    expect(withoutElement(fused)).toEqual(withoutElement(composed));
   });
 });
 
@@ -347,6 +374,46 @@ describe('writePerformedNotes', () => {
     const e = element('note', { 'date.perf': '1.0', date: '0', modified: 'a', velocity: '7' });
     writePerformedNotes(readPerformedNotes(mapOf('score', [e])));
     expect(e.toXML()).toBe('<note date.perf="1.0" date="0" modified="a" velocity="7" />');
+  });
+});
+
+// RULE T3: the work a table costs on the tree, counted.
+describe('the attribute work of reading a table and writing it back', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function score(carried: Record<string, string>): GenericMap {
+    return mapOf(
+      'score',
+      Array.from({ length: 5 }, (_, i) =>
+        element('note', {
+          date: String(i),
+          duration: '1',
+          'midi.pitch': '60',
+          'xml:id': `n${i}`,
+          ...(i === 2 ? carried : {}),
+        }),
+      ),
+    );
+  }
+
+  it('scans each entry once to read it, and none to write back a score that carried no slot', () => {
+    const map = score({});
+    const scans = vi.spyOn(Element.prototype, 'findAttributesByNamespacePriority');
+    const lookups = vi.spyOn(Element.prototype, 'findAttributeByNamespacePriority');
+    const seeded = readSeededPerformedNotes(map);
+    expect(scans).toHaveBeenCalledTimes(5);
+    const adds = vi.spyOn(Element.prototype, 'addAttribute');
+    writePerformedNotes(seeded);
+    expect(scans).toHaveBeenCalledTimes(5);
+    expect(lookups).not.toHaveBeenCalled();
+    expect(adds).toHaveBeenCalledTimes(seeded.reduce((n, row) => n + row.appended.length, 0));
+  });
+
+  it('scans an entry once more to write back a slot it carried in place', () => {
+    const map = score({ velocity: '64' });
+    const scans = vi.spyOn(Element.prototype, 'findAttributesByNamespacePriority');
+    writePerformedNotes(readSeededPerformedNotes(map));
+    expect(scans).toHaveBeenCalledTimes(5 + 1);
   });
 });
 
