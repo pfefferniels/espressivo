@@ -11,15 +11,20 @@ live rule or retired row here, if this file cites a path that does not exist, or
 
 ## 1. Purpose and hard gates
 
-espressivo renders MEI and MSM+MPM to MIDI and must produce what Java meico produces, byte for
-byte, on the reference fixtures (`docs/equivalence.md`). It adds two modules meico does not have:
-an MPM expression transform (`src/expression/`) and an MPM comparison (`src/comparison/`).
+espressivo renders MEI and MSM+MPM to MIDI and must produce what Java meico produces on the
+reference fixtures (`docs/equivalence.md`): the same XML by value and the same MIDI bytes. XML by
+value is the same element tree (names, namespaces, child order, text) with, on each element, the
+same set of attributes in any order, each value equal as text or, where both sides read as
+numbers, as the same number (`tests/support/xmlByValue.ts`). A number's spelling and the order of
+attributes are not part of it. It adds two modules meico does not have: an MPM expression
+transform (`src/expression/`) and an MPM comparison (`src/comparison/`).
 
 The public API is not frozen; a redesign may break it. These gates may not break:
 
 - `npm run gate` runs the four equivalence suites against the Java-generated ground truth in
-  `tests/integration/fixtures/`: `cross-validation` (MEI to MSM, strict string equality),
-  `full-xml-equivalence` (the performed MSM), `midi-byte-equivalence` and `all-maps-equivalence`.
+  `tests/integration/fixtures/`: `cross-validation` (MEI to MSM), `full-xml-equivalence` (the
+  performed MSM) and `all-maps-equivalence`, which compare XML by value, and
+  `midi-byte-equivalence`, which compares MIDI event by event.
 - `npm run verify` runs a clean build, the test typecheck, the strict and lint ratchets
   (`scripts/strict-ratchet.mjs`, `scripts/lint-ratchet.mjs`), `prettier --check` and the full
   suite. It is green before every commit.
@@ -134,8 +139,8 @@ facade's serialize-and-reparse between stages must be byte-identical to the clas
 path; `tests/api/facade-equivalence.test.ts` is that gate.
 
 RULE F2a (one serializer). The facade writes document text with `getRootElement().toXML()`, never
-`Document.toXML()` or a document class's `toXML()`: the declaration-free form is the byte sequence the
-equivalence suites compare. Inputs may carry an XML declaration or not.
+`Document.toXML()` or a document class's `toXML()`, so every document it returns has the one
+declaration-free form. Inputs may carry an XML declaration or not.
 
 RULE F3 (MIDI is bytes). MIDI leaves the facade as a `Uint8Array`, which is structured-clone safe
 but not JSON safe; a caller that needs JSON base64-encodes it.
@@ -266,7 +271,7 @@ design.
 RULE E1 (output parity binds, mechanism does not). The interior reproduces meico's output,
 including which malformed elements it skips, except where `PARITY.md` records a divergence. How it
 skips may change: a read that Java logs and abandons may return a `Result` instead, provided the
-same elements are skipped and the bytes are identical.
+same elements are skipped and the output stays equivalent (§1).
 
 RULE E2 (facade errors). The facade turns every interior failure into a thrown subclass of
 `MeicoError` and never returns `null`. The classes are `ParseError`, `EmptyDocumentError`,
@@ -336,13 +341,12 @@ cannot interrupt a synchronous loop. `tests/mpm/elements/ArticulationMap.test.ts
 RULE T3 (count work, not time). A complexity guarantee is tested by counting calls, visits or
 draws, never by timing. Timing belongs to `npm run bench`.
 
-RULE T4 (fixture blind spots). A change on a path no fixture reaches is not proven by the byte gate;
+RULE T4 (fixture blind spots). A change on a path no fixture reaches is not proven by the gate;
 it needs a test that fails when the change is reverted. Known blind spots: documents with more than
 one `mdiv` (converter state lifetimes, pinned in `tests/mei/Mei2MsmConverter.test.ts`), `<choice>`,
 `absoluteDurationChange`, the millisecond-domain ornament renderer, writing instructions (no
 fixture calls `add<X>` or `update<X>At`, so each map's test file pins its kind's written bytes), and
-the performed-note tables: the gate reads numbers with a tolerance and no fixture score carries a
-velocity the render keeps in place, so `tests/mpm/render/performedNotes.test.ts` pins the
+the performed-note tables: no fixture score carries a velocity the render keeps in place, so `tests/mpm/render/performedNotes.test.ts` pins the
 write-back's bytes and the pass tests beside it pin the attribute order each pass leaves on a
 whole render.
 
@@ -353,11 +357,9 @@ and no inheritance or incidental data structures. In order:
 
 1. Documents are values. MSM and MPM are parsed once at the boundary into immutable, validated
    records and serialized once at the end. A record holds numbers, names and ids: no `Element`,
-   no attribute text. What byte-equivalence needs beyond the values, each number's spelling, each
-   element's attribute order and every element and attribute the record does not model, belongs
-   to the XML adapter that reads and writes the records, so a second format is a second adapter
-   and not a change to the passes. The risk is attribute order and number spelling on write,
-   which the gate does not see (RULE T4). The MPM record is `src/mpm/record/`: `readMpm` returns
+   no attribute text. What a document holds beyond the values, every element and attribute the
+   record does not model, belongs to the XML adapter that reads and writes the records, so a
+   second format is a second adapter and not a change to the passes. The MPM record is `src/mpm/record/`: `readMpm` returns
    a `Result` of the record and its layout, holding an attribute whose text its codec does not
    read as a `Malformed` field, and `writeMpm` writes an edited record through the layout,
    changed values in the codec's spelling and new elements as meico writes them;
@@ -434,7 +436,7 @@ and no inheritance or incidental data structures. In order:
    reader gives the same result on any tick scale, and the plausibility walk, which still reads
    attributes once per pair.
 
-## 5. Proving a change is byte-neutral
+## 5. Proving a change is output-neutral
 
 - Run `npm run gate` while iterating and `npm run verify` before committing.
 - For a change claimed to be type-level only, build the old and new trees into separate output

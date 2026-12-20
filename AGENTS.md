@@ -1,14 +1,15 @@
 # Working in espressivo
 
 espressivo is a TypeScript port of Java meico (MEI, MSM and MPM to MIDI) that must stay
-byte-equivalent to it, plus an MPM expression transform and an MPM comparison of its own.
+equivalent to it, the same XML by value and the same MIDI bytes (`ARCHITECTURE.md` §1), plus an
+MPM expression transform and an MPM comparison of its own.
 `ARCHITECTURE.md` holds the gates, the layers and the design rules, cited as `RULE <ID>`;
 `PARITY.md` holds every divergence from meico; `docs/comments.md` holds the comment rules. The
 code rules below adapt [stlab/better-code-skills](https://github.com/stlab/better-code-skills).
 
 ## Commands and gates
 
-- `npm run gate`: the byte-equivalence suites against `tests/integration/fixtures/`. Iterate on it.
+- `npm run gate`: the equivalence suites against `tests/integration/fixtures/`. Iterate on it.
 - `npm run verify`: build, test typecheck, strict and lint ratchets, `prettier --check`, full
   suite. Green before every commit.
 - `npm run bench:check`: before and after any change to a rendering path (RULE I6).

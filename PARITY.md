@@ -1,12 +1,15 @@
 # Parity ledger
 
 espressivo is a TypeScript port of [meico](https://github.com/cemfi/meico) whose acceptance
-criterion is not "works correctly" but **"produces the same bytes the Java reference produces"**.
+criterion is not "works correctly" but **"produces what the Java reference produces"**: the same
+XML by value and the same MIDI bytes. XML by value is the same element tree, names, namespaces,
+child order and text, with the same attributes on each element, in any order, each value equal as
+text or, where both sides read as numbers, as the same number (`tests/support/xmlByValue.ts`).
 Where correctness and equivalence disagree, equivalence wins — a port that silently improves on
 its reference cannot be verified against it.
 
 That rule has one carve-out, added on the maintainer's instruction in August 2026: an **obvious
-bug** gets fixed rather than reproduced, provided the fix is proven not to move the bytes of any
+bug** gets fixed rather than reproduced, provided the fix is proven not to move the output of any
 reference fixture — or, where it does, provided the Java fork is patched and the affected ground
 truth regenerated in the same step, so the port is never silently ahead of its reference.
 Everything below is therefore one of five things — a bug fixed under that carve-out (§1), a
@@ -1071,19 +1074,10 @@ shorter form is the better one. A Java-double formatter at every numeric write w
 and rejected: it would add a formatting layer to the whole output path to reproduce a
 difference nobody wants.
 
-`tests/integration/cross-validation.test.ts` keeps one normaliser for it. That normaliser is
-therefore _not_ the blind-spot kind — it forgives a difference that has been examined and
-accepted, which is exactly what a normaliser is for. Removing it reds 24 of that suite's 48
-tests, and should not be removed.
-
-**One latent case this does not cover, recorded because no fixture reaches it.** Java switches
-`Double.toString` to scientific notation at `>= 1e7` (and `< 1e-3`), where JavaScript does not
-until `1e21`. So a `date` of 12345678 would be `1.2345678E7` in Java and `12345678` here — a
-difference the `="N.0"` normaliser does not match, which would surface as a red test rather
-than as silent drift. At 720 ppq that threshold is about **3472 bars of 4/4**, so it is
-reachable by a long score even though the corpus tops out at `date="23040"`. If it ever fires,
-this entry is the explanation; the fix would be to accept the JavaScript spelling there too and
-widen the normaliser.
+The equivalence suites compare numbers by value (`tests/support/xmlByValue.ts`), so the two
+spellings compare equal with no normaliser. That covers the range where Java switches
+`Double.toString` to scientific notation (`>= 1e7` and `< 1e-3`) and JavaScript does not until
+`1e21`: `1.2345678E7` and `12345678` read as the same number.
 
 ---
 

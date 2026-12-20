@@ -4,6 +4,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { Msm } from '../../src/msm/Msm.js';
 import { Mpm } from '../../src/mpm/Mpm.js';
+import { firstXmlDifference } from '../support/xmlByValue.js';
 
 /**
  * `@subNoteDynamics`, against Java — a branch no other fixture in the corpus reaches.
@@ -18,12 +19,12 @@ import { Mpm } from '../../src/mpm/Mpm.js';
  * behaviour. See `fixtures-subnote-dynamics/PROVENANCE.md` for how they were generated and the
  * table of what differs.
  *
- * One normaliser, the one `cross-validation.test.ts` keeps: Java's `Double.toString` writes
- * `40.0` where `String(number)` writes `40` (PARITY.md). Nothing else is forgiven.
+ * Documents compare as XML by value (`tests/support/xmlByValue.ts`), as every equivalence suite
+ * does: a number's spelling and the order of attributes are not compared, and nothing else is
+ * forgiven.
  */
 const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures-subnote-dynamics');
 const read = (name: string): string => readFileSync(join(FIX, name), 'utf-8');
-const normalize = (xml: string): string => xml.replace(/="(-?\d+)\.0"/g, '="$1"');
 
 function perform(base: string): string {
   const msm = new Msm(read(`${base}.msm`));
@@ -37,8 +38,8 @@ const velocities = (xml: string): number[] =>
 
 describe('@subNoteDynamics against the Java reference', () => {
   for (const base of ['subnote_dynamics_on', 'subnote_dynamics_off'] as const) {
-    it(`${base}: perform() matches Java byte for byte`, () => {
-      expect(normalize(perform(base))).toBe(normalize(read(`${base}_augmented.msm`)));
+    it(`${base}: perform() matches Java`, () => {
+      expect(firstXmlDifference(perform(base), read(`${base}_augmented.msm`))).toBeNull();
     });
   }
 

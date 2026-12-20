@@ -4,7 +4,7 @@ espressivo is a TypeScript library for creating, fitting, transforming, renderin
 [Music Performance Markup](https://axelberndt.github.io/MPM/). The rendering pipeline is in large
 part a TypeScript-idiomatic port of the Java library [meico](https://github.com/cemfi/meico) by
 Axel Berndt and others. Apart from a few [deliberate differences](PARITY.md), the pipeline is
-[verified](docs/equivalence.md) against meico byte for byte.
+[verified](docs/equivalence.md) against meico: the same XML by value and the same MIDI bytes.
 
 An MEI is converted to an MSM — what is played — and the MPM saying _how_ it is played is yours
 to supply. Grace notes, which take no time and so have no place in an MSM, come back beside it as
@@ -123,7 +123,7 @@ You can find the full API documentation [here](https://pfefferniels.github.io/es
   to the specification's development.
 - **Reference used for verification**: the fork
   [pfefferniels/meico](https://github.com/pfefferniels/meico). It provides the full suite of
-  fixtures used to prove byte-equivalence of the generated outputs.
+  fixtures used to prove the equivalence of the generated outputs.
 
 **Disclosure**: all of the code base was written by agentic AI (Claude Code).
 
@@ -131,7 +131,7 @@ You can find the full API documentation [here](https://pfefferniels.github.io/es
 
 ```sh
 npm run verify        # build, typecheck, ratchets, format check, full suite — the gate
-npm run gate          # the byte surface only: the four equivalence suites — what to iterate on
+npm run gate          # the four equivalence suites alone — what to iterate on
 npm run bench         # rendering benchmark; --check compares against the committed baseline
 npm test              # suite only
 npm run test:coverage # scoped coverage (see vitest.config.ts)

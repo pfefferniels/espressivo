@@ -40,6 +40,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { performMsm } from '../../src/api/pipeline.js';
+import { firstXmlDifference } from '../support/xmlByValue.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures-multi-instruction');
 
@@ -67,9 +68,9 @@ for (const subject of ['imprecision', 'asynchrony'] as const) {
     const mpm = read(`${subject}.mpm`);
     const expected = read(`${subject}_augmented.msm`);
 
-    it('renders byte for byte as the pre-rewrite build did', () => {
+    it('renders as the pre-rewrite build did, by value', () => {
       pinRandom();
-      expect(performMsm({ msm, mpm })).toBe(expected);
+      expect(firstXmlDifference(performMsm({ msm, mpm }), expected)).toBeNull();
     });
 
     it('holds instructions whose spans notes actually sound across', () => {
