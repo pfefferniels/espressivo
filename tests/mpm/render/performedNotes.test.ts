@@ -7,9 +7,12 @@ import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
 import {
   computed,
+  doneAll,
   readPerformedNotes,
   readSeededPerformedNotes,
   readTimeSignatures,
+  revise,
+  reviseAll,
   seedPerformance,
   spelledAs,
   withAppended,
@@ -245,6 +248,73 @@ describe('readSeededPerformedNotes', () => {
     const withoutElement = (notes: readonly PerformedNote[]) =>
       notes.map((row) => ({ ...row, element: null }));
     expect(withoutElement(fused)).toEqual(withoutElement(composed));
+  });
+});
+
+describe('revise and reviseAll', () => {
+  const seeded = readSeededPerformedNotes(
+    mapOf('score', [
+      element('note', { date: '0', duration: '1' }),
+      element('note', { date: '1', duration: '1' }),
+      element('rest', { date: '2' }),
+    ]),
+  );
+  const first = at(seeded, 0);
+
+  it('hands back a row nothing edited as it is', () => {
+    expect(revise(first).done()).toBe(first);
+    expect(doneAll(reviseAll(seeded))).toEqual(seeded);
+    doneAll(reviseAll(seeded)).forEach((row, i) => expect(row).toBe(at(seeded, i)));
+  });
+
+  it('applies every edit to one copy, and writes no row it has handed out', () => {
+    const revision = revise(first);
+    const once = revision.set('durationPerf', computed(2)).append('velocity', computed(3)).done();
+    expect(once).toMatchObject({ durationPerf: computed(2), velocity: computed(3) });
+    const twice = revision.set('velocity', computed(4)).done();
+    expect(once.velocity).toEqual(computed(3));
+    expect(twice).toMatchObject({ durationPerf: computed(2), velocity: computed(4) });
+    expect(first).toMatchObject({ durationPerf: first.duration, velocity: null });
+  });
+
+  it('keeps the append order of a row whose edits do not change it', () => {
+    expect(revise(first).set('durationPerf', computed(2)).done().appended).toBe(first.appended);
+  });
+
+  it('appends where the row has no value and writes in place where it has one', () => {
+    const appended = revise(first).setOrAppend('velocity', computed(1)).done();
+    expect(appended.appended).toEqual([...first.appended, 'velocity']);
+    const inPlace = revise(appended).setOrAppend('velocity', computed(2)).done();
+    expect(inPlace.appended).toBe(appended.appended);
+  });
+
+  // RULE T3: a pass that appends a slot to every row makes one order for each order it started
+  // from, rather than one a row.
+  it('makes one append order per distinct order and slot in a pass', () => {
+    const rows = doneAll(reviseAll(seeded).map((out) => out.append('velocity', computed(1))));
+    expect(new Set(rows.map((row) => row.appended)).size).toBe(
+      new Set(seeded.map((row) => row.appended)).size,
+    );
+    expect(at(rows, 0).appended).toBe(at(rows, 1).appended);
+    expect(at(rows, 0).appended).toEqual(['datePerf', 'durationPerf', 'modified', 'velocity']);
+    expect(at(rows, 2).appended).toEqual(['datePerf', 'modified', 'velocity']);
+  });
+
+  it('makes the right order for each row however many distinct orders a pass meets', () => {
+    const slots = ['velocity', 'detuneCents', 'detuneHz', 'tuningOffset'] as const;
+    // Twelve rows whose orders all differ, more than a pass keeps for reuse.
+    const rows = Array.from({ length: 12 }, (_, i) =>
+      slots
+        .filter((_, bit) => (i & (1 << bit)) !== 0)
+        .reduce((row, slot) => withAppended(row, slot, computed(i)), first),
+    );
+    const edited = doneAll(reviseAll(rows).map((out) => out.append('detuneCents', computed(0))));
+    edited.forEach((row, i) =>
+      expect(row.appended).toEqual([
+        ...at(rows, i).appended.filter((slot) => slot !== 'detuneCents'),
+        'detuneCents',
+      ]),
+    );
   });
 });
 

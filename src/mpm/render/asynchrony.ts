@@ -1,10 +1,11 @@
 import { elementAt } from '../../prelude/index.js';
 import {
   computed,
-  withModifiedBy,
-  withValue,
-  type PerformedNote,
+  modifiedBy,
+  doneAll,
+  reviseAll,
   type PerformedNotes,
+  type Revision,
 } from './performedNotes.js';
 
 /**
@@ -45,43 +46,38 @@ export function asynchronyNotes(
   notes: PerformedNotes,
   spans: readonly AsynchronySpan[],
 ): PerformedNotes {
-  const out = [...notes];
+  // One revision a row: a row's onset and end may be shifted by different spans.
+  const out = reviseAll(notes);
   // the rows still in play; a done row fails both guards of every later span
   let open = out.map((_, row) => row);
   for (const span of spans) {
     const done = new Set<number>();
     for (const row of open) {
-      const note = elementAt(out, row, 'performed note');
-      if (note.date >= span.endDate) break;
-      const { shifted, finished } = shiftedBy(span, note);
-      out[row] = shifted;
-      if (finished) done.add(row);
+      const revision = elementAt(out, row, 'performed note');
+      if (revision.row.date >= span.endDate) break;
+      if (shiftBy(span, revision)) done.add(row);
     }
     if (done.size > 0) open = open.filter((row) => !done.has(row));
   }
-  return out;
+  return doneAll(out);
 }
 
-function shiftedBy(
-  span: AsynchronySpan,
-  note: PerformedNote,
-): { readonly shifted: PerformedNote; readonly finished: boolean } {
-  let shifted = note;
+/** Shift the row `revision` edits by `span`, and answer whether the row is finished with. */
+function shiftBy(span: AsynchronySpan, revision: Revision): boolean {
+  const note = revision.row;
   let startDateMs = 0.0;
   if (note.date >= span.startDate && note.millisecondsDate !== null) {
     startDateMs = Math.max(0.0, note.millisecondsDate.value + span.offset);
-    shifted = withModifiedBy(
-      withValue(shifted, 'millisecondsDate', computed(startDateMs)),
-      span.id,
-    );
+    modifiedBy(revision.set('millisecondsDate', computed(startDateMs)), span.id);
   }
-  if (note.duration === null) return { shifted, finished: true };
+  if (note.duration === null) return true;
   const end = note.duration.value + note.date;
-  if (end >= span.endDate) return { shifted, finished: false };
-  if (end >= span.startDate && shifted.millisecondsDateEnd !== null) {
-    const ms = shifted.millisecondsDateEnd.value + span.offset;
+  if (end >= span.endDate) return false;
+  const { millisecondsDateEnd } = revision.row;
+  if (end >= span.startDate && millisecondsDateEnd !== null) {
+    const ms = millisecondsDateEnd.value + span.offset;
     const clamped = computed(Math.max(ms, startDateMs + 1));
-    shifted = withModifiedBy(withValue(shifted, 'millisecondsDateEnd', clamped), span.id);
+    modifiedBy(revision.set('millisecondsDateEnd', clamped), span.id);
   }
-  return { shifted, finished: true };
+  return true;
 }

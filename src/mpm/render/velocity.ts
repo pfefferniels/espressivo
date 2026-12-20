@@ -4,6 +4,8 @@ import { dynamicsAt, type Dynamics } from '../elements/maps/data/dynamics.js';
 import type { MetricalAccentuation } from '../elements/maps/data/metricalAccentuation.js';
 import {
   computed,
+  doneAll,
+  reviseAll,
   withAppended,
   withRemoved,
   withValue,
@@ -38,7 +40,11 @@ function withVelocity(note: PerformedNote, velocity: Spelled): PerformedNote {
  * `dynamicsMap` in force. O(rows).
  */
 export function defaultVelocities(notes: PerformedNotes): PerformedNotes {
-  return notes.map((note) => (note.isNote ? withVelocity(note, DEFAULT_VELOCITY) : note));
+  return doneAll(
+    reviseAll(notes).map((out) =>
+      out.row.isNote ? out.append('velocity', DEFAULT_VELOCITY) : out,
+    ),
+  );
 }
 
 /** One `<dynamics>` as the velocity pass walks it. */
@@ -68,30 +74,33 @@ export function dynamicsVelocities(
   notes: PerformedNotes,
   spans: readonly DynamicsSpan[],
 ): PerformedNotes {
-  const out = [...notes];
+  // One revision a row, so the rows that take a velocity share the `appended` lists it makes.
+  const out = reviseAll(notes);
   let row = 0;
   for (const { dynamics: d, subNote } of spans) {
     if (subNote) {
       for (; row < out.length; ++row) {
-        const note = elementAt(out, row, 'performed note');
+        const revision = elementAt(out, row, 'performed note');
+        const note = revision.row;
         if (note.date < d.startDate || !note.isNote) continue;
         if (note.date >= d.endDate) break;
-        out[row] = withVelocity(note, DEFAULT_VELOCITY);
+        revision.append('velocity', DEFAULT_VELOCITY);
       }
       continue;
     }
     for (; row < out.length; ++row) {
-      const note = elementAt(out, row, 'performed note');
+      const revision = elementAt(out, row, 'performed note');
+      const note = revision.row;
       if (!note.isNote) continue;
       if (note.date < d.startDate) {
-        out[row] = withVelocity(note, DEFAULT_VELOCITY);
+        revision.append('velocity', DEFAULT_VELOCITY);
         continue;
       }
       if (note.date >= d.endDate) break;
-      out[row] = withVelocity(note, computed(dynamicsAt(d, note.date)));
+      revision.append('velocity', computed(dynamicsAt(d, note.date)));
     }
   }
-  return out;
+  return doneAll(out);
 }
 
 /**

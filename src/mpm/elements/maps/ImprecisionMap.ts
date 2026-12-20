@@ -35,12 +35,12 @@ import { deriveSeed } from '../../RenderOptions.js';
 import {
   computed,
   readPerformedNotes,
+  doneAll,
+  reviseAll,
   spelledAs,
-  withAppended,
-  withValue,
   writePerformedNotes,
-  type PerformedNote,
   type PerformedNotes,
+  type Revision,
 } from '../../render/performedNotes.js';
 
 /**
@@ -936,7 +936,8 @@ export class ImprecisionMap extends GenericMap {
         return notes;
     }
 
-    const out = [...notes];
+    // One revision a row: a tuning offset is appended before its drawn value is written.
+    const out = reviseAll(notes);
     const pendingDurations: { endDate: number; msDateEnd: number; row: number }[] = [];
     const offsets: Offsets = new Map();
     let row = 0;
@@ -981,7 +982,8 @@ export class ImprecisionMap extends GenericMap {
       for (; row < out.length; ++row) {
         // `row` is a cursor that survives the distribution loop around this one, and the
         // `break` below leaves the row that ended this span for the next distribution.
-        const note = elementAt(out, row, 'imprecision target');
+        const revision = elementAt(out, row, 'imprecision target');
+        const note = revision.row;
 
         if (note.date < distribution.startDate) continue;
 
@@ -1037,7 +1039,7 @@ export class ImprecisionMap extends GenericMap {
             let tuning = note.tuningOffset;
             if (tuning === null) {
               tuning = spelledAs('0.0');
-              out[row] = withAppended(note, 'tuningOffset', tuning);
+              revision.append('tuningOffset', tuning);
             }
             offset = { key: random.getValue(index), row, slot: 'tuningOffset', base: tuning.value };
             break;
@@ -1074,12 +1076,14 @@ export class ImprecisionMap extends GenericMap {
 
     if (shakePolyphonicPart) {
       const draws = shakeDraws(ctx, ordinal);
-      if (domain === ImprecisionMap.TIMING) ImprecisionMap.shakeTimingOffsets(offsets, draws, out);
+      // Pitch is a fact of the score, which no edit here changes.
+      if (domain === ImprecisionMap.TIMING)
+        ImprecisionMap.shakeTimingOffsets(offsets, draws, notes);
       else ImprecisionMap.shakeOffsets(offsets, draws);
     }
 
     ImprecisionMap.addOffsetsToRows(offsets, domain, out);
-    return out;
+    return doneAll(out);
   }
 
   /**
@@ -1208,15 +1212,18 @@ export class ImprecisionMap extends GenericMap {
    * negative timestamp — while the other domains are left unclamped, so velocity and tuning may
    * legitimately leave their nominal ranges here and be clamped later by the MIDI export.
    */
-  private static addOffsetsToRows(offsets: Offsets, domain: number, rows: PerformedNote[]): void {
+  private static addOffsetsToRows(
+    offsets: Offsets,
+    domain: number,
+    rows: readonly Revision[],
+  ): void {
     for (const [, entries] of offsets) {
       for (const entry of entries) {
-        const note = elementAt(rows, entry.row, 'offset row');
         const value =
           domain === ImprecisionMap.TIMING
             ? Math.max(0.0, entry.base + entry.key)
             : entry.base + entry.key;
-        rows[entry.row] = withValue(note, entry.slot, computed(value));
+        elementAt(rows, entry.row, 'offset row').set(entry.slot, computed(value));
       }
     }
   }

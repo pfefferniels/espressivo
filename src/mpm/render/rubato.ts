@@ -1,6 +1,6 @@
 import { elementAt } from '../../prelude/index.js';
 import { rubatoAt, type Rubato } from '../elements/maps/data/rubato.js';
-import { computed, withAppended, withValue, type PerformedNotes } from './performedNotes.js';
+import { computed, doneAll, reviseAll, type PerformedNotes } from './performedNotes.js';
 
 /**
  * Rubato over a table of performed notes: the performed dates of every entry under a rubato
@@ -32,27 +32,28 @@ interface PendingEnd {
  * O(rows + rubatos).
  */
 export function rubatoNotes(notes: PerformedNotes, rubatos: readonly Rubato[]): PerformedNotes {
-  const out = [...notes];
+  // One revision a row: a row's onset and end may be warped by different instructions.
+  const out = reviseAll(notes);
   const pending: PendingEnd[] = [];
   let row = 0;
   for (const rd of rubatos) {
     for (; row < out.length; ++row) {
-      let note = elementAt(out, row, 'performed note');
+      const revision = elementAt(out, row, 'performed note');
+      const note = revision.row;
       if (note.date < rd.startDate) continue;
       if (note.date >= rd.endDate || (!rd.loop && note.date >= rd.startDate + rd.frameLength))
         break;
 
       if (note.datePerf !== null)
-        note = withValue(note, 'datePerf', computed(rubatoAt(rd, note.datePerf.value)));
+        revision.set('datePerf', computed(rubatoAt(rd, note.datePerf.value)));
 
       if (note.dateEndPerf !== null) {
         pending.push({ row, endDate: note.dateEndPerf.value });
       } else if (note.durationPerf !== null) {
         const endDate = note.date + note.durationPerf.value;
-        note = withAppended(note, 'dateEndPerf', computed(endDate));
+        revision.append('dateEndPerf', computed(endDate));
         pending.push({ row, endDate });
       }
-      out[row] = note;
     }
 
     // A prefix drain: the entries are date-ordered, so the run that this rubato warps ends at the
@@ -60,13 +61,11 @@ export function rubatoNotes(notes: PerformedNotes, rubatos: readonly Rubato[]): 
     let drained = 0;
     for (const { row: end, endDate } of pending) {
       if (endDate >= rd.endDate || (!rd.loop && endDate >= rd.startDate + rd.frameLength)) break;
-      if (endDate >= rd.startDate) {
-        const note = elementAt(out, end, 'performed note');
-        out[end] = withValue(note, 'dateEndPerf', computed(rubatoAt(rd, endDate)));
-      }
+      if (endDate >= rd.startDate)
+        elementAt(out, end, 'performed note').set('dateEndPerf', computed(rubatoAt(rd, endDate)));
       ++drained;
     }
     if (drained > 0) pending.splice(0, drained);
   }
-  return out;
+  return doneAll(out);
 }

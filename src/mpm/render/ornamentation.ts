@@ -1,11 +1,13 @@
 import {
   computed,
+  doneAll,
+  revise,
+  reviseAll,
   spelledAs,
-  withAppended,
-  withValue,
   type OrnamentMarkers,
   type PerformedNote,
   type PerformedNotes,
+  type Revision,
 } from './performedNotes.js';
 
 /**
@@ -35,34 +37,34 @@ import {
  * those slots changed. O(slots).
  */
 export function ornamentedNote(note: PerformedNote, markers: OrnamentMarkers): PerformedNote {
-  let out = note;
-  if (markers.dynamics !== null && out.velocity !== null)
-    out = withValue(out, 'velocity', computed(out.velocity.value + markers.dynamics));
+  return ornamentNote(revise(note), markers).done();
+}
 
-  if (markers.dateOffset === null || out.datePerf === null) return out;
-  const datePerf = out.datePerf.value;
+/** {@link ornamentedNote} as edits of `out`, which it returns. */
+function ornamentNote(out: Revision, markers: OrnamentMarkers): Revision {
+  // Each step reads a slot no earlier step writes, so `note` answers for the row as it stands.
+  const note = out.row;
+  if (markers.dynamics !== null && note.velocity !== null)
+    out.set('velocity', computed(note.velocity.value + markers.dynamics));
+
+  if (markers.dateOffset === null || note.datePerf === null) return out;
+  const datePerf = note.datePerf.value;
   const offset = markers.dateOffset;
-  out = withValue(out, 'datePerf', computed(datePerf + offset));
+  out.set('datePerf', computed(datePerf + offset));
 
   const { duration } = markers;
   if (duration !== null) {
-    const durationPerf = spelledAs(duration.text);
-    out =
-      out.durationPerf !== null
-        ? withValue(out, 'durationPerf', durationPerf)
-        : withAppended(out, 'durationPerf', durationPerf);
-    const dateEndPerf = computed(datePerf + offset + duration.value);
-    return out.dateEndPerf !== null
-      ? withValue(out, 'dateEndPerf', dateEndPerf)
-      : withAppended(out, 'dateEndPerf', dateEndPerf);
+    out.setOrAppend('durationPerf', spelledAs(duration.text));
+    return out.setOrAppend('dateEndPerf', computed(datePerf + offset + duration.value));
   }
-  if (markers.noteoffShift)
-    return out.dateEndPerf === null
-      ? out
-      : withValue(out, 'dateEndPerf', computed(out.dateEndPerf.value + offset));
-  return out.durationPerf === null
-    ? out
-    : withValue(out, 'durationPerf', computed(out.durationPerf.value - offset));
+  if (markers.noteoffShift) {
+    if (note.dateEndPerf !== null)
+      out.set('dateEndPerf', computed(note.dateEndPerf.value + offset));
+    return out;
+  }
+  if (note.durationPerf !== null)
+    out.set('durationPerf', computed(note.durationPerf.value - offset));
+  return out;
 }
 
 /**
@@ -73,7 +75,11 @@ export function ornamentedNote(note: PerformedNote, markers: OrnamentMarkers): P
  * `dateEndPerf` and `appended` changed. O(rows).
  */
 export function ornamentNotes(notes: PerformedNotes): PerformedNotes {
-  return notes.map((note) => (note.ornament === null ? note : ornamentedNote(note, note.ornament)));
+  return doneAll(
+    reviseAll(notes).map((out) =>
+      out.row.ornament === null ? out : ornamentNote(out, out.row.ornament),
+    ),
+  );
 }
 
 /**
@@ -100,30 +106,33 @@ export function ornamentedInMilliseconds(
   note: PerformedNote,
   markers: OrnamentMarkers,
 ): PerformedNote {
-  if (note.millisecondsDate === null) return note;
+  return ornamentInMilliseconds(revise(note), markers).done();
+}
+
+/** {@link ornamentedInMilliseconds} as edits of `out`, which it returns. */
+function ornamentInMilliseconds(out: Revision, markers: OrnamentMarkers): Revision {
+  const note = out.row;
+  if (note.millisecondsDate === null) return out;
   const millisecondsDate = note.millisecondsDate.value;
-  let out = note;
+  // Only the onset is written before the end is read, so `note` answers for the end throughout.
+  const end = note.millisecondsDateEnd;
   let offset = 0.0;
   if (markers.millisecondsDateOffset !== null) {
     offset = markers.millisecondsDateOffset;
-    out = withValue(out, 'millisecondsDate', computed(millisecondsDate + offset));
+    out.set('millisecondsDate', computed(millisecondsDate + offset));
   }
-  const endBefore = out.millisecondsDateEnd;
-  if (markers.millisecondsFromEndOffset !== null && endBefore !== null) {
-    const fromEnd = endBefore.value + markers.millisecondsFromEndOffset;
+  if (markers.millisecondsFromEndOffset !== null && end !== null) {
+    const fromEnd = end.value + markers.millisecondsFromEndOffset;
     offset = fromEnd - millisecondsDate;
-    out = withValue(out, 'millisecondsDate', computed(fromEnd));
+    out.set('millisecondsDate', computed(fromEnd));
   }
 
-  const end = out.millisecondsDateEnd;
   if (markers.millisecondsDuration !== null) {
     const dateEnd = computed(millisecondsDate + offset + markers.millisecondsDuration);
-    return end !== null
-      ? withValue(out, 'millisecondsDateEnd', dateEnd)
-      : withAppended(out, 'millisecondsDateEnd', dateEnd);
+    return out.setOrAppend('millisecondsDateEnd', dateEnd);
   }
   if (markers.noteoffShift && end !== null)
-    return withValue(out, 'millisecondsDateEnd', computed(end.value + offset));
+    out.set('millisecondsDateEnd', computed(end.value + offset));
   return out;
 }
 
@@ -135,7 +144,9 @@ export function ornamentedInMilliseconds(
  * `millisecondsDateEnd` and `appended` changed. O(rows).
  */
 export function ornamentMilliseconds(notes: PerformedNotes): PerformedNotes {
-  return notes.map((note) =>
-    note.ornament === null ? note : ornamentedInMilliseconds(note, note.ornament),
+  return doneAll(
+    reviseAll(notes).map((out) =>
+      out.row.ornament === null ? out : ornamentInMilliseconds(out, out.row.ornament),
+    ),
   );
 }

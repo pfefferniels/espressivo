@@ -203,42 +203,156 @@ export interface PerformedNote extends PerformedValues {
  */
 export type PerformedNotes = readonly PerformedNote[];
 
-/**
- * `note` with `slot` written in place, as `Attribute.setValue` writes: the value changes and the
- * attribute keeps its position.
- *
- * Precondition: `note[slot]` and `value` are not null, as `setValue` needs an attribute to write.
- * Postcondition: `note` with `slot` replaced. O(fields).
- */
-export function withValue<S extends Slot>(
-  note: PerformedNote,
-  slot: S,
-  value: NonNullable<PerformedValues[S]>,
-): PerformedNote {
-  return { ...note, [slot]: value };
+type Draft = { -readonly [K in keyof PerformedNote]: PerformedNote[K] };
+
+/** `order` with `slot` moved, or added, to its end, as `Element.addAttribute` moves it. */
+function appendedTo(order: readonly Slot[], slot: Slot): readonly Slot[] {
+  return [...order.filter((s) => s !== slot), slot];
+}
+
+/** `order` without `slot`, as `Element.removeAttribute` leaves the rest. */
+function removedFrom(order: readonly Slot[], slot: Slot): readonly Slot[] {
+  return order.filter((s) => s !== slot);
+}
+
+/** One edit of an append order {@link AppendOrders} has made: `to` is `from` after it. */
+interface MadeOrder {
+  readonly from: readonly Slot[];
+  readonly slot: Slot;
+  readonly to: readonly Slot[];
 }
 
 /**
- * `note` with `slot` appended, as `Element.addAttribute` appends: the value changes and the
- * attribute moves behind every other, whether or not the element carried it before.
- *
- * Postcondition: `note` with `slot` replaced and last in `appended`. O(fields + slots).
+ * The append orders one pass makes, each kept for reuse: the rows of a table share a handful of
+ * orders, so the rows that append the same slot to the same order share the order that results.
+ * Owned by the revisions of one {@link reviseAll}, and dropped with them.
  */
-export function withAppended<S extends Slot>(
-  note: PerformedNote,
-  slot: S,
-  value: NonNullable<PerformedValues[S]>,
-): PerformedNote {
-  return { ...note, [slot]: value, appended: [...note.appended.filter((s) => s !== slot), slot] };
+class AppendOrders {
+  // Short lists rather than maps: a map keyed by an array hashes the array's identity in the
+  // runtime on every lookup. Bounded, so a table whose rows each hold an order of their own costs
+  // a copy a row rather than a scan of every order made before.
+  private static readonly KEPT = 8;
+  private readonly appends: MadeOrder[] = [];
+  private readonly removals: MadeOrder[] = [];
+
+  /** {@link appendedTo}, reusing an order made for the same order and slot. O(slots). */
+  appended(order: readonly Slot[], slot: Slot): readonly Slot[] {
+    return AppendOrders.made(this.appends, order, slot, appendedTo);
+  }
+
+  /** {@link removedFrom}, reusing an order made for the same order and slot. O(slots). */
+  removed(order: readonly Slot[], slot: Slot): readonly Slot[] {
+    return AppendOrders.made(this.removals, order, slot, removedFrom);
+  }
+
+  private static made(
+    made: MadeOrder[],
+    from: readonly Slot[],
+    slot: Slot,
+    make: (order: readonly Slot[], slot: Slot) => readonly Slot[],
+  ): readonly Slot[] {
+    const known = made.find((m) => m.from === from && m.slot === slot);
+    if (known !== undefined) return known.to;
+    const to = make(from, slot);
+    if (made.length === AppendOrders.KEPT) made.shift();
+    made.push({ from, slot, to });
+    return to;
+  }
 }
 
 /**
- * `note` without `slot`, as `Element.removeAttribute` leaves an element.
+ * One pass's edits of one row, made as `Attribute.setValue`, `Element.addAttribute` and
+ * `Element.removeAttribute` make them on the entry, on one private copy of the row that
+ * {@link Revision.done} hands out: a pass that writes several slots of a row copies it once, and a
+ * row it writes nothing to is handed back as it is.
  *
- * Postcondition: `note` with `slot` null and not in `appended`. O(fields + slots).
+ * Invariant: no row this has handed out is written again, and no `appended` list is written at
+ * all: an edit that changes one makes a new one, or takes the one an earlier row of the same
+ * {@link reviseAll} made for the same edit.
  */
-export function withRemoved(note: PerformedNote, slot: Slot): PerformedNote {
-  return { ...note, [slot]: null, appended: note.appended.filter((s) => s !== slot) };
+export class Revision {
+  private draft: Draft | null = null;
+
+  /** Precondition: `base` is a row nothing else edits through this revision. */
+  constructor(
+    private base: PerformedNote,
+    private readonly orders: AppendOrders | null,
+  ) {}
+
+  /** The row with every edit so far. */
+  get row(): PerformedNote {
+    return this.draft ?? this.base;
+  }
+
+  /** `slot` written in place: the value changes and the attribute keeps its position. */
+  set<S extends Slot>(slot: S, value: NonNullable<PerformedValues[S]>): this {
+    writeSlot(this.edit(), slot, value);
+    return this;
+  }
+
+  /** `slot` appended: the value changes and the attribute moves behind every other. */
+  append<S extends Slot>(slot: S, value: NonNullable<PerformedValues[S]>): this {
+    const draft = this.edit();
+    writeSlot(draft, slot, value);
+    draft.appended =
+      this.orders === null
+        ? appendedTo(draft.appended, slot)
+        : this.orders.appended(draft.appended, slot);
+    return this;
+  }
+
+  /** `slot` written in place where the row has it, appended where not. */
+  setOrAppend<S extends Slot>(slot: S, value: NonNullable<PerformedValues[S]>): this {
+    return slotValue(this.row, slot) === null ? this.append(slot, value) : this.set(slot, value);
+  }
+
+  /** `slot` removed, with its place among the appended slots. */
+  remove(slot: Slot): this {
+    const draft = this.edit();
+    writeSlot(draft, slot, null);
+    if (draft.appended.includes(slot))
+      draft.appended =
+        this.orders === null
+          ? removedFrom(draft.appended, slot)
+          : this.orders.removed(draft.appended, slot);
+    return this;
+  }
+
+  /**
+   * The row with every edit so far, which nothing writes again: a later edit through this
+   * revision copies it first. O(1).
+   */
+  done(): PerformedNote {
+    const row = this.row;
+    this.base = row;
+    this.draft = null;
+    return row;
+  }
+
+  private edit(): Draft {
+    this.draft ??= { ...this.base };
+    return this.draft;
+  }
+}
+
+/** A {@link Revision} of `note`, which copies it at its first edit. O(1). */
+export function revise(note: PerformedNote): Revision {
+  return new Revision(note, null);
+}
+
+/**
+ * A {@link Revision} of each row of `notes`, in order, for one pass over the table: the revisions
+ * share the `appended` lists their edits make, so a pass that appends a slot to every row makes
+ * one list per distinct list it started from rather than one a row. O(rows).
+ */
+export function reviseAll(notes: PerformedNotes): Revision[] {
+  const orders = new AppendOrders();
+  return notes.map((note) => new Revision(note, orders));
+}
+
+/** Every revision's row, as {@link Revision.done} hands it out. O(rows). */
+export function doneAll(revisions: readonly Revision[]): PerformedNotes {
+  return revisions.map((revision) => revision.done());
 }
 
 /**
@@ -310,6 +424,98 @@ function slotAttribute(slot: Slot): string {
     default:
       return assertNever(slot, 'slot');
   }
+}
+
+/**
+ * `draft` with `slot` set to `value`, by the switch {@link slotValue} reads by.
+ *
+ * Precondition: `value` is of `slot`'s type, a string for `modified` and a {@link Spelled} for
+ * every other slot, or null; {@link Revision}'s signatures hold it to that.
+ */
+function writeSlot(draft: Draft, slot: Slot, value: Spelled | string | null): void {
+  if (slot === 'modified') {
+    draft.modified = value as string | null;
+    return;
+  }
+  const spelled = value as Spelled | null;
+  switch (slot) {
+    case 'datePerf':
+      draft.datePerf = spelled;
+      return;
+    case 'durationPerf':
+      draft.durationPerf = spelled;
+      return;
+    case 'dateEndPerf':
+      draft.dateEndPerf = spelled;
+      return;
+    case 'velocity':
+      draft.velocity = spelled;
+      return;
+    case 'articulationAbsoluteDelayMs':
+      draft.articulationAbsoluteDelayMs = spelled;
+      return;
+    case 'articulationAbsoluteDurationMs':
+      draft.articulationAbsoluteDurationMs = spelled;
+      return;
+    case 'articulationAbsoluteDurationChangeMs':
+      draft.articulationAbsoluteDurationChangeMs = spelled;
+      return;
+    case 'detuneCents':
+      draft.detuneCents = spelled;
+      return;
+    case 'detuneHz':
+      draft.detuneHz = spelled;
+      return;
+    case 'millisecondsDate':
+      draft.millisecondsDate = spelled;
+      return;
+    case 'millisecondsDateEnd':
+      draft.millisecondsDateEnd = spelled;
+      return;
+    case 'tuningOffset':
+      draft.tuningOffset = spelled;
+      return;
+    default:
+      assertNever(slot, 'slot');
+  }
+}
+
+/**
+ * `note` with `slot` written in place, as `Attribute.setValue` writes: the value changes and the
+ * attribute keeps its position.
+ *
+ * Precondition: `note[slot]` and `value` are not null, as `setValue` needs an attribute to write.
+ * Postcondition: `note` with `slot` replaced. O(fields).
+ */
+export function withValue<S extends Slot>(
+  note: PerformedNote,
+  slot: S,
+  value: NonNullable<PerformedValues[S]>,
+): PerformedNote {
+  return revise(note).set(slot, value).done();
+}
+
+/**
+ * `note` with `slot` appended, as `Element.addAttribute` appends: the value changes and the
+ * attribute moves behind every other, whether or not the element carried it before.
+ *
+ * Postcondition: `note` with `slot` replaced and last in `appended`. O(fields + slots).
+ */
+export function withAppended<S extends Slot>(
+  note: PerformedNote,
+  slot: S,
+  value: NonNullable<PerformedValues[S]>,
+): PerformedNote {
+  return revise(note).append(slot, value).done();
+}
+
+/**
+ * `note` without `slot`, as `Element.removeAttribute` leaves an element.
+ *
+ * Postcondition: `note` with `slot` null and not in `appended`. O(fields + slots).
+ */
+export function withRemoved(note: PerformedNote, slot: Slot): PerformedNote {
+  return revise(note).remove(slot).done();
 }
 
 /** The `appended` of every row as read: shared, as no edit writes an `appended` list in place. */
@@ -519,16 +725,20 @@ export function firstRowsById(notes: PerformedNotes): ReadonlyMap<string, Perfor
  * spaces, written in place, or appended where the entry has no `modified`. O(list).
  */
 export function withModifiedBy(note: PerformedNote, id: string | null): PerformedNote {
-  if (id === null || id === '') return note;
-  const ids = (note.modified ?? '')
+  return modifiedBy(revise(note), id).done();
+}
+
+/** {@link withModifiedBy} as an edit of `revision`, which it returns. O(list). */
+export function modifiedBy(revision: Revision, id: string | null): Revision {
+  if (id === null || id === '') return revision;
+  const { modified } = revision.row;
+  const ids = (modified ?? '')
     .trim()
     .split(/\s+/)
     .filter((s) => s !== '');
-  if (ids.includes(id)) return note;
+  if (ids.includes(id)) return revision;
   const text = [...ids, id].join(' ');
-  return note.modified === null
-    ? withAppended(note, 'modified', text)
-    : withValue(note, 'modified', text);
+  return modified === null ? revision.append('modified', text) : revision.set('modified', text);
 }
 
 /**
