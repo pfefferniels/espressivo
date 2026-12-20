@@ -82,14 +82,15 @@ describe('an entry the record does not find', () => {
 });
 
 describe('a generated note', () => {
-  it("inherits its principal's fields and no attribute the record does not model", () => {
+  it("inherits its principal's fields and the attributes the record does not model", () => {
     const [msm, mpm] = ['msm', 'mpm'].map((ext) => fixture(`fixtures-v3/atend-ms.${ext}`));
     const tagged = edited(msm!, '<note xml:id="P"', '<note staff="1" velocity="90" xml:id="P"');
     const generated = [...performMsm({ msm: tagged, mpm: mpm! }).matchAll(/<note [^>]*>/g)]
       .map(([note]) => note)
       .filter((note) => note.includes('ornament.generated'));
     expect(generated).toHaveLength(3);
-    expect(generated.filter((note) => note.includes('staff='))).toEqual([]);
+    // meico copies the principal's element, so every generated note keeps its `@staff`
+    expect(generated.filter((note) => note.includes('staff="1"'))).toHaveLength(3);
   });
 });
 
