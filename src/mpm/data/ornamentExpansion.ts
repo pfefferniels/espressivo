@@ -39,7 +39,7 @@
  */
 
 import type { NoteOrder, RepeatGroup } from './noteOrder.js';
-import { elementAt } from '../../../../prelude/index.js';
+import { elementAt } from '../../prelude/index.js';
 
 /** The `list` variant of the AST — the only `note.order` shape this module expands. */
 export type NoteOrderList = Extract<NoteOrder, { kind: 'list' }>;

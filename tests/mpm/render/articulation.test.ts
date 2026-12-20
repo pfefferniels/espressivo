@@ -4,7 +4,7 @@ import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { ArticulationDef } from '../../../src/mpm/elements/styles/defs/ArticulationDef.js';
-import { type Articulation } from '../../../src/mpm/elements/maps/data/articulation.js';
+import { type Articulation } from '../../../src/mpm/data/articulation.js';
 import {
   NEUTRAL_ARTICULATION_MODIFIERS,
   type ArticulationModifiers,

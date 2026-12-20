@@ -4,7 +4,7 @@ import { genericMapOf } from '../../render/msmTables.js';
 import { DYNAMICS_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import type { Dynamics } from './data/dynamics.js';
+import type { Dynamics } from '../../data/dynamics.js';
 import { discard, elementAt, replay, type Report } from '../../../prelude/index.js';
 import {
   readPerformedNotes,

@@ -4,7 +4,7 @@ import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { ACCENTUATION_PATTERN_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import type { MetricalAccentuation } from './data/metricalAccentuation.js';
+import type { MetricalAccentuation } from '../../data/metricalAccentuation.js';
 import {
   readPerformedNotes,
   readTimeSignatures,

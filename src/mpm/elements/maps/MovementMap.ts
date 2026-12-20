@@ -4,7 +4,7 @@ import { genericMapOf } from '../../render/msmTables.js';
 import { MOVEMENT_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import type { Movement } from './data/movement.js';
+import type { Movement } from '../../data/movement.js';
 import { discard, elementAt, replay, type Report } from '../../../prelude/index.js';
 import type { RenderContext } from '../../RenderOptions.js';
 import type { Normalized } from '../../../units.js';

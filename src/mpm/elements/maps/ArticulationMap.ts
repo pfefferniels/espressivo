@@ -5,7 +5,7 @@ import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { ARTICULATION_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import type { Articulation } from './data/articulation.js';
+import type { Articulation } from '../../data/articulation.js';
 import {
   readPerformedNotes,
   writePerformedNotes,

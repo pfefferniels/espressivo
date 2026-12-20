@@ -18,7 +18,7 @@ import type { MapRecord, MovementRecord } from '../record/document.js';
 import { lenientValue, parsedNumber } from '../../fields/read.js';
 import { MOVEMENT_TABLE } from '../record/tables.js';
 import { orderedEntriesOf } from '../record/view.js';
-import { movementSegment, resolveMovement, type Movement } from '../elements/maps/data/movement.js';
+import { movementSegment, resolveMovement, type Movement } from '../data/movement.js';
 import type { MsmEntryRecord, MsmMapRecord } from '../../msm/record/document.js';
 import { msmEntry } from '../../msm/record/xml.js';
 import { DEFAULT_MOVEMENT_SAMPLE_MAX_STEP, type RenderContext } from '../RenderOptions.js';

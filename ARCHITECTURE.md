@@ -48,8 +48,9 @@ up. A module imports from its own directory and from the layers named for it, no
 - read: `src/mpm/read/`, the rules over values and texts the record's readings apply: the
   articulation precedence, the v3 temporal values, the ornament frame's names, defaults, clamps
   and clocks, the `@note.order` grammar, a pool note's pitch and the repeat count, and
-  MSM-part-to-MPM-part matching; and the readings of the MSM record an MPM reading corresponds
-  against: an MSM part's identity and the MSM facts. Imports leaves, the MSM record and
+  MSM-part-to-MPM-part matching; the readings of the MSM record an MPM reading corresponds
+  against: an MSM part's identity and the MSM facts; and the cubic Bézier the curve-shaped
+  instructions transition along (`bezier.ts`). Imports leaves, the MSM record and
   `src/mpm/names.ts`.
 - record: `src/mpm/record/`, an MPM document as an immutable value (`document.ts`), the attribute
   tables of every element kind it models (`tables.ts`), its XML adapter (`readMpm` and `writeMpm`
@@ -60,7 +61,8 @@ up. A module imports from its own directory and from the layers named for it, no
 - msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above. The MSM
   record, `src/msm/record/` (the document as a value in `document.ts`, its attribute tables in
   `tables.ts`, its XML adapter `readMsm` and `writeMsm` in `xml.ts`), imports leaves only.
-- mpm: `src/mpm/`. Imports leaves, read, record, midi and msm.
+- mpm: `src/mpm/`, with the instruction data records in `src/mpm/data/`. Imports leaves, read,
+  record, midi and msm.
 - mei: `src/mei/`. Imports leaves, midi, msm and mpm.
 - expression: `src/expression/`. Imports leaves other than every `src/xml/` module but
   `errors.ts`, record, the read modules whose rules over values and texts it shares
@@ -69,8 +71,8 @@ up. A module imports from its own directory and from the layers named for it, no
 - comparison: `src/comparison/`. Imports leaves other than `src/music/`, `src/units.ts` and every
   `src/xml/` module but `errors.ts`, record, the read modules whose rules over values and texts
   it shares (`articulation`, `frame`, `msmFacts`, `ornament`, `parts`, `temporalValue`), the
-  expression layer, `src/mpm/names.ts` and `src/mpm/elements/maps/data/bezier.ts`. It holds no
-  element: it reads records.
+  expression layer, `src/mpm/names.ts` and the Bézier math of `src/mpm/read/bezier.ts`. It holds
+  no element: it reads records.
 - api: `src/api/`, the facade. It has no zone and may import any layer; no layer imports it, and
   the comparison zone forbids it by name.
 - barrel: `src/index.ts`. Re-exports the facade, the MPM record surface (the record, its XML
@@ -220,9 +222,9 @@ RULE C2 (no static-only classes). A class with only static members is a module o
 `@typescript-eslint/no-extraneous-class`, in the `strict` preset, holds the count at zero.
 
 RULE C3 (instruction data are records). An MPM instruction's data is a `readonly` record in
-`src/mpm/elements/maps/data/`, read by its map's `get<X>DataOf` and written from an `Add<X>Options`
-object. A kind's attribute table (`src/mpm/record/tables.ts`, over the codecs and derived functions
-of `src/xml/attributeTable.ts`) names each attribute once, with its codec and write order; `add<X>`,
+`src/mpm/data/`, read by its map's `get<X>DataOf` and written from an `Add<X>Options` object. A
+kind's attribute table (`src/mpm/record/tables.ts`, over the codecs and derived functions of
+`src/xml/attributeTable.ts`) names each attribute once, with its codec and write order; `add<X>`,
 `get<X>OptionsOf` and `update<X>At` derive from it, and `get<X>DataOf` takes its names and decoders
 from it, except the two readers the render passes share, ornamentation's and imprecision's
 `parseDistribution`. A row states what absence means: a `writeDefault` written for an undefined

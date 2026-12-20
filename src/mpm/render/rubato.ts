@@ -4,7 +4,7 @@ import type { MapRecord } from '../record/document.js';
 import type { Field } from '../../fields/fields.js';
 import { lenientValue } from '../../fields/read.js';
 import { RUBATO_TABLE } from '../record/tables.js';
-import { resolveRubato, rubatoAt, type Rubato } from '../elements/maps/data/rubato.js';
+import { resolveRubato, rubatoAt, type Rubato } from '../data/rubato.js';
 import { mapReadingOf, nextDatesOf } from './mapReading.js';
 import { styleDefinitions, type RenderScope } from './scope.js';
 import { doneAll, revise, type PerformedNotes } from './performedNotes.js';

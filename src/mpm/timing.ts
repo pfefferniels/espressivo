@@ -45,7 +45,7 @@ import {
   tempoAt,
   type Tempo as ResolvedTempo,
   type TempoLevel,
-} from './elements/maps/data/tempo.js';
+} from './data/tempo.js';
 
 export interface WithEndDate {
   endDate: number;

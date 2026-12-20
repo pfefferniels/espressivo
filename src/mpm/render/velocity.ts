@@ -6,8 +6,8 @@ import { ACCENTUATION_PATTERN_TABLE } from '../record/tables.js';
 import { mapReadingOf, nextDatesOf } from './mapReading.js';
 import { styleDefinitions, type RenderScope } from './scope.js';
 import { MissingNodeError } from '../../xml/errors.js';
-import { dynamicsAt, type Dynamics } from '../elements/maps/data/dynamics.js';
-import type { MetricalAccentuation } from '../elements/maps/data/metricalAccentuation.js';
+import { dynamicsAt, type Dynamics } from '../data/dynamics.js';
+import type { MetricalAccentuation } from '../data/metricalAccentuation.js';
 import {
   doneAll,
   revise,

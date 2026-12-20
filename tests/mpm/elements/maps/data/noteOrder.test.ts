@@ -5,7 +5,7 @@ import {
   formatNoteOrderPerf,
   MAX_NOTE_ORDER_WARNINGS,
   type NoteOrder,
-} from '../../../../../src/mpm/elements/maps/data/noteOrder.js';
+} from '../../../../../src/mpm/data/noteOrder.js';
 
 type NoteOrderList = Extract<NoteOrder, { kind: 'list' }>;
 

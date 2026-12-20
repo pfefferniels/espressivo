@@ -30,7 +30,8 @@ import {
 import type { OrderedEntry } from '../record/view.js';
 import { noteOrderList } from '../read/ornament.js';
 import type { GenericMap } from '../elements/maps/GenericMap.js';
-import { applyOrnament, type Ornament } from '../elements/maps/data/ornament.js';
+import { applyOrnament } from '../elements/maps/data/ornament.js';
+import { type Ornament } from '../data/ornament.js';
 import {
   chordPrincipal,
   chordSpacing,

@@ -244,31 +244,27 @@ const LAYER_ZONES = [
     // scale-space maps `T` live in `expression/transforms.ts` so they sit beside the closed
     // forms they are property-tested against, and comparison is their only consumer.
     //
-    // Four carve-outs, all narrow, all measured:
+    // Three carve-outs, all narrow, all measured:
     //   - `mpm/names.js`, exactly as the expression zone carves it out — the format's
     //     spelling, from a leaf that imports nothing.
     //   - `mpm/record/*`, the MPM record the comparison reads, and its XML adapter.
-    //   - six modules of `mpm/read/`, for what they hold besides their element readers: rules
-    //     over values and texts (`articulation`, `frame`, `ornament`, `temporalValue`) and the
-    //     MSM facts and part identities (`msmFacts`, `parts`), which read the MSM record. With
-    //     `src/xml/` and `src/msm/` closed, but for the XML errors, the comparison holds no
-    //     element to hand any reader: it reads records only, the facade reading the MSM text
-    //     into its facts.
-    //   - `mpm/elements/maps/data/bezier.js`, the ideal-curve math the dynamics and pedal
-    //     comparisons measure against rather than transliterating another copy of. Safe for
-    //     the same reason: it imports nothing, so it drags in neither `Mpm.js` nor the map
-    //     modules.
+    //   - seven modules of `mpm/read/`, for what they hold besides their element readers: rules
+    //     over values and texts (`articulation`, `frame`, `ornament`, `temporalValue`), the MSM
+    //     facts and part identities (`msmFacts`, `parts`), which read the MSM record, and
+    //     `bezier`, the ideal-curve math the dynamics and pedal comparisons measure against
+    //     rather than transliterating another copy of. With `src/xml/` and `src/msm/` closed, but
+    //     for the XML errors, the comparison holds no element to hand any reader: it reads
+    //     records only, the facade reading the MSM text into its facts.
     //
     // The staircase of alternating negations is required, not decorative. This rule matches
     // with gitignore semantics (`no-restricted-imports.js:311`), and gitignore cannot
     // re-include a file whose parent directory is excluded: a single negation,
-    // `!**/mpm/elements/maps/data/bezier.js`, is silently inert under `**/mpm/**`.
-    // Re-including each ancestor and re-excluding its contents is gitignore's own idiom for
-    // "everything under here except this one file". Verified by negative control: the bezier
-    // import is allowed while `mpm/Mpm.js`, `mpm/elements/GenericMap.js`,
-    // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/tempo.js` still error, and
-    // `mpm/record/view.js`, `mpm/read/frame.js` and `xml/errors.js` are allowed while
-    // `mpm/read/ornamentPool.js`, `msm/record/xml.js` and `xml/XomTypes.js` error.
+    // `!**/mpm/read/bezier.js`, is silently inert under `**/mpm/**`. Re-including the directory
+    // and re-excluding its contents is gitignore's own idiom for "everything under here except
+    // these files". Verified by negative control: `mpm/read/bezier.js`, `mpm/record/view.js`,
+    // `mpm/read/frame.js` and `xml/errors.js` are allowed while `mpm/data/tempo.js`,
+    // `mpm/render/perform.js`, `mpm/read/ornamentPool.js`, `msm/record/xml.js` and
+    // `xml/XomTypes.js` error.
     forbidden: [
       '**/api/**',
       '**/midi/**',
@@ -288,24 +284,18 @@ const LAYER_ZONES = [
       '!**/mpm/read',
       '**/mpm/read/*',
       '!**/mpm/read/articulation.js',
+      '!**/mpm/read/bezier.js',
       '!**/mpm/read/frame.js',
       '!**/mpm/read/msmFacts.js',
       '!**/mpm/read/ornament.js',
       '!**/mpm/read/parts.js',
       '!**/mpm/read/temporalValue.js',
-      '!**/mpm/elements',
-      '**/mpm/elements/*',
-      '!**/mpm/elements/maps',
-      '**/mpm/elements/maps/*',
-      '!**/mpm/elements/maps/data',
-      '**/mpm/elements/maps/data/*',
-      '!**/mpm/elements/maps/data/bezier.js',
     ],
     why:
       'src/comparison/** reads the records of two MPM documents and writes none: it may use ' +
       'src/xml/errors.ts, src/supplementary/**, src/expression/** (the forward scale-space ' +
       'maps), the MPM name constants, the MPM record in src/mpm/record/**, the value rules of ' +
-      'six raw readers in src/mpm/read/** and the dependency-free Bézier math, and nothing ' +
+      'six raw readers in src/mpm/read/** and its dependency-free Bézier math, and nothing ' +
       'else: no element and no XML tree. The ban ' +
       'on the renderer classes is the same one the expression zone carries and for the same ' +
       'reason — `new Mpm(text)` runs the mutating def parsers in its CONSTRUCTOR, so merely ' +

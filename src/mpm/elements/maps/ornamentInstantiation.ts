@@ -9,12 +9,13 @@ import {
   zipWith,
   type Report,
 } from '../../../prelude/index.js';
-import { parseNoteOrder } from './data/noteOrder.js';
-import { expandOrnament } from './data/ornamentExpansion.js';
+import { parseNoteOrder } from '../../data/noteOrder.js';
+import { expandOrnament } from '../../data/ornamentExpansion.js';
 import { NoteOffShift } from '../styles/defs/TemporalSpread.js';
 import type { GenericMap } from './GenericMap.js';
-import { applyGeneratedOrnament, principalNoteId, type Ornament } from './data/ornament.js';
-import type { NoteOrderList, PitchSpec, ResolvedNote, Slot } from './data/ornamentExpansion.js';
+import { applyGeneratedOrnament } from './data/ornament.js';
+import { principalNoteId, type Ornament } from '../../data/ornament.js';
+import type { NoteOrderList, PitchSpec, ResolvedNote, Slot } from '../../data/ornamentExpansion.js';
 import type { OrnamentAlignment } from '../styles/defs/TemporalSpread.js';
 import type { TemporalValue } from '../../read/temporalValue.js';
 import {

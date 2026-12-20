@@ -22,7 +22,7 @@ import {
   type Tempo,
   type TempoLevel,
   type TransitioningTempo,
-} from '../elements/maps/data/tempo.js';
+} from '../data/tempo.js';
 import { levelValue, mapReadingOf, nextDatesOf } from './mapReading.js';
 import type { RenderScope } from './scope.js';
 import {

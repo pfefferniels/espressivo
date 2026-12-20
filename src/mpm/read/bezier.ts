@@ -10,7 +10,7 @@
  * reassociating it changes rendered values, and in {@link tForDate} it can also change the
  * binary search's iteration count.
  */
-import { elementAt } from '../../../../prelude/index.js';
+import { elementAt } from '../../prelude/index.js';
 
 /**
  * One sampled point of a curve: `[date, value]` — Java's `double[2]`.

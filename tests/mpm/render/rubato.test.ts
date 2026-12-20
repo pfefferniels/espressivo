@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
-import { rubatoAt, type Rubato } from '../../../src/mpm/elements/maps/data/rubato.js';
+import { rubatoAt, type Rubato } from '../../../src/mpm/data/rubato.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
 import { firstEntryDifference, performedEntries } from '../../support/performedEntries.js';

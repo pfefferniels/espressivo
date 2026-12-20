@@ -21,7 +21,7 @@ import {
 import { dynamicsDistance } from '../../src/comparison/dynamicsDistance.js';
 import { refinementGridTicks } from '../../src/comparison/window.js';
 import { DYNAMICS_JND_NEPERS } from '../../src/comparison/registry.js';
-import { innerControlPointsXPositions, tForDate } from '../../src/mpm/elements/maps/data/bezier.js';
+import { innerControlPointsXPositions, tForDate } from '../../src/mpm/read/bezier.js';
 import { integrateAbsolute } from '../../src/comparison/quadrature.js';
 import { compareMpm } from '../../src/api/index.js';
 

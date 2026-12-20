@@ -81,7 +81,7 @@ import {
   type NonEmptyArray,
 } from '../prelude/index.js';
 import { coveringSegmentAt } from './segments.js';
-import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
+import { innerControlPointsXPositions } from '../mpm/read/bezier.js';
 import type { MovementRecord } from '../mpm/record/document.js';
 import { parsedNumber } from '../fields/read.js';
 import { MOVEMENT_MAP } from '../mpm/names.js';

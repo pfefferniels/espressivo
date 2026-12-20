@@ -5,12 +5,12 @@ import {
   OrnamentationMap,
   type AddOrnamentOptions,
 } from '../../../src/mpm/elements/maps/OrnamentationMap.js';
+import { applyOrnament } from '../../../src/mpm/elements/maps/data/ornament.js';
 import {
-  applyOrnament,
   NO_V3_ORNAMENT_FIELDS,
   principalNoteId,
   type Ornament,
-} from '../../../src/mpm/elements/maps/data/ornament.js';
+} from '../../../src/mpm/data/ornament.js';
 import { OrnamentNote } from '../../../src/mpm/elements/maps/data/OrnamentNote.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { chordSpacing } from '../../../src/mpm/elements/maps/ornamentInstantiation.js';

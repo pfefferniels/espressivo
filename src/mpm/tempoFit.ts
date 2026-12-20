@@ -24,7 +24,7 @@
  * (widen the span, scale the tempi, leave the instruction alone) is a decision about the
  * document being written and not about this curve.
  */
-import { tempoAt, type Tempo as ResolvedTempo } from './elements/maps/data/tempo.js';
+import { tempoAt, type Tempo as ResolvedTempo } from './data/tempo.js';
 import { millisecondsAt, resolveSpan } from './timing.js';
 
 /**

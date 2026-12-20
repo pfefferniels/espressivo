@@ -2,10 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { okValue } from '../../support/result.js';
 import { expectOptionsRoundTrip } from '../../support/optionsRoundTrip.js';
 import { RubatoMap, type AddRubatoOptions } from '../../../src/mpm/elements/maps/RubatoMap.js';
-import {
-  resolveRubato,
-  type RubatoDeclaration,
-} from '../../../src/mpm/elements/maps/data/rubato.js';
+import { resolveRubato, type RubatoDeclaration } from '../../../src/mpm/data/rubato.js';
 import { RubatoDef } from '../../../src/mpm/elements/styles/defs/RubatoDef.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Element, Attribute } from '../../../src/xml/XomTypes.js';

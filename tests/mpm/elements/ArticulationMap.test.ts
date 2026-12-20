@@ -5,10 +5,8 @@ import {
   ArticulationMap,
   type AddArticulationOptions,
 } from '../../../src/mpm/elements/maps/ArticulationMap.js';
-import {
-  articulateNote,
-  type Articulation,
-} from '../../../src/mpm/elements/maps/data/articulation.js';
+import { articulateNote } from '../../../src/mpm/elements/maps/data/articulation.js';
+import { type Articulation } from '../../../src/mpm/data/articulation.js';
 import { NEUTRAL_ARTICULATION_MODIFIERS } from '../../../src/mpm/record/definitions.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Element, Attribute, Builder } from '../../../src/xml/XomTypes.js';

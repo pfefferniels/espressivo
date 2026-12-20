@@ -1,12 +1,12 @@
-import type { Normalized } from '../../../../units.js';
+import type { Normalized } from '../../units.js';
 import {
   bezierPoint,
   innerControlPointsXPositions,
   sampleSegment,
   tForDate,
   type CurvePoint,
-} from './bezier.js';
-import { DEFAULT_CONTROLLER } from '../../../record/tables.js';
+} from '../read/bezier.js';
+import { DEFAULT_CONTROLLER } from '../record/tables.js';
 
 export { DEFAULT_CONTROLLER };
 

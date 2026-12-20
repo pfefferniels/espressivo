@@ -16,7 +16,7 @@ import {
   positionAt,
   resolveMovement,
   type Movement,
-} from '../../../src/mpm/elements/maps/data/movement.js';
+} from '../../../src/mpm/data/movement.js';
 import { Element, Attribute } from '../../../src/xml/XomTypes.js';
 import {
   DEFAULT_MOVEMENT_SAMPLE_MAX_STEP,

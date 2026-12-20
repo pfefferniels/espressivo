@@ -3,7 +3,7 @@ import {
   parseNoteOrder,
   type NoteOrder,
   type RepeatGroup,
-} from '../../../../../src/mpm/elements/maps/data/noteOrder.js';
+} from '../../../../../src/mpm/data/noteOrder.js';
 import {
   expandOrnament,
   resolveDiatonicPitch,
@@ -12,7 +12,7 @@ import {
   type ExpansionResult,
   type PitchSpec,
   type Slot,
-} from '../../../../../src/mpm/elements/maps/data/ornamentExpansion.js';
+} from '../../../../../src/mpm/data/ornamentExpansion.js';
 
 type NoteOrderList = Extract<NoteOrder, { kind: 'list' }>;
 type Expanded = Extract<ExpansionResult, { ok: true }>;

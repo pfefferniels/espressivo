@@ -11,7 +11,7 @@ import {
   resolveDynamics,
   subNoteDynamicsSegment,
   type Dynamics,
-} from '../../../src/mpm/elements/maps/data/dynamics.js';
+} from '../../../src/mpm/data/dynamics.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Element, Attribute, Builder } from '../../../src/xml/XomTypes.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';

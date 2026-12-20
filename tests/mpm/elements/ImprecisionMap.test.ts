@@ -16,9 +16,9 @@ import {
   DISTRIBUTION_TRIANGULAR,
   DISTRIBUTION_UNIFORM,
   minAndMaxOfDistributionList,
-  parseDistribution,
   type Distribution,
-} from '../../../src/mpm/elements/maps/data/distribution.js';
+} from '../../../src/mpm/data/distribution.js';
+import { parseDistribution } from '../../../src/mpm/elements/maps/data/distribution.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Builder, Element, Attribute } from '../../../src/xml/XomTypes.js';
 import { RandomNumberProvider } from '../../../src/supplementary/RandomNumberProvider.js';

@@ -4,7 +4,7 @@ import {
   sampleSegment,
   tForDate,
   type CurvePoint,
-} from './bezier.js';
+} from '../read/bezier.js';
 
 /**
  * One `<dynamics>` instruction as the renderer evaluates it: a loudness at the start, a

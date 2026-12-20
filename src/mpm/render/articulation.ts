@@ -10,7 +10,7 @@ import {
 import type { MsmEntryRecord } from '../../msm/record/document.js';
 import { newAttribute } from '../../xml/attributes.js';
 import type { KeyValue } from '../../supplementary/KeyValue.js';
-import type { Articulation } from '../elements/maps/data/articulation.js';
+import type { Articulation } from '../data/articulation.js';
 import {
   NEUTRAL_ARTICULATION_MODIFIERS,
   type ArticulationModifiers,

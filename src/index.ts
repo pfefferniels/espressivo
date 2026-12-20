@@ -322,14 +322,14 @@ export type { Def, DefKind } from './mpm/elements/styles/defs/def.js';
 // against the next instruction (`Number.MAX_VALUE` where there is none). `tempoAt`,
 // `dynamicsAt`, `positionAt` and `rubatoAt` evaluate a record at a date with the renderer's
 // own arithmetic.
-export { resolveTempo, tempoAt } from './mpm/elements/maps/data/tempo.js';
+export { resolveTempo, tempoAt } from './mpm/data/tempo.js';
 export type {
   Tempo,
   TempoSpan,
   TempoLevel,
   ConstantTempo,
   TransitioningTempo,
-} from './mpm/elements/maps/data/tempo.js';
+} from './mpm/data/tempo.js';
 
 // Ticks ⇄ milliseconds under one `<tempo>`. `millisecondsAt` is the renderer's forward map,
 // extended to be total; `dateAtMilliseconds` inverts it numerically. Both take the document's
@@ -351,22 +351,22 @@ export {
   dynamicsAt,
   isConstantDynamics,
   subNoteDynamicsSegment,
-} from './mpm/elements/maps/data/dynamics.js';
-export type { Dynamics, DeclaredDynamics } from './mpm/elements/maps/data/dynamics.js';
+} from './mpm/data/dynamics.js';
+export type { Dynamics, DeclaredDynamics } from './mpm/data/dynamics.js';
 export {
   resolveMovement,
   positionAt,
   movementSegment,
   DEFAULT_CONTROLLER,
-} from './mpm/elements/maps/data/movement.js';
+} from './mpm/data/movement.js';
 export type {
   Movement,
   ConstantMovement,
   TransitioningMovement,
   DeclaredMovement,
-} from './mpm/elements/maps/data/movement.js';
+} from './mpm/data/movement.js';
 // The rubato warp and its closed-form inverse.
-export { resolveRubato, rubatoAt, dateBeforeRubato } from './mpm/elements/maps/data/rubato.js';
+export { resolveRubato, rubatoAt, dateBeforeRubato } from './mpm/data/rubato.js';
 
 // Fitting: which transition shape (`fitTransitionCurve`) or `@meanTempoAt` (`fitMeanTempoAt`,
 // `meanTempoAtForElapsedTime`) explains observed values. No meico counterpart.
@@ -388,17 +388,16 @@ export type {
   TempoTransitionSpan,
   TimedTempoTransitionSpan,
 } from './mpm/tempoFit.js';
-export type { Rubato, RubatoSpan, RubatoDeclaration } from './mpm/elements/maps/data/rubato.js';
+export type { Rubato, RubatoSpan, RubatoDeclaration } from './mpm/data/rubato.js';
 export { articulateNote } from './mpm/elements/maps/data/articulation.js';
 export { NEUTRAL_ARTICULATION_MODIFIERS } from './mpm/record/definitions.js';
-export type { Articulation } from './mpm/elements/maps/data/articulation.js';
-export type { MetricalAccentuation } from './mpm/elements/maps/data/metricalAccentuation.js';
-export { principalNoteId } from './mpm/elements/maps/data/ornament.js';
-export type { Ornament, OrnamentGeneration } from './mpm/elements/maps/data/ornament.js';
-export {
-  parseDistribution,
-  minAndMaxOfDistributionList,
-} from './mpm/elements/maps/data/distribution.js';
+export type { Articulation } from './mpm/data/articulation.js';
+export type { MetricalAccentuation } from './mpm/data/metricalAccentuation.js';
+export { principalNoteId } from './mpm/data/ornament.js';
+export type { Ornament } from './mpm/data/ornament.js';
+export type { OrnamentGeneration } from './mpm/elements/maps/data/ornament.js';
+export { parseDistribution } from './mpm/elements/maps/data/distribution.js';
+export { minAndMaxOfDistributionList } from './mpm/data/distribution.js';
 export type {
   Distribution,
   DistributionKind,
@@ -409,7 +408,7 @@ export type {
   CompensatingTriangleDistribution,
   ListDistribution,
   MinAndMax,
-} from './mpm/elements/maps/data/distribution.js';
+} from './mpm/data/distribution.js';
 
 // The cubic Bézier that shapes `<dynamics>` and `<movement>` transitions.
 export {
@@ -417,8 +416,8 @@ export {
   bezierPoint,
   sampleSegment,
   tForDate,
-} from './mpm/elements/maps/data/bezier.js';
-export type { CurvePoint } from './mpm/elements/maps/data/bezier.js';
+} from './mpm/read/bezier.js';
+export type { CurvePoint } from './mpm/read/bezier.js';
 
 // Element names of `<dated>` maps and `<header>` collections (RULE M3).
 export * from './mpm/names.js';

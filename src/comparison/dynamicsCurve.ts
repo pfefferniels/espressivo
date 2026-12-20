@@ -36,7 +36,7 @@
  */
 import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
+import { innerControlPointsXPositions } from '../mpm/read/bezier.js';
 import type { DynamicsRecord } from '../mpm/record/document.js';
 import type { Field } from '../fields/fields.js';
 import { levelText, parsedNumber } from '../fields/read.js';

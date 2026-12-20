@@ -193,7 +193,7 @@ was removed — so no fixture path could reach the change.
 | ---------- | -------------------------------------------------------------------------------------- |
 | Item       | `T20b`, ground-truth regeneration approved 2026-08-08                                  |
 | Java       | `pfefferniels/meico@1b3711f0`, "Fix movementMap XML round-trip and rendering fidelity" |
-| TypeScript | `src/mpm/elements/maps/MovementMap.ts`, `src/mpm/elements/maps/data/movement.ts`       |
+| TypeScript | `src/mpm/elements/maps/MovementMap.ts`, `src/mpm/data/movement.ts`                     |
 
 This is a divergence from **upstream cemfi/meico**, not from the reference the port is verified
 against: the fork fixed five things about `movementMap`, the port mirrors all five, and the
@@ -1127,7 +1127,7 @@ costs nothing. Several are pinned by unit tests that assert the wrong-looking va
 
 ### Articulation duration modifiers overwrite, they do not compose
 
-`src/mpm/elements/maps/data/articulation.ts:138-178`. `duration` is read **once**, up front,
+`articulateBy` in `src/mpm/render/articulation.ts`. `duration` is read **once**, up front,
 and every branch computes from that original value rather than from what the previous branch
 wrote — so `absoluteDuration`, `relativeDuration` and `absoluteDurationChange` do not compose;
 the last one to fire simply overwrites.

@@ -1,4 +1,4 @@
-import type { AccentuationPattern } from '../../../record/definitions.js';
+import type { AccentuationPattern } from '../record/definitions.js';
 
 /**
  * One `<accentuationPattern>` as the renderer places it: where the pattern starts, how far

@@ -4,7 +4,7 @@ import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { TEMPO_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import type { Tempo } from './data/tempo.js';
+import type { Tempo } from '../../data/tempo.js';
 import {
   readPerformedNotes,
   writePerformedNotes,

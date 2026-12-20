@@ -39,7 +39,7 @@ import {
   minAndMaxOfDistributionList,
   type Distribution,
   type UnknownDistributionFamily,
-} from '../elements/maps/data/distribution.js';
+} from '../data/distribution.js';
 import { deriveSeed, type RenderContext } from '../RenderOptions.js';
 import { doneAll, revise, type PerformedNotes, type Revision } from './performedNotes.js';
 

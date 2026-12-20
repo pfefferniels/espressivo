@@ -7,7 +7,7 @@ import {
   type ConstantTempo,
   type Tempo,
   type TransitioningTempo,
-} from '../../../src/mpm/elements/maps/data/tempo.js';
+} from '../../../src/mpm/data/tempo.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Element, Attribute } from '../../../src/xml/XomTypes.js';
 

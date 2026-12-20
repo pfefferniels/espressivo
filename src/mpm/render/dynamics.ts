@@ -17,11 +17,7 @@ import type { DynamicsRecord, MapRecord } from '../record/document.js';
 import { levelText, parsedNumber } from '../../fields/read.js';
 import { clampCurvature, clampProtraction } from '../record/tables.js';
 import type { OrderedEntry } from '../record/view.js';
-import {
-  resolveDynamics,
-  subNoteDynamicsSegment,
-  type Dynamics,
-} from '../elements/maps/data/dynamics.js';
+import { resolveDynamics, subNoteDynamicsSegment, type Dynamics } from '../data/dynamics.js';
 import type { MsmEntryRecord, MsmMapRecord } from '../../msm/record/document.js';
 import { msmEntry } from '../../msm/record/xml.js';
 import { levelValue, mapReadingOf, nextDatesOf } from './mapReading.js';

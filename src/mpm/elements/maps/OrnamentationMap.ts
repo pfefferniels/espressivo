@@ -16,7 +16,7 @@ import { ORNAMENT_TABLE } from '../../record/tables.js';
 import { poolOf, type OrnamentPoolNote } from '../../record/ornament.js';
 import { readElement } from '../../record/xml.js';
 import { type MpmParseError } from '../parseError.js';
-import type { Ornament } from './data/ornament.js';
+import type { Ornament } from '../../data/ornament.js';
 import { poolNoteElement } from './data/OrnamentNote.js';
 import { NUMBER_CODEC, absentAt, readAttributes } from '../../../xml/attributeTable.js';
 import { readPerformedNotes, writePerformedNotes } from '../../render/performedNotes.js';

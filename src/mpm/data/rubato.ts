@@ -1,4 +1,4 @@
-import type { RubatoDefinition } from '../../../record/definitions.js';
+import type { RubatoDefinition } from '../record/definitions.js';
 
 /**
  * One `<rubato>` instruction as the renderer applies it — a frame, a curve, and the

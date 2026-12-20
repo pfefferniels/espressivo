@@ -3,8 +3,8 @@ import { okValue } from '../../support/result.js';
 import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import { MissingNodeError } from '../../../src/xml/errors.js';
-import { resolveDynamics, type Dynamics } from '../../../src/mpm/elements/maps/data/dynamics.js';
-import type { MetricalAccentuation } from '../../../src/mpm/elements/maps/data/metricalAccentuation.js';
+import { resolveDynamics, type Dynamics } from '../../../src/mpm/data/dynamics.js';
+import type { MetricalAccentuation } from '../../../src/mpm/data/metricalAccentuation.js';
 import { AccentuationPatternDef } from '../../../src/mpm/elements/styles/defs/AccentuationPatternDef.js';
 import type { AccentuationPattern } from '../../../src/mpm/record/definitions.js';
 import {

@@ -3,7 +3,7 @@ import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { RUBATO_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import type { Rubato, RubatoDeclaration } from './data/rubato.js';
+import type { Rubato, RubatoDeclaration } from '../../data/rubato.js';
 import { discard, optionAt } from '../../../prelude/index.js';
 import {
   readPerformedNotes,

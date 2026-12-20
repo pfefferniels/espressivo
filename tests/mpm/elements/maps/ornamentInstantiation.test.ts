@@ -7,9 +7,8 @@ import { GenericMap } from '../../../../src/mpm/elements/maps/GenericMap.js';
 import {
   applyGeneratedOrnament,
   applyOrnament,
-  NO_V3_ORNAMENT_FIELDS,
-  type Ornament,
 } from '../../../../src/mpm/elements/maps/data/ornament.js';
+import { NO_V3_ORNAMENT_FIELDS, type Ornament } from '../../../../src/mpm/data/ornament.js';
 import { OrnamentNote } from '../../../../src/mpm/elements/maps/data/OrnamentNote.js';
 import {
   chordSpacing,

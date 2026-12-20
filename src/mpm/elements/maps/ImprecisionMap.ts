@@ -12,12 +12,8 @@ import {
 import { type MpmParseError } from '../parseError.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { DISTRIBUTION_TABLES } from '../../record/tables.js';
-import {
-  appendMeasurements,
-  distributionKindOf,
-  measurementValues,
-  type DistributionKind,
-} from './data/distribution.js';
+import { appendMeasurements, measurementValues } from './data/distribution.js';
+import { distributionKindOf, type DistributionKind } from '../../data/distribution.js';
 import { writeAttributes } from '../../../xml/attributeTable.js';
 import {
   readPerformedNotes,
