@@ -72,13 +72,22 @@ export function indexedEntries(map: MsmMapRecord): readonly KeyedEntry[] {
 }
 
 /**
- * Put `entry`, which carries `@date`, into `keyed` where `GenericMap.addElement` puts it: after
- * the last entry keyed at or before it. O(entries keyed after it).
+ * The position `GenericMap.addElement` gives an entry keyed `key` among `keyed`, which is in its
+ * index order: right after the last one keyed at or before it, else first. A NaN key is at or
+ * before no key, and goes first. O(entries keyed after it).
+ */
+export function indexPosition(keyed: readonly { readonly key: number }[], key: number): number {
+  return keyed.findLastIndex((k) => k.key <= key) + 1;
+}
+
+/**
+ * Put `entry`, which carries `@date`, into `keyed` where `GenericMap.addElement` puts it
+ * ({@link indexPosition}). O(entries keyed after it).
  */
 function addKeyed(keyed: KeyedEntry[], entry: MsmEntryRecord): void {
   // Sound: the caller's entry carries `@date`.
   const key = parsedNumber(entry.date) as number;
-  keyed.splice(keyed.findLastIndex((k) => k.key <= key) + 1, 0, { key, entry });
+  keyed.splice(indexPosition(keyed, key), 0, { key, entry });
 }
 
 /** A map the render makes, built as `GenericMap` builds one an element at a time. */

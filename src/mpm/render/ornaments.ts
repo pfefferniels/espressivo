@@ -1,13 +1,12 @@
 /**
  * Pass one of ornamentation: the `<ornament>`s of an ornamentation map read from its record, and
- * run over the scores of the parts they reach. An ornament over score notes writes `ornament.*`
- * markers onto them, which passes two and three (`ornamentation.ts`) fold in; an ornament that
- * generates notes is prepared during the walk and instantiated after it
- * (`ornamentInstantiation.ts`). The pass writes only into the score maps it is given, which are
- * the render's own clone (RULE I1).
+ * run over the scores of the parts they reach (`ornamentScore.ts`). An ornament over score notes
+ * writes `ornament.*` markers onto them, which passes two and three (`ornamentation.ts`) fold in;
+ * an ornament that generates notes is prepared during the walk and instantiated after it
+ * (`ornamentInstantiation.ts`). The pass writes only into the scores it is given, which the
+ * render makes for it (RULE I1, boundary 3).
  */
-import type { Element } from '../../xml/XomTypes.js';
-import { attribute, getAttributeValue } from '../../xml/tree.js';
+import { numberOrNaN } from '../../fields/read.js';
 import {
   elementAt,
   filterMap,
@@ -29,18 +28,17 @@ import {
 } from '../record/ornament.js';
 import type { OrderedEntry } from '../record/view.js';
 import { noteOrderList } from '../read/ornament.js';
-import type { GenericMap } from '../elements/maps/GenericMap.js';
-import { applyOrnament } from '../elements/maps/data/ornament.js';
-import { type Ornament } from '../data/ornament.js';
+import type { Ornament } from '../data/ornament.js';
 import {
   chordPrincipal,
   chordSpacing,
   instantiateOrnaments,
-  noteOwners,
   prepareOrnament,
   type PreparedOrnament,
-} from '../elements/maps/ornamentInstantiation.js';
-import { listedUnisonChords, unisonChords } from '../elements/maps/unisons.js';
+} from './ornamentInstantiation.js';
+import { notesById, noteOwners, type OrnamentScore, type ScoreEntry } from './ornamentScore.js';
+import { applyGradient, type Chords } from './ornamentTransformers.js';
+import { listedUnisonChords, unisonChords } from './unisons.js';
 import { mapReadingOf } from './mapReading.js';
 import { styleDefinitions, type Definitions, type RenderScope } from './scope.js';
 
@@ -114,51 +112,40 @@ export function readOrnamentationInstructions(
 }
 
 /**
- * Run `ornaments` over the scores `maps`, in order: write each ornament's markers onto the score
- * notes it spreads, and add the notes the ornaments that generate notes create, unless
- * `expandOrnaments` is false, which skips those whole. Each ornament's reading reports are
- * replayed to `report` where the walk reaches it.
+ * Run `ornaments` over `scores`, in order: write each ornament's markers onto the score notes it
+ * spreads, and add the notes the ornaments that generate notes create, unless `expandOrnaments`
+ * is false, which skips those whole. Each ornament's reading reports are replayed to `report`
+ * where the walk reaches it.
  *
- * The notes of all `maps` are indexed by id up front, because an ornament may name notes in a
+ * The notes of all `scores` are indexed by id up front, because an ornament may name notes in a
  * part other than its own: that is what the global ornamentation map is for. A note-generating
  * ornament is only prepared during the walk and instantiated after it, so that a later
  * ornament's "every note at this date" collects the score's notes and none of the generated
- * ones. O(ornaments × notes at their dates + notes of `maps`).
+ * ones. O(ornaments × notes at their dates + notes of `scores`), plus the instantiation.
  */
 export function applyOrnaments(
   ornaments: readonly OrnamentEntry[],
-  maps: readonly GenericMap[],
+  scores: readonly OrnamentScore[],
   expandOrnaments: boolean,
   report: Report,
 ): void {
-  if (maps.length === 0) return;
-  const notes = notesById(maps);
+  if (scores.length === 0) return;
+  const notes = notesById(scores);
   const prepared: PreparedOrnament[] = [];
   // Built on first use, so that a document with no v3 ornament never walks the notes twice.
-  let owners: ReadonlyMap<Element, GenericMap> | null = null;
+  let owners: ReadonlyMap<ScoreEntry, OrnamentScore> | null = null;
   for (const entry of ornaments) {
     const od = replay(entry.ornament, report);
     if (entry.generatesNotes) {
       if (!expandOrnaments) continue;
-      owners ??= noteOwners(maps);
+      owners ??= noteOwners(scores);
       const one = prepareOrnament(od, notes, owners, report);
       if (one !== null) prepared.push(one);
-    } else spreadOverScore(od, notes, maps, report);
+    } else spreadOverScore(od, notes, scores, report);
   }
   // Every note-generating ornament, laid out now that the walk has seen all of them: the layout
   // needs a principal's ornaments together.
-  if (owners !== null) instantiateOrnaments(prepared, owners, maps, report);
-}
-
-/** Every `<note>` of `maps` that has an id, by id; a later note of an id wins. O(notes). */
-function notesById(maps: readonly GenericMap[]): ReadonlyMap<string, Element> {
-  const notes = new Map<string, Element>();
-  for (const map of maps)
-    for (const { value: note } of map.getAllElementsOfType('note')) {
-      const id = attribute('id', note);
-      if (id !== null) notes.set(id.getValue(), note);
-    }
-  return notes;
+  if (owners !== null) instantiateOrnaments(prepared, owners, scores, report);
 }
 
 /**
@@ -169,29 +156,30 @@ function notesById(maps: readonly GenericMap[]): ReadonlyMap<string, Element> {
  * PARITY.md §1), and a named note brings the unison partners the list does not name into its
  * slot. An ornament over score notes takes this path whatever generation its def is written in:
  * `chordSpacing` resolves a v3 frame against the principal, its `@noteid`, else the first note
- * of the sequence. O(notes at the date + named notes).
+ * of the sequence. The dynamics gradient runs before the spread, and neither where the def is
+ * null. O(notes at the date + named notes).
  */
 function spreadOverScore(
   od: Ornament,
-  notes: ReadonlyMap<string, Element>,
-  maps: readonly GenericMap[],
+  notes: ReadonlyMap<string, ScoreEntry>,
+  scores: readonly OrnamentScore[],
   report: Report,
 ): void {
-  const chordSequence = chordsOf(od, notes, maps);
-  if (chordSequence === null) return;
-  const spacing = chordSpacing(od, chordPrincipal(od, notes, chordSequence, report), report);
-  // Generated notes would go into the first map, whatever part the principals came from — the
-  // reference's choice; an ornament over score notes generates none.
-  const primary = elementAt(maps, 0, 'ornamentation target');
-  for (const note of applyOrnament(od, chordSequence, spacing).flat()) primary.addElement(note);
+  const chords = chordsOf(od, notes, scores);
+  if (chords === null) return;
+  const spacing = chordSpacing(od, chordPrincipal(od, notes, chords, report), report);
+  if (od.ornamentDef === null) return;
+  const { gradient } = od.ornamentDef;
+  if (gradient !== null) applyGradient(chords, gradient, od.scale);
+  if (spacing !== null) spacing(chords);
 }
 
 /** The chords `od` spreads, in order, or null where it spreads none. */
 function chordsOf(
   od: Ornament,
-  notes: ReadonlyMap<string, Element>,
-  maps: readonly GenericMap[],
-): Element[][] | null {
+  notes: ReadonlyMap<string, ScoreEntry>,
+  scores: readonly OrnamentScore[],
+): Chords | null {
   let direction = 1; // 1 ascending pitch, -1 descending
   if (od.noteOrderText !== null)
     switch (od.noteOrderText.trim()) {
@@ -204,18 +192,16 @@ function chordsOf(
         if (od.noteOrder === null || od.noteOrder.length === 0) return null;
         return listedUnisonChords(
           filterMap(od.noteOrder, (ref) => notes.get(ref) ?? null),
-          maps,
+          scores,
         );
     }
-  const notesAtDate = maps.flatMap((map) =>
-    filterMap(map.getAllElementsAt(od.date), ({ value }) =>
-      value.getLocalName() === 'note' ? value : null,
-    ),
+  const notesAtDate = scores.flatMap((score) =>
+    score.at(od.date).filter((entry) => entry.entry.localName === 'note'),
   );
   if (notesAtDate.length === 0) return null;
   const chords = unisonChords(notesAtDate);
-  const pitchOf = (chord: readonly Element[]) =>
-    parseFloat(getAttributeValue('midi.pitch', elementAt(chord, 0, 'chord')));
+  const pitchOf = (chord: readonly ScoreEntry[]) =>
+    numberOrNaN(elementAt(chord, 0, 'chord').entry.midiPitch);
   return chords.sort((a, b) => Math.sign(pitchOf(a) - pitchOf(b)) * direction);
 }
 

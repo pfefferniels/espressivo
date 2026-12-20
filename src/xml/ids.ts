@@ -26,10 +26,19 @@ import { attribute } from './tree.js';
  * @return the generated uuid string
  */
 export function addUUID(toThis: Element): string {
-  const uuid = `meico_${uuidv4()}`;
+  const uuid = newMeicoId();
   const a = new Attribute('xml:id', 'http://www.w3.org/XML/1998/namespace', uuid);
   toThis.addAttribute(a);
   return uuid;
+}
+
+/**
+ * A new `meico_<uuid>` id, drawn as {@link addUUID} draws one, for a caller that writes the id
+ * into a record rather than onto an element. The warning on {@link addUUID} holds here too: each
+ * call is one draw, and the order of draws is part of the output. O(1).
+ */
+export function newMeicoId(): string {
+  return `meico_${uuidv4()}`;
 }
 
 /**

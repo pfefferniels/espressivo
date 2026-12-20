@@ -691,9 +691,9 @@ distinct bytes, every one an `sf` byte of `0` becoming the sharp count it always
 been. All 120 reference files were regenerated and compared; the other 112 are unchanged
 (barring the two nondeterministic imprecision outputs of §4).
 
-Note that `readKeyFifths` (`src/mpm/elements/maps/ornamentInstantiation.ts`) had already declined
-to reproduce this bug — as new v3 code bound by no fixture, it counted with `> 0` from the start
-so that a trill would not be put in the wrong key. The two readings now agree rather than
+Note that the v3 key reading (`OrnamentScore.keyFifthsAt` in `src/mpm/render/ornamentScore.ts`)
+had already declined to reproduce this bug — as new v3 code bound by no fixture, it counted with
+`> 0` from the start so that a trill would not be put in the wrong key. The two readings now agree rather than
 diverging deliberately.
 
 ### `GenericMap.sort()` swapped where it must shift, so it was not a sort
@@ -867,7 +867,7 @@ renderer's own `<position>` events at the inheriting date against it.
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Item                      | fixed 2026-11-09, on the maintainer's request                                                                      |
 | Java                      | `OrnamentationMap.java`, the v2 chord sequence: one single-note chord per note                                     |
-| TypeScript                | `src/mpm/elements/maps/unisons.ts`, called from `applyOrnaments` (`src/mpm/render/ornaments.ts`)                   |
+| TypeScript                | `src/mpm/render/unisons.ts`, called from `applyOrnaments` (`src/mpm/render/ornaments.ts`)                          |
 | Guard tests               | `tests/mpm/elements/OrnamentationMap.test.ts`, "unisons share a slot"; `tests/mpm/elements/maps/unisons.test.ts`   |
 | Reachable from a fixture? | No — no fixture has two notes of one pitch at the date of a v2 ornament, and no v2 `note.order` names a note twice |
 
@@ -2172,8 +2172,9 @@ of the text it writes. A map's table holds a row per entry `GenericMap` indexes,
 (`indexedEntries` in `src/mpm/render/msmTables.ts`), and the row holds its entry's record
 (`PerformedNote` in `src/mpm/render/performedNotes.ts`); the maps the render makes,
 `channelVolumeMap` and `positionMap`, are records built in that order; a change of resolution
-rescales the record (`convertPulsesPerQuarter`). Pass one of ornamentation runs on elements built
-from the record of each score it ornaments, read back after.
+rescales the record (`convertPulsesPerQuarter`). Pass one of ornamentation runs on the entries of
+each score it ornaments, held in the order `GenericMap` indexes them (`OrnamentScore` in
+`src/mpm/render/ornamentScore.ts`), and reads them out as a new map record.
 
 The record finds each attribute as §13 says. Where meico's renderer finds an attribute by
 `Helper.getAttribute`'s three lookups and another reader of meico finds it in no namespace alone,

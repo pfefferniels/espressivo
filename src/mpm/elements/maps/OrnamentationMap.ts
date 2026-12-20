@@ -21,11 +21,8 @@ import { poolNoteElement } from './data/OrnamentNote.js';
 import { NUMBER_CODEC, absentAt, readAttributes } from '../../../xml/attributeTable.js';
 import { readPerformedNotes, writePerformedNotes } from '../../render/performedNotes.js';
 import { ornamentMilliseconds, ornamentNotes } from '../../render/ornamentation.js';
-import {
-  applyOrnaments,
-  ornamentAt,
-  readOrnamentationInstructions,
-} from '../../render/ornaments.js';
+import { ornamentAt, readOrnamentationInstructions } from '../../render/ornaments.js';
+import { applyOrnaments } from './ornamentPassOne.js';
 
 /**
  * Everything an MPM v3 `<ornament>` can say, for {@link OrnamentationMap.addOrnamentV3}

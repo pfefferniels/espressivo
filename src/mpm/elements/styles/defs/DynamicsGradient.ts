@@ -1,7 +1,7 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
-import { applyGradient } from '../../../render/ornamentTransformers.js';
+import { applyGradient } from '../../maps/ornamentTransformers.js';
 import { gradientEndpointsOf } from '../../../record/ornament.js';
 import { readElement } from '../../../record/xml.js';
 

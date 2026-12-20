@@ -25,7 +25,7 @@ export {
   parseOrnamentAlignment,
   type OrnamentAlignment,
 } from '../../../read/frame.js';
-import { spreadChords } from '../../../render/ornamentTransformers.js';
+import { spreadChords } from '../../maps/ornamentTransformers.js';
 
 /**
  * Unit the frame of a {@link TemporalSpread} is measured in (MPM's `time.unit`).

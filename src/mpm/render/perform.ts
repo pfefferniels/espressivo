@@ -5,19 +5,16 @@
  *
  * Port of meico.mpm.elements.Performance's `perform`.
  */
-import { Element } from '../../xml/XomTypes.js';
-import { filterMap, isOk, pipe } from '../../prelude/index.js';
+import { filterMap, pipe } from '../../prelude/index.js';
 import { parsedInteger } from '../../fields/read.js';
 import { writtenText } from '../../fields/fields.js';
 import { INTEGER_CODEC } from '../../xml/attributeTable.js';
 import type {
   MsmDatedRecord,
-  MsmEntryRecord,
   MsmMapRecord,
   MsmPartRecord,
   MsmRecord,
 } from '../../msm/record/document.js';
-import { entryElement, readMsmEntry } from '../../msm/record/xml.js';
 import { convertPulsesPerQuarter } from '../../msm/record/time.js';
 import {
   ARTICULATION_MAP,
@@ -33,7 +30,6 @@ import {
   RUBATO_MAP,
   TEMPO_MAP,
 } from '../names.js';
-import { GenericMap } from '../elements/maps/GenericMap.js';
 import {
   DEFAULT_EXPAND_ORNAMENTS,
   renderContext,
@@ -92,6 +88,7 @@ import {
   type ArticulationInstructions,
 } from './articulation.js';
 import { applyOrnaments, readOrnamentationInstructions, type OrnamentEntry } from './ornaments.js';
+import { OrnamentScore } from './ornamentScore.js';
 import { ornamentMilliseconds, ornamentNotes } from './ornamentation.js';
 
 /**
@@ -631,13 +628,12 @@ interface PartScore {
 }
 
 /**
- * Pass one of `ornaments` over `scores`, each the score of a part of `msm`, run on elements
- * built from them (`entryElement`) and read back (`readMsmEntry`): an entry read back keeps its
- * ref and its children, and a note an ornament generates is a new entry. Each score's element
- * stands in its part's `<dated>` beside the part's first `keySignatureMap`, and the MSM's global
- * one in `<global><dated>`, as the v3 instantiation looks the key up (`readKeyFifths`).
- * Postcondition: per score, its map with the ornaments applied, in its order. O(notes of the
- * scores + the key signature maps), plus `applyOrnaments`.
+ * Pass one of `ornaments` over `scores`, each the score of a part of `msm` (`OrnamentScore`): an
+ * entry keeps its ref and its children, and a note an ornament generates is a new entry. Each
+ * score's v3 ornaments read their key from its part's first `keySignatureMap`, and from the
+ * MSM's global one where that has no key signature in force.
+ * Postcondition: per score, its map with the ornaments applied, the entries it indexes in index
+ * order and the others after them. O(entries of the scores), plus `applyOrnaments`.
  */
 function ornamentScores(
   ornaments: readonly OrnamentEntry[],
@@ -645,67 +641,27 @@ function ornamentScores(
   scores: readonly PartScore[],
   ctx: RenderContext,
 ): MsmMapRecord[] {
-  // [knowledge] The first pass runs on elements: it finds the notes it targets as elements, and
-  // a v3 ornament clones its principal's element into the notes it generates. An element is
-  // built from the record alone, so a generated note inherits the fields of its principal and
-  // nothing the record does not model (PARITY.md §14).
-  const root = new Element('msm');
-  const dated = (parent: Element, name: string): Element => {
-    const scope = new Element(name);
-    const inner = new Element('dated');
-    scope.appendChild(inner);
-    parent.appendChild(scope);
-    return inner;
-  };
-  const keysInto = (into: Element, from: MsmDatedRecord | null): void => {
-    const index = mapIndex(from, 'keySignatureMap');
-    const keys = index === null ? undefined : from?.maps[index];
-    if (keys !== undefined) into.appendChild(builtMap(inIndexOrder(keys)).element);
-  };
-  keysInto(dated(root, 'global'), msm.global?.dated ?? null);
-  const built = scores.map(({ part, map }) => {
-    const into = dated(root, 'part');
-    keysInto(into, msm.parts[part]?.dated ?? null);
-    const one = builtMap(map);
-    into.appendChild(one.element);
-    return one;
-  });
+  const global = keySignatureMapOf(msm.global?.dated ?? null);
+  const ornamented = scores.map(
+    ({ part, map }) =>
+      new OrnamentScore(map, {
+        local: keySignatureMapOf(msm.parts[part]?.dated ?? null),
+        global,
+      }),
+  );
   applyOrnaments(
     ornaments,
-    filterMap(built, ({ element }) => {
-      const wrapped = GenericMap.createGenericMap(element);
-      return isOk(wrapped) ? wrapped.value : null;
-    }),
+    ornamented,
     ctx.options.expandOrnaments ?? DEFAULT_EXPAND_ORNAMENTS,
     ctx.report,
   );
-  return built.map(({ map, element, entries }) => ({
-    ...map,
-    entries: element
-      .getChildElements()
-      .toArray()
-      .map((e) => {
-        const read = readMsmEntry(e);
-        const was = entries.get(e);
-        return was === undefined ? read : { ...read, ref: was.ref, children: was.children };
-      }),
-  }));
+  return ornamented.map((score) => score.map());
 }
 
-/** `map` as a new element, and the entry each of its child elements was built from. */
-function builtMap(map: MsmMapRecord): {
-  readonly map: MsmMapRecord;
-  readonly element: Element;
-  readonly entries: ReadonlyMap<Element, MsmEntryRecord>;
-} {
-  const element = new Element(map.localName);
-  const entries = new Map<Element, MsmEntryRecord>();
-  for (const entry of map.entries) {
-    const child = entryElement(entry);
-    entries.set(child, entry);
-    element.appendChild(child);
-  }
-  return { map, element, entries };
+/** The first `keySignatureMap` of `dated`; null where it has none. */
+function keySignatureMapOf(dated: MsmDatedRecord | null): MsmMapRecord | null {
+  const index = mapIndex(dated, 'keySignatureMap');
+  return index === null ? null : (dated?.maps[index] ?? null);
 }
 
 /**

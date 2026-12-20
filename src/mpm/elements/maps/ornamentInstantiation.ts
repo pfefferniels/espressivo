@@ -24,7 +24,7 @@ import {
   type FrameClock,
   type PerformedFrame,
 } from '../../read/frame.js';
-import { spreadChords } from '../../render/ornamentTransformers.js';
+import { spreadChords } from './ornamentTransformers.js';
 
 /**
  * The MPM v3 **discrete-note renderer**: it turns an `<ornament>` that carries a note pool

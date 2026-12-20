@@ -246,9 +246,10 @@ inside one of these boundaries:
 2. one `convertMei` call: the private MEI copy it preprocesses, each movement's
    `MovementContext`, and the drafts of the MSM it fills (`src/mei/msmDraft.ts`) until they are
    frozen into a record;
-3. `perform` (`src/mpm/render/perform.ts`) and its render passes: the elements pass one of
-   ornamentation is given, built from the record of each score it ornaments and read back after,
-   and a map the render makes while it is built (`madeMap`). `perform` writes no record it is
+3. `perform` (`src/mpm/render/perform.ts`) and its render passes: the scores pass one of
+   ornamentation works on (`OrnamentScore` in `src/mpm/render/ornamentScore.ts`), each made from
+   the record of a score it ornaments and read out as a new one after, and a map the render makes
+   while it is built (`madeMap`). `perform` writes no record it is
    given and returns a new one; a pass over a table of performed notes writes no row it is given
    (boundary 7);
 4. `Midi` and its tracks while a MIDI file is built;

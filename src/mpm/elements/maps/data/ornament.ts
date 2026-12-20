@@ -1,5 +1,5 @@
 import type { Element } from '../../../../xml/XomTypes.js';
-import { applyGradient } from '../../../render/ornamentTransformers.js';
+import { applyGradient } from '../ornamentTransformers.js';
 import type { Ornament } from '../../../data/ornament.js';
 
 /**

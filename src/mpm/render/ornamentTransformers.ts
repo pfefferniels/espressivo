@@ -1,20 +1,41 @@
 /**
  * The two transformers an ornament definition applies to the chords of one ornament in pass one
  * of ornamentation: the dynamics gradient, which writes `ornament.dynamics`, and the temporal
- * spread, which writes the onset, duration and note-off markers. Both write onto note elements
- * of the score clone the render owns (RULE I1) and add to any marker a note already carries, so
- * several transformers stack. Passes two and three (`ornamentation.ts`) fold the markers in.
+ * spread, which writes the onset, duration and note-off markers. Both write onto the entries of
+ * the scores pass one works on (`ornamentScore.ts`) and add to any marker a note already
+ * carries, so several transformers stack. Passes two and three (`ornamentation.ts`) fold the
+ * markers in.
  *
  * Floating-point operation order here feeds rendered velocity and timing: do not reassociate it.
  */
-import { Attribute, type Element } from '../../xml/XomTypes.js';
-import { attribute } from '../../xml/tree.js';
 import { head, isNonEmpty, last } from '../../prelude/index.js';
+import { numberOrNaN } from '../../fields/read.js';
 import { NoteOffShift, type FrameClock } from '../read/frame.js';
 import type { GradientEndpoints } from '../read/ornament.js';
+import { writtenNumber, type ScoreEntry } from './ornamentScore.js';
 
 /** The chords of one ornament, in playing order, each the notes it strikes together. */
-export type Chords = readonly (readonly Element[])[];
+export type Chords = readonly (readonly ScoreEntry[])[];
+
+/** A numeric marker a transformer writes, by its field. */
+export type MarkerField =
+  | 'ornamentDynamics'
+  | 'ornamentDateOffset'
+  | 'ornamentDuration'
+  | 'ornamentMillisecondsDateOffset'
+  | 'ornamentMillisecondsDuration'
+  | 'ornamentMillisecondsFromendOffset';
+
+/**
+ * `amount` added to the marker `field` of `note`, as meico adds to an attribute: `parseFloat` of
+ * the text it carries plus `amount`, or `amount` where it carries none. O(text).
+ */
+export function addToMarker(note: ScoreEntry, field: MarkerField, amount: number): void {
+  const existing = note.entry[field];
+  note.write({
+    [field]: writtenNumber(existing === null ? amount : amount + numberOrNaN(existing)),
+  });
+}
 
 /**
  * Ramp `ornament.dynamics` across `chords` from `gradient.from · scale` to `gradient.to · scale`,
@@ -32,12 +53,8 @@ export function applyGradient(chords: Chords, gradient: GradientEndpoints, scale
 }
 
 /** `ornament.dynamics` of every note of `chord` raised by `amount`, or set to it. */
-function addDynamics(amount: number, chord: readonly Element[]): void {
-  for (const note of chord) {
-    const existing = attribute('ornament.dynamics', note);
-    if (existing !== null) existing.setValue(String(amount + parseFloat(existing.getValue())));
-    else note.addAttribute(new Attribute('ornament.dynamics', String(amount)));
-  }
+function addDynamics(amount: number, chord: readonly ScoreEntry[]): void {
+  for (const note of chord) addToMarker(note, 'ornamentDynamics', amount);
 }
 
 /** A temporal spread with its frame resolved to numbers on one clock. */
@@ -52,15 +69,22 @@ export interface ResolvedSpread {
   readonly noteOffShift: NoteOffShift;
 }
 
-/** The markers a spread writes on each clock: a chord's onset offset and its duration. */
-const MARKERS: Readonly<Record<FrameClock, { readonly date: string; readonly duration: string }>> =
-  {
-    ticks: { date: 'ornament.date.offset', duration: 'ornament.duration' },
-    milliseconds: {
-      date: 'ornament.milliseconds.date.offset',
-      duration: 'ornament.milliseconds.duration',
-    },
-  };
+/** The markers a spread writes, by the field each is held in. */
+export interface SpreadMarkers {
+  /** A chord's onset offset. */
+  readonly date: MarkerField;
+  /** A chord's duration, under `noteoff.shift="monophonic"`. */
+  readonly duration: MarkerField;
+}
+
+/** The markers a spread writes on each clock. */
+const MARKERS: Readonly<Record<FrameClock, SpreadMarkers>> = {
+  ticks: { date: 'ornamentDateOffset', duration: 'ornamentDuration' },
+  milliseconds: {
+    date: 'ornamentMillisecondsDateOffset',
+    duration: 'ornamentMillisecondsDuration',
+  },
+};
 
 /**
  * Spread `chords` over `spread`'s frame: chord `i` of `n` is offset by
@@ -71,7 +95,7 @@ const MARKERS: Readonly<Record<FrameClock, { readonly date: string; readonly dur
  */
 export function spreadChords(chords: Chords, spread: ResolvedSpread): void {
   if (!isNonEmpty(chords)) return;
-  let previous: readonly Element[] | null = null;
+  let previous: readonly ScoreEntry[] | null = null;
   // Every chord but the last, which is written afterwards at the frame's far end. With one
   // chord `lastIndex` is 0, the first step breaks, and the division by zero never happens.
   const lastIndex = chords.length - 1;
@@ -91,20 +115,16 @@ export function spreadChords(chords: Chords, spread: ResolvedSpread): void {
 function offsetChord(
   spread: ResolvedSpread,
   dateOffset: number,
-  chord: readonly Element[],
-  previous: readonly Element[] | null,
-): readonly Element[] | null {
+  chord: readonly ScoreEntry[],
+  previous: readonly ScoreEntry[] | null,
+): readonly ScoreEntry[] | null {
   const markers = MARKERS[spread.clock];
-  for (const note of chord) {
-    const existing = attribute(markers.date, note);
-    if (existing !== null) existing.setValue(String(dateOffset + parseFloat(existing.getValue())));
-    else note.addAttribute(new Attribute(markers.date, String(dateOffset)));
-  }
+  for (const note of chord) addToMarker(note, markers.date, dateOffset);
   switch (spread.noteOffShift) {
     case NoteOffShift.False:
       return null;
     case NoteOffShift.True:
-      for (const note of chord) note.addAttribute(new Attribute('ornament.noteoff.shift', 'true'));
+      markNoteOffShift(chord);
       return null;
     case NoteOffShift.Monophonic:
       if (previous !== null) endWhereNextBegins(previous, dateOffset, markers);
@@ -112,18 +132,24 @@ function offsetChord(
   }
 }
 
-/** Each note of `chord` that carries an onset offset made to last until `nextOffset`. */
-function endWhereNextBegins(
-  chord: readonly Element[],
+/** Every note of `chord` marked to keep its duration (`ornament.noteoff.shift="true"`). */
+export function markNoteOffShift(chord: readonly ScoreEntry[]): void {
+  for (const note of chord) note.write({ ornamentNoteoffShift: 'true' });
+}
+
+/**
+ * Each note of `chord` that carries an onset offset in `markers.date` made to last until
+ * `nextOffset`: its `markers.duration` set to `nextOffset` less `parseFloat` of that offset.
+ * O(notes).
+ */
+export function endWhereNextBegins(
+  chord: readonly ScoreEntry[],
   nextOffset: number,
-  markers: { readonly date: string; readonly duration: string },
+  markers: SpreadMarkers,
 ): void {
   for (const note of chord) {
-    const offset = attribute(markers.date, note);
+    const offset = note.entry[markers.date];
     if (offset === null) continue;
-    const duration = String(nextOffset - parseFloat(offset.getValue()));
-    const existing = attribute(markers.duration, note);
-    if (existing !== null) existing.setValue(duration);
-    else note.addAttribute(new Attribute(markers.duration, duration));
+    note.write({ [markers.duration]: writtenNumber(nextOffset - numberOrNaN(offset)) });
   }
 }
