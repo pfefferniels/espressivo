@@ -217,15 +217,18 @@ inside one of these boundaries:
 2. one `convertMei` call: the private MEI copy it preprocesses, and each movement's
    `MovementContext`;
 3. `Performance.perform` and its render passes, on the clone `perform` makes first; the caller's
-   `Msm` is never written. A pass over a table of performed notes writes nothing. Each scope reads
-   the maps it renders into tables once and writes them onto the clone once
-   (`writePerformedNotes`); in between, only the voices stage, appending the maps it makes, and
-   the ornament passes that make notes write the clone;
+   `Msm` is never written. A pass over a table of performed notes writes no tree and no row it is
+   given (boundary 8). Each scope reads the maps it renders into tables once and writes them onto
+   the clone once (`writePerformedNotes`); in between, only the voices stage, appending the maps
+   it makes, and the ornament passes that make notes write the clone;
 4. `Midi` and its tracks while a MIDI file is built;
 5. `RandomNumberProvider`'s memoized series;
 6. `RenderContext.streamOrdinal`, for the `perform` call that created the context;
 7. `applyEdits` in `src/expression/edits.ts`, on the MPM tree one transform run parsed; the
-   `plan*` passes only read it.
+   `plan*` passes only read it;
+8. a `Revision`'s copy of a performed-note row (`src/mpm/render/performedNotes.ts`), made at the
+   pass's first edit of the row and written until `Revision.done` hands it out; no row handed out,
+   and no `appended` list, is written again.
 
 RULE I2 (no argument mutation elsewhere). Outside RULE I1's boundaries no function writes to a
 parameter or through one. `no-param-reassign` is an error in `src/`.
@@ -374,12 +377,21 @@ and no inheritance or incidental data structures. In order:
    and a part's own bracketed by a write-back and a re-read of its score. Moving them needs a
    generated note as a row without an element, which the write-back inserts where
    `OrnamentationMap.apply` inserts it. A row also still carries its XML (the element it was read
-   from, each slot's spelling, and `appended`), which move 1 lifts into the XML adapter so that the
-   passes compute on numbers. The highest gate risk: attribute order on a performed note records
-   which pass first introduced each attribute. A row reads every attribute a pass writes as the
-   element carries it and records the passes' appends in order (`appended`, kept by `withAppended`
-   as `Element.addAttribute` keeps an element); the write-back writes the rest in place and replays
-   the appends, so a pass moved onto the table appends where the tree pass appended.
+   from, the slots it carried, each slot's spelling, and `appended`), which move 1 lifts into the
+   XML adapter so that the passes compute on numbers. The highest gate risk: attribute order on a
+   performed note records which pass first introduced each attribute. A row reads every attribute
+   a pass writes as the element carries it, in one scan of the element that also notes which it
+   carried (`carried`), and records the passes' appends in order (`appended`, kept by
+   `Revision.append` as `Element.addAttribute` keeps an element); the write-back writes the carried
+   slots no pass appended in place, scanning the element again only where it carried one, and
+   replays the appends, so a pass moved onto the table appends where the tree pass appended. A
+   pass copies a row it changes once, however many slots it writes, and the rows of a pass share
+   the append orders it makes (`reviseAll`).
+   <!-- [knowledge] A row split into numbers plus an `xml` record of element, append order and
+   spellings costs a spellings record per row at read and a copy at every spelled write, the
+   default velocity on every note among them, which outweighs the wrapper it saves per computed
+   value on the render benches (RULE I6). Lifting the XML out of the row needs a spelling
+   representation that shares spellings across rows as the `Spelled` constants do. -->
 4. Each comparison document read once per corpus item. Every dimension prices its cells through
    `integrateDifference` in `src/comparison/piecewise.ts`, and `editScript` and `alignEvents` share
    `leastCostMonotonePath` in `src/comparison/monotonePath.ts`. A document is prepared once
