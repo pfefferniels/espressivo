@@ -3,12 +3,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readMpm, writeMpm, type MpmRead } from '../../../src/mpm/record/xml.js';
 import type {
+  DynamicsRecord,
   InstructionRecord,
   MapRecord,
   MpmRecord,
+  OrnamentRecord,
   TempoRecord,
 } from '../../../src/mpm/record/document.js';
-import { canonicalBaseline } from '../../../src/mpm/read/mpmDocument.js';
+import { xmlValueDifference } from '../../support/xmlValues.js';
 
 /** Every `.mpm` file under `tests/`, by path relative to the repository root. */
 function mpmFilesUnder(directory: string): readonly string[] {
@@ -59,6 +61,13 @@ const SPELLED =
   '  <tempo date="1440.0" bpm="90" beatLength="0.25"/>\n</tempoMap>' +
   '</dated></global></performance></mpm>';
 
+/** {@link SPELLED} as `writeMpm` writes it unedited. */
+const WRITTEN =
+  `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720"><global><dated>` +
+  '<tempoMap>\n  <tempo date="0" bpm="120" beatLength="0.25" xml:id="t1" />\n' +
+  '  <tempo date="1440" bpm="90" beatLength="0.25" />\n</tempoMap>' +
+  '</dated></global></performance></mpm>';
+
 describe('readMpm then writeMpm, unedited', () => {
   const files = mpmFilesUnder('tests');
 
@@ -66,10 +75,38 @@ describe('readMpm then writeMpm, unedited', () => {
     expect(files.length).toBeGreaterThan(40);
   });
 
-  it.each(files)('writes %s as parse then serialize does', (path) => {
+  it.each(files)('writes %s as a text that says what it says and reads back alike', (path) => {
     const text = readFileSync(path, 'utf8');
     const { record, layout } = read(text);
-    expect(writeMpm(record, layout)).toBe(canonicalBaseline(text));
+    const written = writeMpm(record, layout);
+    expect(xmlValueDifference(text, written)).toBeNull();
+    expect(read(written).record).toEqual(record);
+  });
+});
+
+describe('xmlValueDifference, the comparison the round trip rests on', () => {
+  const text =
+    `<mpm xmlns="${NS}"><performance name="p"><global><dated><tempoMap foo="x">` +
+    '<tempo date="0.0" bpm="120.0" beatLength="0.25"/>\n<bar/></tempoMap>' +
+    '</dated></global></performance></mpm>';
+
+  it('finds no difference in spelling and attribute order alone', () => {
+    const respelled = text.replace('date="0.0" bpm="120.0"', 'bpm="1.2E2" date="0"');
+    expect(xmlValueDifference(text, respelled)).toBeNull();
+  });
+
+  it.each([
+    ['a modelled attribute', ' bpm="120.0"'],
+    ['an unmodelled attribute', ' foo="x"'],
+    ['a modelled element', '<tempo date="0.0" bpm="120.0" beatLength="0.25"/>'],
+    ['an unmodelled element', '<bar/>'],
+    ['the text between elements', '\n'],
+  ])('finds %s dropped', (_what, dropped) => {
+    expect(xmlValueDifference(text, text.replace(dropped, ''))).not.toBeNull();
+  });
+
+  it('finds a changed value', () => {
+    expect(xmlValueDifference(text, text.replace('120.0', '120.5'))).not.toBeNull();
   });
 });
 
@@ -126,23 +163,67 @@ describe('readMpm', () => {
   });
 });
 
-describe('writeMpm after an edit', () => {
-  it('writes a changed value in its codec spelling, at its place, and leaves the rest alone', () => {
+describe('writeMpm', () => {
+  it('writes every field in its codec spelling, in table order, the text between kept', () => {
+    const { record, layout } = read(SPELLED);
+    expect(writeMpm(record, layout)).toBe(WRITTEN);
+  });
+
+  it('writes an attribute under the name it was read under', () => {
+    const text =
+      `<mpm xmlns="${NS}" xmlns:x="urn:x"><performance><global><dated><ornamentationMap>` +
+      '<ornament date="0" name.ref="trill" x:note.order="#a #b" id="o1"/>' +
+      '</ornamentationMap></dated></global></performance></mpm>';
+    const { record, layout } = read(text);
+    const [ornament] = entriesOf(record) as [OrnamentRecord];
+    const written = writeMpm(withEntries(record, [{ ...ornament, noteOrder: '#b' }]), layout);
+    expect(written).toContain('<ornament date="0" name.ref="trill" x:note.order="#b"');
+    expect(written).toContain(' id="o1"');
+    expect(written).not.toContain('xml:id');
+  });
+
+  it('writes a value as stated where its codec would clamp it or leave it out', () => {
+    const text =
+      `<mpm xmlns="${NS}"><performance><global><dated><dynamicsMap>` +
+      '<dynamics date="0" volume="60" curvature="2.0" subNoteDynamics="false"/>' +
+      '</dynamicsMap><ornamentationMap><ornament date="0" name.ref="t" repetitions="0" noteid=""/>' +
+      '</ornamentationMap></dated></global></performance></mpm>';
+    const { record, layout } = read(text);
+    const written = writeMpm(record, layout);
+    expect(xmlValueDifference(text, written)).toBeNull();
+    expect(read(written).record).toEqual(record);
+  });
+
+  it('writes a changed value from the record and leaves the rest alone', () => {
     const { record, layout } = read(SPELLED);
     const [first, second] = entriesOf(record) as [TempoRecord, TempoRecord];
     const edited = withEntries(record, [{ ...first, bpm: 96 }, second]);
-    expect(writeMpm(edited, layout)).toBe(
-      canonicalBaseline(SPELLED).replace('bpm="120.0"', 'bpm="96"'),
-    );
+    expect(writeMpm(edited, layout)).toBe(WRITTEN.replace('bpm="120"', 'bpm="96"'));
   });
 
-  it('removes an attribute set to null and appends one newly set', () => {
+  it('removes an attribute set to null and writes one newly set in table order', () => {
     const { record, layout } = read(SPELLED);
     const [first, second] = entriesOf(record) as [TempoRecord, TempoRecord];
     const edited = withEntries(record, [{ ...first, id: null, meanTempoAt: 0.5 }, second]);
     expect(writeMpm(edited, layout)).toBe(
-      canonicalBaseline(SPELLED).replace(' xml:id="t1" />', ' meanTempoAt="0.5" />'),
+      WRITTEN.replace(
+        'bpm="120" beatLength="0.25" xml:id="t1" />',
+        'bpm="120" meanTempoAt="0.5" beatLength="0.25" />',
+      ),
     );
+  });
+
+  it('writes a value its codec spells by absence where the record sets it', () => {
+    const text =
+      `<mpm xmlns="${NS}"><performance><global><dated><dynamicsMap>` +
+      '<dynamics date="0" volume="60" subNoteDynamics="true"/>' +
+      '</dynamicsMap></dated></global></performance></mpm>';
+    const { record, layout } = read(text);
+    const [dynamics] = entriesOf(record) as [DynamicsRecord];
+    const off = writeMpm(withEntries(record, [{ ...dynamics, subNoteDynamics: false }]), layout);
+    expect(off).toContain('subNoteDynamics="false"');
+    const gone = writeMpm(withEntries(record, [{ ...dynamics, subNoteDynamics: null }]), layout);
+    expect(gone).not.toContain('subNoteDynamics');
   });
 
   it('writes an added instruction as meico writes a new one, after its predecessor', () => {
@@ -160,7 +241,7 @@ describe('writeMpm after an edit', () => {
     };
     const edited = withEntries(record, [first, added, second]);
     expect(writeMpm(edited, layout)).toBe(
-      canonicalBaseline(SPELLED).replace(
+      WRITTEN.replace(
         'xml:id="t1" />',
         'xml:id="t1" /><tempo date="720" bpm="100" ' +
           'transition.to="80" beatLength="0.25" xml:id="new" />',
@@ -182,10 +263,7 @@ describe('writeMpm after an edit', () => {
       id: null,
     };
     expect(writeMpm(withEntries(record, [added, ...entries]), layout)).toBe(
-      canonicalBaseline(SPELLED).replace(
-        '<tempoMap>',
-        '<tempoMap><tempo date="0" bpm="60" beatLength="0.25" />',
-      ),
+      WRITTEN.replace('<tempoMap>', '<tempoMap><tempo date="0" bpm="60" beatLength="0.25" />'),
     );
   });
 
@@ -193,33 +271,31 @@ describe('writeMpm after an edit', () => {
     const { record, layout } = read(SPELLED);
     const [first] = entriesOf(record);
     expect(writeMpm(withEntries(record, [first!]), layout)).toBe(
-      canonicalBaseline(SPELLED).replace('<tempo date="1440.0" bpm="90" beatLength="0.25" />', ''),
+      WRITTEN.replace('<tempo date="1440" bpm="90" beatLength="0.25" />', ''),
     );
   });
 
-  it('moves a laid-out instruction the record reorders, keeping its spelling', () => {
+  it('moves a laid-out instruction the record reorders', () => {
     const { record, layout } = read(SPELLED);
     const [first, second] = entriesOf(record);
     const written = writeMpm(withEntries(record, [second!, first!]), layout);
-    const firstElement = '<tempo beatLength="0.250" date="0.0" bpm="120.0" xml:id="t1" />';
-    const secondElement = '<tempo date="1440.0" bpm="90" beatLength="0.25" />';
+    const firstElement = '<tempo date="0" bpm="120" beatLength="0.25" xml:id="t1" />';
+    const secondElement = '<tempo date="1440" bpm="90" beatLength="0.25" />';
     expect(written).toBe(
-      canonicalBaseline(SPELLED)
-        .replace(firstElement, '')
-        .replace(secondElement, secondElement + firstElement),
+      WRITTEN.replace(firstElement, '').replace(secondElement, secondElement + firstElement),
     );
     const reread = read(written).record;
     expect(entriesOf(reread).map((entry) => entry.date)).toEqual([1440, 0]);
   });
 
-  it('writes a malformed value it did not change as it was', () => {
+  it('writes a malformed value as it was read', () => {
     const text =
       `<mpm xmlns="${NS}"><performance><global><dated><tempoMap>` +
       '<tempo date="0" bpm="60" beatLength="quarter"/></tempoMap></dated></global></performance></mpm>';
     const { record, layout } = read(text);
     const [tempo] = entriesOf(record) as [TempoRecord];
-    expect(writeMpm(withEntries(record, [{ ...tempo, bpm: 72 }]), layout)).toBe(
-      canonicalBaseline(text).replace('bpm="60"', 'bpm="72"'),
+    expect(writeMpm(withEntries(record, [{ ...tempo, bpm: 72 }]), layout)).toContain(
+      '<tempo date="0" bpm="72" beatLength="quarter" />',
     );
   });
 

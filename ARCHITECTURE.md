@@ -353,16 +353,17 @@ and no inheritance or incidental data structures. In order:
 
 1. Documents are values. MSM and MPM are parsed once at the boundary into immutable, validated
    records and serialized once at the end. A record holds numbers, names and ids: no `Element`,
-   no attribute text. What byte-equivalence needs beyond the values, each number's spelling, each
-   element's attribute order and every element and attribute the record does not model, belongs
-   to the XML adapter that reads and writes the records, so a second format is a second adapter
-   and not a change to the passes. The risk is attribute order and number spelling on write,
-   which the gate does not see (RULE T4). The MPM record is `src/mpm/record/`: `readMpm` returns
-   a `Result` of the record and its layout, holding an attribute whose text its codec does not
-   read as a `Malformed` field, and `writeMpm` writes an edited record through the layout,
-   changed values in the codec's spelling and new elements as meico writes them;
-   `tests/mpm/record/xml.test.ts` holds the round trip over every MPM document under `tests/`
-   and the exact bytes after an edit. `Mei`, `Msm` and `Mpm` hold their document rather than
+   no attribute text. Every element and attribute the record does not model, and where the
+   document puts it, belongs to the XML adapter that reads and writes the records, so a second
+   format is a second adapter and not a change to the passes. A number's spelling and an element's
+   attribute order are not kept anywhere: the adapter writes each value in its codec's spelling and
+   each element's attributes in table order. The MPM record is `src/mpm/record/`: `readMpm`
+   returns a `Result` of the record and its layout, holding an attribute whose text its codec
+   does not read as a `Malformed` field, and `writeMpm` writes a record through the layout, every
+   field from the record and new elements as meico writes them; `tests/mpm/record/xml.test.ts`
+   holds the value round trip over every MPM document under `tests/` (the text written says what
+   the text read says, value for value, and reads back as the same record) and the bytes written
+   after an edit. `Mei`, `Msm` and `Mpm` hold their document rather than
    inherit it, and every instruction kind writes, reads and patches its attributes through the
    table the record reads it with (RULE C3); the ornament and distribution data readers the
    render passes share still name theirs by hand. The comparison reads records only: the facade

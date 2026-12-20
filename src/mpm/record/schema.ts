@@ -5,7 +5,7 @@
  * finds a node's field by it.
  */
 import { isMapName, isStyleCollectionName } from '../names.js';
-import { isMalformed, type Field, type NodeRef } from './fields.js';
+import { writtenText, type Field, type NodeRef } from './fields.js';
 import type { RecordNode } from './document.js';
 import {
   ACCENTUATION_PATTERN_DEF_TABLE,
@@ -313,10 +313,9 @@ export function attributeField(node: RecordNode, attribute: string): Field<unkno
 }
 
 /**
- * The text of the attribute named `attribute` that `node` holds a field for: a malformed text as
- * read, and a value as its codec spells it, or as `String` spells a value the codec writes as no
- * attribute (`0`, `false`, `''`). Null where the field is absent and where the node's kind has
- * no row for the attribute.
+ * The text of the attribute named `attribute` that `node` holds a field for, as `writeMpm` writes
+ * it (`writtenText`): a malformed text as read, and a value in its codec's spelling. Null where
+ * the field is absent and where the node's kind has no row for the attribute.
  */
 export function attributeText(node: RecordNode, attribute: string): string | null {
   // Sound: as in `attributeField`.
@@ -324,8 +323,5 @@ export function attributeText(node: RecordNode, attribute: string): string | nul
   const found = rowOf(properties, attribute);
   if (found === undefined) return null;
   const [key, row] = found;
-  const field = properties[key];
-  if (field === null || field === undefined) return null;
-  if (isMalformed(field)) return field.malformed;
-  return row.codec.encode(field) ?? String(field);
+  return writtenText(row.codec, properties[key] as never) ?? null;
 }

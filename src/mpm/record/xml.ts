@@ -1,21 +1,21 @@
 /**
  * The XML adapter of the MPM record: {@link readMpm} reads text into a record and its layout,
- * {@link writeMpm} writes a record back through that layout.
+ * {@link writeMpm} writes a record through a layout.
  *
- * The layout is everything byte-equivalence needs beyond the record's values: each value's
- * spelling, each element's attribute order, the whitespace between elements, and every element
- * and attribute the record does not model. It is the source text itself, which the writer parses
- * again and patches where the record differs from the one read with it, so what an edit does not
- * touch is written exactly as `serializeMpmDocument(parseMpmDocument(text))` writes it.
+ * The record holds every attribute the schema models, as a value. The layout holds the rest of
+ * the document, each piece where the document puts it: every element's name and namespace, the
+ * elements and attributes the record does not model, and the text between elements. Neither
+ * holds a value's spelling or an element's attribute order: `writeMpm` writes each field in its
+ * codec's spelling (`writtenText`), after the element's unmodelled attributes, in table order.
  *
  * Which elements the record models, and under which key, is the schema table of `schema.ts`.
  * Reading and writing both walk it, so the two cannot disagree on what a node is.
  */
-import { Builder, Element } from '../../xml/XomTypes.js';
-import { attributeTextOf, newAttribute, setAttributeText } from '../../xml/attributes.js';
+import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
+import { attributeOf, newAttribute } from '../../xml/attributes.js';
 import { elementAt, err, ok, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
-import { decodeField, encodeField, nodeRef, sameField, type NodeRef } from './fields.js';
+import { decodeField, encodeField, nodeRef, writtenText, type NodeRef } from './fields.js';
 import type { MpmRecord } from './document.js';
 import {
   ROOT,
@@ -33,27 +33,35 @@ import {
 // with what is performed.
 const ANY_NAMESPACE_ATTRIBUTES: ReadonlySet<string> = new Set(['note.order']);
 
-/** The text of `element`'s attribute `name` as the record reads it, or null. O(attributes). */
-function attributeText(element: Element, name: string): string | null {
-  if (!ANY_NAMESPACE_ATTRIBUTES.has(name)) return attributeTextOf(element, name);
-  return element.getAttribute(name)?.getValue() ?? null;
+/** The attribute of `element` the record reads for the row named `name`, or null. */
+function findAttribute(element: Element, name: string): Attribute | null {
+  return ANY_NAMESPACE_ATTRIBUTES.has(name)
+    ? element.getAttribute(name)
+    : attributeOf(element, name);
 }
 
-/**
- * Write `text` into `element`'s attribute `name`, found as {@link attributeText} finds it, or
- * remove it where `text` is undefined. An existing attribute keeps its place; a new one is
- * appended. O(attributes).
- */
-function writeAttributeText(element: Element, name: string, text: string | undefined): void {
-  if (!ANY_NAMESPACE_ATTRIBUTES.has(name)) {
-    setAttributeText(element, name, text);
-    return;
-  }
-  const existing = element.getAttribute(name);
-  if (existing === null) {
-    if (text !== undefined) element.addAttribute(newAttribute(name, text));
-  } else if (text === undefined) element.removeAttribute(existing);
-  else existing.setValue(text);
+/** The name an attribute carries: its qualified name and its namespace. */
+interface AttributeName {
+  readonly qualifiedName: string;
+  readonly namespaceURI: string;
+}
+
+function nameOf(attribute: Attribute): AttributeName {
+  return {
+    qualifiedName: attribute.getQualifiedName(),
+    namespaceURI: attribute.getNamespaceURI(),
+  };
+}
+
+function sameName(a: AttributeName, b: AttributeName): boolean {
+  return a.qualifiedName === b.qualifiedName && a.namespaceURI === b.namespaceURI;
+}
+
+/** The attribute `name="text"`, in the namespace `name` carries. */
+function attributeNamed(name: AttributeName, text: string): Attribute {
+  return name.namespaceURI === ''
+    ? new Attribute(name.qualifiedName, text)
+    : new Attribute(name.qualifiedName, name.namespaceURI, text);
 }
 
 /**
@@ -85,19 +93,36 @@ function slotElements(element: Element, slot: Slot): readonly [Element, Schema][
   return found;
 }
 
-/** The record node `element` reads as under `schema`. O(subtree). */
-function readNode(
-  element: Element,
-  schema: Schema,
-  refOf: ReadonlyMap<Element, NodeRef>,
-): NodeProperties {
-  const node: Record<string, unknown> = { kind: schema.kind, ref: refOf.get(element) ?? null };
+/** What one {@link readMpm} call gathers beside the record. */
+interface Reading {
+  readonly refOf: ReadonlyMap<Element, NodeRef>;
+  /** Per node, the modelled attributes read under a name other than their row's own. */
+  readonly names: Map<NodeRef, Map<string, AttributeName>>;
+}
+
+/**
+ * The record node `element` reads as under `schema`. Every attribute a field is read from is
+ * taken out of `element`, and its name kept in `reading` where it is not the name the row writes.
+ * O(subtree).
+ */
+function readNode(element: Element, schema: Schema, reading: Reading): NodeProperties {
+  const ref = reading.refOf.get(element) ?? null;
+  const node: Record<string, unknown> = { kind: schema.kind, ref };
   if (schema.localName === null) node['localName'] = element.getLocalName();
-  for (const [key, row] of Object.entries(schema.fields))
-    node[key] = decodeField(row.codec, attributeText(element, row.name));
+  const read: Attribute[] = [];
+  for (const [key, row] of Object.entries(schema.fields)) {
+    const found = findAttribute(element, row.name);
+    node[key] = decodeField(row.codec, found?.getValue() ?? null);
+    if (found === null) continue;
+    read.push(found);
+    const name = nameOf(found);
+    if (ref !== null && !sameName(name, nameOf(newAttribute(row.name, ''))))
+      reading.names.set(ref, new Map([...(reading.names.get(ref) ?? []), [row.name, name]]));
+  }
+  for (const attribute of read) element.removeAttribute(attribute);
   for (const slot of schema.slots) {
     const children = slotElements(element, slot).map(([child, childSchema]) =>
-      readNode(child, childSchema, refOf),
+      readNode(child, childSchema, reading),
     );
     node[slot.key] = slot.single ? (children[0] ?? null) : children;
   }
@@ -114,12 +139,22 @@ export interface MpmReadError {
 
 const LAYOUT: unique symbol = Symbol('MpmLayout');
 
+/** The refs of a node's record children, by slot key, in the order the document has them. */
+type SlotRefs = ReadonlyMap<string, readonly (NodeRef | null)[]>;
+
 /**
- * What {@link writeMpm} needs beyond a record to write it as the document it was read from.
- * Opaque: only {@link readMpm} makes one.
+ * What {@link writeMpm} needs beyond a record to write it as a document: everything the record
+ * does not model. Opaque: only {@link readMpm} makes one.
  */
 export interface MpmLayout {
-  readonly [LAYOUT]: { readonly source: string; readonly record: MpmRecord };
+  readonly [LAYOUT]: {
+    /** The document read, every attribute a field was read from taken out. */
+    readonly skeleton: string;
+    /** Per node, the modelled attributes read under a name other than their row's own. */
+    readonly names: ReadonlyMap<NodeRef, ReadonlyMap<string, AttributeName>>;
+    /** Every node read, by ref, with the refs of its slots' nodes. */
+    readonly slots: ReadonlyMap<NodeRef, SlotRefs>;
+  };
 }
 
 /** A document read: its record, and the layout that writes it back. */
@@ -146,6 +181,17 @@ function parseWithRefs(
   return ok({ root, order: documentOrder(root) });
 }
 
+/** Every node of the record under `node`, `node` included, with its slots' refs. O(nodes). */
+function slotRefsByRef(node: NodeProperties, into: Map<NodeRef, SlotRefs>): void {
+  const { slots } = schemaOf(node);
+  if (node.ref !== null)
+    into.set(
+      node.ref,
+      new Map(slots.map((slot) => [slot.key, slotNodes(node, slot).map((child) => child.ref)])),
+    );
+  for (const slot of slots) for (const child of slotNodes(node, slot)) slotRefsByRef(child, into);
+}
+
 /**
  * Read an MPM document into its record and layout.
  *
@@ -154,31 +200,50 @@ function parseWithRefs(
  * not spell a value of its row's domain is not refused; the record holds it as a `Malformed`
  * field, the attribute-level error, for each reader to apply its own rule to.
  *
- * Postcondition: `writeMpm(record, layout)` is `serializeMpmDocument(parseMpmDocument(text))`.
- * O(text).
+ * Postconditions: `writeMpm(record, layout)` is the document read, but for spelling and
+ * attribute order: the same elements in the same order with the same text between them, and on
+ * each the same attributes with the same values. Read again, it reads as `record`. O(text).
  */
 export function readMpm(text: string): Result<MpmRead, MpmReadError> {
   const parsed = parseWithRefs(text);
   if (!parsed.ok) return parsed;
   const { root, order } = parsed.value;
-  const refOf = new Map(order.map((element, index) => [element, nodeRef(index)] as const));
+  const reading: Reading = {
+    refOf: new Map(order.map((element, index) => [element, nodeRef(index)] as const)),
+    names: new Map(),
+  };
   // Sound: `ROOT` reads the properties `MpmRecord` declares, and each schema its slots reach
   // reads those of the node type its slot holds (`document.ts` mirrors the schemas here).
-  const record = readNode(root, ROOT, refOf) as unknown as MpmRecord;
-  return ok({ record, layout: { [LAYOUT]: { source: text, record } } });
+  const record = readNode(root, ROOT, reading) as unknown as MpmRecord;
+  const slots = new Map<NodeRef, SlotRefs>();
+  slotRefsByRef(record as unknown as NodeProperties, slots);
+  return ok({
+    record,
+    layout: { [LAYOUT]: { skeleton: root.toXML(), names: reading.names, slots } },
+  });
 }
 
-/** Every node of the record under `node`, `node` included, by its ref. O(nodes). */
-function nodesByRef(node: NodeProperties, into: Map<NodeRef, NodeProperties>): void {
-  if (node.ref !== null) into.set(node.ref, node);
+/** Every ref the record under `node` holds, `node`'s included. O(nodes). */
+function refsOf(node: NodeProperties, into: Set<NodeRef>): void {
+  if (node.ref !== null) into.add(node.ref);
   for (const slot of schemaOf(node).slots)
-    for (const child of slotNodes(node, slot)) nodesByRef(child, into);
+    for (const child of slotNodes(node, slot)) refsOf(child, into);
 }
 
-/** The state of one {@link writeMpm} call: the tree it patches and the record read with it. */
-interface Patch {
+/** The state of one {@link writeMpm} call: the skeleton it fills, and the layout's names. */
+interface Fill {
   readonly order: readonly Element[];
-  readonly original: ReadonlyMap<NodeRef, NodeProperties>;
+  readonly layout: MpmLayout[typeof LAYOUT];
+}
+
+/**
+ * The refs of `ref`'s slot `key` as read. Precondition: the layout read a node with `ref`, of a
+ * kind with that slot.
+ */
+function laidOutRefs(fill: Fill, ref: NodeRef, key: string): readonly (NodeRef | null)[] {
+  const refs = fill.layout.slots.get(ref)?.get(key);
+  if (refs === undefined) throw new Error(`the layout read no slot ${key} of node ${String(ref)}`);
+  return refs;
 }
 
 /** Put `element` right after `previous`, or first in `container` where there is none. */
@@ -189,26 +254,23 @@ function insertAfter(element: Element, previous: Element | null, container: Elem
 }
 
 /**
- * Bring `element`'s attributes to what `node` says where it differs from `original`, the node
- * read from `element`: a changed field is written in its codec's spelling at its attribute's
- * place, a field now null is removed, a field now present is appended. O(fields × attributes).
+ * Append every field `node` holds to the laid-out `element`, in table order, each under the
+ * name it was read under. O(fields × attributes).
  */
-function patchAttributes(
-  element: Element,
-  schema: Schema,
-  node: NodeProperties,
-  original: NodeProperties,
-): void {
+function writeFields(element: Element, schema: Schema, node: NodeProperties, fill: Fill): void {
+  const names = node.ref === null ? undefined : fill.layout.names.get(node.ref);
   for (const [key, row] of Object.entries(schema.fields)) {
-    const was = original[key] as never;
-    const is = node[key] as never;
-    if (!sameField(row.codec, was, is))
-      writeAttributeText(element, row.name, encodeField(row.codec, is));
+    const text = writtenText(row.codec, node[key] as never);
+    if (text === undefined) continue;
+    const name = names?.get(row.name);
+    element.addAttribute(
+      name === undefined ? newAttribute(row.name, text) : attributeNamed(name, text),
+    );
   }
 }
 
 /** A new element for `node`, as meico writes a new element of its kind. O(subtree). */
-function createElement(node: NodeProperties, schema: Schema, patch: Patch): Element {
+function createElement(node: NodeProperties, schema: Schema, fill: Fill): Element {
   const localName = schema.localName ?? (node.localName as string);
   const element = new Element(localName, MPM_NAMESPACE);
   const rows = schema.writeFields?.(localName) ?? schema.fields;
@@ -217,7 +279,7 @@ function createElement(node: NodeProperties, schema: Schema, patch: Patch): Elem
     const text = encodeField(row.codec, value as never);
     if (text !== undefined) element.addAttribute(newAttribute(row.name, text));
   }
-  writeSlots(element, schema, node, null, patch);
+  writeSlots(element, schema, node, fill);
   return element;
 }
 
@@ -226,17 +288,11 @@ function createElement(node: NodeProperties, schema: Schema, patch: Patch): Elem
  * child keeps its place while the record keeps the document's order, and is moved right after
  * its record predecessor otherwise; a new child is put there too. O(subtree).
  */
-function writeSlots(
-  element: Element,
-  schema: Schema,
-  node: NodeProperties,
-  original: NodeProperties | null,
-  patch: Patch,
-): void {
+function writeSlots(element: Element, schema: Schema, node: NodeProperties, fill: Fill): void {
   for (const slot of schema.slots) {
     const laidOut = new Map(
-      (original === null ? [] : slotNodes(original, slot)).map(
-        (child, index) => [child.ref, index] as const,
+      (node.ref === null ? [] : laidOutRefs(fill, node.ref, slot.key)).map(
+        (ref, index) => [ref, index] as const,
       ),
     );
     let previous: Element | null = null;
@@ -246,62 +302,60 @@ function writeSlots(
       const ref = child.ref;
       let childElement: Element;
       if (ref === null) {
-        childElement = createElement(child, childSchema, patch);
+        childElement = createElement(child, childSchema, fill);
         insertAfter(childElement, previous, element);
       } else {
-        childElement = elementAt(patch.order, ref, 'the layout of a record node');
+        childElement = elementAt(fill.order, ref, 'the layout of a record node');
         const position = laidOut.get(ref);
         if (position !== undefined && position > reached) reached = position;
         else {
           childElement.detach();
           insertAfter(childElement, previous, element);
         }
-        writeNode(childElement, childSchema, child, patch);
+        writeNode(childElement, childSchema, child, fill);
       }
       previous = childElement;
     }
   }
 }
 
-/** Bring the laid-out `element` and its subtree to what `node` says. O(subtree). */
-function writeNode(element: Element, schema: Schema, node: NodeProperties, patch: Patch): void {
-  const original = (node.ref === null ? undefined : patch.original.get(node.ref)) ?? null;
-  if (original !== null) patchAttributes(element, schema, node, original);
-  writeSlots(element, schema, node, original, patch);
+/** Fill the laid-out `element` and its subtree with what `node` says. O(subtree). */
+function writeNode(element: Element, schema: Schema, node: NodeProperties, fill: Fill): void {
+  writeFields(element, schema, node, fill);
+  writeSlots(element, schema, node, fill);
 }
 
 /**
  * Write `record` as text through `layout`, the layout {@link readMpm} returned with the record
  * this one was edited from.
  *
- * What the edit did not change is written as it was read: spellings, attribute order,
- * whitespace and every unmodelled element and attribute. A changed field is written in its
- * codec's spelling at its attribute's place; a field set to null removes its attribute; a field
- * set where the element had none is appended. A node removed from the record removes its
- * element, and only it, as meico's `removeChild` does; a node with no ref is written as meico
- * writes a new element of its kind, attributes in table order with each row's `writeDefault` for
- * a null field and no whitespace, right after its predecessor in the record, or first in its
- * container where it has none. A laid-out node the record moves is moved likewise.
+ * Every field is written from the record, in its codec's spelling (`writtenText`), after the
+ * element's unmodelled attributes and in table order, under the name it was read under; a
+ * null field is no attribute. What the record does not model is written as it was read: the
+ * names of the elements, their unmodelled attributes and elements, and the text between them.
+ * A node removed from the record removes its element, and only it, as meico's `removeChild`
+ * does; a node with no ref is written as meico writes a new element of its kind, attributes in
+ * table order with each row's `writeDefault` for a null field and no whitespace, right after its
+ * predecessor in the record, or first in its container where it has none. A laid-out node the
+ * record moves is moved likewise.
  *
- * Preconditions: every ref in `record` is one the layout's record holds, and none occurs twice.
- * A new distribution carries only the fields of its own family's table.
- * Postcondition: for the record read with `layout`, the text is
- * `serializeMpmDocument(parseMpmDocument(text))` of the text read. O(text + nodes × fields).
+ * Preconditions: every ref in `record` is one the layout read, on a node of the kind read, and
+ * none occurs twice. A new distribution carries only the fields of its own family's table.
+ * Postcondition: read again, the text reads as `record`, refs aside, where each field holds a
+ * value its codec decodes from its own encoding. O(text + nodes × fields).
  */
 export function writeMpm(record: MpmRecord, layout: MpmLayout): string {
-  const { source, record: read } = layout[LAYOUT];
-  const parsed = parseWithRefs(source);
-  // The layout's source parsed when `readMpm` made the layout; parsing is deterministic.
-  if (!parsed.ok) throw new Error(`the layout's source no longer parses: ${parsed.error.message}`);
+  const fields = layout[LAYOUT];
+  const parsed = parseWithRefs(fields.skeleton);
+  // The skeleton is a tree's serialization; parsing is deterministic.
+  if (!parsed.ok) throw new Error(`the layout's skeleton does not parse: ${parsed.error.message}`);
   const { root, order } = parsed.value;
   // Sound: a record is a tree of nodes, each with the kind and ref `NodeProperties` names and
   // its slots under the keys its schema gives them.
-  const original = new Map<NodeRef, NodeProperties>();
-  nodesByRef(read as unknown as NodeProperties, original);
-  const kept = new Map<NodeRef, NodeProperties>();
-  nodesByRef(record as unknown as NodeProperties, kept);
-  for (const ref of original.keys())
+  const kept = new Set<NodeRef>();
+  refsOf(record as unknown as NodeProperties, kept);
+  for (const ref of fields.slots.keys())
     if (!kept.has(ref)) elementAt(order, ref, 'the layout of a record node').detach();
-  writeNode(root, ROOT, record as unknown as NodeProperties, { order, original });
+  writeNode(root, ROOT, record as unknown as NodeProperties, { order, layout: fields });
   return root.toXML();
 }

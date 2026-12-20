@@ -51,9 +51,17 @@ export function readId(element: Element): string | undefined {
   return attribute(lookupName('xml:id'), element)?.getValue();
 }
 
+/**
+ * The attribute `@name` names on `element`, `xml:id` included, found by {@link attribute}'s
+ * priority, or null where the element does not carry it. O(attributes).
+ */
+export function attributeOf(element: Element, name: string): Attribute | null {
+  return attribute(lookupName(name), element);
+}
+
 /** `@name` as written, `xml:id` included, or null where the element does not carry it. */
 export function attributeTextOf(element: Element, name: string): string | null {
-  const existing = attribute(lookupName(name), element);
+  const existing = attributeOf(element, name);
   return existing === null ? null : existing.getValue();
 }
 
