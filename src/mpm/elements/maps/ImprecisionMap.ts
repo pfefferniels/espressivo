@@ -14,8 +14,8 @@ import {
 } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { DISTRIBUTION_TABLES } from '../../record/tables.js';
 import {
-  DISTRIBUTION_LOCAL_NAME,
   appendMeasurements,
   distributionKindOf,
   measurementValues,
@@ -25,12 +25,7 @@ import {
   type DistributionKind,
   type UnknownDistributionFamily,
 } from './data/distribution.js';
-import {
-  NUMBER_CODEC,
-  writeAttributes,
-  type AttributeCodec,
-  type AttributeField,
-} from '../../../xml/attributeTable.js';
+import { writeAttributes } from '../../../xml/attributeTable.js';
 import { deriveSeed } from '../../RenderOptions.js';
 import {
   computed,
@@ -174,110 +169,13 @@ export type DistributionPatch = {
   readonly [K in DistributionKind]: { readonly kind: K } & Partial<DistributionAttributes<K>>;
 }[DistributionKind];
 
-const DATE: AttributeField<number, true> = { name: 'date', codec: NUMBER_CODEC, required: true };
-const LOWER_LIMIT: AttributeField<number, true> = {
-  name: 'limit.lower',
-  codec: NUMBER_CODEC,
-  required: true,
-};
-const UPPER_LIMIT: AttributeField<number, true> = {
-  name: 'limit.upper',
-  codec: NUMBER_CODEC,
-  required: true,
-};
-const LOWER_CLIP: AttributeField<number, true> = {
-  name: 'clip.lower',
-  codec: NUMBER_CODEC,
-  required: true,
-};
-const UPPER_CLIP: AttributeField<number, true> = {
-  name: 'clip.upper',
-  codec: NUMBER_CODEC,
-  required: true,
-};
-const TIMING_BASIS: AttributeField<number, true> = {
-  name: 'milliseconds.timingBasis',
-  codec: NUMBER_CODEC,
-  required: true,
-};
-const SEED: AttributeField<number, false> = { name: 'seed', codec: NUMBER_CODEC, required: false };
-
 /**
- * A degree of correlation, written clamped at 0 as meico's
- * `addDistributionCompensatingTriangle` writes it, and read back as written.
- */
-const CORRELATION_CODEC: AttributeCodec<number> = {
-  encode: (value) => NUMBER_CODEC.encode(Math.max(value, 0.0)),
-  decode: NUMBER_CODEC.decode,
-};
-
-/**
- * Each family's element: its attributes named once, shared rows by one constant, in the order
- * written, which is byte-visible and meico's (date, the family's own parameter, the limits, the
- * mode and clips, the timing basis, the seed). Total over {@link DistributionKind}.
+ * Each family's element (`DISTRIBUTION_TABLES`): its attributes named once, in the order
+ * written, which is byte-visible and meico's. Total over {@link DistributionKind}.
  */
 const DISTRIBUTION: {
   readonly [K in DistributionKind]: InstructionCodec<DistributionAttributes<K>>;
-} = {
-  uniform: {
-    localName: DISTRIBUTION_LOCAL_NAME.uniform,
-    attributes: { date: DATE, lowerLimit: LOWER_LIMIT, upperLimit: UPPER_LIMIT, seed: SEED },
-  },
-  gaussian: {
-    localName: DISTRIBUTION_LOCAL_NAME.gaussian,
-    attributes: {
-      date: DATE,
-      standardDeviation: { name: 'deviation.standard', codec: NUMBER_CODEC, required: true },
-      lowerLimit: LOWER_LIMIT,
-      upperLimit: UPPER_LIMIT,
-      seed: SEED,
-    },
-  },
-  triangular: {
-    localName: DISTRIBUTION_LOCAL_NAME.triangular,
-    attributes: {
-      date: DATE,
-      lowerLimit: LOWER_LIMIT,
-      upperLimit: UPPER_LIMIT,
-      mode: { name: 'mode', codec: NUMBER_CODEC, required: true },
-      lowerClip: LOWER_CLIP,
-      upperClip: UPPER_CLIP,
-      seed: SEED,
-    },
-  },
-  brownian: {
-    localName: DISTRIBUTION_LOCAL_NAME.brownian,
-    attributes: {
-      date: DATE,
-      maxStepWidth: { name: 'stepWidth.max', codec: NUMBER_CODEC, required: true },
-      lowerLimit: LOWER_LIMIT,
-      upperLimit: UPPER_LIMIT,
-      millisecondsTimingBasis: TIMING_BASIS,
-      seed: SEED,
-    },
-  },
-  compensatingTriangle: {
-    localName: DISTRIBUTION_LOCAL_NAME.compensatingTriangle,
-    attributes: {
-      date: DATE,
-      degreeOfCorrelation: {
-        name: 'degreeOfCorrelation',
-        codec: CORRELATION_CODEC,
-        required: true,
-      },
-      lowerLimit: LOWER_LIMIT,
-      upperLimit: UPPER_LIMIT,
-      lowerClip: LOWER_CLIP,
-      upperClip: UPPER_CLIP,
-      millisecondsTimingBasis: TIMING_BASIS,
-      seed: SEED,
-    },
-  },
-  list: {
-    localName: DISTRIBUTION_LOCAL_NAME.list,
-    attributes: { date: DATE, millisecondsTimingBasis: TIMING_BASIS },
-  },
-};
+} = DISTRIBUTION_TABLES;
 
 /** One distribution together with the stretch of the timeline it governs. */
 export interface DistributionSpan {

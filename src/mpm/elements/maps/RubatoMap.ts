@@ -1,16 +1,12 @@
 import { Element } from '../../../xml/XomTypes.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { RUBATO_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { resolveRubato, type Rubato, type RubatoDeclaration } from './data/rubato.js';
 import { mapPresent, optional } from '../../../prelude/index.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
-import {
-  BOOLEAN_CODEC,
-  NUMBER_CODEC,
-  STRING_CODEC,
-  type AttributeField,
-} from '../../../xml/attributeTable.js';
+import { type AttributeField } from '../../../xml/attributeTable.js';
 import {
   readPerformedNotes,
   writePerformedNotes,
@@ -40,19 +36,7 @@ export interface AddRubatoOptions extends RubatoDeclaration {
  * The `<rubato>` element: each attribute named once, in the order {@link RubatoMap.addRubato}
  * writes them. That order is byte-visible.
  */
-const RUBATO: InstructionCodec<AddRubatoOptions> = {
-  localName: 'rubato',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: false },
-    frameLength: { name: 'frameLength', codec: NUMBER_CODEC, required: false },
-    intensity: { name: 'intensity', codec: NUMBER_CODEC, required: false },
-    lateStart: { name: 'lateStart', codec: NUMBER_CODEC, required: false },
-    earlyEnd: { name: 'earlyEnd', codec: NUMBER_CODEC, required: false },
-    loop: { name: 'loop', codec: BOOLEAN_CODEC, required: false, writeDefault: false },
-    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
-  },
-};
+const RUBATO: InstructionCodec<AddRubatoOptions> = RUBATO_TABLE;
 
 /**
  * An MPM `rubatoMap`: expressive push and pull of the timing, applied as a repeating

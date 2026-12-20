@@ -1,19 +1,14 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { MOVEMENT_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import {
-  DEFAULT_CONTROLLER,
-  movementSegment,
-  resolveMovement,
-  type Movement,
-} from './data/movement.js';
+import { movementSegment, resolveMovement, type Movement } from './data/movement.js';
 import { discard, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
 import { DEFAULT_MOVEMENT_SAMPLE_MAX_STEP } from '../../RenderOptions.js';
 import type { RenderContext } from '../../RenderOptions.js';
 import type { Normalized } from '../../../units.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
-import { NUMBER_CODEC, STRING_CODEC, type AttributeCodec } from '../../../xml/attributeTable.js';
 
 /**
  * Everything a `<movement>` element can say, for {@link MovementMap.addMovement} (RULE F5's
@@ -43,38 +38,11 @@ export interface AddMovementOptions {
 }
 
 /**
- * A {@link Normalized} number, for the two attributes RULE U3(b) brands.
- *
- * The codec is where the cast belongs: a raw number becomes a branded one by an `as` at a parse
- * boundary, RULE U2 having ruled out an `asNormalized(n)` converter.
- */
-const NORMALIZED_CODEC: AttributeCodec<Normalized> = {
-  encode: String,
-  decode: (text) => parseFloat(text) as Normalized,
-};
-
-/**
  * The `<movement>` element: each attribute named once, in the order
  * {@link MovementMap.addMovement} writes them. That order is byte-visible; `controller` goes
  * after `protraction` and before `xml:id` (MovementMap.java:120-121).
  */
-const MOVEMENT: InstructionCodec<AddMovementOptions> = {
-  localName: 'movement',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    position: { name: 'position', codec: NORMALIZED_CODEC, required: false },
-    transitionTo: { name: 'transition.to', codec: NORMALIZED_CODEC, required: false },
-    curvature: { name: 'curvature', codec: NUMBER_CODEC, required: false },
-    protraction: { name: 'protraction', codec: NUMBER_CODEC, required: false },
-    controller: {
-      name: 'controller',
-      codec: STRING_CODEC,
-      required: false,
-      writeDefault: DEFAULT_CONTROLLER,
-    },
-    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
-  },
-};
+const MOVEMENT: InstructionCodec<AddMovementOptions> = MOVEMENT_TABLE;
 
 /**
  * An MPM `movementMap`: continuous controller movement, most commonly the sustain

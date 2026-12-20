@@ -1,11 +1,11 @@
 import type { Element } from '../../../xml/XomTypes.js';
 import { filterMap } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { ACCENTUATION_PATTERN_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import type { MetricalAccentuation } from './data/metricalAccentuation.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
-import { BOOLEAN_CODEC, NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 import {
   readPerformedNotes,
   readTimeSignatures,
@@ -47,17 +47,8 @@ export interface AddAccentuationPatternOptions {
  * {@link MetricalAccentuationMap.addAccentuationPattern} writes them. That order is
  * byte-visible.
  */
-const ACCENTUATION_PATTERN: InstructionCodec<AddAccentuationPatternOptions> = {
-  localName: 'accentuationPattern',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    accentuationPatternDefName: { name: 'name.ref', codec: STRING_CODEC, required: true },
-    scale: { name: 'scale', codec: NUMBER_CODEC, required: true },
-    loop: { name: 'loop', codec: BOOLEAN_CODEC, required: false },
-    stickToMeasures: { name: 'stickToMeasures', codec: BOOLEAN_CODEC, required: false },
-    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
-  },
-};
+const ACCENTUATION_PATTERN: InstructionCodec<AddAccentuationPatternOptions> =
+  ACCENTUATION_PATTERN_TABLE;
 
 /**
  * An MPM `metricalAccentuationMap`: the emphasis pattern of the metre — the reason a

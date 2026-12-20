@@ -1,18 +1,13 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
 import { getAttributeValue } from '../../../xml/tree.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { DYNAMICS_TABLE, clampCurvature, clampProtraction } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { resolveDynamics, subNoteDynamicsSegment, type Dynamics } from './data/dynamics.js';
 import { numericDynamicsValue } from '../styles/style.js';
 import { discard, filterMap, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
-import {
-  NUMBER_CODEC,
-  NUMBER_OR_STRING_CODEC,
-  STRING_CODEC,
-  TRUE_OR_ABSENT_CODEC,
-} from '../../../xml/attributeTable.js';
 import {
   readPerformedNotes,
   writePerformedNotes,
@@ -51,64 +46,13 @@ export interface AddDynamicsOptions {
 }
 
 /**
- * Curvature is a fraction of the segment's own extent, so only `[0, 1]` denotes anything; a
- * value outside it is corrected and reported rather than let through into the Bézier's control
- * points. Both clamps run wherever a curve parameter enters or leaves the map —
- * {@link DynamicsMap.getDynamicsDataOf} on the way in, the `DYNAMICS` table's codecs on the way
- * out — so an out-of-range value can neither be written to a document nor read back out of one.
- */
-function clampCurvature(curvature: number, report: Report): number {
-  if (curvature < 0.0) {
-    report(`Invalid curvature value: ${String(curvature)} < 0.0. Setting it to 0.0.`);
-    return 0.0;
-  }
-  if (curvature > 1.0) {
-    report(`Invalid curvature value: ${String(curvature)} > 1.0. Setting it to 1.0.`);
-    return 1.0;
-  }
-  return curvature;
-}
-
-/** Protraction skews the curve towards one end; `[-1, 1]`. See {@link clampCurvature}. */
-function clampProtraction(protraction: number, report: Report): number {
-  if (protraction < -1.0) {
-    report(`Invalid protraction value: ${String(protraction)} < -1.0. Setting it to -1.0.`);
-    return -1.0;
-  }
-  if (protraction > 1.0) {
-    report(`Invalid protraction value: ${String(protraction)} > 1.0. Setting it to 1.0.`);
-    return 1.0;
-  }
-  return protraction;
-}
-
-/**
  * The `<dynamics>` element: each attribute named once, in the order
- * {@link DynamicsMap.addDynamics} writes them. That order is byte-visible.
+ * {@link DynamicsMap.addDynamics} writes them (`DYNAMICS_TABLE`). That order is byte-visible.
  *
  * The curve parameters are clamped when written and read back as written, so a document saying
  * `curvature="5"` reports so through {@link DynamicsMap.getDynamicsOptionsOf}.
  */
-const DYNAMICS: InstructionCodec<AddDynamicsOptions> = {
-  localName: 'dynamics',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    volume: { name: 'volume', codec: NUMBER_OR_STRING_CODEC, required: true },
-    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC, required: false },
-    curvature: {
-      name: 'curvature',
-      codec: { encode: (value) => String(clampCurvature(value, discard)), decode: parseFloat },
-      required: false,
-    },
-    protraction: {
-      name: 'protraction',
-      codec: { encode: (value) => String(clampProtraction(value, discard)), decode: parseFloat },
-      required: false,
-    },
-    subNoteDynamics: { name: 'subNoteDynamics', codec: TRUE_OR_ABSENT_CODEC, required: false },
-    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
-  },
-};
+const DYNAMICS: InstructionCodec<AddDynamicsOptions> = DYNAMICS_TABLE;
 
 /**
  * An MPM `dynamicsMap`: loudness over the timeline, as constant levels and as

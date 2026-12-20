@@ -1,6 +1,16 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import {
+  DISTRIBUTION_BROWNIAN,
+  DISTRIBUTION_COMPENSATING_TRIANGLE,
+  DISTRIBUTION_GAUSSIAN,
+  DISTRIBUTION_LIST,
+  DISTRIBUTION_LOCAL_NAME,
+  DISTRIBUTION_TRIANGULAR,
+  DISTRIBUTION_UNIFORM,
+  type DistributionKind,
+} from '../../../record/tables.js';
+import {
   err,
   filterMap,
   foldl,
@@ -41,38 +51,15 @@ import {
  * Port of meico.mpm.elements.maps.data.DistributionData, restructured.
  */
 
-/** The six `distribution.*` element local names, which are also the family discriminants. */
-export const DISTRIBUTION_UNIFORM = 'distribution.uniform';
-export const DISTRIBUTION_GAUSSIAN = 'distribution.gaussian';
-export const DISTRIBUTION_TRIANGULAR = 'distribution.triangular';
-export const DISTRIBUTION_BROWNIAN = 'distribution.correlated.brownianNoise';
-export const DISTRIBUTION_COMPENSATING_TRIANGLE = 'distribution.correlated.compensatingTriangle';
-export const DISTRIBUTION_LIST = 'distribution.list';
-
-/**
- * The six families, as short names.
- *
- * These are the `kind` discriminants rather than the local names themselves so that a
- * `matchKind` table reads as prose (`brownian:` rather than
- * `'distribution.correlated.brownianNoise':`). {@link DISTRIBUTION_LOCAL_NAME} is the
- * bijection back to the wire spelling, and it is the only place the two vocabularies meet.
- */
-export type DistributionKind =
-  'uniform' | 'gaussian' | 'triangular' | 'brownian' | 'compensatingTriangle' | 'list';
-
-/**
- * The element local name each family is spelled with.
- *
- * Typed as a total `Record` over {@link DistributionKind}, so a seventh family cannot be
- * added to the union without being given a name here.
- */
-export const DISTRIBUTION_LOCAL_NAME: Readonly<Record<DistributionKind, string>> = {
-  uniform: DISTRIBUTION_UNIFORM,
-  gaussian: DISTRIBUTION_GAUSSIAN,
-  triangular: DISTRIBUTION_TRIANGULAR,
-  brownian: DISTRIBUTION_BROWNIAN,
-  compensatingTriangle: DISTRIBUTION_COMPENSATING_TRIANGLE,
-  list: DISTRIBUTION_LIST,
+export {
+  DISTRIBUTION_UNIFORM,
+  DISTRIBUTION_GAUSSIAN,
+  DISTRIBUTION_TRIANGULAR,
+  DISTRIBUTION_BROWNIAN,
+  DISTRIBUTION_COMPENSATING_TRIANGLE,
+  DISTRIBUTION_LIST,
+  DISTRIBUTION_LOCAL_NAME,
+  type DistributionKind,
 };
 
 /**

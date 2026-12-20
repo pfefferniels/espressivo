@@ -4,13 +4,13 @@ import { MPM_NAMESPACE } from '../../names.js';
 import type { KeyValue } from '../../../supplementary/KeyValue.js';
 import { discard, type Report } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { ARTICULATION_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
 import { NEUTRAL_ARTICULATION_MODIFIERS, type Articulation } from './data/articulation.js';
 import { ArticulationDef } from '../styles/defs/ArticulationDef.js';
 import type { ArticulationStyle } from '../styles/style.js';
-import { NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 import {
   firstRowsById,
   performedXml,
@@ -78,39 +78,7 @@ export interface AddArticulationOptions {
  * The `<articulation>` element: each attribute named once, in the order
  * {@link ArticulationMap.addArticulation} writes them. That order is byte-visible.
  */
-const ARTICULATION: InstructionCodec<AddArticulationOptions> = {
-  localName: 'articulation',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: true },
-    noteid: { name: 'noteid', codec: STRING_CODEC, required: false },
-    absoluteDuration: { name: 'absoluteDuration', codec: NUMBER_CODEC, required: false },
-    absoluteDurationChange: {
-      name: 'absoluteDurationChange',
-      codec: NUMBER_CODEC,
-      required: false,
-    },
-    relativeDuration: { name: 'relativeDuration', codec: NUMBER_CODEC, required: false },
-    absoluteDurationMs: { name: 'absoluteDurationMs', codec: NUMBER_CODEC, required: false },
-    absoluteDurationChangeMs: {
-      name: 'absoluteDurationChangeMs',
-      codec: NUMBER_CODEC,
-      required: false,
-    },
-    absoluteDelay: { name: 'absoluteDelay', codec: NUMBER_CODEC, required: false },
-    absoluteDelayMs: { name: 'absoluteDelayMs', codec: NUMBER_CODEC, required: false },
-    absoluteVelocity: { name: 'absoluteVelocity', codec: NUMBER_CODEC, required: false },
-    absoluteVelocityChange: {
-      name: 'absoluteVelocityChange',
-      codec: NUMBER_CODEC,
-      required: false,
-    },
-    relativeVelocity: { name: 'relativeVelocity', codec: NUMBER_CODEC, required: false },
-    detuneCents: { name: 'detuneCents', codec: NUMBER_CODEC, required: false },
-    detuneHz: { name: 'detuneHz', codec: NUMBER_CODEC, required: false },
-    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
-  },
-};
+const ARTICULATION: InstructionCodec<AddArticulationOptions> = ARTICULATION_TABLE;
 
 /**
  * An MPM `articulationMap`: staccato, accent, tenuto and the rest — per-note changes to

@@ -7,13 +7,13 @@ import {
   discard,
   elementAt,
   filterMap,
-  identity,
   mapPresent,
   optional,
   unwrapOr,
   type Report,
 } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { ORNAMENT_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import { styleOfKind, type OrnamentationStyle } from '../styles/style.js';
@@ -35,13 +35,7 @@ import { listedUnisonChords, unisonChords } from './unisons.js';
 import { parseOrnamentRepetitions } from '../../read/ornamentPool.js';
 import { readParsed } from '../../read/attributes.js';
 import { noteOrderList, readNoteOrderText, readOrnamentScale } from '../../read/ornament.js';
-import {
-  NUMBER_CODEC,
-  STRING_CODEC,
-  absentAt,
-  readAttributes,
-  type AttributeCodec,
-} from '../../../xml/attributeTable.js';
+import { NUMBER_CODEC, absentAt, readAttributes } from '../../../xml/attributeTable.js';
 import type { OrnamentNote } from './data/OrnamentNote.js';
 import type { PreparedOrnament } from './ornamentInstantiation.js';
 import { readPerformedNotes, writePerformedNotes } from '../../render/performedNotes.js';
@@ -94,75 +88,12 @@ type OrnamentAttributes = Omit<AddOrnamentOptions, 'notes'>;
 export type OrnamentPatch = Partial<OrnamentAttributes>;
 
 /**
- * The `scale` default (`ornament.xml:36-44`). It is `0.0`, not `1.0`: an `<ornament>` without
- * a `scale` is specified to produce no dynamics effect at all, which reads as a bug and is
- * not one — the MEI importer writes `scale="0.0"` explicitly for exactly this reason.
- */
-const DEFAULT_ORNAMENT_SCALE = 0.0;
-
-/**
- * Build a `note.order` attribute value from a list of ids — the v2 spelling, `#`-prefixed and
- * space-separated, or one of the two pitch keywords, which win outright and end the list.
- *
- * FROZEN, and shared by the v2 and v3 writers so they cannot drift apart. The
- * `.replace('#', '')` strips only the FIRST `#`, a deviation from Java's
- * `String.replace(char,char)`; the `.trim()` on each id and on the result are both
- * load-bearing for the leading space the loop produces.
- */
-function noteOrderAttributeValue(noteOrder: readonly string[]): string {
-  let noteIdsString = '';
-  for (const nid of noteOrder) {
-    if (nid === 'ascending pitch' || nid === 'descending pitch') {
-      noteIdsString = nid;
-      break;
-    } else noteIdsString += ` #${nid.trim().replace('#', '')}`;
-  }
-  return noteIdsString.trim();
-}
-
-/**
- * `note.order` in either spelling {@link AddOrnamentOptions} accepts: a string verbatim, an array
- * as {@link noteOrderAttributeValue} spells it, and an empty one of either as no attribute.
- *
- * It reads back as the text, never as the v2 list: the flat list cannot carry the v3 grammar
- * (see {@link Ornament.noteOrderText}), and the text an array is written as is its own fixed
- * point under verbatim writing, so both spellings round-trip through it.
- */
-const NOTE_ORDER_CODEC: AttributeCodec<string | readonly string[]> = {
-  encode: (order) => {
-    const text = typeof order === 'string' ? order : noteOrderAttributeValue(order);
-    return text === '' ? undefined : text;
-  },
-  decode: identity,
-};
-
-/** A reference or an id, where an empty one is written as no attribute. */
-const NON_EMPTY_STRING_CODEC = absentAt('', STRING_CODEC);
-
-/**
  * The `<ornament>` element as {@link OrnamentationMap.addOrnamentV3} writes it: each attribute
  * named once, in the order written, which is byte-visible (see that method for why the order
  * extends v2's). `scale` is always written and an absent one reads as the spec default;
  * `noteid`, `note.order`, `repetitions` and `xml:id` are omitted at their empty values.
  */
-const ORNAMENT: InstructionCodec<OrnamentAttributes> = {
-  localName: 'ornament',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: true },
-    noteid: { name: 'noteid', codec: NON_EMPTY_STRING_CODEC, required: false },
-    scale: {
-      name: 'scale',
-      codec: NUMBER_CODEC,
-      required: false,
-      writeDefault: DEFAULT_ORNAMENT_SCALE,
-      readDefault: DEFAULT_ORNAMENT_SCALE,
-    },
-    noteOrder: { name: 'note.order', codec: NOTE_ORDER_CODEC, required: false },
-    repetitions: { name: 'repetitions', codec: absentAt(0, NUMBER_CODEC), required: false },
-    id: { name: 'xml:id', codec: NON_EMPTY_STRING_CODEC, required: false },
-  },
-};
+const ORNAMENT: InstructionCodec<OrnamentAttributes> = ORNAMENT_TABLE;
 
 /** The fields the v2 writer has: no principal, no repeat count, no pool. */
 type OrnamentV2Attributes = Pick<

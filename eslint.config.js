@@ -125,6 +125,39 @@ const LAYER_ZONES = [
       '`new Mpm(text)` into every reader above it (ARCHITECTURE.md RULE M1).',
   },
   {
+    layer: 'record',
+    files: ['src/mpm/record/**/*.ts'],
+    // The MPM record and its XML adapter sit on the raw readers: the zone is the `read` zone's,
+    // with `read/` itself re-included, by the same gitignore idiom. Verified by negative
+    // control: `../Mpm.js`, `../elements/Part.js` and `../../expression/edits.js` error while
+    // `../read/temporalValue.js`, `../names.js` and `../../xml/attributeTable.js` pass.
+    forbidden: [
+      '../*',
+      '!../names.js',
+      '!../read',
+      '!../read/*',
+      '!../..',
+      '**/api/**',
+      '**/midi/**',
+      '**/msm/**',
+      '**/mei/**',
+      '**/musicxml/**',
+      '**/expression/**',
+      '**/comparison/**',
+      '**/mpm/**',
+      '!**/mpm/names.js',
+      '!**/mpm/read',
+      '!**/mpm/read/*',
+      '!**/mpm/record',
+      '!**/mpm/record/*',
+    ],
+    why:
+      'src/mpm/record/** is the MPM record and its XML adapter, shared by the renderer, the ' +
+      'expression transform and the comparison: it may import the leaves, the MPM name ' +
+      'constants and the raw readers in src/mpm/read/**, and nothing else (ARCHITECTURE.md ' +
+      'RULE M1).',
+  },
+  {
     layer: 'mei',
     files: ['src/mei/**/*.ts'],
     forbidden: ['**/expression/**', '**/comparison/**'],

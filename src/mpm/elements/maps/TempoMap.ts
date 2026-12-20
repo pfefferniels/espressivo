@@ -1,6 +1,7 @@
 import { Element } from '../../../xml/XomTypes.js';
 import { discard, elementAt, type Report } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { TEMPO_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import {
@@ -11,7 +12,6 @@ import {
   type TransitioningTempo,
 } from './data/tempo.js';
 import { attributeTextOf } from '../../../xml/attributes.js';
-import { NUMBER_CODEC, NUMBER_OR_STRING_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 import {
   computed,
   doneAll,
@@ -69,17 +69,7 @@ export interface AddTempoOptions {
  * The `<tempo>` element: each attribute named once, in the order {@link TempoMap.addTempo}
  * writes them. That order is byte-visible.
  */
-const TEMPO: InstructionCodec<AddTempoOptions> = {
-  localName: 'tempo',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    bpm: { name: 'bpm', codec: NUMBER_OR_STRING_CODEC, required: true },
-    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC, required: false },
-    meanTempoAt: { name: 'meanTempoAt', codec: NUMBER_CODEC, required: false },
-    beatLength: { name: 'beatLength', codec: NUMBER_CODEC, required: true },
-    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
-  },
-};
+const TEMPO: InstructionCodec<AddTempoOptions> = TEMPO_TABLE;
 
 /**
  * An MPM `tempoMap`: the tempo in force across the timeline, and the map that converts

@@ -43,9 +43,12 @@ up. A module imports from its own directory and from the layers named for it, no
   resolution, attribute reads, the v3 temporal values, the ornament frame, the performed
   ornament children, the ornament note pool, MSM-part-to-MPM-part matching, and the MSM facts an
   MPM reader corresponds against. Imports leaves and `src/mpm/names.ts`.
+- record: `src/mpm/record/`, an MPM document as an immutable value (`document.ts`), the attribute
+  tables of every element kind it models (`tables.ts`), and its XML adapter (`readMpm` and
+  `writeMpm` in `xml.ts`). Imports leaves, read and `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
 - msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above.
-- mpm: `src/mpm/`. Imports leaves, read, midi and msm.
+- mpm: `src/mpm/`. Imports leaves, read, record, midi and msm.
 - mei: `src/mei/`. Imports leaves, midi, msm and mpm.
 - expression: `src/expression/`. Imports leaves, read and `src/mpm/names.ts`.
 - comparison: `src/comparison/`. Imports leaves other than `src/music/` and `src/units.ts`, read,
@@ -68,8 +71,9 @@ renderer can use it too, never in one consumer for another to import. -->
 
 RULE M1 (dependency direction). Imports follow the layers in §2. `LAYER_ZONES` encodes it as
 `no-restricted-imports` zones and `import/no-cycle` bans runtime cycles; an `import type` edge is
-erased by the compiler and may close a cycle. The read zone sits after the mpm zone, so for files
-under `src/mpm/read/` it replaces the mpm zone's rule rather than adding to it.
+erased by the compiler and may close a cycle. The read and record zones sit after the mpm zone, so
+for files under `src/mpm/read/` and `src/mpm/record/` they replace the mpm zone's rule rather than
+adding to it.
 
 <!-- [knowledge] import/no-cycle passes silently when its resolver or `import/parsers` mapping is
 broken. After changing either, re-point a src/mpm/elements module's names.js import at Mpm.js and
@@ -194,8 +198,8 @@ RULE C2 (no static-only classes). A class with only static members is a module o
 
 RULE C3 (instruction data are records). An MPM instruction's data is a `readonly` record in
 `src/mpm/elements/maps/data/`, read by its map's `get<X>DataOf` and written from an `Add<X>Options`
-object. A kind's attribute table (`src/xml/attributeTable.ts`) names each attribute once, with its
-codec and write order; `add<X>`, `get<X>OptionsOf` and `update<X>At` derive from it, and
+object. A kind's attribute table (`src/mpm/record/tables.ts`, over the codecs and derived functions
+of `src/xml/attributeTable.ts`) names each attribute once, with its codec and write order; `add<X>`, `get<X>OptionsOf` and `update<X>At` derive from it, and
 `get<X>DataOf` takes its names and decoders from it, except the two readers the render passes
 share, ornamentation's and imprecision's `parseDistribution`. A row states what absence means: a
 `writeDefault` written for an undefined field, a `readDefault` an absent attribute reads as and a
@@ -341,15 +345,21 @@ The code is moving from a transliterated, mutable-tree port toward plain values,
 and no inheritance or incidental data structures. In order:
 
 1. Documents are values. MSM and MPM are parsed once at the boundary into immutable, validated
-   records (`readMsm`, `readMpm` returning a `Result` with attribute-level errors) and serialized
-   once at the end. `Mei`, `Msm` and `Mpm` already hold their document rather than inherit it, and
-   every instruction kind writes, reads and patches its attributes through one codec table
-   (RULE C3); the ornament and distribution data readers the render passes share still name
-   theirs by hand. A record holds numbers, names and ids: no `Element`, no attribute text. What
-   byte-equivalence needs beyond the values, each number's spelling and each element's attribute
-   order, belongs to the XML adapter that reads and writes the records, so a second format is a
-   second adapter and not a change to the passes. The risk is attribute order and number spelling
-   on write, which the gate does not see (RULE T4).
+   records and serialized once at the end. A record holds numbers, names and ids: no `Element`,
+   no attribute text. What byte-equivalence needs beyond the values, each number's spelling, each
+   element's attribute order and every element and attribute the record does not model, belongs
+   to the XML adapter that reads and writes the records, so a second format is a second adapter
+   and not a change to the passes. The risk is attribute order and number spelling on write,
+   which the gate does not see (RULE T4). The MPM record is `src/mpm/record/`: `readMpm` returns
+   a `Result` of the record and its layout, holding an attribute whose text its codec does not
+   read as a `Malformed` field, and `writeMpm` writes an edited record through the layout,
+   changed values in the codec's spelling and new elements as meico writes them;
+   `tests/mpm/record/xml.test.ts` holds the round trip over every MPM document under `tests/`
+   and the exact bytes after an edit. `Mei`, `Msm` and `Mpm` hold their document rather than
+   inherit it, and every instruction kind writes, reads and patches its attributes through the
+   table the record reads it with (RULE C3); the ornament and distribution data readers the
+   render passes share still name theirs by hand. Remaining: the renderer, which reads and
+   writes MPM through the `Mpm` class family and `src/mpm/read/`, and MSM, which has no record.
 2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
    (`src/mpm/read/`), and expression and comparison read through it; comparison imports the
    expression layer for the forward scale-space maps alone. The ornament frame is read once

@@ -38,24 +38,49 @@ export interface AttributeCodec<V> {
   readonly encode: (value: V) => string | undefined;
   /** The value `text` stands for. Total: a malformed number decodes to `NaN`. */
   readonly decode: (text: string) => V;
+  /**
+   * Whether `text` spells a value of the codec's domain; a codec without one reads every text.
+   * Every text `encode` produces for a value of the domain is well formed. `decode` is total
+   * either way, so the writer and the options reader ignore this; a reader that must tell a
+   * value from a malformed text, such as the MPM record (`src/mpm/record/`), asks it.
+   */
+  readonly wellFormed?: (text: string) => boolean;
 }
 
-/** A number, written as `String` spells it (`720`, `0.25`) and read with `parseFloat`. */
-export const NUMBER_CODEC: AttributeCodec<number> = { encode: String, decode: parseFloat };
+// [knowledge] A well-formed number is a finite decimal with no surrounding space. `parseFloat`
+// and Java's `Double.parseDouble` agree on every such text, so a reader that applies either to
+// a well-formed text reads the value `decode` answers, and only a malformed text needs its own
+// spelling to be read leniently.
+const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * A number, written as `String` spells it (`720`, `0.25`) and read with `parseFloat`. Well
+ * formed where the text is a finite decimal: `720.0` and `-5e-1` are, `1e400`, ` 720` and `NaN`
+ * are not.
+ */
+export const NUMBER_CODEC: AttributeCodec<number> = {
+  encode: String,
+  decode: parseFloat,
+  wellFormed: (text) => DECIMAL.test(text) && Number.isFinite(parseFloat(text)),
+};
 
 /** Text, verbatim both ways. */
 export const STRING_CODEC: AttributeCodec<string> = { encode: identity, decode: identity };
 
-/** A flag, written `true` or `false`; any text other than `true` decodes to false. */
+/**
+ * A flag, written `true` or `false`; any text other than `true` decodes to false, and only the
+ * two are well formed.
+ */
 export const BOOLEAN_CODEC: AttributeCodec<boolean> = {
   encode: String,
   decode: (text) => text === 'true',
+  wellFormed: (text) => text === 'true' || text === 'false',
 };
 
 /**
  * `codec`, except that `omitted` is spelled by the attribute's absence: it is never written, and
  * a patch to it removes the attribute. Every other value is encoded as `codec` encodes it, and
- * every text decodes as `codec` decodes it.
+ * every text decodes as `codec` decodes it and is well formed where `codec` says so.
  *
  * Precondition: `codec` decodes no text it encodes back to `omitted`, so the law of
  * {@link AttributeCodec} carries over. Values compare with `===`, so `-0` is omitted with `0` and
@@ -63,8 +88,8 @@ export const BOOLEAN_CODEC: AttributeCodec<boolean> = {
  */
 export function absentAt<V>(omitted: V, codec: AttributeCodec<V>): AttributeCodec<V> {
   return {
+    ...codec,
     encode: (value) => (value === omitted ? undefined : codec.encode(value)),
-    decode: codec.decode,
   };
 }
 
@@ -80,7 +105,7 @@ export const TRUE_OR_ABSENT_CODEC: AttributeCodec<boolean> = absentAt(false, BOO
  * A text decodes to a number only where writing that number back reproduces the text, so `"120"`
  * is 120 while `"Allegro"`, `"120.0"` and `"1e2"` stay strings. That makes `decode` an exact
  * inverse of `encode` on every text, not only on those `encode` produces: a document's spelling
- * survives a round trip.
+ * survives a round trip. Every text is well formed.
  */
 export const NUMBER_OR_STRING_CODEC: AttributeCodec<number | string> = {
   encode: String,

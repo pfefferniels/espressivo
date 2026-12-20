@@ -6,6 +6,9 @@ import {
   tForDate,
   type CurvePoint,
 } from './bezier.js';
+import { DEFAULT_CONTROLLER } from '../../../record/tables.js';
+
+export { DEFAULT_CONTROLLER };
 
 /**
  * One `<movement>` instruction as the renderer samples it: a continuous-controller
@@ -115,8 +118,6 @@ export interface DeclaredMovement {
 const DEFAULT_CURVATURE = 0.4;
 /** `@protraction`'s default. */
 const DEFAULT_PROTRACTION = 0.0;
-/** `@controller`'s default. */
-export const DEFAULT_CONTROLLER = 'sustain';
 
 /**
  * Fill in what the element left out, derive the control points, and pick the arm.

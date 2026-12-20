@@ -2,9 +2,9 @@ import { withNext } from '../../../prelude/index.js';
 import type { Element } from '../../../xml/XomTypes.js';
 import { getAttributeValue } from '../../../xml/tree.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
+import { ASYNCHRONY_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { NUMBER_CODEC, STRING_CODEC } from '../../../xml/attributeTable.js';
 import {
   readPerformedNotes,
   writePerformedNotes,
@@ -35,14 +35,7 @@ export interface AddAsynchronyOptions {
  * The `<asynchrony>` element: each attribute named once, in the order
  * {@link AsynchronyMap.addAsynchrony} writes them. That order is byte-visible.
  */
-const ASYNCHRONY: InstructionCodec<AddAsynchronyOptions> = {
-  localName: 'asynchrony',
-  attributes: {
-    date: { name: 'date', codec: NUMBER_CODEC, required: true },
-    millisecondsOffset: { name: 'milliseconds.offset', codec: NUMBER_CODEC, required: true },
-    id: { name: 'xml:id', codec: STRING_CODEC, required: false },
-  },
-};
+const ASYNCHRONY: InstructionCodec<AddAsynchronyOptions> = ASYNCHRONY_TABLE;
 
 /**
  * An MPM `asynchronyMap`: how far ahead of or behind the beat a part plays, in
