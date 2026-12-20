@@ -468,6 +468,10 @@ export default tseslint.config(
       //   - parsers:  no-cycle walks the graph by re-parsing each *dependency*, and
       //               without this mapping it hands `.ts` files to espree, which cannot
       //               read them, so every dependency looks import-free.
+      //               [knowledge] The plugin requires the parser by name from the top of
+      //               `node_modules`, so `@typescript-eslint/parser` is a devDependency of
+      //               its own: installed only under `typescript-eslint`, it is not found,
+      //               and every dependency looks import-free the same way.
       'import/parsers': { '@typescript-eslint/parser': ['.ts'] },
       'import/resolver': {
         typescript: { alwaysTryTypes: true, project: 'tsconfig.json' },
