@@ -9,16 +9,21 @@ import {
   zipWith,
   type Report,
 } from '../../../prelude/index.js';
-import { formatNoteOrderPerf, parseNoteOrder } from './data/noteOrder.js';
+import { parseNoteOrder } from './data/noteOrder.js';
 import { expandOrnament } from './data/ornamentExpansion.js';
-import { FrameDomain, NoteOffShift, TemporalSpread } from '../styles/defs/TemporalSpread.js';
+import { NoteOffShift } from '../styles/defs/TemporalSpread.js';
 import type { GenericMap } from './GenericMap.js';
 import { applyGeneratedOrnament, principalNoteId, type Ornament } from './data/ornament.js';
 import type { NoteOrderList, PitchSpec, ResolvedNote, Slot } from './data/ornamentExpansion.js';
 import type { OrnamentAlignment } from '../styles/defs/TemporalSpread.js';
 import type { TemporalValue } from '../../read/temporalValue.js';
-import { frameClockOf, v3OffsetOnFrameClock, type FrameClock } from '../../read/frame.js';
-import { hasV3NoteOrderGrammar } from '../../read/ornament.js';
+import {
+  frameClockOf,
+  v3OffsetOnFrameClock,
+  type FrameClock,
+  type PerformedFrame,
+} from '../../read/frame.js';
+import { spreadChords } from '../../render/ornamentTransformers.js';
 
 /**
  * The MPM v3 **discrete-note renderer**: it turns an `<ornament>` that carries a note pool
@@ -49,7 +54,7 @@ import { hasV3NoteOrderGrammar } from '../../read/ornament.js';
  * marker of the same family (see {@link applyMillisecondSpacing}).
  *
  * Nothing here generates notes for an ornament that names none to generate
- * ({@link generatesNotes} is the gate; {@link chordSpacing} serves the others), nothing throws (RULE E1: every rejection logs its reason and returns), and nothing outside
+ * (`generatesNotesOf` is the gate; {@link chordSpacing} serves the others), nothing throws (RULE E1: every rejection logs its reason and returns), and nothing outside
  * the MSM clone `Performance.perform` opened is mutated (mutation boundary 3).
  */
 
@@ -179,33 +184,8 @@ export interface PreparedOrnament {
 }
 
 /**
- * The byte gate: does this `<ornament>` generate notes, rather than spread the ones the score
- * already has?
- *
- * Each of the three markers is impossible in a v2 document: a v2 `<ornament>` is always empty,
- * and `repetitions` and the `note.order` grouping syntax arrived with v3. `repetitions` is
- * tested on the *attribute*, not on the parsed value, because `repetitions="0"` is as much a
- * v3 marker as `repetitions="3"`.
- *
- * `noteid` is no marker. It names the principal, and an arpeggio over score notes stays an
- * arpeggio when it says which note that is, as the guidelines' own arpeggio example does.
- *
- * The `note.order` test is a character probe rather than a parse: `[`, `]` and `|` are the
- * only characters the v3 grammar adds and none can occur in a v2 value, so the v3 parser
- * stays off the v2 path entirely.
- */
-export function generatesNotes(xml: Element, od: Ornament): boolean {
-  if (od.notes.length > 0) return true;
-  if (attribute('repetitions', xml) !== null) return true;
-  return od.noteOrderText !== null && hasV3NoteOrderGrammar(od.noteOrderText);
-}
-
-/**
  * Read one v3 ornament: resolve its principal, expand its `note.order`, resolve its frame.
  * Read-only on the score — nothing is created or moved until {@link instantiateOrnaments}.
- *
- * The one write is `note.order.perf` on the `<ornament>` element itself, for downstream
- * visibility; it is written as soon as an expansion exists.
  *
  * @param od already carrying its style, def, date, scale and v3 fields
  * @param notes every note of every map being ornamented, by `xml:id`
@@ -216,12 +196,11 @@ export function generatesNotes(xml: Element, od: Ornament): boolean {
  */
 export function prepareOrnament(
   od: Ornament,
-  ornamentXml: Element,
   notes: ReadonlyMap<string, Element>,
   owners: ReadonlyMap<Element, GenericMap>,
   report: Report,
 ): PreparedOrnament | null {
-  const ornamentId = attribute('id', ornamentXml)?.getValue() ?? od.xmlId;
+  const ornamentId = od.xmlId;
   const label = describeOrnament(ornamentId, od.date);
 
   if (od.noteOrderText === null) {
@@ -288,13 +267,6 @@ export function prepareOrnament(
     report(`${label} cannot be rendered: ${expansion.reason}`);
     return null;
   }
-
-  ornamentXml.addAttribute(
-    new Attribute(
-      'note.order.perf',
-      formatNoteOrderPerf(expansion.slots.flatMap((slot) => slot.notes.map((note) => note.ref))),
-    ),
-  );
 
   return {
     od,
@@ -428,8 +400,8 @@ interface FrameValues {
  */
 function frameValues(od: Ornament): FrameValues {
   const def = od.ornamentDef;
-  const alignment: OrnamentAlignment = def === null ? 'at start' : def.getAlignment();
-  const spread = def === null ? null : def.getTemporalSpread();
+  const alignment: OrnamentAlignment = def === null ? 'at start' : def.alignment;
+  const spread = def === null ? null : def.spread;
   if (spread === null)
     return {
       offset: { value: 0.0, domain: 'ticks' },
@@ -440,10 +412,19 @@ function frameValues(od: Ornament): FrameValues {
     };
 
   return {
-    ...spread.getFrame(),
+    ...frameBoundsOf(spread.frame),
     intensity: spread.intensity,
     noteOffShift: spread.noteOffShift,
     alignment,
+  };
+}
+
+/** A performed frame as two values with their units; a v2 frame's one domain is both's. */
+function frameBoundsOf(frame: PerformedFrame): Pick<FrameValues, 'offset' | 'length'> {
+  if (frame.format === 'v3') return { offset: frame.offset, length: frame.length };
+  return {
+    offset: { value: frame.start, domain: frame.domain },
+    length: { value: frame.length, domain: frame.domain },
   };
 }
 
@@ -548,39 +529,38 @@ export function chordSpacing(
   report: Report,
 ): ((chords: Element[][]) => void) | null {
   const def = od.ornamentDef;
-  const spread = def?.getTemporalSpread() ?? null;
+  const spread = def === null ? null : def.spread;
   if (def === null || spread === null) return null;
-  if (spread.getSourceFormat() === 'v2' && def.getAlignment() === 'at start')
-    return (chords) => spread.apply(chords);
+  const { frame } = spread;
+  if (frame.format === 'v2' && def.alignment === 'at start')
+    return (chords) =>
+      spreadChords(chords, {
+        start: frame.start,
+        length: frame.length,
+        clock: frame.domain,
+        intensity: spread.intensity,
+        noteOffShift: spread.noteOffShift,
+      });
 
   const geometry = readGeometry(principal, od.date);
   const label = describeOrnament(od.xmlId, od.date);
-  const frame = resolveFrame(frameValues(od), geometry, principal !== null, label, report);
-  if (frame === null) return null;
+  const resolved = resolveFrame(frameValues(od), geometry, principal !== null, label, report);
+  if (resolved === null) return null;
 
-  const atEnd = frame.alignment === 'at end';
-  if (frame.domain === 'milliseconds') {
-    const start = atEnd ? frame.offset - frame.length : frame.offset;
-    return (chords) => applyMillisecondSpacing(chords, start, frame.length, frame, atEnd);
+  const atEnd = resolved.alignment === 'at end';
+  if (resolved.domain === 'milliseconds') {
+    const start = atEnd ? resolved.offset - resolved.length : resolved.offset;
+    return (chords) => applyMillisecondSpacing(chords, start, resolved.length, resolved, atEnd);
   }
-  const start = atEnd ? geometry.duration - frame.length + frame.offset : frame.offset;
-  return (chords) => engineSpread(start, frame.length, FrameDomain.Ticks, frame).apply(chords);
-}
-
-/** The v2 spread engine, set up with a resolved frame. */
-function engineSpread(
-  start: number,
-  length: number,
-  domain: FrameDomain,
-  frame: FrameSpec,
-): TemporalSpread {
-  const spread = new TemporalSpread();
-  spread.frameStart = start;
-  spread.setFrameLength(length);
-  spread.frameDomain = domain;
-  spread.intensity = frame.intensity;
-  spread.noteOffShift = frame.noteOffShift;
-  return spread;
+  const start = atEnd ? geometry.duration - resolved.length + resolved.offset : resolved.offset;
+  return (chords) =>
+    spreadChords(chords, {
+      start,
+      length: resolved.length,
+      clock: 'ticks',
+      intensity: resolved.intensity,
+      noteOffShift: resolved.noteOffShift,
+    });
 }
 
 /**
@@ -751,7 +731,7 @@ function planDomain(group: readonly PreparedOrnament[]): PlannedOrnament[] {
  *
  * `start` is the frame's offset from the principal's date — the layout's cursor plus the
  * ornament's own `frame.offset` — so that the spacing expression below is character for
- * character the v2 engine's (`TemporalSpread.apply`): every slot but the last is placed at
+ * character the v2 engine's (`spreadChords`): every slot but the last is placed at
  * `pow(i / (n − 1), intensity) * length + start`, and the last one is placed *outside* the
  * loop at `start + length`. For `n === 1` the loop does not run and the single slot lands at
  * the end of the frame, which reads as a surprise and is v2's behaviour exactly.
@@ -818,7 +798,7 @@ function planOrnament(
  * The v2 power-function spacing, as an array: `count` offsets from the anchor, the last one
  * pinned at the end of the frame.
  *
- * FROZEN against `TemporalSpread.apply` — same expression, same operand order, same
+ * FROZEN against `spreadChords` — same expression, same operand order, same
  * out-of-loop placement of the last slot. `intensity` bends the spacing (1 even, >1 crowds the
  * start, <1 the end), and its two unguarded edges are v2's: `intensity === 0` puts every slot
  * at the end of the frame (`pow(0, 0) === 1`), and a negative one sends the first slot to
@@ -883,8 +863,8 @@ function noteDuration(
 /**
  * Write a millisecond frame's spacing as the markers the millisecond pass consumes.
  *
- * `alignment="at start"` reuses the v2 engine verbatim: a `TemporalSpread` is built with the
- * resolved numbers in its v2 fields and applied to the generated notes, so the markers —
+ * `alignment="at start"` reuses the v2 engine verbatim: `spreadChords` runs with the resolved
+ * numbers over the generated notes, so the markers —
  * `ornament.milliseconds.date.offset`, the absolute `ornament.milliseconds.duration` that
  * `monophonic` writes onto the *previous* chord, the presence-only `ornament.noteoff.shift` —
  * are produced by the same code that produces them for a v2 arpeggio, accumulation and operand
@@ -895,7 +875,7 @@ function noteDuration(
  * pass writes `ornament.milliseconds.fromend.offset` instead — a
  * static quantity, the spacing plus `frame.offset` minus `frameLength` — which the millisecond
  * pass reads as `milliseconds.date = milliseconds.date.end + value`. The loop below mirrors
- * `TemporalSpread.setOrnamentDateAtts` statement for statement with that attribute name in
+ * `spreadChords` statement for statement with that attribute name in
  * place of the onset one.
  */
 function applyMillisecondSpacing(
@@ -906,7 +886,13 @@ function applyMillisecondSpacing(
   fromEnd: boolean,
 ): void {
   if (!fromEnd) {
-    engineSpread(start, length, FrameDomain.Milliseconds, frame).apply(chords);
+    spreadChords(chords, {
+      start,
+      length,
+      clock: 'milliseconds',
+      intensity: frame.intensity,
+      noteOffShift: frame.noteOffShift,
+    });
     return;
   }
 

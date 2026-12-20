@@ -40,7 +40,11 @@ import {
   type OrnamentAlignment,
   type PerformedFrame,
 } from '../read/frame.js';
-import { ABSENT_ORNAMENT_SCALE, type GradientEndpoints } from '../read/ornament.js';
+import {
+  ABSENT_ORNAMENT_SCALE,
+  hasV3NoteOrderGrammar,
+  type GradientEndpoints,
+} from '../read/ornament.js';
 import { parseOrnamentRepetitions, type OrnamentPitchSpec } from '../read/ornamentPool.js';
 import { newAttribute } from '../../xml/attributes.js';
 import {
@@ -180,6 +184,19 @@ export function poolOf(
 /** True where `note` joins the pool the renderer reads ({@link poolNoteOf}). O(text). */
 export function isUsablePoolNote(note: PoolNoteRecord): boolean {
   return poolNoteOf(note) !== null;
+}
+
+/**
+ * True where the renderer generates notes for `ornament` rather than spreading notes the score
+ * has: it holds a usable pool note, or carries `@repetitions` at any value, or a `@note.order` in
+ * the v3 grammar. A `@noteid` alone generates nothing: an arpeggio may name its principal.
+ * O(pool + text).
+ */
+export function generatesNotesOf(ornament: OrnamentRecord): boolean {
+  if (ornament.notes.some(isUsablePoolNote)) return true;
+  if (ornament.repetitions !== null) return true;
+  const text = noteOrderTextOf(ornament);
+  return text !== null && hasV3NoteOrderGrammar(text);
 }
 
 /** True where a bound's text ends in a v3 unit, whether or not the rest parses. O(text). */

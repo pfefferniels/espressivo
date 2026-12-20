@@ -376,11 +376,11 @@ describe('turn-atstart: the figure-1 turn', () => {
   );
 
   it(
-    'writes note.order.perf onto the ornament element',
+    'leaves the ornament element as written: the expansion is told by the notes it made',
     () => {
       const { ornaments: elements, warnings } = render('turn-atstart');
       expect(elements).toHaveLength(1);
-      expect(elements[0].getAttributeValue('note.order.perf')).toBe('n2 P n3 P');
+      expect(elements[0].getAttributeValue('note.order.perf')).toBeNull();
       expect(warnings).toEqual([]);
     },
     TIMEOUT,
@@ -522,11 +522,10 @@ describe('turn-atend: the figure-2 turn', () => {
   it(
     'writes the same provenance as the at-start reading, under its own ornament id',
     () => {
-      const { generated, ornaments: elements, warnings } = render('turn-atend');
+      const { generated, warnings } = render('turn-atend');
       expect(generated.map((note) => note.ref)).toEqual(['orn2', 'orn2', 'orn2', 'orn2']);
       expect(generated.map((note) => note.source)).toEqual(['n2', 'P', 'n3', 'P']);
       expect(generated.map((note) => note.slot)).toEqual(['0', '1', '2', '3']);
-      expect(elements[0].getAttributeValue('note.order.perf')).toBe('n2 P n3 P');
       expect(warnings).toEqual([]);
     },
     TIMEOUT,
@@ -616,7 +615,7 @@ describe('trill-repetitions: the figure-3 trill', () => {
     'numbers the four passes of the repeat group in the provenance',
     () => {
       // the group holds 2 slots and is played 4 times, so slots 0…7 carry passes 0 0 1 1 2 2 3 3
-      const { generated, ornaments: elements } = render('trill-repetitions');
+      const { generated } = render('trill-repetitions');
       expect(generated.map((note) => note.source)).toEqual([
         'n1',
         'P',
@@ -631,7 +630,6 @@ describe('trill-repetitions: the figure-3 trill', () => {
       expect(generated.map((note) => note.pass)).toEqual(['0', '0', '1', '1', '2', '2', '3', '3']);
       expect(generated.map((note) => note.anchor)).toEqual(Array(8).fill('P'));
       expect(generated.map((note) => note.ref)).toEqual(Array(8).fill('orn3'));
-      expect(elements[0].getAttributeValue('note.order.perf')).toBe('n1 P n1 P n1 P n1 P');
     },
     TIMEOUT,
   );

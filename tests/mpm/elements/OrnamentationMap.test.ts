@@ -465,7 +465,7 @@ describe('OrnamentationMap', () => {
       expect(od.ornamentDefName).toBe('arpeggio');
       expect(od.scale).toBe(2.0);
       expect(od.ornamentDef).not.toBeNull();
-      expect(od.ornamentDef!.getName()).toBe('arpeggio');
+      expect(od.ornamentDef!.name).toBe('arpeggio');
     });
 
     it('should read the note.order pitch keyword', () => {
@@ -509,7 +509,9 @@ describe('OrnamentationMap', () => {
       const map = OrnamentationMap.createOrnamentationMap();
       const header = makeHeader([arpeggioDef()]);
       const second = createStyle('ornamentation', 'late style');
-      second.addDef(arpeggioDef());
+      const late = arpeggioDef();
+      late.setDynamicsGradientValues(-2.0, 2.0);
+      second.addDef(late);
       header.addStyleDef(Mpm.ORNAMENTATION_STYLE, second);
       map.setHeaders(null, header);
 
@@ -520,9 +522,10 @@ describe('OrnamentationMap', () => {
       map.addStyleSwitch(960, 'late style');
       expect(map.getElement(1)!.getAttributeValue('name.ref')).toBe('late style');
 
-      // Both styles carry an `arpeggio`, so which def object comes back is what says which
-      // style was in scope.
-      expect(map.getOrnamentDataOf(map.size() - 1)!.ornamentDef).toBe(second.getDef('arpeggio'));
+      // Both styles carry an `arpeggio`, with gradients of their own, so which def comes back
+      // is what says which style was in scope.
+      expect(map.getOrnamentDataOf(map.size() - 1)!.ornamentDef).toEqual(late.definition());
+      expect(late.definition()).not.toEqual(arpeggioDef().definition());
     });
 
     it('should return null for an unknown style name', () => {
@@ -1310,7 +1313,7 @@ describe('OrnamentationMap', () => {
     });
 
     it('should apply both transformers of the def', () => {
-      const od = orn({ ornamentDef: arpeggioDef(), scale: 2.0 });
+      const od = orn({ ornamentDef: arpeggioDef().definition(), scale: 2.0 });
 
       const n1 = makeNote('n1', 0, 60),
         n2 = makeNote('n2', 0, 64),
@@ -1327,7 +1330,7 @@ describe('OrnamentationMap', () => {
       const def = okValue(OrnamentDef.createOrnamentDef('dynOnly'));
       def.setDynamicsGradientValues(-3.0, 3.0);
 
-      const od = orn({ ornamentDef: def, scale: 1.0 });
+      const od = orn({ ornamentDef: def.definition(), scale: 1.0 });
 
       const n1 = makeNote('n1', 0, 60),
         n2 = makeNote('n2', 0, 64);
@@ -1341,7 +1344,7 @@ describe('OrnamentationMap', () => {
       const def = okValue(OrnamentDef.createOrnamentDef('spreadOnly'));
       def.setTemporalSpreadValues(-10.0, 20.0, FrameDomain.Ticks, 1.0, NoteOffShift.False);
 
-      const od = orn({ ornamentDef: def, scale: 1.0 });
+      const od = orn({ ornamentDef: def.definition(), scale: 1.0 });
 
       const n1 = makeNote('n1', 0, 60),
         n2 = makeNote('n2', 0, 64);
@@ -1353,7 +1356,7 @@ describe('OrnamentationMap', () => {
     });
 
     it('should add nothing for a def without transformers', () => {
-      const od = orn({ ornamentDef: okValue(OrnamentDef.createOrnamentDef('plain')) });
+      const od = orn({ ornamentDef: okValue(OrnamentDef.createOrnamentDef('plain')).definition() });
 
       const n = makeNote('n1', 0, 60);
       expect(apply(od, [[n]])).toEqual([]);
@@ -1832,20 +1835,13 @@ describe('OrnamentationMap — expandOrnaments (D15)', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('should not write note.order.perf back onto a skipped ornament', () => {
-    // The gate sits *before* prepareOrnament, which writes `note.order.perf` onto the
-    // `<ornament>` element for downstream visibility (D7). Suppressed means the MPM comes back
-    // exactly as it went in.
-    const { score, map } = v3Case();
-    map.renderOrnamentationToMap(score, ctx(false));
-    const ornament = map.getAllElementsOfType('ornament')[0].value;
-    expect(ornament.getAttributeValue('note.order.perf')).toBeNull();
-
-    const expanded = v3Case();
-    expanded.map.renderOrnamentationToMap(expanded.score, ctx(true));
-    expect(
-      expanded.map.getAllElementsOfType('ornament')[0].value.getAttributeValue('note.order.perf'),
-    ).not.toBeNull();
+  it('should leave the ornamentation map as it went in, expanded or not', () => {
+    for (const expand of [false, true]) {
+      const { score, map } = v3Case();
+      const written = map.getXml().toXML();
+      map.renderOrnamentationToMap(score, ctx(expand));
+      expect(map.getXml().toXML()).toBe(written);
+    }
   });
 
   it('should leave a v2 ornament alone whichever way the option is set', () => {

@@ -44,7 +44,7 @@
  *
  * ## An `<ornament>` is v2- or v3-SHAPED, and the shape decides which engine runs
  *
- * `generatesNotes` fires on a pool with a usable `<note>` (one the renderer's pool reader keeps),
+ * `generatesNotesOf` fires on a pool with a usable `<note>` (one the renderer's pool reader keeps),
  * on the mere PRESENCE of `@repetitions` (any value, the schema default `0` included), or on the
  * v3 `note.order` grammar `[ … ]` / `|: … :|`. `@noteid` alone does not fire it. A v3-shaped
  * ornament leaves the v2 transformer path entirely for `ornamentInstantiation`, and one with no
@@ -102,10 +102,10 @@ import {
   noteOrderList,
 } from '../mpm/read/ornament.js';
 import type { TemporalDomain } from '../mpm/read/temporalValue.js';
-import type { OrnamentDefRecord, OrnamentRecord, StyleDefRecord } from '../mpm/record/document.js';
+import type { OrnamentDefRecord, StyleDefRecord } from '../mpm/record/document.js';
 import {
+  generatesNotesOf,
   gradientEndpointsOf,
-  isUsablePoolNote,
   noteOrderTextOf,
   ornamentScaleOf,
   performedFrameOf,
@@ -123,7 +123,7 @@ import { resolutionAt, type OrderedMapView } from './mapView.js';
 /** `@scale`'s default of 0.0 — and the reason half an unscaled ornament is inert. */
 export const DEFAULT_ORNAMENT_SCALE = ABSENT_ORNAMENT_SCALE;
 
-/** Which engine the renderer runs this ornament through (`generatesNotes`). */
+/** Which engine the renderer runs this ornament through (`generatesNotesOf`). */
 export type OrnamentShape = 'v2' | 'v3';
 
 /** The three v3 time domains, and the two a v2 frame can be in. */
@@ -246,17 +246,6 @@ function classifyNoteOrder(text: string | null): NoteOrder | null {
       return { kind: 'id-list', ids, poolBound: ids.length };
     }
   }
-}
-
-/**
- * `generatesNotes`'s gate. The pool clause asks the renderer's own question of the renderer's own
- * reading (`readOrnamentNotePool`): whether any USABLE note is left, so a pool of only unusable
- * notes, which the renderer drops, leaves the ornament v2-shaped.
- */
-function shapeOf(ornament: OrnamentRecord, noteOrderKind: NoteOrderKind | null): OrnamentShape {
-  if (ornament.notes.some(isUsablePoolNote)) return 'v3';
-  if (ornament.repetitions !== null) return 'v3';
-  return noteOrderKind === 'v3-grammar' ? 'v3' : 'v2';
 }
 
 /**
@@ -450,7 +439,7 @@ export function readOrnamentAtoms(
 
     const noteOrder = noteOrderTextOf(ornament);
     const order = classifyNoteOrder(noteOrder);
-    const shape = shapeOf(ornament, order?.kind ?? null);
+    const shape: OrnamentShape = generatesNotesOf(ornament) ? 'v3' : 'v2';
 
     // A v3-shaped ornament with no @note.order has no sequence to play and is skipped whole
     // (`prepareOrnament`), so it contributes no atom — it performs nothing at all.

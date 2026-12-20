@@ -106,7 +106,7 @@ export function noteOrderList(text: string): readonly string[] {
 /**
  * Whether `@note.order` is written in the v3 grammar — a `[ … ]` chord or a `|: … :|` repeat —
  * one of the three things that take an `<ornament>` onto the note-generating engine
- * (`generatesNotes`). O(text).
+ * (`generatesNotesOf`). O(text).
  */
 export function hasV3NoteOrderGrammar(text: string): boolean {
   return /[[\]|]/.test(text);

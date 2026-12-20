@@ -33,10 +33,9 @@ export interface RenderOptions {
    * Whether MPM v3 ornaments generate their notes. Defaults to
    * {@link DEFAULT_EXPAND_ORNAMENTS}.
    *
-   * Set to `false` and every ornament that generates notes (`generatesNotes`'s gate: a note
+   * Set to `false` and every ornament that generates notes (`generatesNotesOf`'s gate: a note
    * pool, `repetitions`, or the grouping syntax in `note.order`) is skipped whole: no note is
-   * created, no `ornament.*` provenance attribute is written, and not even the
-   * `note.order.perf` echo lands on the `<ornament>` element.
+   * created and no `ornament.*` provenance attribute is written.
    *
    * It does not reach ornaments over score notes, v2 or v3, which generate nothing to begin
    * with: they write modifier markers onto notes that already exist. An ornament suppressed by

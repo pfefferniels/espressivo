@@ -1,8 +1,9 @@
 import type { Element } from '../../../../xml/XomTypes.js';
 import { OrnamentNote } from './OrnamentNote.js';
 import { readOrnamentNotePool } from '../../../read/ornamentPool.js';
-import type { OrnamentDef } from '../../styles/defs/OrnamentDef.js';
 import { discard, type Report } from '../../../../prelude/index.js';
+import type { OrnamentDefinition, OrnamentPoolNote } from '../../../record/ornament.js';
+import { applyGradient } from '../../../render/ornamentTransformers.js';
 
 /**
  * Read an `<ornament>`'s note pool: its usable `<note>` children, in document order, each
@@ -55,15 +56,9 @@ export interface OrnamentGeneration {
  * decorates). An ornament showing none of them is a v2 ornament and takes the untouched v2 code
  * path.
  *
- * The two readers are `OrnamentationMap.getOrnamentDataOf`, which returns null unless it can
- * resolve BOTH the style and the `ornamentDef`, and the inline reader in
- * `OrnamentationMap.apply`, which `continue`s past an entry it cannot resolve. The v3 field
- * readers they share ({@link parseOrnamentNotePool}, `parseOrnamentRepetitions` and the
- * `note.order` split) are module-level functions so that agreement is structural.
- *
- * `xml`, `styleName` and `style` are not here: the readers set all three and nothing read them
- * afterwards. The style is an input to resolution — the def is taken out of it and it is never
- * consulted again.
+ * It is read from an `<ornament>` record by `ornamentOf` (`src/mpm/render/ornamentation.ts`),
+ * which pass one and `OrnamentationMap.getOrnamentDataOf` share; neither reads an ornament whose
+ * style or def does not resolve.
  *
  * Port of the read half of meico.mpm.elements.maps.data.OrnamentData.
  */
@@ -77,7 +72,7 @@ export interface Ornament {
   /** `@name.ref` — the `ornamentDef` this instruction asks for. */
   readonly ornamentDefName: string | null;
   /** The def {@link ornamentDefName} resolved to. Both readers reject an ornament without one. */
-  readonly ornamentDef: OrnamentDef | null;
+  readonly ornamentDef: OrnamentDefinition | null;
   /** `@note.order` as v2 reads it: `#` stripped, whitespace split, magic strings kept whole. */
   readonly noteOrder: readonly string[] | null;
   /**
@@ -93,7 +88,7 @@ export interface Ornament {
    */
   readonly noteOrderText: string | null;
   /** The v3 note pool, in document order — empty for every v2 ornament. */
-  readonly notes: readonly OrnamentNote[];
+  readonly notes: readonly OrnamentPoolNote[];
   /** The v3 `repetitions`; `0` (the schema default) means the repeat group plays once. */
   readonly repetitions: number;
   /**
@@ -146,9 +141,7 @@ export function principalNoteId(ornament: Ornament): string | null {
  * caller to add and the `for (const chord of …)` loop in `OrnamentationMap.apply` is dead.
  * {@link applyGeneratedOrnament} fills it.
  *
- * `tempChordSequence` is inherited from the reference and protects nothing: the spread is
- * shallow, so the inner arrays and the Element objects are shared with the caller, and the
- * transformers mutate exactly those.
+ * The transformers mutate the caller's note elements.
  */
 export function applyOrnament(
   ornament: Ornament,
@@ -158,12 +151,10 @@ export function applyOrnament(
   const chordsToAdd: Element[][] = [];
   if (ornament.ornamentDef === null) return chordsToAdd;
 
-  const tempChordSequence: Element[][] = [...chordSequence];
+  const { gradient } = ornament.ornamentDef;
+  if (gradient !== null) applyGradient(chordSequence, gradient, ornament.scale);
 
-  const gradient = ornament.ornamentDef.getDynamicsGradient();
-  if (gradient !== null) gradient.apply(tempChordSequence, ornament.scale);
-
-  if (spacing !== null) spacing(tempChordSequence);
+  if (spacing !== null) spacing(chordSequence);
 
   return chordsToAdd;
 }
@@ -175,8 +166,7 @@ export function applyOrnament(
  * The gradient is applied with this ornament's `scale`, exactly as in v2, so a v3 ornament's
  * `ornament.dynamics` markers are folded into `velocity` by the same tick pass that folds a v2
  * arpeggio's. The gradient runs before the spacing, which fixes the attribute insertion order
- * the reference augmented MSM shows verbatim. The copy is shallow, so the transformers mutate
- * the caller's elements.
+ * the reference augmented MSM shows verbatim. The transformers mutate the caller's elements.
  *
  * This does not fall through to {@link applyOrnament}: the chord sequence here *is* the
  * generation, so running the v2 path too would write every marker twice. The generation is a
@@ -189,12 +179,10 @@ export function applyGeneratedOrnament(
 ): Element[][] {
   if (ornament.ornamentDef === null) return [];
 
-  const tempChordSequence: Element[][] = [...generation.chords];
+  const { gradient } = ornament.ornamentDef;
+  if (gradient !== null) applyGradient(generation.chords, gradient, ornament.scale);
 
-  const gradient = ornament.ornamentDef.getDynamicsGradient();
-  if (gradient !== null) gradient.apply(tempChordSequence, ornament.scale);
-
-  if (generation.spacing !== null) generation.spacing(tempChordSequence);
+  if (generation.spacing !== null) generation.spacing(generation.chords);
 
   return generation.chords;
 }

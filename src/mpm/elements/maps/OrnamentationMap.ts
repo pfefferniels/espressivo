@@ -1,44 +1,30 @@
 import { Element } from '../../../xml/XomTypes.js';
-import { attribute, firstChildElement, getAttributeValue } from '../../../xml/tree.js';
-import { ORNAMENTATION_STYLE } from '../../names.js';
+import { firstChildElement } from '../../../xml/tree.js';
 import { DEFAULT_EXPAND_ORNAMENTS } from '../../RenderOptions.js';
 import type { RenderContext } from '../../RenderOptions.js';
 import {
   discard,
-  elementAt,
   filterMap,
   mapPresent,
   optional,
   unwrapOr,
   type Report,
+  type Result,
 } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { ORNAMENT_TABLE } from '../../record/tables.js';
-import { type Result } from '../../../prelude/index.js';
+import type { OrnamentPoolNote } from '../../record/ornament.js';
 import { type MpmParseError } from '../parseError.js';
-import { styleOfKind, type OrnamentationStyle } from '../styles/style.js';
-import {
-  applyOrnament,
-  parseOrnamentNotePool,
-  NO_V3_ORNAMENT_FIELDS,
-  type Ornament,
-} from './data/ornament.js';
-import {
-  chordPrincipal,
-  chordSpacing,
-  generatesNotes,
-  instantiateOrnaments,
-  noteOwners,
-  prepareOrnament,
-} from './ornamentInstantiation.js';
-import { listedUnisonChords, unisonChords } from './unisons.js';
-import { parseOrnamentRepetitions } from '../../read/ornamentPool.js';
-import { noteOrderList, readNoteOrderText, readOrnamentScale } from '../../read/ornament.js';
+import { parseOrnamentNotePool, type Ornament } from './data/ornament.js';
+import { poolNoteElement } from './data/OrnamentNote.js';
 import { NUMBER_CODEC, absentAt, readAttributes } from '../../../xml/attributeTable.js';
-import type { OrnamentNote } from './data/OrnamentNote.js';
-import type { PreparedOrnament } from './ornamentInstantiation.js';
 import { readPerformedNotes, writePerformedNotes } from '../../render/performedNotes.js';
 import { ornamentMilliseconds, ornamentNotes } from '../../render/ornamentation.js';
+import {
+  applyOrnaments,
+  ornamentAt,
+  readOrnamentationInstructions,
+} from '../../render/ornaments.js';
 
 /**
  * Everything an MPM v3 `<ornament>` can say, for {@link OrnamentationMap.addOrnamentV3}
@@ -71,7 +57,7 @@ export interface AddOrnamentOptions {
   /** `repetitions`; written only when it differs from the default `0`. */
   readonly repetitions?: number;
   /** The note pool, written as `<note>` children in the given order. */
-  readonly notes?: readonly OrnamentNote[];
+  readonly notes?: readonly OrnamentPoolNote[];
   /** `xml:id` of the ornament element. */
   readonly id?: string;
 }
@@ -217,7 +203,7 @@ export class OrnamentationMap extends GenericMap {
   addOrnamentV3(options: AddOrnamentOptions): number {
     const index = this.addInstruction(ORNAMENT, options);
     const ornament = this.entryAt(index).value;
-    for (const note of options.notes ?? []) ornament.appendChild(note.generateXML());
+    for (const note of options.notes ?? []) ornament.appendChild(poolNoteElement(note));
     return index;
   }
 
@@ -234,7 +220,7 @@ export class OrnamentationMap extends GenericMap {
    * def substituted after the read reach the document.
    */
   addOrnament(ornament: Ornament): number {
-    const nameRef = ornament.ornamentDef?.getName() ?? ornament.ornamentDefName;
+    const nameRef = ornament.ornamentDef?.name ?? ornament.ornamentDefName;
     if (nameRef === null) return -1;
     if (ornament.notes.length > 0 || ornament.repetitions !== 0 || ornament.noteid !== null)
       return this.addOrnamentV3({
@@ -259,75 +245,17 @@ export class OrnamentationMap extends GenericMap {
   }
 
   /**
-   * Read the ornament at `index` into an {@link Ornament}, or null if the entry is not a
-   * resolvable `<ornament>` — it needs a `name.ref`, a style in scope, and a def that the
-   * style knows.
-   *
-   * Not what {@link apply} uses: apply reads the same data inline so that it can carry the
-   * style forward across entries. This accessor is for callers outside the rendering path.
+   * Read the ornament at `index` into an {@link Ornament} (`ornamentAt`), or null if the entry
+   * is not a resolvable `<ornament>` — it needs a `name.ref`, a style in scope, and a def that
+   * the style knows. The style in scope is the nearest switch's, looked up in the local header
+   * and then the global one; pass one carries the style of a global map forward instead
+   * (`readOrnamentationInstructions`). O(entries + headers + pool).
    */
   getOrnamentDataOf(index: number, report: Report = discard): Ornament | null {
     const i = this.resolveEntryIndex(index, 'ornament');
     if (i < 0) return null;
-    const entry = this.entryAt(i);
-    const xml = entry.value;
-
-    const nameRefAtt = attribute('name.ref', xml);
-    if (nameRefAtt === null) return null;
-    const ornamentDefName = nameRefAtt.getValue();
-    const style = this.getStyle('ornamentation', this.findStyleNameAt(i) ?? '');
-    if (style === null) return null;
-    const ornamentDef = style.getDef(ornamentDefName) ?? null;
-    if (ornamentDef === null) return null;
-
-    const idAtt = attribute('id', xml);
-    return {
-      xmlId: idAtt === null ? null : idAtt.getValue(),
-      date: entry.key,
-      scale: readOrnamentScale(xml),
-      ornamentDefName,
-      ornamentDef,
-      noteOrder: OrnamentationMap.readNoteOrder(xml),
-      ...OrnamentationMap.readV3OrnamentFields(xml, report),
-    };
-  }
-
-  /**
-   * `@note.order` as v2 reads it: the two magic strings kept whole in a one-element list,
-   * anything else stripped of its `#` prefixes and split on whitespace.
-   */
-  private static readNoteOrder(xml: Element): readonly string[] | null {
-    const text = readNoteOrderText(xml);
-    return text === null ? null : noteOrderList(text);
-  }
-
-  /**
-   * Read the three MPM v3 additions of an `<ornament>`: the principal reference `noteid`, the
-   * repeat count, and the note pool, plus `note.order` as written.
-   *
-   * Shared by {@link getOrnamentDataOf} and by the inline reader inside {@link apply}, which
-   * exists so that pass one can carry the style forward across entries — the two must agree on
-   * what an ornament says. For a v2 document every one of these is absent, so the result is
-   * {@link NO_V3_ORNAMENT_FIELDS} and no v2 byte can move.
-   */
-  private static readV3OrnamentFields(
-    xml: Element,
-    report: Report,
-  ): Pick<Ornament, 'noteOrderText' | 'notes' | 'repetitions' | 'noteid'> {
-    // `note.order` as written. The flat `noteOrder` cannot carry the v3 grammar — stripping
-    // every `#` makes an id and a repeat mark indistinguishable — so a writer that has to
-    // reproduce this ornament reads the text instead.
-    const noteidAtt = attribute('noteid', xml);
-    const repetitionsAtt = attribute('repetitions', xml);
-    return {
-      noteOrderText: readNoteOrderText(xml),
-      noteid: noteidAtt === null ? null : noteidAtt.getValue(),
-      repetitions:
-        repetitionsAtt === null
-          ? NO_V3_ORNAMENT_FIELDS.repetitions
-          : parseOrnamentRepetitions(repetitionsAtt.getValue(), report),
-      notes: parseOrnamentNotePool(xml, report),
-    };
+    const { map, scope } = this.renderReading();
+    return ornamentAt(map, scope, i, report);
   }
 
   /**
@@ -451,37 +379,9 @@ export class OrnamentationMap extends GenericMap {
   }
 
   /**
-   * Pass one: run each ornament over the notes it targets, writing `ornament.*` markers.
-   *
-   * All notes across all `maps` are indexed by ID up front, because an ornament may name
-   * notes in a different part than the one it lives in (that is what the global
-   * ornamentation map is for).
-   *
-   * The style is tracked *while walking* rather than looked up per entry: a `<style>`
-   * entry rebinds `style` for everything after it, and ornaments before the first style
-   * switch are skipped entirely, since an ornament with no style cannot resolve its def.
-   *
-   * The target notes are chosen in one of two ways: an explicit ID list in `note.order` names
-   * them and fixes their order, or every note at the ornament's date is collected and sorted
-   * by pitch, ascending or descending per `note.order`. Either way the slots of the sequence are
-   * KEYS rather than notes: notes of one pitch at one date are one key, struck once, and share a
-   * slot — a deliberate fix of the reference, which gives each its own slot and so strikes a
-   * doubled note twice (`unisons.ts`, PARITY.md §1). An id list's named note also brings the
-   * unison partners it does not name into its slot.
-   *
-   * The `for (const chord of applyOrnament(...))` loop below is dead on this path — for a v2
-   * ornament it always returns an empty list. See {@link applyOrnament}; it is a
-   * contract for note-generating ornaments, and MPM v3 is what fills it.
-   *
-   * An ornament over score notes takes the v2 path whatever generation its def is written in:
-   * `chordSpacing` resolves a v3 frame against the principal (its `noteid`, otherwise the first
-   * note of the sequence) and hands the v2 engine plain numbers.
-   *
-   * The v3 branch: an ornament that generates notes (`generatesNotes` is the gate — a note
-   * pool, `repetitions`, or the `note.order` grouping syntax) is *prepared* here and *instantiated* after the walk, so generated notes appear in
-   * the map only once the walk is over and a later v2 ornament's "every note at this date"
-   * still collects what it always collected. See `ornamentInstantiation.ts` for why the
-   * deferral is required rather than tidy.
+   * Pass one (`applyOrnaments`) over `maps`: this map read as pass one reads it
+   * (`readOrnamentationInstructions`) and run over every score in `maps` together, so that one
+   * ornament's `note.order` may name notes in several parts.
    *
    * `expandOrnaments` is read here, once per call, and is the only thing the option does: with
    * it off, an ornament that generates notes is dropped on the spot instead of being
@@ -490,156 +390,20 @@ export class OrnamentationMap extends GenericMap {
    */
   private apply(maps: readonly GenericMap[], ctx?: RenderContext): void {
     if (maps.length === 0) return;
-
-    const expandOrnaments = ctx?.options.expandOrnaments ?? DEFAULT_EXPAND_ORNAMENTS;
     const report = ctx?.report ?? discard;
-
     if (this.getLocalHeader() === null && this.getGlobalHeader() === null) {
       report(
         'Error processing MPM ornamentationMap: no header defined to look up ornamentationStyle.',
       );
       return;
     }
-
-    // Every note of every map, by id — an ornament may name notes in another part.
-    const notes = new Map<string, Element>();
-    for (const map of maps) {
-      for (const note of map.getAllElementsOfType('note')) {
-        const id = attribute('id', note.value);
-        if (id !== null) notes.set(id.getValue(), note.value);
-      }
-    }
-
-    let style: OrnamentationStyle | null = null;
-    const prepared: PreparedOrnament[] = [];
-    // Built on first use, so that a document with no v3 ornament never walks the notes twice.
-    let owners: ReadonlyMap<Element, GenericMap> | null = null;
-
-    // `getAllElements()` hands back the live index by reference; nothing in the body adds to
-    // or removes from *this* map — it writes into `maps`, which are the score's — so walking
-    // the live array is safe here.
-    for (const entry of this.getAllElements()) {
-      const ornamentXml = entry.value;
-
-      // The style for subsequent ornaments, and deliberately NOT `GenericMap.getStyle`, which
-      // does the same two-header lookup: this one carries `style` over from the previous
-      // `<style>` element, so with no local header at all the first branch does not run,
-      // `style` keeps its old value, and the `style === null` guard then skips the global
-      // lookup too. `getStyle` would reset it. That asymmetry is the reference's and it is
-      // observable, so it stays put.
-      if (ornamentXml.getLocalName() === 'style') {
-        const nameRef = getAttributeValue('name.ref', ornamentXml);
-        const localHeader = this.getLocalHeader();
-        const globalHeader = this.getGlobalHeader();
-        if (localHeader !== null)
-          style = styleOfKind(
-            localHeader.getStyleDef(ORNAMENTATION_STYLE, nameRef),
-            'ornamentation',
-          );
-        if (style === null && globalHeader !== null)
-          style = styleOfKind(
-            globalHeader.getStyleDef(ORNAMENTATION_STYLE, nameRef),
-            'ornamentation',
-          );
-        continue;
-      }
-
-      if (style === null || ornamentXml.getLocalName() !== 'ornament') continue;
-
-      const ornamentDefAtt = attribute('name.ref', ornamentXml);
-      if (ornamentDefAtt === null) continue;
-      const ornamentDefName = ornamentDefAtt.getValue();
-      const ornamentDef = style.getDef(ornamentDefName) ?? null;
-      if (ornamentDef === null) continue;
-
-      const idAtt = attribute('id', ornamentXml);
-      const noteOrder = OrnamentationMap.readNoteOrder(ornamentXml);
-      const od: Ornament = {
-        xmlId: idAtt === null ? null : idAtt.getValue(),
-        date: entry.key,
-        scale: readOrnamentScale(ornamentXml),
-        ornamentDefName,
-        ornamentDef,
-        noteOrder,
-        ...OrnamentationMap.readV3OrnamentFields(ornamentXml, report),
-      };
-
-      // MPM v3: an ornament that generates notes leaves the v2 path here. It is
-      // only read now — its notes are created after the walk, see this method's comment.
-      if (generatesNotes(ornamentXml, od)) {
-        // `expandOrnaments: false` stops here, before `prepareOrnament` — which reads the
-        // ornament but also writes `note.order.perf` back onto it. Skipping the whole
-        // call is what makes "not expanded" mean the document is left as it was found.
-        if (!expandOrnaments) continue;
-        owners ??= noteOwners(maps);
-        const one = prepareOrnament(od, ornamentXml, notes, owners, report);
-        if (one !== null) prepared.push(one);
-        continue;
-      }
-
-      let noteOrderAscending = 1; // 1 = ascending pitch, -1 = descending pitch, 0 = ID sequence
-      let chordSequence: Element[][] | null = null;
-      const noteOrderText = readNoteOrderText(ornamentXml);
-      if (noteOrderText !== null) {
-        switch (noteOrderText.trim()) {
-          case 'ascending pitch':
-            break;
-          case 'descending pitch':
-            noteOrderAscending = -1;
-            break;
-          default: {
-            if (noteOrder === null || noteOrder.length === 0) continue;
-            noteOrderAscending = 0;
-            const named: Element[] = [];
-            for (const ref of noteOrder) {
-              const note = notes.get(ref);
-              if (note !== undefined) {
-                named.push(note);
-              }
-            }
-            // One slot per key, not per note: a unison is struck once (`unisons.ts`).
-            chordSequence = listedUnisonChords(named, maps);
-            break;
-          }
-        }
-      }
-      if (chordSequence === null) {
-        const notesAtDate: Element[] = [];
-        for (const map of maps) {
-          for (const note of map.getAllElementsAt(od.date)) {
-            if (note.value.getLocalName() === 'note') {
-              notesAtDate.push(note.value);
-            }
-          }
-        }
-        if (notesAtDate.length === 0) continue;
-        // One slot per key, not per note: a unison is struck once (`unisons.ts`).
-        chordSequence = unisonChords(notesAtDate);
-
-        const finalNoteOrderAscending = noteOrderAscending;
-        chordSequence.sort((n1, n2) => {
-          const pitch1 = parseFloat(getAttributeValue('midi.pitch', elementAt(n1, 0, 'chord')));
-          const pitch2 = parseFloat(getAttributeValue('midi.pitch', elementAt(n2, 0, 'chord')));
-          return Math.sign(pitch1 - pitch2) * finalNoteOrderAscending;
-        });
-      }
-
-      // Generated notes go into the FIRST map, whatever part the principals came from —
-      // the reference's choice, kept. Reaching here at all means `chordSequence` was not
-      // empty, and every way of filling it reads from `maps`, so there is one.
-      const primary = elementAt(maps, 0, 'ornamentation target');
-      const spacing = chordSpacing(od, chordPrincipal(od, notes, chordSequence, report), report);
-      for (const chord of applyOrnament(od, chordSequence, spacing)) {
-        for (const note of chord) {
-          primary.addElement(note);
-        }
-      }
-    }
-
-    // MPM v3: every note-generating ornament, laid out and instantiated now that the walk has
-    // seen all of them; the layout needs a principal's ornaments together. Nothing here
-    // runs for a document without a v3 ornament.
-    if (owners !== null) instantiateOrnaments(prepared, owners, maps, report);
+    const { map, scope } = this.renderReading();
+    applyOrnaments(
+      readOrnamentationInstructions(map, scope, discard),
+      maps,
+      ctx?.options.expandOrnaments ?? DEFAULT_EXPAND_ORNAMENTS,
+      report,
+    );
   }
 
   /**

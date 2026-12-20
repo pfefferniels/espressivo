@@ -4,7 +4,7 @@
  *
  * A pool note is usable when it carries an `xml:id` (`note.order` addresses pool notes by it, so
  * an anonymous one is unreachable) and at most one readable pitch attribute. An unusable note is
- * reported and dropped, never thrown on (RULE E1), and the renderer's `generatesNotes` asks
+ * reported and dropped, never thrown on (RULE E1), and the renderer's `generatesNotesOf` asks
  * whether the pool it is left with is empty — so a pool of only unusable notes does not take an
  * ornament onto the v3 engine.
  *

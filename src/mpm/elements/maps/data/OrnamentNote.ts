@@ -2,6 +2,7 @@ import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { discard, type Report } from '../../../../prelude/index.js';
 import { readPoolNote, type OrnamentPitchSpec, type PoolNote } from '../../../read/ornamentPool.js';
+import type { OrnamentPoolNote } from '../../../record/ornament.js';
 
 /**
  * One `<note>` of an MPM v3 `<ornament>`'s note pool: an auxiliary note the ornament may
@@ -34,6 +35,21 @@ const PITCH_ATTRIBUTE = {
 } as const;
 
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
+
+/**
+ * A new pool `<note>` element for `note`, in canonical spec form: `xml:id` first, then the one
+ * pitch attribute, written even at `interval.chromatic="0"`, the value a note with no pitch
+ * attribute reads as, so that the round trip is stable. Attributes follow the spec's own
+ * exempla (`note.xml:60-70`).
+ */
+export function poolNoteElement(note: OrnamentPoolNote): Element {
+  const element = new Element('note', MPM_NAMESPACE);
+  element.addAttribute(new Attribute('xml:id', XML_NAMESPACE, note.id));
+  element.addAttribute(
+    new Attribute(PITCH_ATTRIBUTE[note.pitchSpec.kind], String(note.pitchSpec.value)),
+  );
+  return element;
+}
 
 /** One note of an ornament's note pool; see the module documentation above. */
 export class OrnamentNote {
@@ -78,23 +94,13 @@ export class OrnamentNote {
   }
 
   /**
-   * Build (and cache) the element for this note, in canonical spec form: `xml:id` first, then
-   * the one pitch attribute.
-   *
-   * The pitch attribute is written unconditionally, including the `interval.chromatic="0"`
-   * that a note with no pitch attribute at all decays to, so that the round trip is stable
-   * (state in, same state out). No parity is at stake: this element is new in v3 and no Java
-   * reference writes it — the reference writes `ornamentNote`, which no spec release defines.
-   * Attributes are written in the order of the spec's own exempla (`note.xml:60-70`).
+   * Build (and cache) the element for this note ({@link poolNoteElement}). No parity is at
+   * stake: this element is new in v3 and no Java reference writes it — the reference writes
+   * `ornamentNote`, which no spec release defines.
    */
   generateXML(): Element {
-    const note = new Element('note', MPM_NAMESPACE);
-    note.addAttribute(new Attribute('xml:id', XML_NAMESPACE, this.id));
-    note.addAttribute(
-      new Attribute(PITCH_ATTRIBUTE[this.pitchSpec.kind], String(this.pitchSpec.value)),
-    );
-    this.xml = note;
-    return note;
+    this.xml = poolNoteElement(this);
+    return this.xml;
   }
 
   toXml(): string {

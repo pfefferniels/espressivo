@@ -15,6 +15,8 @@ import {
 } from './TemporalSpread.js';
 import type { MpmSourceFormat, OrnamentAlignment } from './TemporalSpread.js';
 import type { TemporalValue } from '../../../read/temporalValue.js';
+import { ornamentDefinitionOf, type OrnamentDefinition } from '../../../record/ornament.js';
+import { readElement } from '../../../record/xml.js';
 
 /**
  * An `ornamentDef`: an ornament name ("arpeggio", "trill", …) plus the transformers that
@@ -212,6 +214,18 @@ export class OrnamentDef extends AbstractXmlSubtree {
    */
   getSourceFormat(): MpmSourceFormat {
     return this.sourceFormat;
+  }
+
+  /**
+   * This def as the renderer performs it: its element read as a record
+   * (`ornamentDefinitionOf`), so a transformer changed after it was set reaches the definition
+   * only through the element. O(element).
+   */
+  definition(): OrnamentDefinition {
+    const definition = ornamentDefinitionOf(readElement(this.getXml(), 'ornamentDef'));
+    // An OrnamentDef is created with its name and never loses it.
+    if (definition === null) throw new Error('an ornamentDef element without a name');
+    return definition;
   }
 
   /**

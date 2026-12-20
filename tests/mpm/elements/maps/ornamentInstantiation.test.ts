@@ -13,9 +13,12 @@ import {
 import { OrnamentNote } from '../../../../src/mpm/elements/maps/data/OrnamentNote.js';
 import {
   chordSpacing,
-  generatesNotes,
   readKeyFifths,
 } from '../../../../src/mpm/elements/maps/ornamentInstantiation.js';
+import { generatesNotesOf } from '../../../../src/mpm/record/ornament.js';
+import { readElement } from '../../../../src/mpm/record/xml.js';
+import { MPM_NAMESPACE as NS } from '../../../../src/mpm/names.js';
+import { rootOf } from '../../../support/xom.js';
 import { Element, Attribute } from '../../../../src/xml/XomTypes.js';
 import { Mpm } from '../../../../src/mpm/Mpm.js';
 import { Header } from '../../../../src/mpm/elements/Header.js';
@@ -253,7 +256,7 @@ describe('MPM v3 ornament instantiation', () => {
       expect(notes.map((note) => note.durationPerf)).toEqual([240, 240, 240, 720]);
     });
 
-    it('writes note.order.perf onto the ornament element', () => {
+    it('leaves the ornamentation map as written', () => {
       const score = makeScore([makeNote('P', 0, 64)]);
       const map = makeMap([makeDef('turn', { frameLength: { value: 50, domain: 'relative' } })]);
       map.addOrnamentV3({
@@ -263,9 +266,10 @@ describe('MPM v3 ornament instantiation', () => {
         noteOrder: '#n2 #P #n3 #P',
         notes: [new OrnamentNote('n2', chromatic(1)), new OrnamentNote('n3', chromatic(-1))],
       });
+      const written = map.getXml().toXML();
       map.renderOrnamentationToMap(score, reporting());
-      const ornament = map.getElement(1)!;
-      expect(ornament.getAttributeValue('note.order.perf')).toBe('n2 P n3 P');
+      expect(score.getAllElementsOfType('note').length).toBeGreaterThan(1);
+      expect(map.getXml().toXML()).toBe(written);
     });
   });
 
@@ -1476,40 +1480,38 @@ describe('MPM v3 ornament instantiation', () => {
   });
 
   describe('the note-generation gate (D6)', () => {
-    const dataWith = (fields: Partial<Ornament> = {}, xml = new Element('ornament')) => ({
-      data: orn(fields),
-      xml,
-    });
+    /** Whether the `<ornament>` written `xml` generates notes. */
+    const generates = (xml: string) =>
+      generatesNotesOf(
+        readElement(rootOf(xml.replace('<ornament', `<ornament xmlns="${NS}"`)), 'ornament'),
+      );
 
     it('fires on a note pool', () => {
-      const { data, xml } = dataWith({ notes: [new OrnamentNote('n1', chromatic(1))] });
-      expect(generatesNotes(xml, data)).toBe(true);
+      expect(generates('<ornament><note xml:id="n1" interval.chromatic="1"/></ornament>')).toBe(
+        true,
+      );
+    });
+
+    it('does not fire on a pool of unusable notes only', () => {
+      expect(generates('<ornament><note interval.chromatic="1"/></ornament>')).toBe(false);
     });
 
     it('does not fire on noteid alone: an arpeggio may name its principal', () => {
-      const { data, xml } = dataWith({ noteid: '#p', noteOrderText: '#p #q' });
-      expect(generatesNotes(xml, data)).toBe(false);
+      expect(generates('<ornament noteid="#p" note.order="#p #q"/>')).toBe(false);
     });
 
     it('fires on a repetitions attribute, even when it is the default 0', () => {
-      const xml = new Element('ornament');
-      xml.addAttribute(new Attribute('repetitions', '0'));
-      const { data } = dataWith({}, xml);
-      expect(generatesNotes(xml, data)).toBe(true);
+      expect(generates('<ornament repetitions="0"/>')).toBe(true);
     });
 
     it('fires on the grouping and repeat tokens of note.order', () => {
-      for (const order of ['|: #a :|', '[ #a #b ]', '#a :|: #b', '#a | #b']) {
-        const { data, xml } = dataWith({ noteOrderText: order });
-        expect(generatesNotes(xml, data)).toBe(true);
-      }
+      for (const order of ['|: #a :|', '[ #a #b ]', '#a :|: #b', '#a | #b'])
+        expect(generates(`<ornament note.order="${order}"/>`)).toBe(true);
     });
 
     it('does not fire on any v2 note.order', () => {
-      for (const order of ['#a #b #c', 'ascending pitch', 'descending pitch', '#a']) {
-        const { data, xml } = dataWith({ noteOrderText: order });
-        expect(generatesNotes(xml, data)).toBe(false);
-      }
+      for (const order of ['#a #b #c', 'ascending pitch', 'descending pitch', '#a'])
+        expect(generates(`<ornament note.order="${order}"/>`)).toBe(false);
     });
 
     it('leaves a v2 ornament on the v2 path — markers, not notes', () => {
@@ -1889,13 +1891,15 @@ describe('MPM v3 ornament instantiation', () => {
 
   describe('the apply seam', () => {
     it('returns the generated chords rather than an empty list', () => {
-      const data = orn({ ornamentDef: makeDef('fig', { noSpread: true }) });
+      const data = orn({ ornamentDef: makeDef('fig', { noSpread: true }).definition() });
       const one = new Element('note');
       expect(applyGeneratedOrnament(data, { chords: [[one]], spacing: null })).toEqual([[one]]);
     });
 
     it('still returns nothing on the v2 path, and still writes the v2 marker', () => {
-      const data = orn({ ornamentDef: makeDef('fig', { v2FrameStart: -22, v2FrameLength: 44 }) });
+      const data = orn({
+        ornamentDef: makeDef('fig', { v2FrameStart: -22, v2FrameLength: 44 }).definition(),
+      });
       const one = new Element('note');
       expect(applyOrnament(data, [[one]], chordSpacing(data, one, discard))).toEqual([]);
       // a single chord goes to the *end* of the frame, −22 + 44 = 22: v2's out-of-loop
@@ -1905,7 +1909,7 @@ describe('MPM v3 ornament instantiation', () => {
 
     it('runs the spacing writer after the gradient', () => {
       const data = orn({
-        ornamentDef: makeDef('fig', { noSpread: true, gradient: [1, 1] }),
+        ornamentDef: makeDef('fig', { noSpread: true, gradient: [1, 1] }).definition(),
         scale: 1,
       });
       const one = new Element('note');

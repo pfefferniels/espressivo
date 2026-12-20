@@ -1400,7 +1400,7 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
 
 - **An ornament over score notes is spread in place, in whichever generation its def is
   written.** Only a note pool, `repetitions` or the `note.order` grouping syntax makes an
-  ornament generate notes (`generatesNotes`). A `noteid` alone does not: it names the principal,
+  ornament generate notes (`generatesNotesOf`). A `noteid` alone does not: it names the principal,
   as in the guidelines' own arpeggio (`<ornament noteid="#n96" … note.order="#n96 #n97 #n98"/>`).
   Such an ornament runs through the v2 engine, and a v3 `temporalSpread` is first resolved
   against its principal, the `noteid` note or else the first note of the sequence: `%` against
@@ -1563,8 +1563,8 @@ question asked twice.
   signs are ever _written into the MPM_.
 - **`PerformOptions.expandOrnaments`** (default `true`) decides whether the v3 ornaments already
   in an MPM _generate their notes_ during rendering. With it off, the ornaments stay in the
-  document — a consumer still reads them — and the score performs without them; no
-  `note.order.perf` is written either, so nothing records an expansion that did not happen.
+  document — a consumer still reads them — and the score performs without them, so no
+  provenance attribute records an expansion that did not happen.
 
 Neither flag touches MPM **v2** ornaments. A v2 ornament generates no notes in the first place —
 it shifts and shades notes the score already has — so there is nothing to suppress, and those
@@ -2046,8 +2046,8 @@ the cases of `tests/support/partCorrespondence.ts`.
 
 An `<ornament>`'s note pool and `@repetitions` are read by `readOrnamentNotePool` and
 `parseOrnamentRepetitions` (`src/mpm/read/ornamentPool.ts`), which `OrnamentNote` and
-`OrnamentationMap` are built on. The comparison's v3-shape gate asks whether a usable pool note is
-left, as `generatesNotes` does.
+`OrnamentationMap` are built on. The comparison's v3-shape gate is the renderer's own,
+`generatesNotesOf`, which asks whether a usable pool note is left.
 
 | Input                                                                                 | Reader     | Reading before                               | Reading now (the renderer's)                     |
 | ------------------------------------------------------------------------------------- | ---------- | -------------------------------------------- | ------------------------------------------------ |
@@ -2091,9 +2091,9 @@ velocity onto the pool.
 
 ## 12. The renderer reads the MPM record
 
-The tempo, dynamics, rubato, articulation, asynchrony, metrical accentuation, movement and
-imprecision passes read the record of their map (`src/mpm/record/`), the reading the comparison
-and the expression transform take, through the readers of `src/mpm/render/`. A map reaches its
+Every render pass reads the record of its map (`src/mpm/record/`), the reading the comparison
+and the expression transform take, through the readers of `src/mpm/render/`; pass one of
+ornamentation performs each ornament's definition as `ornamentDefinitionOf` reads it. A map reaches its
 pass as `GenericMap.renderReading` reads it: its record, and the styles of the environment it
 belongs to. The record holds a number by its value and not its spelling, and finds an attribute
 by `attribute`'s namespace priority (no namespace, then the element's own, then XML's). Where an
@@ -2111,3 +2111,11 @@ element readers.
 
 _Pinned:_ `tests/mpm/render/recordReadings.test.ts`, which also holds that a distribution
 attribute in the MPM namespace is read as before.
+
+The render writes nothing into the MPM. A note-generating ornament no longer leaves the
+`note.order.perf` attribute on its `<ornament>`, the expanded sequence written back for
+downstream visibility: the generated notes carry the same sequence as their `ornament.source`
+and `ornament.slot` (§6.4). No reference fixture holds a v3 ornament. _Pinned:_
+`tests/integration/ornamentation-v3.test.ts` ("leaves the ornament element as written") and
+`tests/mpm/elements/OrnamentationMap.test.ts` ("should leave the ornamentation map as it went in,
+expanded or not").

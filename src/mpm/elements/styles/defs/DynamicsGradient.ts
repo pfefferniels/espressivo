@@ -1,7 +1,7 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
-import { head, isNonEmpty } from '../../../../prelude/index.js';
+import { applyGradient } from '../../../render/ornamentTransformers.js';
 import { readGradientEndpoints } from '../../../read/ornament.js';
 
 /**
@@ -31,35 +31,11 @@ export class DynamicsGradient {
   /**
    * Ramp velocity across the chords of an ornament, from `transitionFrom * scale` to
    * `transitionTo * scale`, adding to whatever `ornament.dynamics` a note already carries.
-   * A single chord gets `transitionTo * scale` — the end of the ramp, not the start.
-   *
-   * Floating-point operation order feeds rendered velocity: do not reassociate it.
+   * A single chord gets `transitionTo * scale` — the end of the ramp, not the start
+   * (`applyGradient`). O(notes).
    */
   apply(chordSequence: Element[][], scale: number): void {
-    if (!isNonEmpty(chordSequence)) return;
-    if (chordSequence.length > 1) {
-      const constFac =
-        (scale * (this.transitionTo - this.transitionFrom)) / (chordSequence.length - 1);
-      const fromVelocity = this.transitionFrom * scale;
-      for (const [n, chord] of chordSequence.entries()) {
-        const ornamentDynamics = constFac * n + fromVelocity;
-        this.setOrnamentDynamicsAtt(ornamentDynamics, chord);
-      }
-    } else {
-      this.setOrnamentDynamicsAtt(this.transitionTo * scale, head(chordSequence));
-    }
-  }
-
-  private setOrnamentDynamicsAtt(ornamentDynamics: number, chord: Element[]): void {
-    for (const note of chord) {
-      const ornamentDynamicsAtt = attribute('ornament.dynamics', note);
-      if (ornamentDynamicsAtt !== null) {
-        const val = ornamentDynamics + parseFloat(ornamentDynamicsAtt.getValue());
-        ornamentDynamicsAtt.setValue(String(val));
-      } else {
-        note.addAttribute(new Attribute('ornament.dynamics', String(ornamentDynamics)));
-      }
-    }
+    applyGradient(chordSequence, { from: this.transitionFrom, to: this.transitionTo }, scale);
   }
 
   setXml(xml: Element): void {

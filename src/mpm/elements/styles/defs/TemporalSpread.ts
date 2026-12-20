@@ -1,7 +1,7 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
-import { discard, isNonEmpty, last, type Report } from '../../../../prelude/index.js';
+import { discard, type Report } from '../../../../prelude/index.js';
 import { formatTemporalValue, type TemporalValue } from '../../../read/temporalValue.js';
 import {
   DEFAULT_V3_FRAME_LENGTH,
@@ -21,6 +21,7 @@ export {
   type OrnamentAlignment,
 } from '../../../read/frame.js';
 import { readSpreadIntensity } from '../../../read/ornament.js';
+import { spreadChords } from '../../../render/ornamentTransformers.js';
 
 /**
  * Unit the frame of a {@link TemporalSpread} is measured in (MPM's `time.unit`).
@@ -226,16 +227,10 @@ export class TemporalSpread {
   }
 
   /**
-   * Spread a sequence of chords (each an array of simultaneous notes) over the frame.
-   *
-   * The first chord lands at `frameStart` and the last at `frameStart + frameLength`; the
-   * ones between are placed at `(i / (n - 1)) ** intensity` of the frame, so `intensity`
-   * bends the spacing — 1 is even, >1 crowds the start, <1 crowds the end. Offsets are
-   * ADDED to any offset a note already carries, so several transformers can stack.
-   *
-   * The last chord is deliberately placed outside the loop rather than at index `n - 1` inside
-   * it, which is also what carries `previous` into the final monophonic note-off adjustment.
-   * Floating-point operation order here feeds rendered timing: do not reassociate it.
+   * Spread a sequence of chords (each an array of simultaneous notes) over the frame
+   * (`spreadChords`): the first chord lands at `frameStart`, the last at
+   * `frameStart + frameLength`, and the ones between at `(i / (n - 1)) ** intensity` of the
+   * frame. O(notes).
    *
    * v3 NOTE: this reads the **v2** fields, so it does nothing useful on a v3-sourced spread
    * until a renderer has resolved that spread's frame to plain numbers (`%`
@@ -243,79 +238,13 @@ export class TemporalSpread {
    * That resolution belongs to the renderer, not to this class.
    */
   apply(chordSequence: Element[][]): void {
-    if (!isNonEmpty(chordSequence)) return;
-    let previous: Element[] | null = null;
-    // Every chord but the last, which is written afterwards at the frame's far end. With one
-    // chord `lastIndex` is 0, the first step breaks, and the division by zero never happens.
-    const lastIndex = chordSequence.length - 1;
-    for (const [i, chord] of chordSequence.entries()) {
-      if (i === lastIndex) break;
-      const dateOffset =
-        Math.pow(i / lastIndex, this.intensity) * this.frameLength + this.frameStart;
-      previous = this.setOrnamentDateAtts(dateOffset, chord, previous);
-    }
-    this.setOrnamentDateAtts(this.frameStart + this.frameLength, last(chordSequence), previous);
-  }
-
-  /**
-   * Write one chord's date offset, in the attribute names of the current frame domain.
-   * @returns the chord itself when it has to be remembered as `previous` for the next
-   *   call (monophonic note-off shifting), otherwise null
-   */
-  private setOrnamentDateAtts(
-    dateOffset: number,
-    chord: Element[],
-    previous: Element[] | null,
-  ): Element[] | null {
-    let dateAttName: string, durAttName: string;
-    switch (this.frameDomain) {
-      case FrameDomain.Ticks:
-        dateAttName = 'ornament.date.offset';
-        durAttName = 'ornament.duration';
-        break;
-      case FrameDomain.Milliseconds:
-        dateAttName = 'ornament.milliseconds.date.offset';
-        durAttName = 'ornament.milliseconds.duration';
-        break;
-      default:
-        return null;
-    }
-    for (const note of chord) {
-      const ornamentDateAtt = attribute(dateAttName, note);
-      if (ornamentDateAtt !== null)
-        ornamentDateAtt.setValue(String(dateOffset + parseFloat(ornamentDateAtt.getValue())));
-      else note.addAttribute(new Attribute(dateAttName, String(dateOffset)));
-    }
-    switch (this.noteOffShift) {
-      case NoteOffShift.False:
-        return null;
-      case NoteOffShift.True:
-        for (const note of chord)
-          note.addAttribute(new Attribute('ornament.noteoff.shift', 'true'));
-        return null;
-      case NoteOffShift.Monophonic:
-        if (previous !== null) {
-          for (const prev of previous) {
-            const prevDateOffsetAtt = attribute(dateAttName, prev);
-            if (prevDateOffsetAtt === null) continue;
-            const ornamentDurationAtt = attribute(durAttName, prev);
-            if (ornamentDurationAtt !== null)
-              ornamentDurationAtt.setValue(
-                String(dateOffset - parseFloat(prevDateOffsetAtt.getValue())),
-              );
-            else
-              prev.addAttribute(
-                new Attribute(
-                  durAttName,
-                  String(dateOffset - parseFloat(prevDateOffsetAtt.getValue())),
-                ),
-              );
-          }
-        }
-        return chord;
-      default:
-        return null;
-    }
+    spreadChords(chordSequence, {
+      start: this.frameStart,
+      length: this.frameLength,
+      clock: this.frameDomain === FrameDomain.Milliseconds ? 'milliseconds' : 'ticks',
+      intensity: this.intensity,
+      noteOffShift: this.noteOffShift,
+    });
   }
 
   setXml(xml: Element): void {

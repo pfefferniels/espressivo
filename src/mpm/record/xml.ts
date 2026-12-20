@@ -22,6 +22,8 @@ import type {
   InstructionRecord,
   MapRecord,
   MpmRecord,
+  OrnamentDefRecord,
+  OrnamentRecord,
   PerformanceRecord,
   PoolNoteRecord,
 } from './document.js';
@@ -238,6 +240,8 @@ interface NodeOfKind {
   readonly header: HeaderRecord;
   readonly performance: PerformanceRecord;
   readonly distribution: DistributionRecord;
+  readonly ornament: OrnamentRecord;
+  readonly ornamentDef: OrnamentDefRecord;
 }
 
 /**
