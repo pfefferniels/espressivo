@@ -354,7 +354,7 @@ export function resolveLevel(
 }
 
 /**
- * The identity an MSM part matches `part` by (`partIdentity`'s rule): `@number` under
+ * The identity an MSM part matches `part` by (`partIdentity`'s rule for the MSM part): `@number` under
  * `parseInt`, NaN where absent, and `@name`, empty where absent. O(1).
  */
 export function partIdentityOf(part: PartRecord): PartIdentity {
@@ -383,7 +383,13 @@ export function midiPlacementOf(part: PartRecord): MidiPlacement {
 
 /**
  * Whether the renderer renders `part`: it carries `@number`, `@midi.channel` and `@midi.port`,
- * none of them empty (`isRenderableMpmPart`'s rule). O(1).
+ * none of them empty, the attributes `Part.fromXml` refuses a part without. O(1).
+ *
+ * [knowledge] The children are not read, and need not be: `Part.fromXml` also refuses a part
+ * whose `<dated>` fails to parse, but `Dated` and `Header` parse inside `attemptParse`, and every
+ * map and styleDef in them is read through its own `Result` and skipped with a report, so that
+ * arm needs a `MeicoError` no parsed document raises. A failed `<header>` would leave the part
+ * without a local header rather than refuse it.
  */
 export function isRenderablePart(part: PartRecord): boolean {
   return [part.number, part.midiChannel, part.midiPort].every(

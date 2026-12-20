@@ -1,6 +1,5 @@
 /**
- * Attribute reads over a raw MPM or MSM tree: the way the element readers in this directory read
- * an attribute value.
+ * Attribute reads over a raw MSM tree: the way `readMsmFacts` reads an attribute value.
  *
  * Reads use {@link attribute} from `xml/tree.js` rather than `Element.getAttribute`, because its
  * three-namespace lookup is what resolves `xml:id` under the bare name `id` — the spelling every

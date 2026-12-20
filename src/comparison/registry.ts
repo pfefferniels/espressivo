@@ -1677,7 +1677,7 @@ const ORNAMENT_ROWS: readonly ComparisonRegistryRow[] = [
     ppqSensitive: true,
     notes:
       'the v3 spelling of @frame.start, and a v3 STRUCTURAL MARKER: its mere ' +
-      'presence makes the whole <temporalSpread> v3 (detectFrameFormat in src/mpm/read/frame.ts), ' +
+      'presence makes the whole <temporalSpread> v3 (performedFrameOf in src/mpm/record/ornament.ts), ' +
       'which changes how the frame is parsed. Its own row because a document may carry ' +
       'either spelling and the report must name which. 1/16 quarter [convention].',
   },

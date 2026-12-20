@@ -1,59 +1,31 @@
 /**
- * The record's ornament readings answer what the element readers the renderer runs answer, for
- * the element each record node was read from: over every ornament, ornament definition and pool
- * note under `tests/`, and over a document written to reach each rule's edges. The frame as
- * written, `frameOf`, has no element reader to answer to, so its rules are pinned one by one.
+ * The record's ornament readings, rule by rule: what the renderer performs for a
+ * `<temporalSpread>`, a `<dynamicsGradient>`, an `<ornament>` and its pool, read from the record
+ * node of each, and the frame as written (`frameOf`).
  */
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Builder, type Element } from '../../../src/xml/XomTypes.js';
-import { readPerformedFrame, usedFrameBounds } from '../../../src/mpm/read/frame.js';
-import {
-  FrameDomain,
-  TemporalSpread,
-} from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
-import {
-  performedTransformer,
-  readGradientEndpoints,
-  readNoteOrderText,
-  readOrnamentScale,
-  readSpreadIntensity,
-} from '../../../src/mpm/read/ornament.js';
-import { parseOrnamentRepetitions, readPoolNote } from '../../../src/mpm/read/ornamentPool.js';
-import type {
-  OrnamentDefRecord,
-  OrnamentRecord,
-  PoolNoteRecord,
-  TemporalSpreadRecord,
-} from '../../../src/mpm/record/document.js';
+import { usedFrameBounds } from '../../../src/mpm/read/frame.js';
+import type { OrnamentDefRecord, TemporalSpreadRecord } from '../../../src/mpm/record/document.js';
 import { amend } from '../../../src/expression/edits.js';
 import {
-  ABSENT_REPETITIONS,
   frameOf,
   gradientEndpointsOf,
-  isUsablePoolNote,
   noteOrderTextOf,
   ornamentScaleOf,
   performedFrameOf,
   performedGradientOf,
   performedSpreadOf,
+  poolOf,
   repetitionsOf,
   spreadIntensityOf,
 } from '../../../src/mpm/record/ornament.js';
 import { schemaOf, slotNodes, type NodeProperties } from '../../../src/mpm/record/schema.js';
-import { readMpm } from '../../../src/mpm/record/xml.js';
+import { readElement, readMpm } from '../../../src/mpm/record/xml.js';
 import { elementAt } from '../../../src/prelude/index.js';
 import { okValue } from '../../support/result.js';
+import { rootOf } from '../../support/xom.js';
 
-/** Every `.mpm` file under `directory`. */
-function mpmFilesUnder(directory: string): readonly string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) return mpmFilesUnder(path);
-    return entry.name.endsWith('.mpm') ? [path] : [];
-  });
-}
+const NS = 'http://www.cemfi.de/mpm/ns/1.0';
 
 /** `node` and every node under it. */
 function nodesUnder(node: NodeProperties): readonly NodeProperties[] {
@@ -63,176 +35,293 @@ function nodesUnder(node: NodeProperties): readonly NodeProperties[] {
   ];
 }
 
-/** Every element under `root`, `root` first, in document order: the element of a ref. */
-function elementsInOrder(root: Element): readonly Element[] {
-  return [root, ...root.getChildElements().toArray().flatMap(elementsInOrder)];
-}
-
-/** The nodes of kind `kind` in `text`'s record, each beside the element it was read from. */
-function nodesWithElements(text: string, kind: string): readonly [NodeProperties, Element][] {
-  const { record } = okValue(readMpm(text));
-  const elements = elementsInOrder(new Builder().build(text).getRootElement());
+/** The nodes of kind `kind` in `text`'s record, in document order. */
+function nodesOfKind(text: string, kind: string): readonly NodeProperties[] {
   // Sound: a record node is a tree of `NodeProperties` under its schema's keys.
-  return nodesUnder(record as unknown as NodeProperties)
-    .filter((node) => node.kind === kind)
-    .map((node) => [node, elementAt(elements, Number(node.ref), 'element of a ref')]);
+  return nodesUnder(okValue(readMpm(text)).record as unknown as NodeProperties).filter(
+    (node) => node.kind === kind,
+  );
 }
 
-/** Every reading of the record against the element reader it answers for, over `text`. */
-function expectReadingsAgree(text: string): number {
-  let compared = 0;
-  for (const [node, element] of nodesWithElements(text, 'ornamentDef')) {
-    // Sound: a node of kind `ornamentDef` is an `OrnamentDefRecord`.
-    const def = node as unknown as OrnamentDefRecord;
-    const spread = performedSpreadOf(def);
-    const spreadElement = performedTransformer(element, 'temporalSpread');
-    expect(spread === null).toBe(spreadElement === null);
-    if (spread !== null && spreadElement !== null) {
-      expect(performedFrameOf(spread)).toEqual(readPerformedFrame(spreadElement));
-      expect(spreadIntensityOf(spread)).toBe(readSpreadIntensity(spreadElement));
-    }
-    const gradient = performedGradientOf(def);
-    const gradientElement = performedTransformer(element, 'dynamicsGradient');
-    expect(gradient === null).toBe(gradientElement === null);
-    if (gradient !== null && gradientElement !== null)
-      expect(gradientEndpointsOf(gradient)).toEqual(readGradientEndpoints(gradientElement));
-    compared += 1;
-  }
-  for (const [node, element] of nodesWithElements(text, 'ornament')) {
-    // Sound: a node of kind `ornament` is an `OrnamentRecord`.
-    const ornament = node as unknown as OrnamentRecord;
-    expect(ornamentScaleOf(ornament)).toBe(readOrnamentScale(element));
-    expect(noteOrderTextOf(ornament)).toBe(readNoteOrderText(element));
-    const text = element.getAttributeValue('repetitions');
-    const reports: string[] = [];
-    const elementReports: string[] = [];
-    expect(repetitionsOf(ornament, (message) => reports.push(message))).toBe(
-      text === null
-        ? ABSENT_REPETITIONS
-        : parseOrnamentRepetitions(text, (message) => elementReports.push(message)),
-    );
-    expect(reports.length).toBe(elementReports.length);
-    compared += 1;
-  }
-  for (const [node, element] of nodesWithElements(text, 'note')) {
-    // Sound: a node of kind `note` is a `PoolNoteRecord`.
-    expect(isUsablePoolNote(node as unknown as PoolNoteRecord)).toBe(
-      readPoolNote(element) !== null,
-    );
-    compared += 1;
-  }
-  return compared;
-}
+/** A document whose one style holds `defs`. */
+const withDefs = (defs: string): string =>
+  `<mpm xmlns="${NS}"><performance name="p"><global><header><ornamentationStyles>` +
+  `<styleDef name="S">${defs}</styleDef></ornamentationStyles></header></global></performance></mpm>`;
 
-const NS = 'http://www.cemfi.de/mpm/ns/1.0';
-
-/** `<temporalSpread>`s, one per def, written to reach every rule of the frame reader. */
-const SPREADS = [
-  '',
-  'frame.start="120" frameLength="240"',
-  'frame.start="120.50" frameLength="-30" time.unit="milliseconds"',
-  'frame.start="12abc" frameLength="abc"',
-  'frameLength="1e2" intensity="0.5"',
-  'frame.start="360ticks" frameLength="50%"',
-  'frame.offset="-20ms" frame.start="999" frameLength="80"',
-  'frame.offset="10" frameLength="25" time.unit="relative"',
-  'frame.offset="10" frameLength="25" time.unit="milliseconds"',
-  'frame.start="abcms" frameLength="5"',
-  'frameLength="abc%"',
-  'frameLength="-5ticks"',
-  `frameLength="${'9'.repeat(309)}ticks"`,
-  'frame.start="0.0ticks" frameLength="-0.0%" intensity="x"',
-];
-
-const ORNAMENTS = [
-  '',
-  'scale="0.5" note.order="ascending pitch" repetitions="2"',
-  'scale="abc" note.order="" repetitions="-0"',
-  'scale="1.0e0" note.order="#a #b" repetitions="-2.0"',
-  'note.order="[a|b]" repetitions="x"',
-  'repetitions="-1"',
-  `repetitions="1${'0'.repeat(400)}"`,
-];
-
-/** One `<ornamentDef>` per spread, each with a gradient `to` that does not parse. */
-const SPREAD_DEFS = SPREADS.map(
-  (attributes, index) =>
-    `<ornamentDef name="d${String(index)}"><temporalSpread ${attributes}/>` +
-    '<dynamicsGradient transition.from="20" transition.to="x"/></ornamentDef>',
-).join('');
-
-/** One `<ornament>` per attribute set, each with the same pool of six notes. */
-const ORNAMENT_ENTRIES = ORNAMENTS.map(
-  (attributes, index) =>
-    `<ornament date="${String(index)}" name.ref="d0" ${attributes}>` +
-    '<note xml:id="a" midi.pitch="60"/><note midi.pitch="61"/>' +
-    '<note xml:id="b" interval.chromatic="x" midi.pitch="62"/>' +
-    '<note xml:id="c" interval.chromatic="1e999"/><note xml:id="d" interval.diatonic="-2.5"/>' +
-    '<note xml:id="e"/></ornament>',
-).join('');
-
-const EDGES = `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720"><global><header>
-<ornamentationStyles><styleDef name="S">${SPREAD_DEFS}
-<ornamentDef name="two"><temporalSpread frameLength="1"/><temporalSpread frameLength="2"/>
-<dynamicsGradient transition.to="9"/><dynamicsGradient transition.from="3"/></ornamentDef>
-<ornamentDef name="none"/></styleDef></ornamentationStyles></header>
-<dated><ornamentationMap>${ORNAMENT_ENTRIES}</ornamentationMap></dated></global></performance></mpm>`;
-
-describe('the record ornament readings', () => {
-  it('answer the element readers for every ornament under tests/', () => {
-    const files = mpmFilesUnder(join(__dirname, '..', '..'));
-    const compared = files
-      .map((path) => expectReadingsAgree(readFileSync(path, 'utf8')))
-      .reduce((total, count) => total + count, 0);
-    // Non-vacuity: the corpus holds ornaments, definitions and pool notes.
-    expect(compared).toBeGreaterThan(10);
-  });
-
-  it('answer the element readers at every edge of their rules', () => {
-    // Defs, ornaments and pool notes, each compared once.
-    expect(expectReadingsAgree(EDGES)).toBe(SPREADS.length + 2 + ORNAMENTS.length * 7);
-  });
-
-  it('read the v2 and the v3 frame where each generation is written', () => {
-    const frames = nodesWithElements(EDGES, 'ornamentDef').map(([node]) => {
-      // Sound: a node of kind `ornamentDef` is an `OrnamentDefRecord`.
-      const spread = performedSpreadOf(node as unknown as OrnamentDefRecord);
-      return spread === null ? null : performedFrameOf(spread).format;
-    });
-    expect(frames).toEqual([
-      'v2',
-      'v2',
-      'v2',
-      'v2',
-      'v2',
-      'v3',
-      'v3',
-      'v3',
-      'v3',
-      'v3',
-      'v3',
-      'v3',
-      'v3',
-      'v3',
-      'v2',
-      null,
-    ]);
-  });
-});
-
-/** The `<temporalSpread>` with `attributes`, as the record reads it, beside its element. */
-function spreadOf(attributes: string): readonly [TemporalSpreadRecord, Element] {
-  const text =
-    `<mpm xmlns="${NS}"><performance name="p"><global><header><ornamentationStyles>` +
-    `<styleDef name="S"><ornamentDef name="o"><temporalSpread ${attributes}/></ornamentDef>` +
-    '</styleDef></ornamentationStyles></header></global></performance></mpm>';
-  const [node, element] = elementAt(nodesWithElements(text, 'temporalSpread'), 0, 'the spread');
+/** The `<temporalSpread>` with `attributes`, as the record reads it inside a document. */
+function spreadOf(attributes: string): TemporalSpreadRecord {
+  const text = withDefs(`<ornamentDef name="o"><temporalSpread ${attributes}/></ornamentDef>`);
   // Sound: a node of kind `temporalSpread` is a `TemporalSpreadRecord`.
-  return [node as unknown as TemporalSpreadRecord, element];
+  return elementAt(
+    nodesOfKind(text, 'temporalSpread'),
+    0,
+    'the spread',
+  ) as unknown as TemporalSpreadRecord;
 }
 
 /** {@link frameOf} of the `<temporalSpread>` with `attributes`. */
-const frameWith = (attributes: string) => frameOf(spreadOf(attributes)[0]);
+const frameWith = (attributes: string) => frameOf(spreadOf(attributes));
+
+/** An element named `name` with `attributes` and `children`, in the MPM namespace. */
+const element = (name: string, attributes: string, children = ''): string =>
+  `<${name} xmlns="${NS}" ${attributes}>${children}</${name}>`;
+
+const ornamentOf = (attributes: string, children = '') =>
+  readElement(rootOf(element('ornament', `date="0" ${attributes}`, children)), 'ornament');
+
+describe('performedFrameOf — the frame the renderer performs', () => {
+  const v2 = (start: number, length: number, domain = 'ticks') => ({
+    format: 'v2',
+    start,
+    length,
+    domain,
+  });
+  const v3 = (offset: number, offsetDomain: string, length: number, lengthDomain: string) => ({
+    format: 'v3',
+    offset: { value: offset, domain: offsetDomain },
+    length: { value: length, domain: lengthDomain },
+  });
+
+  it.each([
+    ['frame.start="-22.0" frameLength="44.0"', v2(-22, 44)],
+    ['frame.start="-22.0" frameLength="-44.0"', v2(-22, 0)],
+    ['frame.start="-22.0" frameLength="-Infinity"', v2(-22, 0)],
+    ['frame.start="-22.0" frameLength="abc"', v2(-22, NaN)],
+    ['frame.start="wide"', v2(NaN, 0)],
+    ['frameLength="44.0" time.unit="milliseconds"', v2(0, 44, 'milliseconds')],
+    // v2 has no relative domain: the renderer counts this frame in ticks.
+    ['frameLength="44.0" time.unit="relative"', v2(0, 44)],
+    ['', v2(0, 0)],
+    ['frame.offset="-22ticks" frameLength="44ticks"', v3(-22, 'ticks', 44, 'ticks')],
+    ['frame.offset="-22ms" frameLength="80%"', v3(-22, 'milliseconds', 80, 'relative')],
+    ['frame.start="-22ticks" frameLength="44"', v3(-22, 'ticks', 44, 'ticks')],
+    ['frame.offset="1ticks" frame.start="2ticks"', v3(1, 'ticks', 100, 'relative')],
+    ['frameLength="-44%"', v3(0, 'ticks', 0, 'relative')],
+    ['frameLength="abc%"', v3(0, 'ticks', 100, 'relative')],
+    [`frame.offset="${'9'.repeat(309)}ticks"`, v3(0, 'ticks', 100, 'relative')],
+    ['frame.offset="44" time.unit="milliseconds"', v3(44, 'milliseconds', 100, 'relative')],
+  ] as const)('reads %j as %j', (attributes, frame) => {
+    expect(performedFrameOf(spreadOf(attributes))).toEqual(frame);
+  });
+
+  it('reports each repair, an unusable offset before a clamped length', () => {
+    const messages: string[] = [];
+    performedFrameOf(spreadOf('frame.offset="1e2ticks" frameLength="-44%"'), (message) =>
+      messages.push(message),
+    );
+    expect(messages).toEqual([
+      'attribute frame.offset="1e2ticks" of a temporalSpread element is no MPM v3 temporal value; the attribute is ignored.',
+      'negative frameLength "-44%" in a temporalSpread element; clamped to 0.',
+    ]);
+  });
+
+  it('reads each spread in the generation it is written in, two in one document', () => {
+    const text = withDefs(
+      '<ornamentDef name="a"><temporalSpread frame.start="-22.0"/></ornamentDef>' +
+        '<ornamentDef name="b"><temporalSpread frame.offset="-22.0"/></ornamentDef>',
+    );
+    const formats = nodesOfKind(text, 'temporalSpread').map(
+      // Sound: a node of kind `temporalSpread` is a `TemporalSpreadRecord`.
+      (node) => performedFrameOf(node as unknown as TemporalSpreadRecord).format,
+    );
+    expect(formats).toEqual(['v2', 'v3']);
+  });
+});
+
+describe('performedFrameOf — the generation a spread is written in', () => {
+  it.each([
+    // v2: bare doubles, or nothing at all.
+    ['', 'v2'],
+    ['frame.start="-22.0" frameLength="44"', 'v2'],
+    ['frameLength="44"', 'v2'],
+    ['frame.start="-22.0"', 'v2'],
+    ['intensity="2.0" noteoff.shift="monophonic"', 'v2'],
+    ['frame.start="-22.0" frameLength="44" time.unit="milliseconds"', 'v2'],
+    // v2 despite an alignment, which is v3-only but is not a frame value.
+    ['frame.start="-22.0" alignment="at end"', 'v2'],
+    // v3: the renamed attribute.
+    ['frame.offset="-22.0ticks" frameLength="44ticks"', 'v3'],
+    ['frame.offset="-22.0"', 'v3'],
+    ['frame.offset="-22.0" frame.start="-11.0" frameLength="44"', 'v3'],
+    // v3: a unit suffix anywhere on a frame value, including the mixed spelling.
+    ['frame.start="-22.0" frameLength="44%"', 'v3'],
+    ['frame.start="-22.0ms" frameLength="44"', 'v3'],
+    ['frameLength="100%"', 'v3'],
+    // v3 by the suffix alone: the generation is a format, not a validity, test.
+    ['frameLength="abc%"', 'v3'],
+    ['frame.start="--5ticks"', 'v3'],
+  ] as const)('reads %j as %s', (attributes, format) => {
+    expect(performedFrameOf(spreadOf(attributes)).format).toBe(format);
+  });
+
+  it('reads a v3 spread’s frame.start as its offset, where it has no frame.offset', () => {
+    expect(performedFrameOf(spreadOf('frame.start="-22.0" frameLength="44%"'))).toEqual({
+      format: 'v3',
+      offset: { value: -22, domain: 'ticks' },
+      length: { value: 44, domain: 'relative' },
+    });
+  });
+});
+
+describe('performedFrameOf — the legacy @time.unit of a v3 bound (D3)', () => {
+  const offsetDomain = (attributes: string) => {
+    const frame = performedFrameOf(spreadOf(attributes));
+    return frame.format === 'v3' ? frame.offset.domain : null;
+  };
+
+  it.each([
+    ['milliseconds', 'milliseconds'],
+    ['relative', 'relative'],
+    ['ticks', 'ticks'],
+    ['nonsense', 'ticks'],
+  ] as const)('reads a suffix-less value under @time.unit=%j as %s', (unit, domain) => {
+    expect(offsetDomain(`frame.offset="44" time.unit="${unit}"`)).toBe(domain);
+  });
+
+  it('reads ticks with no @time.unit at all', () => {
+    expect(offsetDomain('frame.offset="44"')).toBe('ticks');
+  });
+
+  it('lets a value’s own suffix win over a contradicting @time.unit', () => {
+    expect(offsetDomain('frame.offset="44%" time.unit="milliseconds"')).toBe('relative');
+  });
+});
+
+describe('performedSpreadOf and performedGradientOf — the last of each kind', () => {
+  const defOf = (children: string): OrnamentDefRecord =>
+    readElement(rootOf(element('ornamentDef', 'name="g"', children)), 'ornamentDef');
+
+  it('picks the last <temporalSpread>', () => {
+    const def = defOf(
+      '<temporalSpread frameLength="40.0"/><dynamicsGradient transition.from="-1.0"/>' +
+        '<temporalSpread frameLength="400.0"/>',
+    );
+    const spread = performedSpreadOf(def);
+    expect(spread === null ? null : performedFrameOf(spread)).toMatchObject({ length: 400 });
+  });
+
+  it('picks the last <dynamicsGradient>', () => {
+    const def = defOf(
+      '<dynamicsGradient transition.from="-30.0"/><temporalSpread frameLength="40.0"/>' +
+        '<dynamicsGradient transition.from="-10.0"/>',
+    );
+    const gradient = performedGradientOf(def);
+    expect(gradient === null ? null : gradientEndpointsOf(gradient)).toEqual({
+      from: -10,
+      to: -10,
+    });
+  });
+
+  it('answers null for a def without that child', () => {
+    expect(performedGradientOf(defOf('<temporalSpread/>'))).toBeNull();
+    expect(performedSpreadOf(defOf('<dynamicsGradient/>'))).toBeNull();
+  });
+});
+
+describe('the attribute readings under parseFloat', () => {
+  it.each([
+    ['', 0],
+    ['scale="1.5"', 1.5],
+    ['scale="2abc"', 2],
+    ['scale="abc"', NaN],
+    ['scale="Infinity"', Infinity],
+  ] as const)('ornamentScaleOf reads %j as %d', (attributes, scale) => {
+    expect(ornamentScaleOf(ornamentOf(attributes))).toBe(scale);
+  });
+
+  it.each([
+    ['', 0, 0],
+    ['transition.from="-20"', -20, -20],
+    ['transition.to="10"', 0, 10],
+    ['transition.from="-20" transition.to="10"', -20, 10],
+    ['transition.from="abc" transition.to="10"', NaN, 10],
+    ['transition.from="abc"', NaN, NaN],
+  ] as const)('gradientEndpointsOf reads %j as %d → %d', (attributes, from, to) => {
+    const gradient = readElement(
+      rootOf(element('dynamicsGradient', attributes)),
+      'dynamicsGradient',
+    );
+    expect(gradientEndpointsOf(gradient)).toEqual({ from, to });
+  });
+
+  it.each([
+    ['', 1],
+    ['intensity="3"', 3],
+    ['intensity="-0"', -0],
+    ['intensity="abc"', NaN],
+  ] as const)('spreadIntensityOf reads %j as %d', (attributes, intensity) => {
+    expect(spreadIntensityOf(spreadOf(attributes))).toBe(intensity);
+  });
+});
+
+describe('noteOrderTextOf', () => {
+  it('reads the text as the renderer looks it up, a foreign namespace included', () => {
+    expect(noteOrderTextOf(ornamentOf('note.order=" n1 "'))).toBe(' n1 ');
+    expect(noteOrderTextOf(ornamentOf('xmlns:x="urn:x" x:note.order="n1"'))).toBe('n1');
+    expect(noteOrderTextOf(ornamentOf(''))).toBeNull();
+  });
+});
+
+describe('repetitionsOf', () => {
+  it.each([
+    ['', 0, 0],
+    ['repetitions="2"', 2, 0],
+    ['repetitions="1d"', 1, 0],
+    ['repetitions="-1"', -1, 0],
+    ['repetitions="-2"', 0, 1],
+    ['repetitions="2abc"', 0, 1],
+    ['repetitions="Infinity"', 0, 1],
+  ] as const)('reads %j as %d, reporting %d time(s)', (attributes, value, reports) => {
+    const messages: string[] = [];
+    expect(repetitionsOf(ornamentOf(attributes), (message) => messages.push(message))).toBe(value);
+    expect(messages).toHaveLength(reports);
+  });
+});
+
+describe('poolOf', () => {
+  it('keeps the usable notes in document order, with their pitch, and ignores other children', () => {
+    const pool = poolOf(
+      ornamentOf(
+        '',
+        '<note xml:id="b" midi.pitch="62"/><foo/><note xml:id="a" interval.diatonic="-1"/>' +
+          '<note xml:id="c"/>',
+      ),
+    );
+    expect(pool).toEqual([
+      { id: 'b', pitchSpec: { kind: 'midi', value: 62 } },
+      { id: 'a', pitchSpec: { kind: 'diatonic', value: -1 } },
+      { id: 'c', pitchSpec: { kind: 'chromatic', value: 0 } },
+    ]);
+  });
+
+  it('drops and reports a note with no xml:id or with a pitch that is no number', () => {
+    const messages: string[] = [];
+    const pool = poolOf(
+      ornamentOf(
+        '',
+        '<note midi.pitch="62"/><note xml:id="a" midi.pitch="abc"/>' +
+          '<note xml:id="b" midi.pitch="0x10"/><note xml:id="c" midi.pitch="1d"/>',
+      ),
+      (message) => messages.push(message),
+    );
+    expect(pool.map(({ id }) => id)).toEqual(['c']);
+    expect(messages).toHaveLength(3);
+  });
+
+  it('reads a note stating two pitches by the most explicit, and reports it', () => {
+    const messages: string[] = [];
+    const pool = poolOf(
+      ornamentOf('', '<note xml:id="a" interval.diatonic="2" midi.pitch="64"/>'),
+      (message) => messages.push(message),
+    );
+    expect(pool).toEqual([{ id: 'a', pitchSpec: { kind: 'midi', value: 64 } }]);
+    expect(messages).toHaveLength(1);
+  });
+
+  it('answers an empty pool for an ornament with no children', () => {
+    expect(poolOf(ornamentOf(''))).toEqual([]);
+  });
+});
 
 describe('frameOf — v2', () => {
   it('reads bare doubles with parseFloat, and no suffix', () => {
@@ -307,7 +396,7 @@ describe('frameOf — v3', () => {
 
 describe('frameOf — through an amended record', () => {
   it('reads the planned values, keeping the format the record decides', () => {
-    const [spread] = spreadOf('frame.offset="-22ms" frameLength="80%"');
+    const spread = spreadOf('frame.offset="-22ms" frameLength="80%"');
     if (spread.ref === null) throw new Error('a read spread has a ref');
     const amended = amend(spread, [
       { node: spread.ref, attribute: 'frameLength', value: { value: 120, suffix: '%' } },
@@ -324,26 +413,26 @@ describe('frameOf — through an amended record', () => {
 
 describe('frameOf — each bound on the renderer’s clock', () => {
   it.each([
-    ['time.unit="milliseconds"', 'milliseconds', FrameDomain.Milliseconds],
-    ['time.unit="ticks"', 'ticks', FrameDomain.Ticks],
+    ['time.unit="milliseconds"', 'milliseconds'],
+    ['time.unit="ticks"', 'ticks'],
     // v2 has no relative domain: the renderer counts this frame in ticks.
-    ['time.unit="relative"', 'ticks', FrameDomain.Ticks],
-    ['', 'ticks', FrameDomain.Ticks],
-  ] as const)('reads a v2 frame under %j on %s', (unit, domain, renderer) => {
-    const [spread, element] = spreadOf(`frame.start="-20.0" frameLength="40.0" ${unit}`);
+    ['time.unit="relative"', 'ticks'],
+    ['', 'ticks'],
+  ] as const)('reads a v2 frame under %j on %s, as it is performed', (unit, domain) => {
+    const spread = spreadOf(`frame.start="-20.0" frameLength="40.0" ${unit}`);
     const frame = frameOf(spread);
     expect(frame.ok && frame.value.bounds.map((bound) => bound.domain)).toEqual([domain, domain]);
-    expect(new TemporalSpread(element).frameDomain).toBe(renderer);
+    expect(performedFrameOf(spread)).toMatchObject({ domain });
   });
 
   it('reads a suffix-less v3 bound under the legacy @time.unit, relative included', () => {
-    const [spread, element] = spreadOf('frame.offset="-20" frameLength="40%" time.unit="relative"');
+    const spread = spreadOf('frame.offset="-20" frameLength="40%" time.unit="relative"');
     const frame = frameOf(spread);
     expect(frame.ok && frame.value.bounds.map((bound) => bound.domain)).toEqual([
       'relative',
       'relative',
     ]);
-    expect(new TemporalSpread(element).getFrameOffset()?.domain).toBe('relative');
+    expect(performedFrameOf(spread)).toMatchObject({ offset: { domain: 'relative' } });
   });
 
   it.each([

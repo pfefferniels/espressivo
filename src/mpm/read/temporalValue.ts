@@ -192,7 +192,7 @@ export function domainOfSuffix(suffix: TemporalSuffix): TemporalDomain {
  * The unit bytes a value was written with: one of the three suffixes, or `''` for none. `''` is
  * not a fourth unit but the absence of one, which v3's own corpus writes and its base schematron
  * allows (`att.time.frameLength.xml:21`), and whose meaning the frame reader resolves rather
- * than the value itself (`frame.ts`'s `resolveTemporalDomain`).
+ * than the value itself (`v3DomainOf` in `src/mpm/record/ornament.ts`).
  */
 export type WrittenSuffix = TemporalSuffix | '';
 

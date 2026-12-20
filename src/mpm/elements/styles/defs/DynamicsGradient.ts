@@ -2,7 +2,8 @@ import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { applyGradient } from '../../../render/ornamentTransformers.js';
-import { readGradientEndpoints } from '../../../read/ornament.js';
+import { gradientEndpointsOf } from '../../../record/ornament.js';
+import { readElement } from '../../../record/xml.js';
 
 /**
  * The `dynamicsGradient` transformer of an `OrnamentDef`: it ramps velocity linearly
@@ -17,15 +18,18 @@ export class DynamicsGradient {
   private id: string | null = null;
   private xml: Element | null = null;
 
-  /** Without an element the gradient starts flat at 0; with one it parses MPM attributes. */
+  /**
+   * Without an element the gradient starts flat at 0; with one it holds the endpoints the
+   * renderer performs for it (`gradientEndpointsOf`).
+   */
   constructor(xml?: Element) {
     if (xml === undefined) return;
     this.xml = xml;
-    const { from, to } = readGradientEndpoints(xml);
+    const gradient = readElement(xml, 'dynamicsGradient');
+    const { from, to } = gradientEndpointsOf(gradient);
     this.transitionFrom = from;
     this.transitionTo = to;
-    const idAtt = attribute('id', xml);
-    if (idAtt !== null) this.id = idAtt.getValue();
+    this.id = gradient.id;
   }
 
   /**

@@ -1,51 +1,9 @@
 /**
- * `readOrnamentNotePool` and `parseOrnamentRepetitions`, the one reading of an `<ornament>`'s
- * pool and repeat count that `OrnamentNote`, `OrnamentationMap` and the comparison share.
+ * `parseOrnamentRepetitions`, the rule a `@repetitions` text is read by. The pool an ornament
+ * holds is the record's (`poolOf`, in `tests/mpm/record/ornament.test.ts`).
  */
 import { describe, expect, it } from 'vitest';
-import {
-  parseOrnamentRepetitions,
-  readOrnamentNotePool,
-} from '../../../src/mpm/read/ornamentPool.js';
-import { rootOf } from '../../support/xom.js';
-import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
-
-function ornament(children: string) {
-  return rootOf(`<ornament xmlns="${MPM_NAMESPACE}" date="0.0">${children}</ornament>`);
-}
-
-describe('readOrnamentNotePool', () => {
-  it('keeps the usable notes in document order, with their pitch, and ignores other children', () => {
-    const pool = readOrnamentNotePool(
-      ornament(
-        '<note xml:id="b" midi.pitch="62"/><foo/><note xml:id="a" interval.diatonic="-1"/>' +
-          '<note xml:id="c"/>',
-      ),
-    );
-    expect(pool.map(({ id, pitchSpec }) => ({ id, pitchSpec }))).toEqual([
-      { id: 'b', pitchSpec: { kind: 'midi', value: 62 } },
-      { id: 'a', pitchSpec: { kind: 'diatonic', value: -1 } },
-      { id: 'c', pitchSpec: { kind: 'chromatic', value: 0 } },
-    ]);
-  });
-
-  it('drops and reports a note with no xml:id or with a pitch that is no number', () => {
-    const messages: string[] = [];
-    const pool = readOrnamentNotePool(
-      ornament(
-        '<note midi.pitch="62"/><note xml:id="a" midi.pitch="abc"/>' +
-          '<note xml:id="b" midi.pitch="0x10"/><note xml:id="c" midi.pitch="1d"/>',
-      ),
-      (message) => messages.push(message),
-    );
-    expect(pool.map(({ id }) => id)).toEqual(['c']);
-    expect(messages).toHaveLength(3);
-  });
-
-  it('answers an empty pool for an ornament with no children', () => {
-    expect(readOrnamentNotePool(ornament(''))).toEqual([]);
-  });
-});
+import { parseOrnamentRepetitions } from '../../../src/mpm/read/ornamentPool.js';
 
 describe('parseOrnamentRepetitions', () => {
   it.each([

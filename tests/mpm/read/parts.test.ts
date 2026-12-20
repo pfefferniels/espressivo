@@ -1,16 +1,16 @@
 /**
- * `correspondingPart`, `partIdentity` and `isRenderableMpmPart`: the one rule by which an MSM
- * part finds the MPM part that performs it, pinned against `Performance.getCorrespondingPart`
- * and `Part.fromXml` on separate parses.
+ * `correspondingPart`, `partIdentity` and the record's `isRenderablePart` and `partIdentityOf`:
+ * the one rule by which an MSM part finds the MPM part that performs it, pinned against
+ * `Part.fromXml` and the renderer on separate parses.
  */
 import { describe, expect, it } from 'vitest';
-import {
-  correspondingPart,
-  isRenderableMpmPart,
-  partIdentity,
-  type PartIdentity,
-} from '../../../src/mpm/read/parts.js';
+import { correspondingPart, partIdentity, type PartIdentity } from '../../../src/mpm/read/parts.js';
+import type { PartRecord } from '../../../src/mpm/record/document.js';
+import { isRenderablePart, partIdentityOf } from '../../../src/mpm/record/view.js';
+import { readMpm } from '../../../src/mpm/record/xml.js';
+import { elementAt } from '../../../src/prelude/index.js';
 import { rootOf } from '../../support/xom.js';
+import { okValue } from '../../support/result.js';
 import { Part } from '../../../src/mpm/elements/Part.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 import type { Element } from '../../../src/xml/XomTypes.js';
@@ -20,6 +20,19 @@ import {
   partCaseMsm,
   rendererPartIndex,
 } from '../../support/partCorrespondence.js';
+
+/** The parts of the first performance of `mpm`, as the record reads them. */
+function partRecords(mpm: string): readonly PartRecord[] {
+  return elementAt(okValue(readMpm(mpm)).record.performances, 0, 'the performance').parts;
+}
+
+/** The `<part>` with `attributes` and `children`, as the record reads it. */
+function partRecord(attributes: string, children = ''): PartRecord {
+  const mpm =
+    `<mpm xmlns="${MPM_NAMESPACE}"><performance name="p" pulsesPerQuarter="720">` +
+    `<part ${attributes}>${children}</part></performance></mpm>`;
+  return elementAt(partRecords(mpm), 0, 'the part');
+}
 
 function part(attributes: string): Element {
   return rootOf(`<part xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
@@ -40,7 +53,7 @@ describe('partIdentity — the renderer’s reading of @number and @name', () =>
   });
 });
 
-describe('isRenderableMpmPart — Part.fromXml’s refusal rule', () => {
+describe('isRenderablePart — Part.fromXml’s refusal rule', () => {
   it.each([
     'number="1" midi.channel="0" midi.port="0"',
     'number="abc" midi.channel="0" midi.port="0"',
@@ -51,7 +64,7 @@ describe('isRenderableMpmPart — Part.fromXml’s refusal rule', () => {
     'number="1" midi.channel="0"',
     'number="1" midi.channel="0" midi.port=""',
   ])('agrees with Part.fromXml on %j', (attributes) => {
-    expect(isRenderableMpmPart(part(attributes))).toBe(Part.fromXml(part(attributes)).ok);
+    expect(isRenderablePart(partRecord(attributes))).toBe(Part.fromXml(part(attributes)).ok);
   });
 
   // `<header>` and `<dated>` are parsed inside `attemptParse`, whose `err` arm a parsed document
@@ -73,10 +86,9 @@ describe('isRenderableMpmPart — Part.fromXml’s refusal rule', () => {
     ['two <header>', '<header/><header><tempoStyles/></header>'],
     ['a map in the <header>', '<header><tempoMap/></header>'],
   ])('parses a renderable part with %s', (_, children) => {
-    const xml = rootOf(
-      `<part xmlns="${MPM_NAMESPACE}" number="1" midi.channel="0" midi.port="0">${children}</part>`,
-    );
-    expect(isRenderableMpmPart(xml)).toBe(true);
+    const attributes = 'number="1" midi.channel="0" midi.port="0"';
+    const xml = rootOf(`<part xmlns="${MPM_NAMESPACE}" ${attributes}>${children}</part>`);
+    expect(isRenderablePart(partRecord(attributes, children))).toBe(true);
     expect(Part.fromXml(xml).ok).toBe(true);
   });
 });
@@ -109,14 +121,12 @@ describe('correspondingPart', () => {
   });
 
   it.each(PART_CASES)('picks the part the renderer performs: $name', (c) => {
-    const mpm = rootOf(partCaseMpm(c));
-    const performance = mpm.getChildElements().get(0);
-    const candidates = performance.getChildElements('part').toArray();
+    const candidates = partRecords(partCaseMpm(c));
     const msmPart = rootOf(partCaseMsm(c)).getChildElements('part').get(0);
     const picked = correspondingPart(
       partIdentity(msmPart),
-      candidates.filter(isRenderableMpmPart),
-      partIdentity,
+      candidates.filter(isRenderablePart),
+      partIdentityOf,
     );
     const index = picked === null ? null : candidates.indexOf(picked);
     expect(index).toBe(c.renderer);

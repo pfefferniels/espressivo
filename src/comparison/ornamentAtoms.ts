@@ -68,7 +68,7 @@
  * (`renderer-error`) exactly where the renderer's own arithmetic turns it into a non-finite
  * velocity or onset, which for the gradient endpoints and `@intensity` depends on whether the
  * pool holds one chord. The rest take the renderer's own fallback: `parseOrnamentRepetitions`
- * reports and returns 0, `readPerformedFrame` reports and applies the v3 default. A departure from
+ * reports and returns 0, `performedFrameOf` reports and applies the v3 default. A departure from
  * the wording where its route would price a note-destroying document at zero.
  *
  * ## The style is carried, and a failed switch behaves differently per SCOPE

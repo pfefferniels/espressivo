@@ -1,49 +1,25 @@
 /**
- * The text view of MPM v3's temporal-value grammar (`parseTemporalText`) and the frame's
- * generation detection, pinned against the renderer's own readings.
+ * The text view of MPM v3's temporal-value grammar (`parseTemporalText`), pinned against the
+ * renderer's own reading of a value.
  *
  * The text view keeps the author's suffix bytes where the renderer's view resolves a domain, so
- * these tests pin that the two views accept the same texts and read the same numbers, and that
- * `TemporalSpread` reads the generation and the offset alias the way the read layer reports them.
- * Each side gets its own parse.
+ * these tests pin that the two views accept the same texts, read the same numbers and resolve a
+ * suffix to the same domain. How a `<temporalSpread>` is read, generation and legacy
+ * `@time.unit` included, is the record's (`tests/mpm/record/ornament.test.ts`).
  *
  * The one place the two views deliberately disagree is serialization, and it has its own
  * describe: the renderer rebuilds a value's text from its resolved domain (canonicalizing `"44"`
  * into `"44ticks"`), while the expression transform puts the author's own suffix bytes back.
  */
 import { describe, expect, it } from 'vitest';
-import { rootOf } from '../../support/xom.js';
 import {
-  detectFrameFormat,
-  resolveTemporalDomain,
-  v3FrameOffsetAttribute,
-} from '../../../src/mpm/read/frame.js';
-import {
+  domainOfSuffix,
   formatTemporalValue,
   parseTemporalText,
   parseTemporalValueLenient,
   parseTemporalValueStrict,
 } from '../../../src/mpm/read/temporalValue.js';
 import { TEMPORAL_SPREAD_TABLE } from '../../../src/mpm/record/tables.js';
-import { TemporalSpread } from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
-import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
-import type { Element } from '../../../src/xml/XomTypes.js';
-
-/** A bare `<temporalSpread>` document, for the element-level readers. */
-function spread(attributes: string): Element {
-  return rootOf(`<temporalSpread xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
-}
-
-/**
- * The same attributes read through the real `TemporalSpread`, on its own parse.
- *
- * Its constructor mutates nothing here, but several of this port's parsers rewrite the tree
- * they are handed, and a parity test sharing one compares a reader against a tree the other
- * reader has already edited.
- */
-function realSpread(attributes: string): TemporalSpread {
-  return new TemporalSpread(spread(attributes));
-}
 
 /**
  * Every shape of the grammar and of its neighbourhood, accepted and rejected alike.
@@ -119,9 +95,9 @@ describe('temporalValue — the grammar, pinned against the real v3 parser', () 
   it.each(['360ticks', '20.5ms', '80%', '-22.0ms'])(
     'maps each suffix onto the domain the real parser resolves it to: %j',
     (text) => {
-      const replica = parseTemporalText(text)!;
+      const { suffix } = parseTemporalText(text)!;
       const real = parseTemporalValueStrict(text)!;
-      expect(resolveTemporalDomain(replica.suffix, spread('frameLength="0"'))).toBe(real.domain);
+      expect(suffix === '' ? null : domainOfSuffix(suffix)).toBe(real.domain);
     },
   );
 
@@ -136,84 +112,6 @@ describe('temporalValue — the grammar, pinned against the real v3 parser', () 
     expect(parseTemporalText(huge)!.value).toBe(Infinity);
     expect(parseTemporalValueStrict(huge)!.value).toBe(Infinity);
     // The gate is what refuses it; the parser's job is only to agree with the renderer's.
-  });
-});
-
-describe('temporalValue — the legacy @time.unit fallback (D3)', () => {
-  it.each([
-    ['milliseconds', 'milliseconds'],
-    ['relative', 'relative'],
-    ['ticks', 'ticks'],
-    ['nonsense', 'ticks'],
-  ] as const)('resolves a suffix-less value under @time.unit=%j to %s', (unit, expected) => {
-    const attributes = `frame.offset="44" time.unit="${unit}"`;
-    expect(resolveTemporalDomain('', spread(attributes))).toBe(expected);
-    expect(realSpread(attributes).getFrameOffset()!.domain).toBe(expected);
-  });
-
-  it('falls back to ticks with no @time.unit at all', () => {
-    expect(resolveTemporalDomain('', spread('frame.offset="44"'))).toBe('ticks');
-    expect(realSpread('frame.offset="44"').getFrameOffset()!.domain).toBe('ticks');
-  });
-
-  it('lets a value’s own suffix win over a contradicting @time.unit', () => {
-    const attributes = 'frame.offset="44%" time.unit="milliseconds"';
-    expect(resolveTemporalDomain('%', spread(attributes))).toBe('relative');
-    expect(realSpread(attributes).getFrameOffset()!.domain).toBe('relative');
-  });
-});
-
-describe('temporalValue — generation detection, pinned against TemporalSpread', () => {
-  const DETECTION_CORPUS: readonly string[] = [
-    // v2: bare doubles, or nothing at all.
-    '',
-    'frame.start="-22.0" frameLength="44"',
-    'frameLength="44"',
-    'frame.start="-22.0"',
-    'intensity="2.0" noteoff.shift="monophonic"',
-    'frame.start="-22.0" frameLength="44" time.unit="milliseconds"',
-    // v2 despite an alignment, which is v3-only but is not a frame value.
-    'frame.start="-22.0" alignment="at end"',
-    // v3: the renamed attribute.
-    'frame.offset="-22.0ticks" frameLength="44ticks"',
-    'frame.offset="-22.0"',
-    'frame.offset="-22.0" frame.start="-11.0" frameLength="44"',
-    // v3: a unit suffix anywhere on a frame value, including the mixed spelling.
-    'frame.start="-22.0" frameLength="44%"',
-    'frame.start="-22.0ms" frameLength="44"',
-    'frameLength="100%"',
-    // v3 by the probe alone: the probe is a FORMAT test, not a validity test.
-    'frameLength="abc%"',
-    'frame.start="--5ticks"',
-  ];
-
-  it.each(DETECTION_CORPUS)('agrees with getSourceFormat(): %j', (attributes) => {
-    expect(detectFrameFormat(spread(attributes))).toBe(realSpread(attributes).getSourceFormat());
-  });
-
-  it('reads the offset through the same ?? chain the v3 parser uses', () => {
-    expect(v3FrameOffsetAttribute(spread('frame.offset="1ticks" frame.start="2ticks"'))).toBe(
-      'frame.offset',
-    );
-    expect(v3FrameOffsetAttribute(spread('frame.start="2ticks"'))).toBe('frame.start');
-    expect(v3FrameOffsetAttribute(spread('frameLength="44%"'))).toBeNull();
-
-    // And the renderer really does ignore the shadowed alias.
-    expect(realSpread('frame.offset="1ticks" frame.start="2ticks"').getFrameOffset()).toEqual({
-      value: 1,
-      domain: 'ticks',
-    });
-  });
-
-  it('reads a v3-detected element’s frame.start as the offset, not as a v2 field', () => {
-    // The mixed spelling of the ruling: one v3 marker makes the whole element v3, and the old
-    // name carries its value across into the v3 reading.
-    const real = realSpread('frame.start="-22.0" frameLength="44%"');
-    expect(real.getSourceFormat()).toBe('v3');
-    expect(real.getFrameOffset()).toEqual({ value: -22, domain: 'ticks' });
-    expect(real.getFrameLengthValue()).toEqual({ value: 44, domain: 'relative' });
-    // The v2 field is untouched, which is why the engine must not read it here.
-    expect(real.frameStart).toBe(0);
   });
 });
 

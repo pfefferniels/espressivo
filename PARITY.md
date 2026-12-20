@@ -1980,18 +1980,18 @@ converter's clock at the group.
 
 The expression transform's estimates and the comparison each read an MPM document without
 rendering it, and each had readings of its own for facts the renderer also reads. Those readings
-now follow one set of rules, the read layer's (`src/mpm/read/`), and the renderer is the truth:
-where a reader disagreed with it, the reader changed. The comparison reads records, and applies
-the ornament rules through `src/mpm/record/ornament.ts`, which
-`tests/mpm/record/ornament.test.ts` holds to the read layer's answer for every ornament under
-`tests/` and for each rule's edges. The renderer's own bytes do not move — the gate
-is unchanged, and it goes red when the shared reader is broken, so the renderer really reads
-through it. None of the inputs below occurs in a reference fixture; each is pinned by a test that
-fails on the reader it replaced.
+now follow one set of rules, and the renderer is the truth: where a reader disagreed with it, the
+reader changed. The renderer, the comparison and the expression transform all read records, and
+read an ornament through `src/mpm/record/ornament.ts` and a part through `src/mpm/record/view.ts`,
+the one statement of each rule; the rules over values and texts they apply are the read layer's
+(`src/mpm/read/`). The renderer's own bytes do not move — the gate is unchanged, and it goes red
+when the shared reader is broken, so the renderer really reads through it. None of the inputs
+below occurs in a reference fixture; each is pinned by a test that fails on the reader it
+replaced.
 
-The frame of a `<temporalSpread>` is read by the record's `frameOf` (as written) and by
-`readPerformedFrame` (as performed), the transformer an `<ornamentDef>` performs by
-`performedTransformer`. A v3
+The frame of a `<temporalSpread>` is read by the record's `frameOf` (as written) and
+`performedFrameOf` (as performed), the transformer an `<ornamentDef>` performs by
+`performedSpreadOf` and `performedGradientOf`. A v3
 offset is used only on its frame's clock (`v3OffsetOnFrameClock`, which `resolveFrame` decides
 by): milliseconds for a millisecond `frameLength`, ticks for a tick or `%` one. The renderer
 drops an offset off that clock to 0; the comparison reads it as 0 (`PerformedSpread.startDomain`
@@ -2018,12 +2018,13 @@ carries the domain a used offset is in), and the expression estimates leave it o
 _Pinned:_ `tests/comparison/ornamentation.test.ts` ("the transformer a def performs, and its
 frame, read as the renderer reads them"; "a v3 frame offset, used or dropped as the renderer
 resolves it"), `tests/api/expression-facade.test.ts` ("measures the frame the renderer
-performs"; "plans the `<ornamentDef>` child the renderer performs, and leaves the rest"), and against `TemporalSpread` and `OrnamentDef` on separate parses in
-`tests/mpm/read/frame.test.ts`.
+performs"; "plans the `<ornamentDef>` child the renderer performs, and leaves the rest"), and rule
+by rule in `tests/mpm/record/ornament.test.ts`.
 
 An MSM part finds the MPM part that performs it through `correspondingPart`, on both sides'
-identities as `partIdentity` reads them (`parseInt` of `@number`, `@name` with absent read as
-`''`), among the parts `isRenderableMpmPart` admits. That predicate reads the part's attributes
+identities as `partIdentity` and the record's `partIdentityOf` read them (`parseInt` of `@number`,
+`@name` with absent read as `''`), among the parts `isRenderablePart` admits. That predicate reads
+the part's attributes
 alone, and is exact for a parsed document: `Part.fromXml` also refuses a part whose `<dated>`
 fails to parse, but `Dated` and `Header` read every map and styleDef through its own `Result`,
 so no parsed document reaches that arm. Each row below is an MSM part whose map governs
@@ -2039,14 +2040,13 @@ differently under the reading before.
 | an MPM part without `@midi.channel`, before a renderable one      | expression             | the refused part is matched                 | the renderable part                         |
 | an MSM part with no `@name` and no usable `@number`, or `name=""` | comparison, expression | no match: the global maps govern            | the first MPM part with no or empty `@name` |
 
-_Pinned:_ `tests/mpm/read/parts.test.ts` against `Performance.getCorrespondingPart` and
-`Part.fromXml`, hostile `<header>` and `<dated>` children included, and per consumer in `tests/comparison/compare.test.ts` ("a score part is compared
+_Pinned:_ `tests/mpm/read/parts.test.ts` against the renderer and `Part.fromXml`, hostile `<header>` and `<dated>` children included, and per consumer in `tests/comparison/compare.test.ts` ("a score part is compared
 in the MPM part the renderer performs it with") and `tests/api/expression-facade.test.ts`, over
 the cases of `tests/support/partCorrespondence.ts`.
 
-An `<ornament>`'s note pool and `@repetitions` are read by `readOrnamentNotePool` and
-`parseOrnamentRepetitions` (`src/mpm/read/ornamentPool.ts`), which `OrnamentNote` and
-`OrnamentationMap` are built on. The comparison's v3-shape gate is the renderer's own,
+An `<ornament>`'s note pool and `@repetitions` are read by the record's `poolOf` and
+`repetitionsOf`, the latter by `parseOrnamentRepetitions` (`src/mpm/read/ornamentPool.ts`), which
+`OrnamentNote` and `OrnamentationMap` read through too. The comparison's v3-shape gate is the renderer's own,
 `generatesNotesOf`, which asks whether a usable pool note is left.
 
 | Input                                                                                 | Reader     | Reading before                               | Reading now (the renderer's)                     |
@@ -2056,12 +2056,14 @@ An `<ornament>`'s note pool and `@repetitions` are read by `readOrnamentNotePool
 | `repetitions="0x10"`                                                                  | comparison | 0, without a note                            | 0, with a `repetitions-unusable` note            |
 
 _Pinned:_ `tests/comparison/ornamentation.test.ts` ("the pool and the repeat count, read by the
-renderer's own reader") and `tests/mpm/read/ornamentPool.test.ts`.
+renderer's own reader"), `tests/mpm/record/ornament.test.ts` and
+`tests/mpm/read/ornamentPool.test.ts`.
 
 An `<ornament>`'s `@scale` and `@note.order`, a `<dynamicsGradient>`'s endpoints and a
-`<temporalSpread>`'s `@intensity` are read by `readOrnamentScale`, `readNoteOrderText` and
-`noteOrderList`, `readGradientEndpoints` and `readSpreadIntensity` (`src/mpm/read/ornament.ts`),
-which `OrnamentationMap`, `DynamicsGradient` and `TemporalSpread` are built on. Whether a value
+`<temporalSpread>`'s `@intensity` are read by the record's `ornamentScaleOf`, `noteOrderTextOf`
+(listed by `noteOrderList` in `src/mpm/read/ornament.ts`), `gradientEndpointsOf` and
+`spreadIntensityOf`, which `OrnamentationMap`, `DynamicsGradient` and `TemporalSpread` read
+through too. Whether a value
 the renderer reads as NaN or infinite poisons a note depends on the pool, so the comparison
 decides `⊥` with the renderer's arithmetic: a lone chord gets `to·scale` and the frame's far end
 alone, several chords get `scale·(to−from)/(n−1)·k + from·scale` and onsets at
@@ -2079,7 +2081,8 @@ alone, several chords get `scale·(to−from)/(n−1)·k + from·scale` and onse
 | `intensity="-1"` over more than one chord              | comparison | an exponent of −1                                   | `⊥`: the first onset is infinite              |
 
 _Pinned:_ `tests/comparison/ornamentation.test.ts` ("@scale, the gradient, @intensity and
-@note.order, read as the renderer reads them") and `tests/mpm/read/ornament.test.ts`.
+@note.order, read as the renderer reads them"), `tests/mpm/record/ornament.test.ts` and
+`tests/mpm/read/ornament.test.ts`.
 
 Still read differently: the expression transform scales a v3 offset the renderer drops
 together with its length, since the frame is one atomic pair and the offset is used again once

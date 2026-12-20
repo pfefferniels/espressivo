@@ -1,11 +1,8 @@
 /**
  * The ornament readings of record nodes: what the renderer performs for an `<ornament>`, its
- * pool and its definition's transformers, read from the fields the record holds for them.
- *
- * [knowledge] Each reading answers what its element reader in `src/mpm/read/` (`frame.ts`,
- * `ornament.ts`, `ornamentPool.ts`) answers for the element the record was read from, which the
- * renderer still reads directly; `tests/mpm/record/ornament.test.ts` holds the two to one answer
- * over every ornament under `tests/`, so a rule changed in one must change in both.
+ * pool and its definition's transformers, read from the fields the record holds for them. They
+ * are the one statement of these rules: the renderer, the comparison and the expression
+ * transform read through them, and the ornament classes read their element as a record.
  */
 import {
   discard,
@@ -67,7 +64,7 @@ import { elementTextOf } from './xml.js';
 
 /**
  * The transformer of a kind an `<ornamentDef>` performs: the last of them, or null where it has
- * none (`performedTransformer`). O(1).
+ * none, as meico's def keeps the last one it parses. O(1).
  */
 export function performedSpreadOf(def: OrnamentDefRecord): TemporalSpreadRecord | null {
   return isNonEmpty(def.temporalSpreads) ? last(def.temporalSpreads) : null;
@@ -78,21 +75,21 @@ export function performedGradientOf(def: OrnamentDefRecord): DynamicsGradientRec
   return isNonEmpty(def.dynamicsGradients) ? last(def.dynamicsGradients) : null;
 }
 
-/** `@scale` under `parseFloat`, 0 where absent (`readOrnamentScale`). O(text). */
+/** `@scale` under `parseFloat`, 0 where absent. O(text). */
 export function ornamentScaleOf(ornament: OrnamentRecord): number {
   return parsedNumber(ornament.scale) ?? ABSENT_ORNAMENT_SCALE;
 }
 
 /**
  * `@transition.from` and `@transition.to` under `parseFloat`; an absent `from` is 0 and an
- * absent `to` is `from` (`readGradientEndpoints`). O(text).
+ * absent `to` is `from`. O(text).
  */
 export function gradientEndpointsOf(gradient: DynamicsGradientRecord): GradientEndpoints {
   const from = parsedNumber(gradient.transitionFrom) ?? 0.0;
   return { from, to: parsedNumber(gradient.transitionTo) ?? from };
 }
 
-/** `@intensity` under `parseFloat`, 1 where absent (`readSpreadIntensity`). O(text). */
+/** `@intensity` under `parseFloat`, 1 where absent. O(text). */
 export function spreadIntensityOf(spread: TemporalSpreadRecord): number {
   return parsedNumber(spread.intensity) ?? 1.0;
 }
@@ -129,18 +126,25 @@ export interface OrnamentPoolNote {
   readonly pitchSpec: OrnamentPitchSpec;
 }
 
-/** A pool note's pitch attributes, in the order the first one present wins. */
+/**
+ * A pool note's pitch attributes, in the order the first one present wins: the schematron allows
+ * at most one, and where a document states more, the most explicit is read, in `note.xml`'s own
+ * ranking ("most explicit", "more general", "context-sensitive").
+ */
 const PITCH_FIELDS = [
   ['midi', 'midiPitch', 'midi.pitch'],
   ['chromatic', 'intervalChromatic', 'interval.chromatic'],
   ['diatonic', 'intervalDiatonic', 'interval.diatonic'],
 ] as const;
 
-/** The pitch of a pool note that states none: no interval from its principal. */
+/**
+ * The pitch of a pool note that states none, which the schematron allows: the attribute default
+ * `interval.chromatic` = 0, its principal's pitch.
+ */
 const DEFAULT_PITCH_SPEC: OrnamentPitchSpec = { kind: 'chromatic', value: 0.0 };
 
 /**
- * `note` as the renderer reads it into an ornament's pool (`readPoolNote`): null, reported,
+ * `note` as the renderer reads it into an ornament's pool: null, reported,
  * where it has no `xml:id` or where the first of `@midi.pitch`, `@interval.chromatic` and
  * `@interval.diatonic` it carries is no finite number under Java's reading; a note stating
  * more than one is reported and read by the first. O(text).
@@ -205,13 +209,36 @@ function hasV3Unit(field: Field<TemporalText>): boolean {
   return isMalformed(field) ? V3_UNIT_SUFFIX.test(field.malformed) : field.suffix !== '';
 }
 
-/** The generation a `<temporalSpread>` is written in (`detectFrameFormat`). O(text). */
+/**
+ * The generation a `<temporalSpread>` is written in. O(text).
+ *
+ * MPM documents carry no version marker at all (same namespace, no `@version`), so the
+ * generation is inferred from two structural markers, both v3-only by construction: the
+ * attribute `frame.offset` (v3 renamed `frame.start` to it and deleted the old name outright,
+ * spec commit `71c1980`), and a unit suffix on any frame value (v2 values are bare doubles).
+ *
+ * - Detection is per element, not per document. A performance may hold a v2 and a v3 spread
+ *   side by side, and each keeps its own reading.
+ * - Any marker makes the whole element v3, including the mixed spelling
+ *   `frame.start="-22.0" frameLength="44%"`. The `frame.start` value is then read through the
+ *   alias.
+ * - `alignment` is v3-only but not a marker: it is not a frame value, its home is `ornamentDef`,
+ *   and a `<temporalSpread>` carrying nothing but a reference-implementation-style `alignment` is
+ *   otherwise pure v2 and must keep reading as v2.
+ */
 function frameFormatOf(spread: TemporalSpreadRecord): FrameFormat {
   if (spread.frameOffset !== null) return 'v3';
   return hasV3Unit(spread.frameStart) || hasV3Unit(spread.frameLength) ? 'v3' : 'v2';
 }
 
-/** The domain `@time.unit` names for an unsuffixed v3 value (`legacyFrameDomain`). */
+/**
+ * The domain `@time.unit` names for an unsuffixed v3 value.
+ *
+ * v3 removed `time.unit` from every element, but both frame attributes' own descriptions still
+ * point at it and the format's own sample corpus still writes it, so it is honoured when present,
+ * and ticks is the fallback of the fallback (`att.time.unit.xml:19`). Wider than a v2 frame's
+ * domain, which has no `relative`: `time.unit="relative"` on a v2 spread is ticks.
+ */
 function legacyDomainOf(spread: TemporalSpreadRecord): TemporalDomain {
   switch (spread.timeUnit) {
     case 'milliseconds':
@@ -227,7 +254,10 @@ function legacyDomainOf(spread: TemporalSpreadRecord): TemporalDomain {
 
 /**
  * A v3 bound as performed: null, reported to `report`, where its text is no v3 temporal value
- * or overflows, which the renderer ignores (`performedV3Bound`). O(text).
+ * or overflows, which the renderer ignores, so that its default applies: a malformed frame value
+ * must never destroy the whole `ornamentDef` the way the reference implementation's
+ * `NumberFormatException` does. A schema-valid 309-digit integer overflows to Infinity, which no
+ * frame can use, so it takes the same route as a syntax error. O(text).
  */
 function performedV3Bound(
   spread: TemporalSpreadRecord,
@@ -256,7 +286,10 @@ function performedV3Bound(
   return { value: field.value, domain: v3DomainOf(spread, field.suffix) };
 }
 
-/** The domain of a v3 bound written with `suffix` (`resolveTemporalDomain`). */
+/**
+ * The domain of a v3 bound written with `suffix`: its own suffix, else the legacy `@time.unit` of
+ * its element, else ticks (PARITY.md §6.2 D3).
+ */
 function v3DomainOf(spread: TemporalSpreadRecord, suffix: TemporalText['suffix']): TemporalDomain {
   return suffix === '' ? legacyDomainOf(spread) : domainOfSuffix(suffix);
 }
@@ -268,9 +301,11 @@ function v2Bound(field: Field<TemporalText>): number | null {
 }
 
 /**
- * The frame the renderer performs for `spread` (`readPerformedFrame`): the v2 reading with its
- * absent bounds at 0 and its length clamped at 0, or the v3 reading with every unusable bound at
- * its default and a negative length clamped, each such repair reported to `report`. O(text).
+ * The frame the renderer performs for `spread`: the v2 reading with its absent bounds at 0 and its
+ * length clamped at 0, or the v3 reading with every unusable bound at its default and a negative
+ * length clamped, each such repair reported to `report`, in the order an unusable offset, an
+ * unusable length, a clamped length. `@frame.offset` carries the v3 offset, and `@frame.start` is
+ * the legacy alias read where it is absent. O(text).
  */
 export function performedFrameOf(
   spread: TemporalSpreadRecord,
@@ -328,6 +363,18 @@ function alignmentOf(
   return alignment;
 }
 
+/**
+ * `spread`'s `@alignment`, which the reference implementation reads from the spread rather than
+ * from its `<ornamentDef>`: the alignment it names, or null where absent or where it names none,
+ * which is reported to `report`. O(text).
+ */
+export function spreadAlignmentOf(
+  spread: TemporalSpreadRecord,
+  report: Report = discard,
+): OrnamentAlignment | null {
+  return alignmentOf(spread.alignment, 'a temporalSpread', report);
+}
+
 /** The spread an ornament definition performs: its frame, how it shapes it and its note-offs. */
 export interface OrnamentSpread {
   readonly frame: PerformedFrame;
@@ -368,7 +415,7 @@ export function ornamentDefinitionOf(
       intensity: spreadIntensityOf(spread),
       noteOffShift: noteOffShiftOf(spread),
     },
-    alignment: alignmentOf(spread.alignment, 'a temporalSpread', report),
+    alignment: spreadAlignmentOf(spread, report),
     format: frameFormatOf(spread),
   }));
   const performed = isNonEmpty(spreads) ? last(spreads) : null;

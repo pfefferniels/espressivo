@@ -13,9 +13,10 @@ import {
 } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { ORNAMENT_TABLE } from '../../record/tables.js';
-import type { OrnamentPoolNote } from '../../record/ornament.js';
+import { poolOf, type OrnamentPoolNote } from '../../record/ornament.js';
+import { readElement } from '../../record/xml.js';
 import { type MpmParseError } from '../parseError.js';
-import { parseOrnamentNotePool, type Ornament } from './data/ornament.js';
+import type { Ornament } from './data/ornament.js';
 import { poolNoteElement } from './data/OrnamentNote.js';
 import { NUMBER_CODEC, absentAt, readAttributes } from '../../../xml/attributeTable.js';
 import { readPerformedNotes, writePerformedNotes } from '../../render/performedNotes.js';
@@ -271,7 +272,7 @@ export class OrnamentationMap extends GenericMap {
    *   only spelling that survives a rewrite (`NOTE_ORDER_CODEC`).
    * - `scale` is always answered, at the spec default where the attribute is absent, because
    *   {@link addOrnamentV3} always writes one and there is no absence for it to preserve.
-   * - the note pool is read with {@link parseOrnamentNotePool}, the renderer's own reader, which
+   * - the note pool is read with `poolOf`, the renderer's own reader, which
    *   is the one place this is not literal about the document: a `<note>` that reader cannot use
    *   is dropped with a log, so a hand-written pool can come back shorter than it went in. Every
    *   pool {@link addOrnamentV3} wrote survives it. No `<note>` child reads as no pool.
@@ -282,7 +283,7 @@ export class OrnamentationMap extends GenericMap {
     const ornament = this.instructionAt(index, ORNAMENT);
     if (ornament === null) return null;
     return mapPresent(readAttributes(ornament, ORNAMENT.attributes), (attributes) => {
-      const notes = parseOrnamentNotePool(ornament);
+      const notes = poolOf(readElement(ornament, 'ornament'));
       return { ...attributes, notes: notes.length === 0 ? undefined : notes };
     });
   }

@@ -1,70 +1,12 @@
 /**
- * The `<ornament>`, `<dynamicsGradient>` and `<temporalSpread>` attribute readers of
- * `src/mpm/read/ornament.ts`: the readings `OrnamentationMap`, `DynamicsGradient` and
- * `TemporalSpread` are built on.
+ * The `@note.order` text rules of `src/mpm/read/ornament.ts`: how a text lists pool ids, and
+ * when it is written in the v3 grammar. The attribute readings of an ornament and its
+ * transformers are the record's, in `tests/mpm/record/ornament.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import {
-  hasV3NoteOrderGrammar,
-  noteOrderList,
-  readGradientEndpoints,
-  readNoteOrderText,
-  readOrnamentScale,
-  readSpreadIntensity,
-} from '../../../src/mpm/read/ornament.js';
-import { rootOf } from '../../support/xom.js';
-import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
-import type { Element } from '../../../src/xml/XomTypes.js';
-
-const element = (name: string, attributes: string): Element =>
-  rootOf(`<${name} xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
-
-describe('readOrnamentScale', () => {
-  it.each([
-    ['', 0],
-    ['scale="1.5"', 1.5],
-    ['scale="2abc"', 2],
-    ['scale="abc"', NaN],
-    ['scale="Infinity"', Infinity],
-  ] as const)('reads %j as %d', (attributes, scale) => {
-    expect(readOrnamentScale(element('ornament', attributes))).toBe(scale);
-  });
-});
-
-describe('readGradientEndpoints', () => {
-  it.each([
-    ['', 0, 0],
-    ['transition.from="-20"', -20, -20],
-    ['transition.to="10"', 0, 10],
-    ['transition.from="-20" transition.to="10"', -20, 10],
-    ['transition.from="abc" transition.to="10"', NaN, 10],
-    ['transition.from="abc"', NaN, NaN],
-  ] as const)('reads %j as %d → %d', (attributes, from, to) => {
-    expect(readGradientEndpoints(element('dynamicsGradient', attributes))).toEqual({
-      from,
-      to,
-    });
-  });
-});
-
-describe('readSpreadIntensity', () => {
-  it.each([
-    ['', 1],
-    ['intensity="3"', 3],
-    ['intensity="-0"', -0],
-    ['intensity="abc"', NaN],
-  ] as const)('reads %j as %d', (attributes, intensity) => {
-    expect(readSpreadIntensity(element('temporalSpread', attributes))).toBe(intensity);
-  });
-});
+import { hasV3NoteOrderGrammar, noteOrderList } from '../../../src/mpm/read/ornament.js';
 
 describe('@note.order', () => {
-  it('looks the text up as the renderer does, a foreign namespace included', () => {
-    expect(readNoteOrderText(element('ornament', 'note.order=" n1 "'))).toBe(' n1 ');
-    expect(readNoteOrderText(element('ornament', 'xmlns:x="urn:x" x:note.order="n1"'))).toBe('n1');
-    expect(readNoteOrderText(element('ornament', ''))).toBeNull();
-  });
-
   it.each([
     ['ascending pitch', ['ascending pitch']],
     [' descending pitch ', ['descending pitch']],

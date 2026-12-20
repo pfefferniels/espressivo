@@ -8,11 +8,16 @@ import {
   DEFAULT_V3_FRAME_OFFSET,
   NoteOffShift,
   clampV3FrameLength,
-  parseOrnamentAlignment,
-  readPerformedFrame,
   type FrameFormat,
   type OrnamentAlignment,
 } from '../../../read/frame.js';
+import {
+  noteOffShiftOf,
+  performedFrameOf,
+  spreadAlignmentOf,
+  spreadIntensityOf,
+} from '../../../record/ornament.js';
+import { readElement } from '../../../record/xml.js';
 
 export {
   DEFAULT_ORNAMENT_ALIGNMENT,
@@ -20,7 +25,6 @@ export {
   parseOrnamentAlignment,
   type OrnamentAlignment,
 } from '../../../read/frame.js';
-import { readSpreadIntensity } from '../../../read/ornament.js';
 import { spreadChords } from '../../../render/ornamentTransformers.js';
 
 /**
@@ -101,21 +105,22 @@ export class TemporalSpread {
   private readonly parsedAlignment: OrnamentAlignment | null = null;
 
   /**
-   * Without an element the spread starts neutral; with one it parses MPM attributes —
-   * v2 or v3 syntax, whichever `detectFrameFormat` (`src/mpm/read/frame.ts`) finds. Values it
+   * Without an element the spread starts neutral; with one it holds what the renderer performs
+   * for it (`performedFrameOf`, v2 or v3 syntax, whichever the element is written in). Values it
    * cannot use are ignored or clamped, and `report` hears which.
    */
   constructor(xml?: Element, report: Report = discard) {
     if (xml === undefined) return;
     this.xml = xml;
+    const spread = readElement(xml, 'temporalSpread');
 
-    // PARITY NOTE — the v2 frame reading is byte-frozen: `readPerformedFrame` reads it the way
+    // PARITY NOTE — the v2 frame reading is byte-frozen: `performedFrameOf` reads it the way
     // the Java reference does (`OrnamentDef.java:235-257`) and every committed fixture exercises.
     // Note `parseFloat` rather than `parseJavaDouble`: that is the documented `P1` residual
     // (PARITY.md §1), and swapping it would change behaviour on malformed input. Both readings
     // end up holding state, defaults included, so that `sourceFormat === 'v3'` and "the v3
     // accessors carry the state" mean the same thing.
-    const frame = readPerformedFrame(xml, report);
+    const frame = performedFrameOf(spread, report);
     this.sourceFormat = frame.format;
     if (frame.format === 'v2') {
       if (frame.domain === 'milliseconds') this.frameDomain = FrameDomain.Milliseconds;
@@ -125,31 +130,10 @@ export class TemporalSpread {
       this.frameOffset = frame.offset;
       this.frameLengthValue = frame.length;
     }
-
-    this.intensity = readSpreadIntensity(xml);
-    const noteoffAtt = attribute('noteoff.shift', xml);
-    if (noteoffAtt !== null) {
-      switch (noteoffAtt.getValue()) {
-        case 'true':
-          this.noteOffShift = NoteOffShift.True;
-          break;
-        case 'monophonic':
-          this.noteOffShift = NoteOffShift.Monophonic;
-          break;
-      }
-    }
-    const idAtt = attribute('id', xml);
-    if (idAtt !== null) this.id = idAtt.getValue();
-
-    const alignmentAtt = attribute('alignment', xml);
-    if (alignmentAtt !== null) {
-      const alignment = parseOrnamentAlignment(alignmentAtt.getValue());
-      if (alignment === null)
-        report(
-          `attribute ${alignmentAtt.toXML()} of a temporalSpread element is no legal alignment ("at start" or "at end"); the attribute is ignored.`,
-        );
-      else this.parsedAlignment = alignment;
-    }
+    this.intensity = spreadIntensityOf(spread);
+    this.noteOffShift = noteOffShiftOf(spread);
+    this.id = spread.id;
+    this.parsedAlignment = spreadAlignmentOf(spread, report);
   }
 
   /** Negative frame lengths are clamped to 0, which is why this is not a plain field. */

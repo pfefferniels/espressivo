@@ -18,6 +18,7 @@ import { MPM_NAMESPACE } from '../names.js';
 import { decodeField, encodeField, nodeRef, writtenText, type NodeRef } from './fields.js';
 import type {
   DistributionRecord,
+  DynamicsGradientRecord,
   HeaderRecord,
   InstructionRecord,
   MapRecord,
@@ -26,6 +27,7 @@ import type {
   OrnamentRecord,
   PerformanceRecord,
   PoolNoteRecord,
+  TemporalSpreadRecord,
 } from './document.js';
 import {
   ROOT,
@@ -39,7 +41,7 @@ import {
 
 // [knowledge] `note.order` is found in any namespace, by local or qualified name, and every
 // other attribute by `attribute`'s no-namespace → own → XML priority: the renderer reads the one
-// with the one-argument `Element.getAttribute` (`readNoteOrderText`), so a foreign-namespace
+// with the one-argument `Element.getAttribute` (meico's `OrnamentationMap`), so a foreign-namespace
 // `x:note.order` orders an ornament's pool, and a record that read it otherwise would disagree
 // with what is performed.
 const ANY_NAMESPACE_ATTRIBUTES: ReadonlySet<string> = new Set(['note.order']);
@@ -242,6 +244,9 @@ interface NodeOfKind {
   readonly distribution: DistributionRecord;
   readonly ornament: OrnamentRecord;
   readonly ornamentDef: OrnamentDefRecord;
+  readonly temporalSpread: TemporalSpreadRecord;
+  readonly dynamicsGradient: DynamicsGradientRecord;
+  readonly note: PoolNoteRecord;
 }
 
 /**
@@ -249,7 +254,8 @@ interface NodeOfKind {
  * for it inside a document, every ref null. `element` is left as it is.
  *
  * Precondition: `element` is an element of `kind`, a map of any name for `'map'`, a
- * `distribution.*` element for `'distribution'`. O(subtree).
+ * `distribution.*` element for `'distribution'`, an ornament's pool `<note>` for `'note'`.
+ * O(subtree).
  */
 export function readElement<K extends keyof NodeOfKind>(element: Element, kind: K): NodeOfKind[K] {
   const schema = SCHEMA_OF_KIND.get(kind);

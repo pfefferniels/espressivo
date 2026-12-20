@@ -1,24 +1,6 @@
 import type { Element } from '../../../../xml/XomTypes.js';
-import { OrnamentNote } from './OrnamentNote.js';
-import { readOrnamentNotePool } from '../../../read/ornamentPool.js';
-import { discard, type Report } from '../../../../prelude/index.js';
 import type { OrnamentDefinition, OrnamentPoolNote } from '../../../record/ornament.js';
 import { applyGradient } from '../../../render/ornamentTransformers.js';
-
-/**
- * Read an `<ornament>`'s note pool: its usable `<note>` children, in document order, each
- * unusable one dropped with a log (`readOrnamentNotePool`, the reader the comparison shares).
- *
- * Shared by the two live readers of an ornament — `OrnamentationMap.getOrnamentDataOf` and the
- * inline reader in `OrnamentationMap.apply` — so that a change to the pool grammar cannot land
- * in one of them and miss the other.
- *
- * PARITY NOTE: v2 `<ornament>` elements are always empty, so this returns `[]` for every v2
- * document and cannot move a v2 byte.
- */
-export function parseOrnamentNotePool(xml: Element, report: Report = discard): OrnamentNote[] {
-  return readOrnamentNotePool(xml, report).map((note) => OrnamentNote.fromPoolNote(note));
-}
 
 /**
  * What an MPM v3 note-generating ornament hands to {@link applyGeneratedOrnament}: the notes

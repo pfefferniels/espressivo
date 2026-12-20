@@ -1,8 +1,9 @@
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { MPM_NAMESPACE } from '../../../names.js';
 import { discard, type Report } from '../../../../prelude/index.js';
-import { readPoolNote, type OrnamentPitchSpec, type PoolNote } from '../../../read/ornamentPool.js';
-import type { OrnamentPoolNote } from '../../../record/ornament.js';
+import type { OrnamentPitchSpec } from '../../../read/ornamentPool.js';
+import { poolNoteOf, type OrnamentPoolNote } from '../../../record/ornament.js';
+import { readElement } from '../../../record/xml.js';
 
 /**
  * One `<note>` of an MPM v3 `<ornament>`'s note pool: an auxiliary note the ornament may
@@ -14,7 +15,8 @@ import type { OrnamentPoolNote } from '../../../record/ornament.js';
  * door). Pool order itself carries no meaning — `ornament.xml:78-79`: "the order of these
  * note elements have no semantic meaning". Turning ids plus pitch specs into real MSM notes
  * is the renderer's job; this class only wraps and writes the element. Reading one is
- * `readPoolNote`'s (`src/mpm/read/ornamentPool.ts`), which the comparison reads through too.
+ * `poolNoteOf`'s (`src/mpm/record/ornament.ts`), which the renderer and the comparison read
+ * through too.
  *
  * A class rather than a plain interface because it wraps a live XML subtree, in the
  * generate-on-demand shape of its sibling transformers (RULE C1a): {@link getXml} lazily
@@ -72,14 +74,10 @@ export class OrnamentNote {
    *   unreadable pitch attribute its pitch is unknown. RULE E1: report and skip, never throw.
    */
   static fromXml(xml: Element, report: Report = discard): OrnamentNote | null {
-    const read = readPoolNote(xml, report);
-    return read === null ? null : OrnamentNote.fromPoolNote(read);
-  }
-
-  /** The note a pool reading describes, bound to the element it was read from. */
-  static fromPoolNote(read: PoolNote): OrnamentNote {
+    const read = poolNoteOf(readElement(xml, 'note'), report);
+    if (read === null) return null;
     const note = new OrnamentNote(read.id, read.pitchSpec);
-    note.xml = read.element;
+    note.xml = xml;
     return note;
   }
 

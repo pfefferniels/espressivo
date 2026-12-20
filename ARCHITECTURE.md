@@ -43,16 +43,16 @@ up. A module imports from its own directory and from the layers named for it, no
 
 - leaves: `src/prelude/`, `src/xml/`, `src/music/`, `src/supplementary/`, `src/version.ts`, and
   `src/units.ts`, which imports nothing (RULE U1). Leaves import only leaves.
-- read: `src/mpm/read/`, the raw MPM element readers and the rules over values and texts they
-  share with the record: attribute reads, the articulation precedence, the v3 temporal values,
-  the ornament frame, the performed ornament children, the ornament note pool,
-  MSM-part-to-MPM-part matching, and the MSM facts an MPM reader corresponds against. Imports
-  leaves and `src/mpm/names.ts`.
+- read: `src/mpm/read/`, the rules over values and texts the record's readings apply: the
+  articulation precedence, the v3 temporal values, the ornament frame's names, defaults, clamps
+  and clocks, the `@note.order` grammar, a pool note's pitch and the repeat count, and
+  MSM-part-to-MPM-part matching; and the MSM element readers an MPM reading corresponds against:
+  an MSM part's identity and the MSM facts. Imports leaves and `src/mpm/names.ts`.
 - record: `src/mpm/record/`, an MPM document as an immutable value (`document.ts`), the attribute
   tables of every element kind it models (`tables.ts`), its XML adapter (`readMpm` and `writeMpm`
   in `xml.ts`), and the readings of a record: performances, environments, the date-stable map
   view and style and level resolution (`view.ts`), lenient field readings (`read.ts`), fields by
-  XML name (`schema.ts`) and the performed ornament (`ornament.ts`). Imports leaves, read and
+  XML name (`schema.ts`) and the ornament readings (`ornament.ts`). Imports leaves, read and
   `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
 - msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above.
@@ -382,27 +382,23 @@ and no inheritance or incidental data structures. In order:
    style's definitions read once per render. Remaining: MSM, which has no record. A map nested in another map, or a style collection in another, which no schema-valid
    document has, is one of its own in the record, as the renderer's `Dated` and `Header` index it
    (RULE E1).
-2. One MPM reader for renderer, expression and comparison. The raw readers live in the read layer
-   (`src/mpm/read/`), and the renderer reads through it; the expression transform and the
-   comparison read the record, through `src/mpm/record/`, and the comparison imports the
-   expression layer for the forward scale-space maps alone. The ornament frame is read once for
-   elements (`src/mpm/read/frame.ts`: v2/v3 detection, the v3 grammar, defaults, clamps and
-   domains), and `TemporalSpread` builds on it, as it does on `performedTransformer` for which
-   `<ornamentDef>` child is performed. An MSM part finds its MPM part by one rule
-   (`correspondingPart` in `src/mpm/read/parts.ts`) in all three, and an ornament's note pool and
-   repeat count are read once for elements (`src/mpm/read/ornamentPool.ts`) by the renderer. A v3
-   offset is used on its frame's clock alone (`v3OffsetOnFrameClock`, which `resolveFrame` and the
-   comparison decide by), and `@scale`, the gradient endpoints, `@intensity` and `@note.order` are
-   read once for elements (`src/mpm/read/ornament.ts`) by `OrnamentationMap`, `DynamicsGradient`
-   and `TemporalSpread`. The expression transform plans only the `<ornamentDef>` child the renderer
-   performs. Remaining: the comparison and the expression transform read the ornament frame,
-   pool, repeat count and transformers from records (`src/mpm/record/ornament.ts`), a second
-   statement of the element readers' rules that `tests/mpm/record/ornament.test.ts` holds to
-   their answers until the renderer reads records and the element readers retire; the frame as
-   written (`frameOf`), which only the expression transform reads, has no element reader and is
-   pinned rule by rule there; and, recorded in `PARITY.md` §11, the
-   transform scales an offset the renderer drops along with its length, and its
-   `ornamentDynamics` plan counts a non-finite `@scale` as 0.
+2. One MPM reader for renderer, expression and comparison. All three read the record, through
+   `src/mpm/record/`, and the comparison imports the expression layer for the forward
+   scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed
+   (`performedFrameOf`, v2/v3 detection and the legacy `@time.unit` included) and as written
+   (`frameOf`), the `<ornamentDef>` child that is performed, the pool, the repeat count,
+   `@scale`, the gradient endpoints, `@intensity` and `@note.order` in
+   `src/mpm/record/ornament.ts`, and a part's identity and whether it renders in
+   `src/mpm/record/view.ts`. `TemporalSpread`, `DynamicsGradient`, `OrnamentNote` and
+   `OrnamentationMap` read their element as a record through the same functions. The read layer
+   holds the rules over values and texts these apply (`src/mpm/read/frame.ts`: names, defaults,
+   clamps, clocks; `src/mpm/read/temporalValue.ts`: the v3 grammar). An MSM part finds its MPM
+   part by one rule (`correspondingPart` in `src/mpm/read/parts.ts`) in all three. A v3 offset is
+   used on its frame's clock alone (`v3OffsetOnFrameClock`, which `resolveFrame` and the
+   comparison decide by). The expression transform plans only the `<ornamentDef>` child the
+   renderer performs. Remaining, recorded in `PARITY.md` §11: the transform scales an offset the
+   renderer drops along with its length, and its `ornamentDynamics` plan counts a non-finite
+   `@scale` as 0.
 3. Rendering as pure passes `(notes, instructions) -> notes` over a table of performed notes, in
    place of passes that talk through string attributes on the MSM tree. Every render pass is such
    a pass: dynamics, metrical accentuation and a global map's figure loudness

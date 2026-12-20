@@ -1602,12 +1602,10 @@ describe('OrnamentData — v3 fields', () => {
   });
 
   it('should read a large pool without pathological cost', { timeout: 2000 }, () => {
-    // one forward pass over the children, so the cost is linear; pinned with a timeout
-    // because it is a loop. The element is BUILT rather than parsed, so the measurement is
-    // of the pool reader and not of the XML parser. Measured at ~2 ms for these 2000 notes;
-    // the timeout is what caught the XPath-based first draft, which took 3158 ms here
-    // because `allChildElements` serializes and re-parses the subtree (see the PERFORMANCE
-    // NOTE on parseOrnamentNotePool).
+    // The pool is read in one pass over the ornament's children, so the cost is linear; the
+    // timeout catches a reader that serializes and re-parses the subtree per note, as
+    // `allChildElements` does. The element is BUILT rather than parsed, so the cost is the
+    // pool reader's and not the XML parser's.
     const ornament = new Element('ornament', MPM_NS);
     ornament.addAttribute(new Attribute('date', '0.0'));
     ornament.addAttribute(new Attribute('name.ref', 'trill'));

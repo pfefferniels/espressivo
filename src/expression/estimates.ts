@@ -281,7 +281,7 @@ function articulationSites(
  * between the two (`frame.offset="360ticks" frameLength="80%"`). A note's
  * offset is drawn from within `[offset, offset + length]`, so either bound's own magnitude
  * reaching a note's length is enough for the guard to have a note to fire on. Only the spread
- * each `<ornamentDef>` performs is counted (`performedTransformer`), and of it only the bounds
+ * each `<ornamentDef>` performs is counted (`performedSpreadOf`), and of it only the bounds
  * the renderer uses (`usedFrameBounds`): `frame.offset="-22.0ms" frameLength="80%"` is legal, and
  * its offset is dropped.
  */
