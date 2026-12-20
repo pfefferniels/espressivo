@@ -16,7 +16,7 @@ import {
   type ArticulationModifiers,
 } from '../record/definitions.js';
 import type { ArticulationRecord, MapRecord } from '../record/document.js';
-import { parsedNumber } from '../record/read.js';
+import { parsedNumber } from '../../fields/read.js';
 import { elementTextOf } from '../record/xml.js';
 import { mapReadingOf } from './mapReading.js';
 import { styleDefinitions, type RenderScope } from './scope.js';

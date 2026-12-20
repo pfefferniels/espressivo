@@ -5,7 +5,7 @@
  * finds a node's field by it.
  */
 import { isMapName, isStyleCollectionName } from '../names.js';
-import { writtenText, type Field, type NodeRef } from './fields.js';
+import { writtenText, type Field, type NodeRef } from '../../fields/fields.js';
 import type { RecordNode } from './document.js';
 import {
   ACCENTUATION_PATTERN_DEF_TABLE,

@@ -14,6 +14,7 @@
  */
 import {
   BOOLEAN_CODEC,
+  INTEGER_CODEC,
   NUMBER_CODEC,
   NUMBER_OR_STRING_CODEC,
   STRING_CODEC,
@@ -580,17 +581,6 @@ export const DYNAMICS_GRADIENT_TABLE = {
 
 /** A `<styleDef>`: a named style, holding the definitions of one style collection. */
 export const STYLE_DEF_TABLE = { localName: 'styleDef', attributes: { name: NAME } } as const;
-
-/**
- * An integer, written as `String` spells it and read with `parseInt`, the reading meico gives
- * the structural numbers it parses with `Integer.parseInt`. Well formed where the text is an
- * optionally signed run of digits.
- */
-const INTEGER_CODEC: AttributeCodec<number> = {
-  encode: String,
-  decode: (text) => parseInt(text, 10),
-  wellFormed: (text) => /^[+-]?\d+$/.test(text),
-};
 
 /** A `<performance>`, in the order `Performance.createPerformance` writes it. */
 export const PERFORMANCE_TABLE = {

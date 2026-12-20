@@ -31,7 +31,7 @@
  */
 import { elementAt, filterMap, partitionWith } from '../prelude/index.js';
 import type { MapRecord, PartRecord } from '../mpm/record/document.js';
-import { isMalformed } from '../mpm/record/fields.js';
+import { isMalformed } from '../fields/fields.js';
 import {
   isRenderablePart,
   type EnvironmentView,

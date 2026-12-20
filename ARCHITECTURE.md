@@ -41,8 +41,10 @@ a test pass; regenerating them is a governed act with its own provenance record.
 `LAYER_ZONES` in `eslint.config.js` is the source of truth; this list restates it from the bottom
 up. A module imports from its own directory and from the layers named for it, nothing else.
 
-- leaves: `src/prelude/`, `src/xml/`, `src/music/`, `src/supplementary/`, `src/version.ts`, and
-  `src/units.ts`, which imports nothing (RULE U1). Leaves import only leaves.
+- leaves: `src/prelude/`, `src/xml/`, `src/fields/` (the values a record holds for an attribute
+  and their lenient readings, shared by the MSM and MPM records), `src/music/`,
+  `src/supplementary/`, `src/version.ts`, and `src/units.ts`, which imports nothing (RULE U1).
+  Leaves import only leaves.
 - read: `src/mpm/read/`, the rules over values and texts the record's readings apply: the
   articulation precedence, the v3 temporal values, the ornament frame's names, defaults, clamps
   and clocks, the `@note.order` grammar, a pool note's pitch and the repeat count, and
@@ -51,11 +53,12 @@ up. A module imports from its own directory and from the layers named for it, no
 - record: `src/mpm/record/`, an MPM document as an immutable value (`document.ts`), the attribute
   tables of every element kind it models (`tables.ts`), its XML adapter (`readMpm` and `writeMpm`
   in `xml.ts`), and the readings of a record: performances, environments, the date-stable map
-  view and style and level resolution (`view.ts`), lenient field readings (`read.ts`), fields by
-  XML name (`schema.ts`) and the ornament readings (`ornament.ts`). Imports leaves, read and
+  view and style and level resolution (`view.ts`), fields by XML name (`schema.ts`) and the ornament readings (`ornament.ts`). Imports leaves, read and
   `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
-- msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above.
+- msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above. The MSM
+  record, `src/msm/record/` (the document as a value in `document.ts`, its attribute tables in
+  `tables.ts`, its XML adapter `readMsm` and `writeMsm` in `xml.ts`), imports leaves only.
 - mpm: `src/mpm/`. Imports leaves, read, record, midi and msm.
 - mei: `src/mei/`. Imports leaves, midi, msm and mpm.
 - expression: `src/expression/`. Imports leaves other than every `src/xml/` module but
@@ -387,8 +390,14 @@ and no inheritance or incidental data structures. In order:
    adapter, its views and `perform`, so reading and rendering an MPM needs no class. The `Mpm`
    class family stays as the authoring surface over the tree, with meico's API: it writes a
    document as meico does, and each of its readings reads its element as a record through the record layer's
-   readers. Remaining: MSM, which has no record, and authoring on records, which retires the
-   `Mpm` class family.
+   readers. The MSM record is `src/msm/record/`, by the same rules: `readMsm` returns a `Result`
+   of the record and its layout, and `writeMsm` writes a record through the layout, a new element
+   right before its record successor or last in its container. It models every attribute a reader
+   of MSM reads, each by its exact name, `xml:id` in the XML namespace and every other in none; a
+   map holds every element child as an entry, of one table for all kinds.
+   `tests/msm/record/xml.test.ts` holds the value round trip over every MSM document under
+   `tests/`, the performed ones included. Remaining: the readers of MSM, which read the tree, and
+   authoring on records, which retires the `Msm` and `Mpm` class families.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed

@@ -2,8 +2,8 @@
  * The values a record holds for an attribute: what a table row's codec reads, a malformed text
  * kept as an error value, or the attribute's absence.
  */
-import type { AttributeCodec, AttributeField } from '../../xml/attributeTable.js';
-import { unsafeBrand, type Brand } from '../../prelude/index.js';
+import type { AttributeCodec, AttributeField } from '../xml/attributeTable.js';
+import { unsafeBrand, type Brand } from '../prelude/index.js';
 
 /**
  * Which element of the document a record node was read from: the adapter's key from a node to

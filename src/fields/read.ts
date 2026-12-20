@@ -6,8 +6,8 @@
  * alike (`NUMBER_CODEC`), so only a malformed text needs its own spelling read; these functions
  * read it as the raw readers do, and answer what they answer for every text.
  */
-import { parseJavaDouble } from '../../supplementary/parseJavaDouble.js';
-import type { AttributeCodec } from '../../xml/attributeTable.js';
+import { parseJavaDouble } from '../supplementary/parseJavaDouble.js';
+import type { AttributeCodec } from '../xml/attributeTable.js';
 import { isMalformed, type Field } from './fields.js';
 
 /**

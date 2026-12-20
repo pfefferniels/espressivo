@@ -623,6 +623,11 @@ export class Element extends XomNode {
     return this._attributes.length;
   }
 
+  /** Every attribute of this element, in insertion order: a fresh array. O(attributes). */
+  getAttributeList(): Attribute[] {
+    return this._attributes.slice();
+  }
+
   /**
    * Append an attribute, replacing any same-named one first.
    *

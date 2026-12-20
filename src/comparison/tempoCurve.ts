@@ -35,7 +35,7 @@
 import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
 import type { TempoRecord } from '../mpm/record/document.js';
-import { levelText, numberOrNaN } from '../mpm/record/read.js';
+import { levelText, numberOrNaN } from '../fields/read.js';
 import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { TEMPO_MAP } from '../mpm/names.js';

@@ -38,8 +38,8 @@ import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/i
 import { optionAt } from '../prelude/seq.js';
 import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
 import type { DynamicsRecord } from '../mpm/record/document.js';
-import type { Field } from '../mpm/record/fields.js';
-import { levelText, parsedNumber } from '../mpm/record/read.js';
+import type { Field } from '../fields/fields.js';
+import { levelText, parsedNumber } from '../fields/read.js';
 import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { DYNAMICS_MAP } from '../mpm/names.js';

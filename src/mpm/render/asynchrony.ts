@@ -1,6 +1,6 @@
 import { elementAt, withNext } from '../../prelude/index.js';
 import type { MapRecord } from '../record/document.js';
-import { numberOrNaN } from '../record/read.js';
+import { numberOrNaN } from '../../fields/read.js';
 import { orderedEntriesOf } from '../record/view.js';
 import {
   modifiedBy,

@@ -17,7 +17,7 @@
  * the evaluators ask it.
  */
 import type { PerformanceRecord } from '../mpm/record/document.js';
-import { isMalformed } from '../mpm/record/fields.js';
+import { isMalformed } from '../fields/fields.js';
 import { DEFAULT_PULSES_PER_QUARTER } from '../mpm/record/view.js';
 
 /** One document's tick grid, and whether the document actually said so. */

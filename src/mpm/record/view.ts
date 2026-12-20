@@ -9,9 +9,9 @@
  */
 import { DYNAMICS_STYLE, TEMPO_STYLE } from '../names.js';
 import { elementAt, filterMap, optionAt, scanl } from '../../prelude/index.js';
-import { javaDouble, lenientValue, parsedNumber } from './read.js';
+import { javaDouble, lenientValue, parsedNumber } from '../../fields/read.js';
 import { PART_TABLE, PERFORMANCE_TABLE } from './tables.js';
-import { isMalformed } from './fields.js';
+import { isMalformed } from '../../fields/fields.js';
 import type { PartIdentity } from '../read/parts.js';
 import type {
   DefRecord,

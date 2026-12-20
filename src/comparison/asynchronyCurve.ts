@@ -34,7 +34,7 @@
  * need note data, which this dimension does not have — the enumerated non-goals.
  */
 import { withNext } from '../prelude/index.js';
-import { parsedNumber } from '../mpm/record/read.js';
+import { parsedNumber } from '../fields/read.js';
 import { localNameOf } from '../mpm/record/view.js';
 import { bottom, valued, type Valued } from './values.js';
 import { ASYNCHRONY_MAP } from '../mpm/names.js';

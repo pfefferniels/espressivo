@@ -113,7 +113,7 @@ import {
   repetitionsOf,
   spreadIntensityOf,
 } from '../mpm/record/ornament.js';
-import { numberText } from '../mpm/record/read.js';
+import { numberText } from '../fields/read.js';
 import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { bottom, valued, type Valued } from './values.js';

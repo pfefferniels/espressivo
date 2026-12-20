@@ -57,8 +57,8 @@ import type {
   PoolNoteRecord,
   TemporalSpreadRecord,
 } from './document.js';
-import { isMalformed, writtenText, type Field } from './fields.js';
-import { javaDouble, parsedNumber } from './read.js';
+import { isMalformed, writtenText, type Field } from '../../fields/fields.js';
+import { javaDouble, parsedNumber } from '../../fields/read.js';
 import { ORNAMENT_TABLE, POOL_NOTE_TABLE, TEMPORAL_SPREAD_TABLE } from './tables.js';
 import { elementTextOf } from './xml.js';
 

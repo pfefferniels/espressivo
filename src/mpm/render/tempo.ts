@@ -13,7 +13,7 @@ import {
   type Reported,
 } from '../../prelude/index.js';
 import type { MapRecord, TempoRecord } from '../record/document.js';
-import { levelText, parsedNumber } from '../record/read.js';
+import { levelText, parsedNumber } from '../../fields/read.js';
 import type { OrderedEntry } from '../record/view.js';
 import {
   resolveTempo,

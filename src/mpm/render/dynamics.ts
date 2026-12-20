@@ -17,7 +17,7 @@ import {
   type Reported,
 } from '../../prelude/index.js';
 import type { DynamicsRecord, MapRecord } from '../record/document.js';
-import { levelText, parsedNumber } from '../record/read.js';
+import { levelText, parsedNumber } from '../../fields/read.js';
 import { clampCurvature, clampProtraction } from '../record/tables.js';
 import type { OrderedEntry } from '../record/view.js';
 import {

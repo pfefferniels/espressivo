@@ -69,6 +69,17 @@ export const NUMBER_CODEC: AttributeCodec<number> = {
   wellFormed: (text) => DECIMAL.test(text) && Number.isFinite(parseFloat(text)),
 };
 
+/**
+ * An integer, written as `String` spells it and read with `parseInt`, the reading meico gives
+ * the structural numbers it parses with `Integer.parseInt`. Well formed where the text is an
+ * optionally signed run of digits.
+ */
+export const INTEGER_CODEC: AttributeCodec<number> = {
+  encode: String,
+  decode: (text) => parseInt(text, 10),
+  wellFormed: (text) => /^[+-]?\d+$/.test(text),
+};
+
 /** Text, verbatim both ways. */
 export const STRING_CODEC: AttributeCodec<string> = { encode: identity, decode: identity };
 

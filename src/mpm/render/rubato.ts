@@ -1,8 +1,8 @@
 import { elementAt, filterMap, optional, optionAt, type Report } from '../../prelude/index.js';
 import type { AttributeCodec } from '../../xml/attributeTable.js';
 import type { MapRecord } from '../record/document.js';
-import type { Field } from '../record/fields.js';
-import { lenientValue } from '../record/read.js';
+import type { Field } from '../../fields/fields.js';
+import { lenientValue } from '../../fields/read.js';
 import { RUBATO_TABLE } from '../record/tables.js';
 import { resolveRubato, rubatoAt, type Rubato } from '../elements/maps/data/rubato.js';
 import { mapReadingOf, nextDatesOf } from './mapReading.js';

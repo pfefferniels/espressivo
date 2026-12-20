@@ -153,6 +153,11 @@ export type {
   MsmMapName,
   PedalState,
 } from './msm/write.js';
+// The MSM record: an MSM document as an immutable value. `readMsm` reads a text into the record
+// and its layout, `writeMsm` writes a record back through the layout.
+export { readMsm, readMsmElement, writeMsm } from './msm/record/xml.js';
+export type { MsmRead, MsmReadError, MsmLayout } from './msm/record/xml.js';
+export type * from './msm/record/document.js';
 
 // The MPM record: a document as an immutable value, the one reading the renderer, the comparison
 // and the expression transform take (docs/reading.md). `readMpm` reads a text into the record and
@@ -161,8 +166,8 @@ export type {
 export { readMpm, writeMpm } from './mpm/record/xml.js';
 export type { MpmRead, MpmReadError, MpmLayout } from './mpm/record/xml.js';
 export type * from './mpm/record/document.js';
-export { isMalformed } from './mpm/record/fields.js';
-export type { Field, Malformed, NodeRef } from './mpm/record/fields.js';
+export { isMalformed } from './fields/fields.js';
+export type { Field, Malformed, NodeRef } from './fields/fields.js';
 // What a definition and an ornament read as, which the object model's readings return too.
 export type {
   AccentuationPattern,

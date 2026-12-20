@@ -4,7 +4,7 @@
  */
 import { elementAt, scanl, type Report } from '../../prelude/index.js';
 import type { InstructionRecord, MapRecord } from '../record/document.js';
-import { levelText } from '../record/read.js';
+import { levelText } from '../../fields/read.js';
 import {
   orderedEntriesOf,
   resolveLevel,

@@ -20,7 +20,7 @@ import {
   type Result,
 } from '../../../../prelude/index.js';
 import type { DistributionRecord } from '../../../record/document.js';
-import { numberText, parsedNumber } from '../../../record/read.js';
+import { numberText, parsedNumber } from '../../../../fields/read.js';
 import { readElement } from '../../../record/xml.js';
 
 /**

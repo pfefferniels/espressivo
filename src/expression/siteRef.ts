@@ -16,9 +16,9 @@
  * locator is worth having.
  */
 import { elementAt } from '../prelude/index.js';
-import type { NodeRef } from '../mpm/record/fields.js';
+import type { NodeRef } from '../fields/fields.js';
 import type { RecordNode, StyleDefRecord } from '../mpm/record/document.js';
-import { parsedNumber } from '../mpm/record/read.js';
+import { parsedNumber } from '../fields/read.js';
 import { attributeField } from '../mpm/record/schema.js';
 import type { EnvironmentView, OrderedEntry } from '../mpm/record/view.js';
 import type { DocumentElement } from '../mpm/record/xml.js';

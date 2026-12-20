@@ -27,7 +27,7 @@
  *   `<distribution.list>` is what spares the domain — the whole list is one atomic group.
  */
 import { IMPRECISION_MAP } from '../mpm/names.js';
-import type { NodeRef } from '../mpm/record/fields.js';
+import type { NodeRef } from '../fields/fields.js';
 import type { DocumentElement } from '../mpm/record/xml.js';
 import { elementAt } from '../prelude/index.js';
 import {

@@ -15,7 +15,13 @@ import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
 import { attributeOf, newAttribute, newAttributeNamespace } from '../../xml/attributes.js';
 import { elementAt, err, ok, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
-import { decodeField, encodeField, nodeRef, writtenText, type NodeRef } from './fields.js';
+import {
+  decodeField,
+  encodeField,
+  nodeRef,
+  writtenText,
+  type NodeRef,
+} from '../../fields/fields.js';
 import type {
   DistributionRecord,
   DynamicsGradientRecord,

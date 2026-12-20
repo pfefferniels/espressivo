@@ -1,7 +1,7 @@
 import { elementAt, filterMap, optionAt, type Report } from '../../prelude/index.js';
 import { accentuationAt } from '../record/definitions.js';
 import type { MapRecord } from '../record/document.js';
-import { lenientValue } from '../record/read.js';
+import { lenientValue } from '../../fields/read.js';
 import { ACCENTUATION_PATTERN_TABLE } from '../record/tables.js';
 import { mapReadingOf, nextDatesOf } from './mapReading.js';
 import { styleDefinitions, type RenderScope } from './scope.js';

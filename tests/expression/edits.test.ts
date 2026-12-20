@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { amend, applyEdits, editTo, type Edit } from '../../src/expression/edits.js';
 import type { MpmRecord, RecordNode } from '../../src/mpm/record/document.js';
-import { nodeRef } from '../../src/mpm/record/fields.js';
+import { nodeRef } from '../../src/fields/fields.js';
 import { attributeField, nodesByRef } from '../../src/mpm/record/schema.js';
 import { writeMpm, type MpmRead } from '../../src/mpm/record/xml.js';
 import { globalDocument, readDocument } from './applierFixtures.js';

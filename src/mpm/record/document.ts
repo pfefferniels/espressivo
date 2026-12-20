@@ -14,7 +14,7 @@
  * a new element of its kind. An attribute the element does not carry is null, never its
  * default: the readers apply defaults, so the record says what the document says.
  */
-import type { FieldsOf, NodeRef } from './fields.js';
+import type { FieldsOf, NodeRef } from '../../fields/fields.js';
 import type {
   ACCENTUATION_PATTERN_DEF_TABLE,
   ACCENTUATION_PATTERN_TABLE,

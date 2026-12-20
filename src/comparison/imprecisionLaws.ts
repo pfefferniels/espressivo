@@ -75,8 +75,8 @@
  */
 import { filterMap, withNext } from '../prelude/index.js';
 import type { DistributionRecord } from '../mpm/record/document.js';
-import { isMalformed, type Field } from '../mpm/record/fields.js';
-import { parsedNumber } from '../mpm/record/read.js';
+import { isMalformed, type Field } from '../fields/fields.js';
+import { parsedNumber } from '../fields/read.js';
 import { bottom, valued, type Valued } from './values.js';
 import {
   DELTA_ZERO,

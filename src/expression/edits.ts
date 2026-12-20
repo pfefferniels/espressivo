@@ -9,7 +9,7 @@
  * non-finite number, because {@link editTo} refuses to make one.
  */
 import { err, ok, traverse, type Result } from '../prelude/index.js';
-import { isMalformed, type Field, type NodeRef } from '../mpm/record/fields.js';
+import { isMalformed, type Field, type NodeRef } from '../fields/fields.js';
 import type { MpmRecord, RecordNode } from '../mpm/record/document.js';
 import { attributeField, nodesByRef, withFields } from '../mpm/record/schema.js';
 import type { TemporalText } from '../mpm/read/temporalValue.js';

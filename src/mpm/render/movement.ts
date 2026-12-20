@@ -17,7 +17,7 @@ import {
 } from '../../prelude/index.js';
 import type { Normalized } from '../../units.js';
 import type { MapRecord, MovementRecord } from '../record/document.js';
-import { lenientValue, parsedNumber } from '../record/read.js';
+import { lenientValue, parsedNumber } from '../../fields/read.js';
 import { MOVEMENT_TABLE } from '../record/tables.js';
 import { orderedEntriesOf } from '../record/view.js';
 import { movementSegment, resolveMovement, type Movement } from '../elements/maps/data/movement.js';

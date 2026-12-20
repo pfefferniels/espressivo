@@ -56,8 +56,8 @@ import type {
   ArticulationRecord,
   DefRecord,
 } from '../mpm/record/document.js';
-import type { Field } from '../mpm/record/fields.js';
-import { parsedNumber } from '../mpm/record/read.js';
+import type { Field } from '../fields/fields.js';
+import { parsedNumber } from '../fields/read.js';
 import { attributeField } from '../mpm/record/schema.js';
 import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';

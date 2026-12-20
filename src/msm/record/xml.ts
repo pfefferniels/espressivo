@@ -1,0 +1,426 @@
+/**
+ * The XML adapter of the MSM record: {@link readMsm} reads text into a record and its layout,
+ * {@link writeMsm} writes a record through a layout.
+ *
+ * The record holds every attribute the tables of `tables.ts` model, as a value. The layout holds
+ * the rest of the document, each piece where the document puts it: the elements the record does
+ * not model (the headers, anything outside a `<global>`, `<part>` or `<dated>` the record reads),
+ * the attributes it does not model, and the text between elements. Neither holds a value's
+ * spelling or an element's attribute order: `writeMsm` writes each field in its codec's spelling
+ * (`writtenText`), after the element's unmodelled attributes, in table order.
+ *
+ * An attribute is modelled by its exact name: a row's attribute in no namespace, and `xml:id` in
+ * the XML namespace. An attribute of the same local name in another namespace is the layout's.
+ */
+import type { AttributeCodec } from '../../xml/attributeTable.js';
+import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
+import { newAttribute, newAttributeNamespace } from '../../xml/attributes.js';
+import { elementAt, err, ok, type Result } from '../../prelude/index.js';
+import {
+  decodeField,
+  encodeField,
+  nodeRef,
+  writtenText,
+  type NodeRef,
+} from '../../fields/fields.js';
+import type {
+  MsmDatedRecord,
+  MsmEntryRecord,
+  MsmGlobalRecord,
+  MsmMapRecord,
+  MsmPartRecord,
+  MsmRecord,
+} from './document.js';
+import { MSM_TABLE, PART_TABLE, entryTable } from './tables.js';
+
+/** A table row with its value type erased, so that one walk reads every table. */
+interface ErasedRow {
+  readonly name: string;
+  readonly codec: AttributeCodec<never>;
+}
+
+/** An attribute table with its value types erased. */
+type Rows = Readonly<Record<string, ErasedRow>>;
+
+/** The key {@link attributeKey} gives the attribute a row reads: its namespace and local name. */
+function rowKey(name: string): string {
+  const namespace = newAttributeNamespace(name);
+  return `${namespace} ${namespace === '' ? name : name.slice(name.indexOf(':') + 1)}`;
+}
+
+/** The key of `attribute` among a table's {@link rowKey}s. */
+function attributeKey(attribute: Attribute): string {
+  return `${attribute.getNamespaceURI()} ${attribute.getLocalName()}`;
+}
+
+/** Per attribute key, the field a table reads the attribute into, and its row. */
+type FieldIndex = ReadonlyMap<string, readonly [string, ErasedRow]>;
+
+const FIELD_INDEXES = new Map<Rows, FieldIndex>();
+
+/** The {@link FieldIndex} of `rows`, built once per table. O(rows) the first time, O(1) after. */
+function fieldIndexOf(rows: Rows): FieldIndex {
+  const known = FIELD_INDEXES.get(rows);
+  if (known !== undefined) return known;
+  const index: FieldIndex = new Map(
+    Object.entries(rows).map(([key, row]) => [rowKey(row.name), [key, row]] as const),
+  );
+  FIELD_INDEXES.set(rows, index);
+  return index;
+}
+
+/** Sound: every table of `tables.ts` is a record of rows, each with a name and a codec. */
+function rowsOf(table: object): Rows {
+  return table as Rows;
+}
+
+/** The node kinds {@link readMsm} reads, by the slot they fill. */
+type Node =
+  MsmRecord | MsmGlobalRecord | MsmPartRecord | MsmDatedRecord | MsmMapRecord | MsmEntryRecord;
+
+/** What one read gathers beside the record: each element's ref, empty for an unplaced read. */
+interface Reading {
+  readonly refOf: ReadonlyMap<Element, NodeRef>;
+}
+
+/**
+ * The fields `element` holds under `rows`, each null where it carries no such attribute. Every
+ * attribute a field is read from is taken out of `element`. O(attributes + rows).
+ */
+function readFields(element: Element, rows: Rows): Record<string, unknown> {
+  const index = fieldIndexOf(rows);
+  const fields: Record<string, unknown> = {};
+  for (const key of Object.keys(rows)) fields[key] = null;
+  for (const attribute of element.getAttributeList()) {
+    const found = index.get(attributeKey(attribute));
+    if (found === undefined) continue;
+    const [key, row] = found;
+    fields[key] = decodeField(row.codec, attribute.getValue());
+    element.removeAttribute(attribute);
+  }
+  return fields;
+}
+
+/** The element children of `element`, in document order. */
+function childElements(element: Element, localName?: string): readonly Element[] {
+  return element.getChildElements(localName).toArray();
+}
+
+/** The first element child of `element` named `localName`, or null. */
+function firstChild(element: Element, localName: string): Element | null {
+  return element.getFirstChildElement(localName);
+}
+
+function refOf(element: Element, reading: Reading): NodeRef | null {
+  return reading.refOf.get(element) ?? null;
+}
+
+function readEntry(element: Element, reading: Reading): MsmEntryRecord {
+  const localName = element.getLocalName();
+  const ref = refOf(element, reading);
+  const fields = readFields(element, rowsOf(entryTable(localName)));
+  // Sound: `readFields` gives a field per row of the entry table, which `MsmEntryRecord` holds.
+  return {
+    kind: 'entry',
+    ref,
+    localName,
+    ...fields,
+    children: childElements(element).map((child) => readEntry(child, reading)),
+  } as unknown as MsmEntryRecord;
+}
+
+function readMap(element: Element, reading: Reading): MsmMapRecord {
+  return {
+    kind: 'map',
+    ref: refOf(element, reading),
+    localName: element.getLocalName(),
+    entries: childElements(element).map((child) => readEntry(child, reading)),
+  };
+}
+
+function readDated(element: Element | null, reading: Reading): MsmDatedRecord | null {
+  if (element === null) return null;
+  return {
+    kind: 'dated',
+    ref: refOf(element, reading),
+    maps: childElements(element).map((child) => readMap(child, reading)),
+  };
+}
+
+function readGlobal(element: Element | null, reading: Reading): MsmGlobalRecord | null {
+  if (element === null) return null;
+  return {
+    kind: 'global',
+    ref: refOf(element, reading),
+    dated: readDated(firstChild(element, 'dated'), reading),
+  };
+}
+
+function readPart(element: Element, reading: Reading): MsmPartRecord {
+  const ref = refOf(element, reading);
+  const fields = readFields(element, rowsOf(PART_TABLE));
+  // Sound: `readFields` gives a field per row of the part table, which `MsmPartRecord` holds.
+  return {
+    kind: 'part',
+    ref,
+    ...fields,
+    dated: readDated(firstChild(element, 'dated'), reading),
+  } as unknown as MsmPartRecord;
+}
+
+/** The record `root` reads as; every attribute a field is read from is taken out of it. */
+function readRoot(root: Element, reading: Reading): MsmRecord {
+  const ref = refOf(root, reading);
+  const fields = readFields(root, rowsOf(MSM_TABLE));
+  // Sound: `readFields` gives a field per row of the root table, which `MsmRecord` holds.
+  return {
+    kind: 'msm',
+    ref,
+    localName: root.getLocalName(),
+    ...fields,
+    global: readGlobal(firstChild(root, 'global'), reading),
+    parts: childElements(root, 'part').map((part) => readPart(part, reading)),
+  } as unknown as MsmRecord;
+}
+
+/** Why {@link readMsm} has no record for a text. */
+export interface MsmReadError {
+  readonly kind: 'notWellFormed';
+  /** The XML parser's message. */
+  readonly message: string;
+}
+
+const LAYOUT: unique symbol = Symbol('MsmLayout');
+
+/**
+ * What {@link writeMsm} needs beyond a record to write it as a document: everything the record
+ * does not model. Opaque: only {@link readMsm} makes one.
+ */
+export interface MsmLayout {
+  readonly [LAYOUT]: {
+    /** The document read, every attribute a field was read from taken out. */
+    readonly skeleton: string;
+    /** The ref of every node read. */
+    readonly nodes: readonly NodeRef[];
+  };
+}
+
+/** A document read: its record, and the layout that writes it back. */
+export interface MsmRead {
+  readonly record: MsmRecord;
+  readonly layout: MsmLayout;
+}
+
+/**
+ * Every element of the tree under `root`, `root` first, in document order: the position of an
+ * element in it is its {@link NodeRef}. O(elements).
+ */
+function documentOrder(root: Element): readonly Element[] {
+  const order: Element[] = [];
+  const visit = (element: Element): void => {
+    order.push(element);
+    for (const child of element.getChildElements()) visit(child);
+  };
+  visit(root);
+  return order;
+}
+
+/** The tree `text` parses to, and its elements in document order. */
+function parse(
+  text: string,
+): Result<{ readonly root: Element; readonly order: readonly Element[] }, MsmReadError> {
+  let root: Element;
+  try {
+    root = new Builder().build(text).getRootElement();
+  } catch (cause) {
+    // `Builder` throws its own `ParsingException` for a document with no root element, and lets
+    // `@xmldom/xmldom`'s `ParseError` escape for a fatal parser error; both mean the same here.
+    return err({
+      kind: 'notWellFormed',
+      message: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
+  return ok({ root, order: documentOrder(root) });
+}
+
+/** The record nodes under `node`, `node` included, in record order. */
+function childrenOf(node: Node): readonly Node[] {
+  switch (node.kind) {
+    case 'msm':
+      return node.global === null ? node.parts : [node.global, ...node.parts];
+    case 'global':
+    case 'part':
+      return node.dated === null ? [] : [node.dated];
+    case 'dated':
+      return node.maps;
+    case 'map':
+      return node.entries;
+    case 'entry':
+      return node.children;
+  }
+}
+
+/** Every ref the record under `node` holds, `node`'s included. O(nodes). */
+function refsOf(node: Node, into: NodeRef[]): void {
+  if (node.ref !== null) into.push(node.ref);
+  for (const child of childrenOf(node)) refsOf(child, into);
+}
+
+/**
+ * Read an MSM document into its record and layout.
+ *
+ * Validation is XML well-formedness only: a root of any name reads as a document whose global
+ * environment is its first `<global>` child and whose parts are its `<part>` children; the
+ * record holds the root's name for a caller that requires `msm`. An attribute whose text does
+ * not spell a value of its row's domain is not refused; the record holds it as a `Malformed`
+ * field, the attribute-level error, for each reader to apply its own rule to.
+ *
+ * Postconditions: `writeMsm(record, layout)` is the document read, but for spelling and
+ * attribute order: the same elements in the same order with the same text between them, and on
+ * each the same attributes with the same values. Read again, it reads as `record`. O(text).
+ */
+export function readMsm(text: string): Result<MsmRead, MsmReadError> {
+  const parsed = parse(text);
+  if (!parsed.ok) return parsed;
+  const { root, order } = parsed.value;
+  const record = readRoot(root, {
+    refOf: new Map(order.map((element, index) => [element, nodeRef(index)] as const)),
+  });
+  const nodes: NodeRef[] = [];
+  refsOf(record, nodes);
+  return ok({ record, layout: { [LAYOUT]: { skeleton: root.toXML(), nodes } } });
+}
+
+/**
+ * The record the document under `root` reads as, every ref null: what {@link readMsm} reads for
+ * the text of `root`, for a reader that holds a tree rather than a text. `root` is left as it is.
+ * O(subtree).
+ */
+export function readMsmElement(root: Element): MsmRecord {
+  return readRoot(root.copy(), { refOf: new Map() });
+}
+
+/** The rows `node`'s fields are written with; null for a node that holds none. */
+function rowsOfNode(node: Node): Rows | null {
+  switch (node.kind) {
+    case 'msm':
+      return rowsOf(MSM_TABLE);
+    case 'part':
+      return rowsOf(PART_TABLE);
+    case 'entry':
+      return rowsOf(entryTable(node.localName));
+    case 'global':
+    case 'dated':
+    case 'map':
+      return null;
+  }
+}
+
+/** The local name of the element `node` is written as. */
+function localNameOf(node: Node): string {
+  switch (node.kind) {
+    case 'msm':
+    case 'map':
+    case 'entry':
+      return node.localName;
+    case 'global':
+    case 'part':
+    case 'dated':
+      return node.kind;
+  }
+}
+
+/** Sound: every field of a node is the value of its row's codec, a malformed text, or null. */
+function fieldOf(node: Node, key: string): never {
+  return (node as unknown as Readonly<Record<string, unknown>>)[key] as never;
+}
+
+/** Append every field `node` holds to `element`, in table order. O(fields). */
+function writeFields(element: Element, node: Node, spell: typeof writtenText): void {
+  const rows = rowsOfNode(node);
+  if (rows === null) return;
+  for (const [key, row] of Object.entries(rows)) {
+    const text = spell(row.codec, fieldOf(node, key));
+    if (text !== undefined) element.addAttribute(newAttribute(row.name, text));
+  }
+}
+
+/** Put `element` right before `next` in `container`, or last where there is none. */
+function insertBefore(element: Element, next: Element | null, container: Element): void {
+  if (next === null) container.appendChild(element);
+  else container.insertChild(element, container.indexOf(next));
+}
+
+/**
+ * Bring the element children of `element` that are record nodes to what `node` holds. A
+ * laid-out child keeps its place while the record keeps the document's order, and is moved right
+ * before its record successor otherwise, or to the end where it has none; a new child is put
+ * there too. O(subtree).
+ */
+function writeChildren(element: Element, node: Node, order: readonly Element[]): void {
+  const children = childrenOf(node);
+  let next: Element | null = null;
+  let reached = Infinity;
+  for (let index = children.length - 1; index >= 0; index -= 1) {
+    const child = elementAt(children, index, 'a record child');
+    let childElement: Element;
+    if (child.ref === null) {
+      childElement = createElement(child, order);
+      insertBefore(childElement, next, element);
+    } else {
+      childElement = elementAt(order, child.ref, 'the layout of a record node');
+      if (childElement.getParent() === element && child.ref < reached) reached = child.ref;
+      else {
+        childElement.detach();
+        insertBefore(childElement, next, element);
+      }
+      writeNode(childElement, child, order);
+    }
+    next = childElement;
+  }
+}
+
+/** A new element for `node`, in no namespace, holding its fields and children. O(subtree). */
+function createElement(node: Node, order: readonly Element[]): Element {
+  const element = new Element(localNameOf(node));
+  writeFields(element, node, encodeField);
+  writeChildren(element, node, order);
+  return element;
+}
+
+/** Fill the laid-out `element` and its subtree with what `node` says. O(subtree). */
+function writeNode(element: Element, node: Node, order: readonly Element[]): void {
+  writeFields(element, node, writtenText);
+  writeChildren(element, node, order);
+}
+
+/**
+ * Write `record` as text through `layout`, the layout {@link readMsm} returned with the record
+ * this one was edited from.
+ *
+ * Every field is written from the record, in its codec's spelling (`writtenText`), after the
+ * element's unmodelled attributes and in table order; a null field is no attribute. What the
+ * record does not model is written as it was read: the names of the elements, their unmodelled
+ * attributes and elements, and the text between them. A node removed from the record removes its
+ * element; a node with no ref is written as a new element in no namespace, holding its fields in
+ * table order and no whitespace, right before its record successor, or last in its container
+ * where it has none. A laid-out node the record moves is moved likewise.
+ *
+ * Preconditions: every ref in `record` is one the layout read, on a node of the kind read, and
+ * none occurs twice. Postcondition: read again, the text reads as `record`, refs aside, where
+ * each field holds a value its codec decodes from its own encoding. O(text + nodes × fields).
+ */
+export function writeMsm(record: MsmRecord, layout: MsmLayout): string {
+  const { skeleton, nodes } = layout[LAYOUT];
+  const parsed = parse(skeleton);
+  // The skeleton is a tree's serialization; parsing is deterministic.
+  if (!parsed.ok) throw new Error(`the layout's skeleton does not parse: ${parsed.error.message}`);
+  const { root, order } = parsed.value;
+  const kept: NodeRef[] = [];
+  refsOf(record, kept);
+  const keptRefs = new Set(kept);
+  for (const ref of nodes)
+    if (!keptRefs.has(ref)) elementAt(order, ref, 'the layout of a record node').detach();
+  writeNode(root, record, order);
+  return root.toXML();
+}

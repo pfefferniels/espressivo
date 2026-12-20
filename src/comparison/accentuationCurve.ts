@@ -59,7 +59,7 @@ import type {
   AccentuationPatternRecord,
   DefRecord,
 } from '../mpm/record/document.js';
-import { numberOrNaN } from '../mpm/record/read.js';
+import { numberOrNaN } from '../fields/read.js';
 import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { bottom, valued, type Valued } from './values.js';

@@ -50,6 +50,7 @@ const LAYER_ZONES = [
     files: [
       'src/prelude/**/*.ts',
       'src/xml/**/*.ts',
+      'src/fields/**/*.ts',
       'src/music/**/*.ts',
       'src/supplementary/**/*.ts',
       'src/version.ts',
@@ -84,6 +85,31 @@ const LAYER_ZONES = [
     forbidden: ['**/mpm/**', '**/mei/**', '**/musicxml/**', '**/expression/**', '**/comparison/**'],
     typeOk: true,
     why: 'src/msm/** is L3: MPM, MEI, the expression transform and the comparison module are above it, so only `import type` may cross (RULE M1).',
+  },
+  {
+    layer: 'msmRecord',
+    files: ['src/msm/record/**/*.ts'],
+    // The MSM record and its XML adapter sit on the leaves alone, by the `record` zone's
+    // gitignore idiom: `../*` is the rest of `src/msm/`, `!../..` re-includes the source root.
+    // Verified by negative control: `../Msm.js`, `../../midi/Midi.js` and
+    // `../../mpm/names.js` error while `../../xml/XomTypes.js` and `../../fields/fields.js` pass.
+    forbidden: [
+      '../*',
+      '!../record',
+      '!../record/*',
+      '!../..',
+      '**/api/**',
+      '**/midi/**',
+      '**/mpm/**',
+      '**/mei/**',
+      '**/musicxml/**',
+      '**/expression/**',
+      '**/comparison/**',
+    ],
+    why:
+      'src/msm/record/** is the MSM record and its XML adapter, shared by the renderer, the ' +
+      'MIDI export and the facades: it imports the leaves and nothing else (ARCHITECTURE.md ' +
+      'RULE M1).',
   },
   {
     layer: 'mpm',

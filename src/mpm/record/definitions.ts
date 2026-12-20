@@ -25,8 +25,8 @@ import type {
   RubatoDefRecord,
   StyleDefRecord,
 } from './document.js';
-import { isMalformed, type Field } from './fields.js';
-import { javaDouble } from './read.js';
+import { isMalformed, type Field } from '../../fields/fields.js';
+import { javaDouble } from '../../fields/read.js';
 import { ARTICULATION_DEF_TABLE } from './tables.js';
 
 /**
