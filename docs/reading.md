@@ -152,9 +152,9 @@ Three things that walk will teach you, all worth knowing before you design aroun
 other and they show up in `getAllElements()`. Filter on `getLocalName()`; do not assume every
 entry is an instruction.
 
-**Most MPM in the wild carries no `xml:id` at all.** Of the 24 reference documents in this
-repository, 15 have zero — `@xml:id` is optional in MPM and the MEI converter only emits one
-where the source had one. A viewer whose selection model is _only_ `xml:id` will silently fail
+**Most MPM in the wild carries no `xml:id` at all.** Most of the reference documents in this
+repository have none — `@xml:id` is optional in MPM and the MEI converter only emits one where
+the source had one. A viewer whose selection model is _only_ `xml:id` will silently fail
 to select anything on those documents. Use `(container, index)` as the load-bearing locator and
 treat `xml:id` as the nicety it is; this is exactly the reasoning behind `SiteRef` in the
 expression engine, which orders its fields the same way.
@@ -266,7 +266,7 @@ md?.endDate; // the next <accentuationPattern>, or MAX_VALUE
 ```
 
 If you are computing which notes a pattern covers, the renderer's rule
-(`MetricalAccentuationMap.ts:167`) is:
+(`accentuate` in `src/mpm/render/velocity.ts`) is:
 
 ```
 covered  ⟺  date < md.endDate  AND  (md.loop  OR  date < md.startDate + patternLengthTicks)
