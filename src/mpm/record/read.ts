@@ -21,7 +21,7 @@ export function parsedNumber(field: Field<number>): number | null {
 
 /**
  * `field` as its codec decodes the attribute's text: its value, the codec's reading of a
- * malformed text, or null where absent. O(text).
+ * malformed text, or null where absent. Precondition: `codec`'s `decode` is total. O(text).
  */
 export function lenientValue<V>(codec: AttributeCodec<V>, field: Exclude<Field<V>, null>): V;
 export function lenientValue<V>(codec: AttributeCodec<V>, field: Field<V>): V | null;

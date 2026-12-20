@@ -435,9 +435,10 @@ export const DISTRIBUTION_TABLES = {
 /**
  * Every attribute any family has, each once, the `@milliseconds.date` a correlated family hands
  * its sequence over at, and the `xml:id` any element may carry: what the record reads from a
- * `distribution.*` element whatever its family, a family this port does not know included. A reader that knows the family takes only that family's fields; the adapter
- * writes a new element with {@link DISTRIBUTION_TABLES}' table for its family, in that family's
- * order, and its id last.
+ * `distribution.*` element whatever its family, a family this port does not know included. A
+ * reader that knows the family takes only that family's fields; the adapter writes a new element
+ * with {@link DISTRIBUTION_TABLES}' table for its family, in that family's order, and its id
+ * last.
  */
 export const DISTRIBUTION_FIELDS = {
   date: DATE,
@@ -539,11 +540,16 @@ export const ORNAMENT_DEF_TABLE = {
 /**
  * A frame bound as written: a number and the unit bytes after it, under the MPM v3 temporal
  * grammar (`parseTemporalText`). A v2 bound is the same with no suffix. Well formed where the
- * grammar reads the text; a reader applies its own rule to a malformed one.
+ * grammar reads the text, which is `decode`'s precondition: a v2 and a v3 frame read a malformed
+ * bound by different rules (`performedFrameOf`), so the codec has no reading of its own for one.
  */
 const TEMPORAL_CODEC: AttributeCodec<TemporalText> = {
   encode: (temporal) => `${String(temporal.value)}${temporal.suffix}`,
-  decode: (text) => parseTemporalText(text) ?? { value: NaN, suffix: '' },
+  decode: (text) => {
+    const temporal = parseTemporalText(text);
+    if (temporal === null) throw new Error(`decode of a malformed temporal value: ${text}`);
+    return temporal;
+  },
   wellFormed: (text) => parseTemporalText(text) !== null,
 };
 

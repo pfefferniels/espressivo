@@ -37,13 +37,17 @@ export interface AttributeCodec<V> {
    * attribute's absence: nothing is written, and a patch removes the attribute.
    */
   readonly encode: (value: V) => string | undefined;
-  /** The value `text` stands for. Total: a malformed number decodes to `NaN`. */
+  /**
+   * The value `text` stands for. Total, a malformed number decoding to `NaN`, unless the codec
+   * states the precondition that `text` is well formed: a domain with no lenient reading of a
+   * malformed text leaves it to the reader that holds one.
+   */
   readonly decode: (text: string) => V;
   /**
    * Whether `text` spells a value of the codec's domain; a codec without one reads every text.
-   * Every text `encode` produces for a value of the domain is well formed. `decode` is total
-   * either way, so the writer and the options reader ignore this; a reader that must tell a
-   * value from a malformed text, such as the MPM record (`src/mpm/record/`), asks it.
+   * Every text `encode` produces for a value of the domain is well formed. The options reader
+   * decodes every text, so the tables it reads hold codecs whose `decode` is total; a reader that
+   * must tell a value from a malformed text, such as the MPM record (`src/mpm/record/`), asks it.
    */
   readonly wellFormed?: (text: string) => boolean;
 }
