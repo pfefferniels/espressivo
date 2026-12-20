@@ -1,6 +1,6 @@
 {
   "--noUncheckedIndexedAccess": {
-    "tests/integration": 127,
+    "tests/integration": 120,
     "tests/mei": 10,
     "tests/midi": 45,
     "tests/mpm/elements": 70,
