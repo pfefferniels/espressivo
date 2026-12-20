@@ -1,7 +1,7 @@
 # Working in espressivo
 
 espressivo is a TypeScript port of Java meico (MEI, MSM and MPM to MIDI) that must stay
-equivalent to it, the same XML by value and the same MIDI bytes (`ARCHITECTURE.md` §1), plus an
+equivalent to it, the same XML by value and the same MIDI bytes (`docs/equivalence.md`), plus an
 MPM expression transform and an MPM comparison of its own.
 `ARCHITECTURE.md` holds the gates, the layers and the design rules, cited as `RULE <ID>`;
 `PARITY.md` holds every divergence from meico; `docs/comments.md` holds the comment rules. The

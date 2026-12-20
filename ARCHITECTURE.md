@@ -271,7 +271,7 @@ design.
 RULE E1 (output parity binds, mechanism does not). The interior reproduces meico's output,
 including which malformed elements it skips, except where `PARITY.md` records a divergence. How it
 skips may change: a read that Java logs and abandons may return a `Result` instead, provided the
-same elements are skipped and the output stays equivalent (§1).
+same elements are skipped and the output stays equivalent (`docs/equivalence.md`).
 
 RULE E2 (facade errors). The facade turns every interior failure into a thrown subclass of
 `MeicoError` and never returns `null`. The classes are `ParseError`, `EmptyDocumentError`,

@@ -131,8 +131,9 @@ any reference fixture:
 8. **The default namespace is declared once, not on every element.** `Element.toXML` emitted
    `xmlns` for every namespaced element where Java emits it only where the namespace changes,
    inflating a 2185-byte MPM to 3527. The equivalence suite had a normaliser that hid it, so
-   this fix also **deleted the normaliser** — the suite now compares raw bytes on that
-   question, and reinstating the defect turns 80 tests red.
+   this fix also **deleted the normaliser**. A namespace declaration is not part of XML by value,
+   so `tests/integration/xml-round-trip.test.ts`, which counts declarations in the serialized
+   text, is the suite that goes red when the defect is reinstated.
 
 9. **`AccentuationPatternDef.getAccentuationAt` ramps each segment to the next accentuation**,
    where a guard that can never hold (`i > size - 1`) made every segment ramp to the end of the
