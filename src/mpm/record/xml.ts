@@ -12,7 +12,7 @@
  * Reading and writing both walk it, so the two cannot disagree on what a node is.
  */
 import { Attribute, Builder, Element } from '../../xml/XomTypes.js';
-import { attributeOf, newAttribute } from '../../xml/attributes.js';
+import { attributeOf, newAttribute, newAttributeNamespace } from '../../xml/attributes.js';
 import { elementAt, err, ok, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
 import { decodeField, encodeField, nodeRef, writtenText, type NodeRef } from './fields.js';
@@ -66,8 +66,12 @@ function nameOf(attribute: Attribute): AttributeName {
   };
 }
 
-function sameName(a: AttributeName, b: AttributeName): boolean {
-  return a.qualifiedName === b.qualifiedName && a.namespaceURI === b.namespaceURI;
+/** True where `attribute` carries the name {@link newAttribute} writes `@rowName` under. O(1). */
+function writtenAs(attribute: Attribute, rowName: string): boolean {
+  return (
+    attribute.getQualifiedName() === rowName &&
+    attribute.getNamespaceURI() === newAttributeNamespace(rowName)
+  );
 }
 
 /** The attribute `name="text"`, in the namespace `name` carries. */
@@ -128,9 +132,11 @@ function readNode(element: Element, schema: Schema, reading: Reading): NodePrope
     node[key] = decodeField(row.codec, found?.getValue() ?? null);
     if (found === null) continue;
     read.push(found);
-    const name = nameOf(found);
-    if (ref !== null && !sameName(name, nameOf(newAttribute(row.name, ''))))
-      reading.names.set(ref, new Map([...(reading.names.get(ref) ?? []), [row.name, name]]));
+    if (ref !== null && !writtenAs(found, row.name))
+      reading.names.set(
+        ref,
+        new Map([...(reading.names.get(ref) ?? []), [row.name, nameOf(found)]]),
+      );
   }
   for (const attribute of read) element.removeAttribute(attribute);
   for (const slot of schema.slots) {

@@ -65,11 +65,18 @@ export function attributeTextOf(element: Element, name: string): string | null {
   return existing === null ? null : existing.getValue();
 }
 
-/** A new attribute `name="text"`, in the XML namespace where `name` is `xml:id`. */
+/** The namespace {@link newAttribute} puts `@name` in: XML's for `xml:id`, none otherwise. */
+export function newAttributeNamespace(name: string): string {
+  return name === 'xml:id' ? XML_NAMESPACE : '';
+}
+
+/**
+ * A new attribute `name="text"`, in {@link newAttributeNamespace}'s namespace. Postcondition: its
+ * qualified name is `name`.
+ */
 export function newAttribute(name: string, text: string): Attribute {
-  return name === 'xml:id'
-    ? new Attribute('xml:id', XML_NAMESPACE, text)
-    : new Attribute(name, text);
+  const namespace = newAttributeNamespace(name);
+  return namespace === '' ? new Attribute(name, text) : new Attribute(name, namespace, text);
 }
 
 /**
