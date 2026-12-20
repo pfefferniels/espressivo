@@ -348,7 +348,7 @@ function asProviderParameter(value: number | null): number {
  * `seed` is the derived `options.seed` (RULE F7), null when the caller supplied none. It is
  * applied **here**, before the series holds anything, because `setSeed` clears the series and
  * for the two correlated families and a list the series is the values themselves — see
- * {@link ImprecisionMap.renderImprecisionToMap}. A list is left unseeded: it indexes its
+ * {@link ImprecisionMap.renderImprecision}. A list is left unseeded: it indexes its
  * measurements and draws no random number at all.
  *
  * Exported for the tests rather than for callers: six transcriptions of six positional factory
@@ -549,7 +549,7 @@ export function resolveTimingBasis(distribution: Distribution, isTimingDomain: b
  * There is one map per **domain**, and the domain is encoded in the element's own local
  * name (`imprecisionMap.timing`, `.dynamics`, `.toneduration`, `.tuning`), not in an
  * attribute. Each domain perturbs a different attribute, which is why
- * {@link renderImprecisionToMap} switches on it in two places: once to pick the source
+ * {@link renderImprecision} switches on it in two places: once to pick the source
  * attribute and once to decide whether the result needs clamping.
  *
  * RANDOMNESS CONTRACT — read before changing anything in this file.
@@ -854,7 +854,7 @@ export class ImprecisionMap extends GenericMap {
    * distribution.
    *
    * The three ways this can fail are three different things, and
-   * {@link renderImprecisionToMap} treats them differently, which is why they are named arms
+   * {@link renderImprecision} treats them differently, which is why they are named arms
    * of {@link DistributionEntryProblem} rather than one `null`. The predecessor a correlated
    * distribution hands over from is carried past a `notADistribution` entry unchanged, but is
    * *replaced* by an `unknownFamily` one.

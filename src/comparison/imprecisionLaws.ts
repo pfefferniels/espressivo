@@ -359,8 +359,9 @@ function coerced(reading: NumericReading): number {
  * CLEARS `series` — and `series` is not a cache:
  *
  * - For the two CORRELATED families it holds the walk's current value.
- *   `renderImprecisionToMap` calls `providerFor`, whose `applyHandover` seeds it, and only
- *   THEN calls `setSeed`, so the next draw reads `series[series.length − 1]` on an empty array.
+ *   `ImprecisionMap.renderImprecision` calls `providerFor`, whose `applyHandover` seeds it,
+ *   and only THEN calls `setSeed`, so the next draw reads `series[series.length − 1]` on an
+ *   empty array.
  * - For `distribution.list` it holds the LIST ITSELF
  *   (`createRandomNumberProvider_distributionList` assigns `series = [...list]`), so clearing
  *   it leaves `series[i % 0]` = `series[NaN]` = `undefined`.
