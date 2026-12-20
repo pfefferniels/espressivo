@@ -43,7 +43,7 @@ import {
   type ScaleSpace,
   type ScaleSpaceTag,
 } from './transforms.js';
-import type { LevelDomain } from '../mpm/read/styleScope.js';
+import type { LevelDomain } from '../mpm/record/view.js';
 
 /**
  * the fifteen user-facing dimensions (the v2 set), and the vocabulary the validator
@@ -951,7 +951,7 @@ export const LEVEL_MAPS: Readonly<Record<LevelDomain, string>> = {
   dynamics: DYNAMICS_MAP,
 };
 
-export const LEVEL_ELEMENTS: Readonly<Record<LevelDomain, string>> = {
+export const LEVEL_ELEMENTS: Readonly<Record<LevelDomain, 'tempo' | 'dynamics'>> = {
   tempo: 'tempo',
   dynamics: 'dynamics',
 };
@@ -973,7 +973,6 @@ export const LEVEL_DIMENSIONS: Readonly<Record<LevelDomain, ExpressionDimension>
 /** Where `accentuationPattern@scale`'s velocity estimate reads its anchors. */
 export const ACCENTUATION_STYLE_COLLECTION = METRICAL_ACCENTUATION_STYLE;
 export const ACCENTUATION_DEF_ELEMENT = 'accentuationPatternDef';
-export const ACCENTUATION_ANCHOR_ELEMENT = 'accentuation';
 
 /** Where the ornament dimensions' defs live, and which `<ornament>` map references them. */
 export const ORNAMENT_STYLE_COLLECTION = ORNAMENTATION_STYLE;

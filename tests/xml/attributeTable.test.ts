@@ -55,7 +55,7 @@ describe('readAttributes', () => {
     const samples: readonly Probe[] = [
       { at: 0, level: 1 },
       { at: 720, level: 'Allegro', target: 92.5, id: 'p2' },
-      { at: 1.5, level: '120.0', target: '1e2' },
+      { at: 1.5, level: 1e21, target: '120bpm' },
     ];
     for (const sample of samples) {
       const read = readAttributes(written(sample), PROBE);
@@ -207,9 +207,17 @@ describe('the codecs', () => {
     expect(e.toXML()).toBe('<flag />');
   });
 
-  it('read a number-or-name as a number only where that number spells the text', () => {
-    expect(NUMBER_OR_STRING_CODEC.decode('120')).toBe(120);
-    for (const text of ['Allegro', '120.0', '1e2', 'NaN', ''])
+  it('read a number-or-name as a number wherever Java reads one, in any spelling', () => {
+    for (const [text, value] of [
+      ['120', 120],
+      ['120.0', 120],
+      ['1.2E2', 120],
+      ['1e+21', 1e21],
+      ['NaN', NaN],
+      ['-Infinity', -Infinity],
+    ] as const)
+      expect(NUMBER_OR_STRING_CODEC.decode(text)).toBe(value);
+    for (const text of ['Allegro', '120bpm', '0x10', ''])
       expect(NUMBER_OR_STRING_CODEC.decode(text)).toBe(text);
   });
 });

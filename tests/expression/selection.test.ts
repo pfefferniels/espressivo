@@ -11,7 +11,8 @@
  * no longer supports.
  */
 import { describe, it, expect } from 'vitest';
-import { parseMpmRoot } from '../../src/mpm/read/mpmDocument.js';
+import { documentElements } from '../../src/mpm/record/xml.js';
+import { readDocument } from './applierFixtures.js';
 import { REGISTRY_ROWS, EXPRESSION_DIMENSIONS } from '../../src/expression/registry.js';
 import {
   SELECTABLE_IMPRECISION_MAPS,
@@ -30,7 +31,10 @@ function document(dated: string, header = ''): string {
   );
 }
 
-const resolve = (text: string, ids: readonly string[]) => resolveSelection(parseMpmRoot(text), ids);
+const resolve = (text: string, ids: readonly string[]) => {
+  const { record, layout } = readDocument(text);
+  return resolveSelection(documentElements(record, layout), ids);
+};
 
 /**
  * One instruction of every selectable type, each with an id, plus the three types that must

@@ -27,8 +27,9 @@
  *   `<distribution.list>` is what spares the domain — the whole list is one atomic group.
  */
 import { IMPRECISION_MAP } from '../mpm/names.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
+import type { NodeRef } from '../mpm/record/fields.js';
+import type { DocumentElement } from '../mpm/record/xml.js';
+import { elementAt } from '../prelude/index.js';
 import {
   DISTRIBUTION_ELEMENTS,
   EXPRESSION_DIMENSIONS,
@@ -37,9 +38,9 @@ import {
 } from './registry.js';
 
 /**
- * The mapping table, minus the distribution family. Element LOCAL names, because
- * that is what the document carries once `Element.wrap` has dropped the namespace prefix — the
- * same reading `mpmTree.ts` indexes maps by.
+ * The mapping table, minus the distribution family. Element LOCAL names, because that is what
+ * the document carries once the namespace prefix is dropped — the same reading the record
+ * indexes maps by.
  */
 const TYPE_DIMENSIONS: ReadonlyMap<string, readonly ExpressionDimension[]> = new Map<
   string,
@@ -118,17 +119,18 @@ export interface Selection {
   readonly spared: readonly ExpressionDimension[];
 }
 
-/** An element and the map that decides what it means — the pair the table is keyed on. */
+/** An element's local name and the map that decides what it means — what the table is keyed on. */
 interface Located {
-  readonly element: Element;
+  readonly localName: string;
   /** The nearest enclosing `imprecisionMap.*`, or null outside one. */
   readonly imprecisionMap: string | null;
 }
 
 /**
- * Resolve every id against the raw tree and map what it found onto dimensions.
+ * Resolve every id against the document's elements and map what it found onto dimensions.
  *
- * `performances`, when given, is the run's selected `<performance>` elements, and an id is
+ * `elements` is every element of the document, as `documentElements` lists them.
+ * `performances`, when given, is the refs of the run's selected `<performance>`s, and an id is
  * looked for only inside them: an id naming a `<tempo>` in a performance the run does not
  * touch is `unresolved`, because sparing a dimension on its account would let an element the
  * run never reads decide the factor vector. Without it the whole document is searched, and an
@@ -144,12 +146,12 @@ interface Located {
  * Complexity: one walk of the searched subtrees.
  */
 export function resolveSelection(
-  root: Element,
+  elements: readonly DocumentElement[],
   ids: readonly string[],
-  performances: readonly Element[] | null = null,
+  performances: readonly NodeRef[] | null = null,
 ): Selection {
   const wanted = [...new Set(ids)];
-  const found = locateIds(performances ?? root.getChildElements().toArray(), new Set(wanted));
+  const found = locateIds(elements, performances, new Set(wanted));
   const searched = performances === null ? 'the document' : 'the selected performance';
 
   const outcomes = wanted.map((id): ResolvedSelection | SelectionOffender => {
@@ -162,7 +164,7 @@ export function resolveSelection(
         detail: `no element in ${searched} carries xml:id ${JSON.stringify(id)}`,
       };
     }
-    const element = located.element.getLocalName();
+    const element = located.localName;
     const dimensions = dimensionsOf(located);
     return dimensions.length === 0
       ? { id, kind: 'unmappable', element, detail: unmappableDetail(id, located) }
@@ -179,7 +181,7 @@ function isOffender(outcome: ResolvedSelection | SelectionOffender): outcome is 
 
 /** the table applied to one located element; empty when the type governs nothing. */
 function dimensionsOf(located: Located): readonly ExpressionDimension[] {
-  const localName = located.element.getLocalName();
+  const localName = located.localName;
   if (DISTRIBUTION_TYPES.has(localName)) {
     const dimension =
       located.imprecisionMap === null
@@ -192,7 +194,7 @@ function dimensionsOf(located: Located): readonly ExpressionDimension[] {
 
 /** The reason an `unmappable` id is unmappable, which for a distribution is its map. */
 function unmappableDetail(id: string, located: Located): string {
-  const localName = located.element.getLocalName();
+  const localName = located.localName;
   const where = located.imprecisionMap === null ? '' : ` inside <${located.imprecisionMap}>`;
   return (
     `xml:id ${JSON.stringify(id)} is on <${localName}>${where}, which governs no exaggeration ` +
@@ -208,27 +210,36 @@ function unionOfDimensions(resolved: readonly ResolvedSelection[]): readonly Exp
 }
 
 /**
- * One pre-order walk over `subtrees` for all the ids at once, carrying the enclosing
- * imprecision map down. Each subtree's root is a candidate itself.
- *
- * `getChildElements` rather than `Element.query`, which serializes the subtree with `toXML()`,
- * re-parses it and maps hits back by child-index path, so the prototype's per-id
- * `//*[@xml:id='…']` is O(document) per selected instruction. First in document order wins, so
- * the walk never overwrites an entry. Complexity: O(elements in `subtrees`).
+ * One walk over `elements` in document order for all the ids at once, carrying the enclosing
+ * imprecision map down. The searched subtrees are those of `performances`, each root a
+ * candidate itself, or without them those of the root's children. First in document order
+ * wins, so the walk never overwrites an entry. Precondition: each element's parent precedes it.
+ * Complexity: O(elements).
  */
 function locateIds(
-  subtrees: readonly Element[],
+  elements: readonly DocumentElement[],
+  performances: readonly NodeRef[] | null,
   wanted: ReadonlySet<string>,
 ): ReadonlyMap<string, Located> {
+  const selected = performances === null ? null : new Set(performances);
   const found = new Map<string, Located>();
-  const visit = (element: Element, enclosingMap: string | null): void => {
-    const id = attribute('id', element)?.getValue() ?? null;
-    if (id !== null && wanted.has(id) && !found.has(id))
-      found.set(id, { element, imprecisionMap: enclosingMap });
-    const localName = element.getLocalName();
-    const imprecisionMap = localName.startsWith(`${IMPRECISION_MAP}.`) ? localName : enclosingMap;
-    for (const child of element.getChildElements()) visit(child, imprecisionMap);
-  };
-  for (const subtree of subtrees) visit(subtree, null);
+  // Per element, by its position: whether it is searched, and the map its children are inside.
+  const scan: { readonly searched: boolean; readonly mapInside: string | null }[] = [];
+  for (const element of elements) {
+    const parent = element.parent === null ? null : elementAt(scan, element.parent, 'a parent');
+    const enclosingMap = parent === null ? null : parent.mapInside;
+    const searched =
+      parent !== null &&
+      (selected === null || (element.ref !== null && selected.has(element.ref)) || parent.searched);
+    scan.push({
+      searched,
+      mapInside: element.localName.startsWith(`${IMPRECISION_MAP}.`)
+        ? element.localName
+        : enclosingMap,
+    });
+    const id = element.id;
+    if (searched && id !== null && wanted.has(id) && !found.has(id))
+      found.set(id, { localName: element.localName, imprecisionMap: enclosingMap });
+  }
   return found;
 }

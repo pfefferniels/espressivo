@@ -5,7 +5,7 @@
  * finds a node's field by it.
  */
 import { isMapName, isStyleCollectionName } from '../names.js';
-import { isMalformed, type Field, type NodeRef } from './fields.js';
+import { writtenText, type Field, type NodeRef } from './fields.js';
 import type { RecordNode } from './document.js';
 import {
   ACCENTUATION_PATTERN_DEF_TABLE,
@@ -313,10 +313,9 @@ export function attributeField(node: RecordNode, attribute: string): Field<unkno
 }
 
 /**
- * The text of the attribute named `attribute` that `node` holds a field for: a malformed text as
- * read, and a value as its codec spells it, or as `String` spells a value the codec writes as no
- * attribute (`0`, `false`, `''`). Null where the field is absent and where the node's kind has
- * no row for the attribute.
+ * The text of the attribute named `attribute` that `node` holds a field for, as `writeMpm` writes
+ * it (`writtenText`): a malformed text as read, and a value in its codec's spelling. Null where
+ * the field is absent and where the node's kind has no row for the attribute.
  */
 export function attributeText(node: RecordNode, attribute: string): string | null {
   // Sound: as in `attributeField`.
@@ -324,8 +323,65 @@ export function attributeText(node: RecordNode, attribute: string): string | nul
   const found = rowOf(properties, attribute);
   if (found === undefined) return null;
   const [key, row] = found;
-  const field = properties[key];
-  if (field === null || field === undefined) return null;
-  if (isMalformed(field)) return field.malformed;
-  return row.codec.encode(field) ?? String(field);
+  return writtenText(row.codec, properties[key] as never) ?? null;
+}
+
+/** Every node under `node` that carries a ref, `node` included, by its ref. O(nodes). */
+export function nodesByRef(node: RecordNode): ReadonlyMap<NodeRef, RecordNode> {
+  const found = new Map<NodeRef, RecordNode>();
+  const visit = (properties: NodeProperties): void => {
+    // Sound: every node of a record is a record node.
+    if (properties.ref !== null) found.set(properties.ref, properties as unknown as RecordNode);
+    for (const slot of schemaOf(properties).slots) slotNodes(properties, slot).forEach(visit);
+  };
+  // Sound: as in `attributeField`.
+  visit(node as unknown as NodeProperties);
+  return found;
+}
+
+/** One field to put in place: the node's ref, the attribute's name, and the field. */
+export interface FieldChange {
+  readonly ref: NodeRef;
+  /** The attribute's qualified name, as {@link attributeField} takes it. */
+  readonly attribute: string;
+  readonly field: Field<unknown>;
+}
+
+/**
+ * `node` with each change's field in place of the one the node with its ref holds, sharing every
+ * node no change reaches.
+ *
+ * Preconditions: each change names a ref `node`'s tree holds, on a node whose kind has a row for
+ * the attribute, holding a field of that row's domain; no two changes name the same attribute of
+ * the same node. Postcondition: {@link attributeField} of each changed node answers the change's
+ * field, and every other field, node and slot is as in `node`. O(nodes + changes).
+ */
+export function withFields<T extends RecordNode>(node: T, changes: readonly FieldChange[]): T {
+  if (changes.length === 0) return node;
+  const byRef = new Map<NodeRef, FieldChange[]>();
+  for (const change of changes) byRef.set(change.ref, [...(byRef.get(change.ref) ?? []), change]);
+  const reached = new Set<NodeRef>();
+  const rebuild = (properties: NodeProperties): NodeProperties => {
+    const own = properties.ref === null ? undefined : byRef.get(properties.ref);
+    if (own !== undefined && properties.ref !== null) reached.add(properties.ref);
+    const changed: Record<string, unknown> = {};
+    for (const { attribute, field } of own ?? []) {
+      const found = rowOf(properties, attribute);
+      if (found === undefined)
+        throw new Error(`a ${properties.kind} has no attribute ${attribute}`);
+      changed[found[0]] = field;
+    }
+    for (const slot of schemaOf(properties).slots) {
+      const children = slotNodes(properties, slot);
+      const rebuilt = children.map(rebuild);
+      if (rebuilt.some((child, index) => child !== children[index]))
+        changed[slot.key] = slot.single ? (rebuilt[0] ?? null) : rebuilt;
+    }
+    return Object.keys(changed).length === 0 ? properties : { ...properties, ...changed };
+  };
+  // Sound: as in `attributeField`; a rebuilt node keeps its kind, and each key its type.
+  const rebuilt = rebuild(node as unknown as NodeProperties) as unknown as T;
+  const missing = [...byRef.keys()].find((ref) => !reached.has(ref));
+  if (missing !== undefined) throw new Error(`no node of the record has ref ${String(missing)}`);
+  return rebuilt;
 }

@@ -30,15 +30,25 @@
  * center down; it costs nothing expressively, since a pair's log-difference scales by exactly `s`
  * whatever the center is.
  *
- * Style resolution goes through `styleScope.resolveLevel`, which shadows a whole `styleDef`
+ * Style resolution goes through the record view's `resolveLevel`, which shadows a whole `styleDef`
  * rather than merging defs, so a part that redeclares a `styleDef` keeps the global defs out of
  * the population on its account.
  */
-import type { Element } from '../xml/XomTypes.js';
 import { filterMap, groupBy, head, mapErr, type Result } from '../prelude/index.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
+import type {
+  DynamicsDefRecord,
+  DynamicsRecord,
+  StyleDefRecord,
+  TempoDefRecord,
+  TempoRecord,
+} from '../mpm/record/document.js';
+import {
+  resolveLevel,
+  type LevelDomain,
+  type LevelReading,
+  type PerformanceView,
+} from '../mpm/record/view.js';
 import { editTo } from './edits.js';
-import { readNumber, type AttributeReader } from '../mpm/read/attributes.js';
 import {
   CLAMPED,
   NO_FINDINGS,
@@ -51,7 +61,6 @@ import {
   type Findings,
 } from './findings.js';
 import { clampIntoRange, gateAndTransform } from './gate.js';
-import type { PerformanceView } from '../mpm/read/mpmTree.js';
 import type { ResolvedOptions } from './options.js';
 import {
   LEVEL_ATTRIBUTES,
@@ -64,10 +73,22 @@ import {
   type ExpressionDimension,
   type RegistryRow,
 } from './registry.js';
-import { defSiteRef, instructionSiteRef, type SiteRef } from './siteRef.js';
-import { resolveLevel, type LevelDomain, type LevelReading } from '../mpm/read/styleScope.js';
+import { defSiteRef, instructionSiteRef, type DocumentSites, type SiteRef } from './siteRef.js';
 import { geometricMean } from './transforms.js';
-import { instructionsOf, requireRow, type InstructionSite } from './walk.js';
+import {
+  instructionsOf,
+  isPresent,
+  readNumber,
+  requireRow,
+  textAt,
+  type InstructionSite,
+} from './walk.js';
+
+/** A level instruction: a `<tempo>` or a `<dynamics>`. */
+type LevelInstruction = TempoRecord | DynamicsRecord;
+
+/** A level definition: a `<tempoDef>` or a `<dynamicsDef>`. */
+type LevelDefRecord = TempoDefRecord | DynamicsDefRecord;
 
 /**
  * The quarter-note normalization of a `<tempo>`: raw `bpm` values with different `@beatLength`
@@ -94,7 +115,7 @@ export interface LevelPlan {
 }
 
 /**
- * Plan one level dimension over one performance, reading the document through `read`.
+ * Plan one level dimension over one performance.
  *
  * The returned center is echoed in the report so a caller can pass it back through
  * `options.center` and recover exact composition under clamping, which is P2's only remedy
@@ -106,10 +127,10 @@ export function planLevelDimension(
   performance: PerformanceView,
   factor: number,
   options: ResolvedOptions,
-  read: AttributeReader,
+  sites: DocumentSites,
 ): LevelPlan {
   const vocabulary = levelVocabulary(domain);
-  const context: LevelContext = { vocabulary, performance, factor, options, read };
+  const context: LevelContext = { vocabulary, performance, factor, options, sites };
   const classified = classifyInstructions(context);
   const defs = classifyDefs(context, classified.instructions);
   const found = combine(classified.findings, defs.findings);
@@ -140,7 +161,7 @@ interface LevelVocabulary {
   readonly domain: LevelDomain;
   readonly dimension: ExpressionDimension;
   readonly mapName: string;
-  readonly elementName: string;
+  readonly elementName: 'tempo' | 'dynamics';
   readonly levelAttribute: string;
   readonly levelRow: RegistryRow;
   readonly targetRow: RegistryRow;
@@ -168,7 +189,7 @@ interface LevelContext {
   readonly performance: PerformanceView;
   readonly factor: number;
   readonly options: ResolvedOptions;
-  readonly read: AttributeReader;
+  readonly sites: DocumentSites;
 }
 
 /** One level attribute of one instruction, classified. */
@@ -183,7 +204,7 @@ interface Endpoint {
 
 /** One `<tempo>` or `<dynamics>` carrying at least one level attribute. */
 interface Instruction {
-  readonly site: InstructionSite;
+  readonly site: InstructionSite<LevelInstruction>;
   /** `beatLength · 4` for tempo, 1 for dynamics. */
   readonly normalization: number;
   readonly level: Endpoint | null;
@@ -192,8 +213,8 @@ interface Instruction {
 
 /** One `<tempoDef>`/`<dynamicsDef>` reached from at least one level string. */
 interface LevelDef {
-  readonly def: Element;
-  readonly styleDef: Element;
+  readonly def: LevelDefRecord;
+  readonly styleDef: StyleDefRecord;
   readonly value: number;
   readonly site: SiteRef;
   /** The normalization of the first referencing instruction — the only one when admitted. */
@@ -232,14 +253,14 @@ function classifyInstructions(context: LevelContext): {
 
 function classifyInstruction(
   context: LevelContext,
-  site: InstructionSite,
+  site: InstructionSite<LevelInstruction>,
 ): { readonly instruction: Instruction | null; readonly findings: Findings } {
-  const { vocabulary, read } = context;
+  const { vocabulary, sites } = context;
   const { environment, mapName, entry } = site;
   const beatLengthSite = (): SiteRef =>
-    instructionSiteRef(environment, mapName, entry, TEMPO_BEAT_LENGTH_ATTRIBUTE);
+    instructionSiteRef(sites, environment, mapName, entry, TEMPO_BEAT_LENGTH_ATTRIBUTE);
 
-  const normalization = instructionNormalization(vocabulary.domain, entry.element, read);
+  const normalization = instructionNormalization(vocabulary.domain, site.instruction);
   if (normalization === null) {
     // The renderer skips a `<tempo>` without `@beatLength` entirely, so every attribute on it
     // is inert, its transition target included.
@@ -305,23 +326,22 @@ function classifyInstruction(
 /** One level attribute, resolved and admitted or set aside; null when it is absent. */
 function classifyEndpoint(
   context: LevelContext,
-  site: InstructionSite,
+  site: InstructionSite<LevelInstruction>,
   row: RegistryRow,
   attribute: string,
   normalization: number,
 ): { readonly endpoint: Endpoint; readonly findings: Findings } | null {
-  const { vocabulary, performance, read } = context;
-  const raw = read(site.entry.element, attribute);
+  const { vocabulary, performance, sites } = context;
+  const raw = textAt(site.instruction, attribute);
   if (raw === null) return null;
 
-  const siteRef = instructionSiteRef(site.environment, site.mapName, site.entry, attribute);
+  const siteRef = instructionSiteRef(sites, site.environment, site.mapName, site.entry, attribute);
   const reading = resolveLevel(
     raw,
     vocabulary.domain,
     site.styleName,
     site.environment,
     performance.global,
-    read,
   );
   const endpoint = (admitted: boolean): Endpoint => ({
     row,
@@ -375,12 +395,11 @@ function classifyEndpoint(
 /** `beatLength · 4` for tempo, 1 for dynamics; null when a `<tempo>` has no `@beatLength`. */
 function instructionNormalization(
   domain: LevelDomain,
-  element: Element,
-  read: AttributeReader,
+  instruction: LevelInstruction,
 ): number | null {
   if (domain === 'dynamics') return NO_NORMALIZATION;
-  if (read(element, TEMPO_BEAT_LENGTH_ATTRIBUTE) === null) return null;
-  return readNumber(read, element, TEMPO_BEAT_LENGTH_ATTRIBUTE) * QUARTER_NOTES_PER_WHOLE;
+  if (!isPresent(instruction, TEMPO_BEAT_LENGTH_ATTRIBUTE)) return null;
+  return readNumber(instruction, TEMPO_BEAT_LENGTH_ATTRIBUTE) * QUARTER_NOTES_PER_WHOLE;
 }
 
 /**
@@ -414,6 +433,7 @@ function classifyDefs(
       const { reading } = head(group);
       const normalizations = [...new Set(group.map((reference) => reference.normalization))];
       const site = defSiteRef(
+        context.sites,
         reading.environment,
         LEVEL_STYLE_COLLECTIONS[vocabulary.domain],
         reading.styleDef,
@@ -503,7 +523,7 @@ function planGlobalScope(
   defs: readonly LevelDef[],
   classified: Findings,
 ): LevelPlan {
-  const { vocabulary, options, read } = context;
+  const { vocabulary, options } = context;
   const population = levelPopulation(instructions, defs);
   const override = options.center[vocabulary.domain];
   const computed = override === undefined ? centerOf(vocabulary.dimension, population) : null;
@@ -543,10 +563,7 @@ function planGlobalScope(
         ),
       );
     }
-    return combine(
-      counted('transformed'),
-      edited(editTo(read, plan.def.def, 'value', plan.planned)),
-    );
+    return combine(counted('transformed'), edited(editTo(plan.def.def, 'value', plan.planned)));
   });
   const instructionEdits = planned.map((plan, index) =>
     closure.refusedPairs.has(index)
@@ -559,8 +576,7 @@ function planGlobalScope(
                   counted('transformed'),
                   edited(
                     editTo(
-                      read,
-                      plan.instruction.site.entry.element,
+                      plan.instruction.site.instruction,
                       endpoint.endpoint.attribute,
                       endpoint.write,
                     ),
@@ -673,7 +689,7 @@ function planDef(
 function planInstruction(
   context: LevelContext,
   instruction: Instruction,
-  plannedDefs: ReadonlyMap<Element, PlannedDef>,
+  plannedDefs: ReadonlyMap<LevelDefRecord, PlannedDef>,
   center: number,
 ): { readonly plan: PlannedInstruction; readonly findings: Findings } {
   const plan = (endpoint: Endpoint | null) =>
@@ -694,7 +710,7 @@ function planEndpoint(
   context: LevelContext,
   instruction: Instruction,
   endpoint: Endpoint,
-  plannedDefs: ReadonlyMap<Element, PlannedDef>,
+  plannedDefs: ReadonlyMap<LevelDefRecord, PlannedDef>,
   center: number,
 ): { readonly plan: PlannedEndpoint; readonly findings: Findings } {
   const unmoved = { endpoint, live: false, after: endpoint.reading.value, write: null };
@@ -754,7 +770,7 @@ function refusalClosure(
   instructions: readonly PlannedInstruction[],
 ): {
   readonly refusedPairs: ReadonlySet<number>;
-  readonly refusedDefs: ReadonlySet<Element>;
+  readonly refusedDefs: ReadonlySet<LevelDefRecord>;
   readonly findings: Findings;
 } {
   const livePairs = filterMap(instructions, ({ level, target }, index) =>
@@ -827,7 +843,7 @@ function refusalClosure(
 }
 
 /** The `<tempoDef>`/`<dynamicsDef>` elements a pair's endpoints resolve through. */
-function defsNamedBy(level: PlannedEndpoint, target: PlannedEndpoint): readonly Element[] {
+function defsNamedBy(level: PlannedEndpoint, target: PlannedEndpoint): readonly LevelDefRecord[] {
   return filterMap([level, target], ({ endpoint }) =>
     endpoint.reading.kind === 'def' ? endpoint.reading.def : null,
   );
@@ -901,7 +917,7 @@ function mergedLevels(
 }
 
 function defName(def: LevelDef): string {
-  return readAttributeValue(def.def, 'name') ?? '';
+  return def.def.name ?? '';
 }
 
 /** Every unordered pair `[xs[i], xs[j]]` with `i < j`, in that order. O(n²). */
@@ -973,7 +989,7 @@ function planGesturePair(
   context: LevelContext,
   instruction: Instruction,
 ): { readonly findings: Findings; readonly committedTarget: number | null } {
-  const { vocabulary, factor, read } = context;
+  const { vocabulary, factor } = context;
   const { dimension } = vocabulary;
   const { level, target, normalization } = instruction;
   const notWritten = (findings: Findings) => ({ findings, committedTarget: null });
@@ -1069,14 +1085,14 @@ function planGesturePair(
       ),
     );
   }
-  const element = instruction.site.entry.element;
+  const node = instruction.site.instruction;
   return {
     findings: combine(
       planned,
       counted('transformed'),
-      edited(editTo(read, element, level.attribute, levelPlan.value)),
+      edited(editTo(node, level.attribute, levelPlan.value)),
       counted('transformed'),
-      edited(editTo(read, element, target.attribute, targetPlan.value)),
+      edited(editTo(node, target.attribute, targetPlan.value)),
     ),
     committedTarget: targetPlan.value,
   };
@@ -1152,7 +1168,7 @@ function moveEndMarkerDuplicate(
   if (!Number.isFinite(moved)) return NO_FINDINGS;
   return combine(
     counted('transformed'),
-    edited(editTo(context.read, duplicate.site.entry.element, level.attribute, moved)),
+    edited(editTo(duplicate.site.instruction, level.attribute, moved)),
     noted(
       'end-marker-moved',
       dimension,

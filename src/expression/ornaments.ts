@@ -3,7 +3,6 @@
  * spacing exponent) and `ornamentDynamics` (the gradient endpoints). All three write into the
  * children of an `<ornamentDef>`, never into the `<ornament>` instructions that name it.
  */
-import type { Element } from '../xml/XomTypes.js';
 import {
   andThen,
   err,
@@ -17,12 +16,19 @@ import {
   type Result,
 } from '../prelude/index.js';
 import { editTo } from './edits.js';
+import { ABSENT_ORNAMENT_SCALE, type OrnamentTransformerName } from '../mpm/read/ornament.js';
+import type {
+  DynamicsGradientRecord,
+  OrnamentDefRecord,
+  TemporalSpreadRecord,
+} from '../mpm/record/document.js';
 import {
-  ABSENT_ORNAMENT_SCALE,
-  performedTransformer,
-  readOrnamentScale,
-  type OrnamentTransformerName,
-} from '../mpm/read/ornament.js';
+  frameOf,
+  ornamentScaleOf,
+  performedGradientOf,
+  performedSpreadOf,
+} from '../mpm/record/ornament.js';
+import { findStyleDef } from '../mpm/record/view.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -40,7 +46,6 @@ import {
   FRAME_OFFSET_ATTRIBUTE,
   FRAME_START_ATTRIBUTE,
   FRAME_TIME_UNIT_ATTRIBUTE,
-  readFrame,
   type Frame,
   type FrameBound,
   type FrameRefusal,
@@ -58,46 +63,62 @@ import {
   type ExpressionDimension,
 } from './registry.js';
 import { siteRefOf, type SiteRef } from './siteRef.js';
-import { findStyleDef } from '../mpm/read/styleScope.js';
 import {
   defsOf,
   findNamedDef,
   instructionsOf,
+  isPresent,
   planScalar,
   requireRow,
   scalarSiteFindings,
+  textAt,
   unparameterizedSpaceOf,
   type PlanContext,
 } from './walk.js';
 
+/** The record node of each transformer kind. */
+interface Transformers {
+  readonly temporalSpread: TemporalSpreadRecord;
+  readonly dynamicsGradient: DynamicsGradientRecord;
+}
+
+/** Each transformer kind's children of an `<ornamentDef>`, and the one the renderer performs. */
+const TRANSFORMERS: {
+  readonly [C in OrnamentTransformerName]: {
+    readonly all: (def: OrnamentDefRecord) => readonly Transformers[C][];
+    readonly performed: (def: OrnamentDefRecord) => Transformers[C] | null;
+  };
+} = {
+  temporalSpread: { all: (def) => def.temporalSpreads, performed: performedSpreadOf },
+  dynamicsGradient: { all: (def) => def.dynamicsGradients, performed: performedGradientOf },
+};
+
 /** One child of an `<ornamentDef>`, with the factory for its sites. */
-interface OrnamentChild {
-  readonly ornamentDef: Element;
-  readonly element: Element;
-  /** Whether the renderer performs it: the last child of its name ({@link performedTransformer}). */
+interface OrnamentChild<C extends OrnamentTransformerName> {
+  readonly ornamentDef: OrnamentDefRecord;
+  readonly node: Transformers[C];
+  /** Whether the renderer performs it: the last child of its name (`performedSpreadOf`). */
   readonly performed: boolean;
   readonly siteFor: (attribute: string) => SiteRef;
 }
 
 /** Every `<childName>` of every `<ornamentDef>` in the performance, in walk order. */
-function ornamentChildren(
+function ornamentChildren<C extends OrnamentTransformerName>(
   context: PlanContext,
-  childName: OrnamentTransformerName,
-): readonly OrnamentChild[] {
+  childName: C,
+): readonly OrnamentChild<C>[] {
+  const transformers = TRANSFORMERS[childName];
   return defsOf(context.performance, ORNAMENT_STYLE_COLLECTION, ORNAMENT_DEF_ELEMENT).flatMap(
     ({ environment, container, def: ornamentDef }) => {
-      const label = `${container}/${context.read(ornamentDef, 'name') ?? ''}`;
-      const performed = performedTransformer(ornamentDef, childName);
-      return ornamentDef
-        .getChildElements(childName)
-        .toArray()
-        .map((element) => ({
-          ornamentDef,
-          element,
-          performed: element === performed,
-          siteFor: (attribute: string) =>
-            siteRefOf(environment, label, ornamentDef, element, attribute),
-        }));
+      const label = `${container}/${ornamentDef.name ?? ''}`;
+      const performed = transformers.performed(ornamentDef);
+      return transformers.all(ornamentDef).map((node) => ({
+        ornamentDef,
+        node,
+        performed: node === performed,
+        siteFor: (attribute: string) =>
+          siteRefOf(context.sites, environment, label, ornamentDef, node, attribute),
+      }));
     },
   );
 }
@@ -111,17 +132,15 @@ function ornamentChildren(
  * counted inert, with a `transformer-shadowed` note at the first attribute of `dimension` it
  * carries, and is silent when it carries none.
  */
-function planPerformedChildren(
+function planPerformedChildren<C extends OrnamentTransformerName>(
   context: PlanContext,
-  childName: OrnamentTransformerName,
+  childName: C,
   dimension: ExpressionDimension,
-  plan: (child: OrnamentChild) => Findings,
+  plan: (child: OrnamentChild<C>) => Findings,
 ): readonly Findings[] {
   return ornamentChildren(context, childName).map((child) => {
     if (child.performed) return plan(child);
-    const carried = rowsOf(dimension).find(
-      (row) => context.read(child.element, row.attribute) !== null,
-    );
+    const carried = rowsOf(dimension).find((row) => isPresent(child.node, row.attribute));
     return carried === undefined
       ? NO_FINDINGS
       : combine(
@@ -161,17 +180,18 @@ export function planOrnamentSpread(context: PlanContext): Findings {
 /** A frame bound with its gated, transformed value. */
 type PlannedBound = FrameBound & { readonly planned: number };
 
-function planSpread(context: PlanContext, { element, siteFor }: OrnamentChild): Findings {
-  const { read, factor } = context;
-  const frame = readFrame(read, element);
+function planSpread(
+  context: PlanContext,
+  { node: spread, siteFor }: OrnamentChild<'temporalSpread'>,
+): Findings {
+  const { factor } = context;
+  const frame = frameOf(spread);
   if (frame.ok && frame.value.bounds.length === 0) return NO_FINDINGS;
 
   // Read and gate refuse the same way: whichever step turns the pair down, neither bound is
   // written. `traverse` stops at the first refused bound and discards the ones already planned.
   const planned = andThen(
-    andThen(mapErr(frame, asPairRefusal), (found) =>
-      requireScalableLength(context, element, found),
-    ),
+    andThen(mapErr(frame, asPairRefusal), (found) => requireScalableLength(spread, found)),
     (scalable) =>
       mapOk(
         traverse(scalable.bounds, (bound) => planBound(bound, factor)),
@@ -192,9 +212,9 @@ function planSpread(context: PlanContext, { element, siteFor }: OrnamentChild): 
   return combine(
     counted('transformed'),
     ...planned.value.bounds.map(({ attribute, planned: value, suffix }) =>
-      edited(editTo(read, element, attribute, value, suffix)),
+      edited(editTo(spread, attribute, { value, suffix })),
     ),
-    frameRegimeNotes(context, element, siteFor, planned.value.format, planned.value.bounds),
+    frameRegimeNotes(spread, siteFor, planned.value.format, planned.value.bounds),
   );
 }
 
@@ -215,14 +235,13 @@ function asPairRefusal(refusal: FrameRefusal): FrameRefusal {
  * move the figure without resizing it, so the whole site is refused.
  */
 function requireScalableLength(
-  context: PlanContext,
-  spread: Element,
+  spread: TemporalSpreadRecord,
   frame: Frame,
 ): Result<Frame, FrameRefusal> {
   if (
     frame.format === 'v2' ||
     frame.bounds.length === 0 ||
-    context.read(spread, FRAME_LENGTH_ATTRIBUTE) !== null
+    isPresent(spread, FRAME_LENGTH_ATTRIBUTE)
   )
     return ok(frame);
   return err({
@@ -258,18 +277,14 @@ function planBound(bound: FrameBound, factor: number): Result<PlannedBound, Fram
  * the sign of the effect on note length; v3 kept it unchanged, so both generations read it alike.
  */
 function frameRegimeNotes(
-  context: PlanContext,
-  spread: Element,
+  spread: TemporalSpreadRecord,
   siteFor: (attribute: string) => SiteRef,
   format: Frame['format'],
   bounds: readonly FrameBound[],
 ): Findings {
-  const { read } = context;
-  const shift = read(spread, NOTEOFF_SHIFT_ATTRIBUTE);
+  const shift = textAt(spread, NOTEOFF_SHIFT_ATTRIBUTE);
   return combine(
-    format === 'v3'
-      ? v3FrameUnitNotes(context, spread, siteFor, bounds)
-      : v2FrameUnitNote(context, spread, siteFor),
+    format === 'v3' ? v3FrameUnitNotes(spread, siteFor, bounds) : v2FrameUnitNote(spread, siteFor),
     shift === null
       ? NO_FINDINGS
       : noted(
@@ -295,11 +310,10 @@ function frameRegimeNotes(
  * from a document it has not parsed, so every transformed spread reports which regime it was in.
  */
 function v2FrameUnitNote(
-  context: PlanContext,
-  spread: Element,
+  spread: TemporalSpreadRecord,
   siteFor: (attribute: string) => SiteRef,
 ): Findings {
-  const unit = context.read(spread, FRAME_TIME_UNIT_ATTRIBUTE);
+  const unit = textAt(spread, FRAME_TIME_UNIT_ATTRIBUTE);
   return noted(
     'frame-time-unit',
     'ornamentSpread',
@@ -319,16 +333,14 @@ function v2FrameUnitNote(
  * clocks, so each bound's domain is named, with where a suffix-less value's domain came from.
  */
 function v3FrameUnitNotes(
-  context: PlanContext,
-  spread: Element,
+  spread: TemporalSpreadRecord,
   siteFor: (attribute: string) => SiteRef,
   bounds: readonly FrameBound[],
 ): Findings {
   if (!isNonEmpty(bounds)) return NO_FINDINGS;
-  const { read } = context;
-  const units = bounds.map((bound) => frameDomainPhrase(context, spread, bound)).join(', ');
+  const units = bounds.map((bound) => frameDomainPhrase(spread, bound)).join(', ');
   const shadowed =
-    read(spread, FRAME_OFFSET_ATTRIBUTE) !== null && read(spread, FRAME_START_ATTRIBUTE) !== null;
+    isPresent(spread, FRAME_OFFSET_ATTRIBUTE) && isPresent(spread, FRAME_START_ATTRIBUTE);
   return combine(
     noted(
       'frame-time-unit',
@@ -350,10 +362,10 @@ function v3FrameUnitNotes(
 }
 
 /** One bound's domain and where that domain came from, for the v3 `frame-time-unit` note. */
-function frameDomainPhrase(context: PlanContext, spread: Element, bound: FrameBound): string {
+function frameDomainPhrase(spread: TemporalSpreadRecord, bound: FrameBound): string {
   if (bound.suffix !== '')
     return `@${bound.attribute} = ${bound.domain} (its own "${bound.suffix}")`;
-  const legacy = context.read(spread, FRAME_TIME_UNIT_ATTRIBUTE);
+  const legacy = textAt(spread, FRAME_TIME_UNIT_ATTRIBUTE);
   const source =
     legacy === null
       ? 'no suffix and no @time.unit, so the ticks default'
@@ -373,14 +385,10 @@ export function planOrnamentSpacing(context: PlanContext): Findings {
       context,
       TEMPORAL_SPREAD_ELEMENT,
       'ornamentSpacing',
-      ({ element, siteFor }) =>
-        context.read(element, row.attribute) === null
+      ({ node, siteFor }) =>
+        !isPresent(node, row.attribute)
           ? NO_FINDINGS
-          : scalarSiteFindings(
-              row,
-              planScalar(context.read, row, element, context.factor),
-              siteFor(row.attribute),
-            ),
+          : scalarSiteFindings(row, planScalar(row, node, context.factor), siteFor(row.attribute)),
     ),
   );
 }
@@ -411,25 +419,24 @@ export function planOrnamentDynamics(context: PlanContext): Findings {
 
 function planGradient(
   context: PlanContext,
-  { element, siteFor }: OrnamentChild,
+  { node: gradient, siteFor }: OrnamentChild<'dynamicsGradient'>,
   scale: number,
 ): Findings {
-  const { read, factor } = context;
-  const present = rowsOf('ornamentDynamics').filter((row) => read(element, row.attribute) !== null);
+  const { factor } = context;
+  const present = rowsOf('ornamentDynamics').filter((row) => isPresent(gradient, row.attribute));
   if (!isNonEmpty(present)) return NO_FINDINGS;
 
   // A gradient carrying only `@transition.to` is well-formed: `DynamicsGradient` parses the two
   // endpoints independently. The note fires only when it is `@transition.to` that is missing.
-  const targetAbsent =
-    read(element, TRANSITION_TO_ATTRIBUTE) === null
-      ? noted(
-          'transition-to-absent',
-          'ornamentDynamics',
-          siteFor(TRANSITION_TO_ATTRIBUTE),
-          '@transition.to is absent, so it defaults to @transition.from: materializing it ' +
-            'would silently turn a flat offset into a ramp',
-        )
-      : NO_FINDINGS;
+  const targetAbsent = !isPresent(gradient, TRANSITION_TO_ATTRIBUTE)
+    ? noted(
+        'transition-to-absent',
+        'ornamentDynamics',
+        siteFor(TRANSITION_TO_ATTRIBUTE),
+        '@transition.to is absent, so it defaults to @transition.from: materializing it ' +
+          'would silently turn a flat offset into a ramp',
+      )
+    : NO_FINDINGS;
   if (scale === ABSENT_ORNAMENT_SCALE) {
     return combine(
       PRESENT,
@@ -445,7 +452,7 @@ function planGradient(
     );
   }
 
-  const rows = present.map((row) => ({ row, planned: planScalar(read, row, element, factor) }));
+  const rows = present.map((row) => ({ row, planned: planScalar(row, gradient, factor) }));
   const rowFindings = rows.map(({ row, planned }) => {
     if (!planned.ok)
       return noted(planned.error.kind, row.dimension, siteFor(row.attribute), planned.error.detail);
@@ -493,11 +500,11 @@ function planGradient(
  * An ornament before the map's first `<style>` switch, or whose `@name.ref` resolves to no def,
  * is skipped by the renderer and is therefore not a reference. Complexity: O(ornaments).
  */
-function ornamentScales(context: PlanContext): ReadonlyMap<Element, number> {
-  const { performance, read } = context;
+function ornamentScales(context: PlanContext): ReadonlyMap<OrnamentDefRecord, number> {
+  const { performance } = context;
   const references = instructionsOf(performance, ORNAMENT_MAP, 'ornament').flatMap((site) => {
-    const element = site.entry.element;
-    const nameRef = read(element, 'name.ref');
+    const ornament = site.instruction;
+    const nameRef = textAt(ornament, 'name.ref');
     if (nameRef === null) return [];
     const style = findStyleDef(
       ORNAMENT_STYLE_COLLECTION,
@@ -507,7 +514,7 @@ function ornamentScales(context: PlanContext): ReadonlyMap<Element, number> {
     );
     const def = style === null ? null : findNamedDef(style.styleDef, ORNAMENT_DEF_ELEMENT, nameRef);
     if (def === null) return [];
-    const scale = readOrnamentScale(read, element);
+    const scale = ornamentScaleOf(ornament);
     return [{ def, magnitude: Number.isFinite(scale) ? Math.abs(scale) : ABSENT_ORNAMENT_SCALE }];
   });
   return new Map(

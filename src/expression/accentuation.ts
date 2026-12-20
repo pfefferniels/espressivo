@@ -8,7 +8,8 @@
  * written `"0"`, never expressed by deleting it, and an absent `@scale` is never materialized.
  */
 import { METRICAL_ACCENTUATION_MAP } from '../mpm/names.js';
-import { presentNumber } from '../mpm/read/attributes.js';
+import type { AccentuationPatternRecord } from '../mpm/record/document.js';
+import { findStyleDef } from '../mpm/record/view.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -21,20 +22,21 @@ import {
   type Findings,
 } from './findings.js';
 import {
-  ACCENTUATION_ANCHOR_ELEMENT,
   ACCENTUATION_DEF_ELEMENT,
   ACCENTUATION_STYLE_COLLECTION,
   LOOP_ATTRIBUTE,
   STICK_TO_MEASURES_ATTRIBUTE,
 } from './registry.js';
 import { instructionSiteRef, type SiteRef } from './siteRef.js';
-import { findStyleDef } from '../mpm/read/styleScope.js';
 import {
   findNamedDef,
   instructionsOf,
+  isPresent,
+  numberAt,
   planScalar,
   refusedSite,
   requireRow,
+  textAt,
   type InstructionSite,
   type PlanContext,
 } from './walk.js';
@@ -49,14 +51,16 @@ export function planAccentuation(context: PlanContext): Findings {
   );
 }
 
-function planPattern(context: PlanContext, instruction: InstructionSite): Findings {
-  const { read, factor } = context;
+function planPattern(
+  context: PlanContext,
+  instruction: InstructionSite<AccentuationPatternRecord>,
+): Findings {
+  const { sites, factor } = context;
   const row = requireRow('accentuationPattern', 'scale');
-  const { environment, mapName, entry } = instruction;
-  const element = entry.element;
-  if (read(element, row.attribute) === null) return NO_FINDINGS;
-  const site = instructionSiteRef(environment, mapName, entry, row.attribute);
-  const planned = planScalar(read, row, element, factor);
+  const { environment, mapName, entry, instruction: pattern } = instruction;
+  if (!isPresent(pattern, row.attribute)) return NO_FINDINGS;
+  const site = instructionSiteRef(sites, environment, mapName, entry, row.attribute);
+  const planned = planScalar(row, pattern, factor);
   if (!planned.ok) return combine(PRESENT, refusedSite(row, planned.error, site));
 
   const scale = Math.abs(planned.value.value);
@@ -65,7 +69,7 @@ function planPattern(context: PlanContext, instruction: InstructionSite): Findin
   return combine(
     counted('transformed'),
     edited(planned.value.edit),
-    spanNote(context, instruction, site),
+    spanNote(pattern, site),
     Number.isFinite(estimate)
       ? contributed(0, estimate)
       : noted(
@@ -89,10 +93,9 @@ function planPattern(context: PlanContext, instruction: InstructionSite): Findin
  * The read-it obligation for `@loop` and `@stickToMeasures`, as a note. Together they decide
  * where an exaggerated accent lands, and their absent defaults differ.
  */
-function spanNote(context: PlanContext, instruction: InstructionSite, site: SiteRef): Findings {
-  const element = instruction.entry.element;
-  const loop = context.read(element, LOOP_ATTRIBUTE);
-  const stick = context.read(element, STICK_TO_MEASURES_ATTRIBUTE);
+function spanNote(pattern: AccentuationPatternRecord, site: SiteRef): Findings {
+  const loop = textAt(pattern, LOOP_ATTRIBUTE);
+  const stick = textAt(pattern, STICK_TO_MEASURES_ATTRIBUTE);
   if (loop === null && stick === null) return NO_FINDINGS;
   return noted(
     'span-flags',
@@ -117,9 +120,12 @@ function spanNote(context: PlanContext, instruction: InstructionSite, site: Site
  * endpoints under the renderer's defaulting chain: an absent `@transition.from` is `@value`, an
  * absent `@transition.to` is `@transition.from`. Complexity: O(anchors of the def).
  */
-function accentuationAmplitude(context: PlanContext, instruction: InstructionSite): number {
-  const { read, performance } = context;
-  const nameRef = read(instruction.entry.element, 'name.ref');
+function accentuationAmplitude(
+  context: PlanContext,
+  instruction: InstructionSite<AccentuationPatternRecord>,
+): number {
+  const { performance } = context;
+  const nameRef = textAt(instruction.instruction, 'name.ref');
   if (nameRef === null) return 0;
   const style = findStyleDef(
     ACCENTUATION_STYLE_COLLECTION,
@@ -130,14 +136,11 @@ function accentuationAmplitude(context: PlanContext, instruction: InstructionSit
   const def =
     style === null ? null : findNamedDef(style.styleDef, ACCENTUATION_DEF_ELEMENT, nameRef);
   if (def === null) return 0;
-  const magnitudes = def
-    .getChildElements(ACCENTUATION_ANCHOR_ELEMENT)
-    .toArray()
-    .flatMap((anchor) => {
-      const value = presentNumber(read, anchor, 'value') ?? 0;
-      const from = presentNumber(read, anchor, 'transition.from') ?? value;
-      const to = presentNumber(read, anchor, 'transition.to') ?? from;
-      return [value, from, to].filter(Number.isFinite).map(Math.abs);
-    });
+  const magnitudes = def.accentuations.flatMap((anchor) => {
+    const value = numberAt(anchor, 'value') ?? 0;
+    const from = numberAt(anchor, 'transition.from') ?? value;
+    const to = numberAt(anchor, 'transition.to') ?? from;
+    return [value, from, to].filter(Number.isFinite).map(Math.abs);
+  });
   return Math.max(0, ...magnitudes);
 }

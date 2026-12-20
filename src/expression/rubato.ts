@@ -12,10 +12,10 @@
  * find the cross-site windows ({@link elementWindowOf}); plan every remaining window
  * ({@link planWindow}).
  */
-import type { Element } from '../xml/XomTypes.js';
 import { filterMap, ok, traverse, type Result } from '../prelude/index.js';
+import type { RubatoDefRecord, RubatoRecord } from '../mpm/record/document.js';
+import { findStyleDef } from '../mpm/record/view.js';
 import { editTo, type EngineFault } from './edits.js';
-import { presentNumber, type AttributeReader } from '../mpm/read/attributes.js';
 import {
   NO_FINDINGS,
   PRESENT,
@@ -33,15 +33,17 @@ import {
   type RegistryRow,
 } from './registry.js';
 import { instructionSiteRef, siteRefOf, type SiteRef } from './siteRef.js';
-import { findStyleDef } from '../mpm/read/styleScope.js';
 import { jointTrimWindow } from './transforms.js';
 import {
   defsOf,
   findNamedDef,
   instructionsOf,
+  isPresent,
+  numberAt,
   planScalar,
   requireRow,
   scalarSiteFindings,
+  textAt,
   type InstructionSite,
   type PlanContext,
 } from './walk.js';
@@ -60,7 +62,7 @@ export interface RubatoPlan {
 
 /** One site's window: the bounds it physically carries, and where to report them. */
 interface RubatoWindow {
-  readonly element: Element;
+  readonly node: RubatoRecord | RubatoDefRecord;
   readonly site: SiteRef;
   readonly lateStart: number | null;
   readonly earlyEnd: number | null;
@@ -80,7 +82,7 @@ interface RubatoRows {
  * `minRubatoWindow` precondition rules out.
  */
 export function planRubato(context: PlanContext): Result<RubatoPlan, EngineFault> {
-  const { performance, read } = context;
+  const { performance, sites } = context;
   const rows: RubatoRows = {
     intensity: requireRow('rubato', 'intensity'),
     lateStart: requireRow('rubato', 'lateStart'),
@@ -95,29 +97,30 @@ export function planRubato(context: PlanContext): Result<RubatoPlan, EngineFault
           context,
           rows.intensity,
           def,
-          siteRefOf(environment, container, def, def, rows.intensity.attribute),
+          siteRefOf(sites, environment, container, def, def, rows.intensity.attribute),
         ),
       ),
       window: windowOf(
-        read,
         rows,
         def,
-        siteRefOf(environment, container, def, def, rows.lateStart.attribute),
+        siteRefOf(sites, environment, container, def, def, rows.lateStart.attribute),
       ),
       styleDef,
     }),
   );
-  const windowsByDef = new Map(defs.map(({ window }) => [window.element, window]));
+  const windowsByDef = new Map(defs.map(({ window }) => [window.node, window]));
   const elements = instructionsOf(performance, RUBATO_MAP, 'rubato').map((site) =>
     elementWindowOf(context, rows, site, windowsByDef),
   );
-  const excludedDefs = new Set(filterMap(elements, ({ crossedDef }) => crossedDef));
+  const excludedDefs = new Set<RubatoRecord | RubatoDefRecord>(
+    filterMap(elements, ({ crossedDef }) => crossedDef),
+  );
 
   // A cross-site element was counted where it was found. The def it excludes is counted here,
   // and only if it has a window to lose: a def carrying neither bound loses nothing.
   const windows = [
     ...defs.map(({ window }) =>
-      excludedDefs.has(window.element)
+      excludedDefs.has(window.node)
         ? { window: null, excluded: hasBound(window) ? counted('skipped') : NO_FINDINGS }
         : { window, excluded: NO_FINDINGS },
     ),
@@ -142,16 +145,15 @@ export function planRubato(context: PlanContext): Result<RubatoPlan, EngineFault
 }
 
 function windowOf(
-  read: AttributeReader,
   rows: RubatoRows,
-  element: Element,
+  node: RubatoRecord | RubatoDefRecord,
   site: SiteRef,
 ): RubatoWindow {
   return {
-    element,
+    node,
     site,
-    lateStart: presentNumber(read, element, rows.lateStart.attribute),
-    earlyEnd: presentNumber(read, element, rows.earlyEnd.attribute),
+    lateStart: numberAt(node, rows.lateStart.attribute),
+    earlyEnd: numberAt(node, rows.earlyEnd.attribute),
   };
 }
 
@@ -163,11 +165,11 @@ function hasBound(window: RubatoWindow): boolean {
 function planIntensity(
   context: PlanContext,
   row: RegistryRow,
-  element: Element,
+  node: RubatoRecord | RubatoDefRecord,
   site: SiteRef,
 ): Findings {
-  if (context.read(element, row.attribute) === null) return NO_FINDINGS;
-  return scalarSiteFindings(row, planScalar(context.read, row, element, context.factor), site);
+  if (!isPresent(node, row.attribute)) return NO_FINDINGS;
+  return scalarSiteFindings(row, planScalar(row, node, context.factor), site);
 }
 
 /**
@@ -182,21 +184,19 @@ function planIntensity(
 function elementWindowOf(
   context: PlanContext,
   rows: RubatoRows,
-  site: InstructionSite,
-  windowsByDef: ReadonlyMap<Element, RubatoWindow>,
+  site: InstructionSite<RubatoRecord>,
+  windowsByDef: ReadonlyMap<RubatoRecord | RubatoDefRecord, RubatoWindow>,
 ): {
   readonly findings: Findings;
   readonly window: RubatoWindow;
-  readonly crossedDef: Element | null;
+  readonly crossedDef: RubatoDefRecord | null;
 } {
-  const { read } = context;
-  const { environment, mapName, entry } = site;
-  const element = entry.element;
+  const { sites } = context;
+  const { environment, mapName, entry, instruction } = site;
   const window = windowOf(
-    read,
     rows,
-    element,
-    instructionSiteRef(environment, mapName, entry, rows.lateStart.attribute),
+    instruction,
+    instructionSiteRef(sites, environment, mapName, entry, rows.lateStart.attribute),
   );
   const def = rubatoDefOf(context, site);
   const defWindow = def === null ? undefined : windowsByDef.get(def);
@@ -208,10 +208,10 @@ function elementWindowOf(
       planIntensity(
         context,
         rows.intensity,
-        element,
-        instructionSiteRef(environment, mapName, entry, rows.intensity.attribute),
+        instruction,
+        instructionSiteRef(sites, environment, mapName, entry, rows.intensity.attribute),
       ),
-      spanNote(context, element, instructionSiteRef(environment, mapName, entry, LOOP_ATTRIBUTE)),
+      spanNote(instruction, instructionSiteRef(sites, environment, mapName, entry, LOOP_ATTRIBUTE)),
       crossedDef === null
         ? NO_FINDINGS
         : combine(
@@ -235,8 +235,8 @@ function elementWindowOf(
  * neutral, but what it means depends on this flag; it is never inherited from the def, so it is
  * read and reported on the element.
  */
-function spanNote(context: PlanContext, element: Element, site: SiteRef): Findings {
-  const loop = context.read(element, LOOP_ATTRIBUTE);
+function spanNote(rubato: RubatoRecord, site: SiteRef): Findings {
+  const loop = textAt(rubato, LOOP_ATTRIBUTE);
   if (loop === null) return NO_FINDINGS;
   return noted(
     'span-flags',
@@ -252,8 +252,11 @@ function spanNote(context: PlanContext, element: Element, site: SiteRef): Findin
 }
 
 /** The `<rubatoDef>` a `<rubato>` element inherits from, or null. */
-function rubatoDefOf(context: PlanContext, site: InstructionSite): Element | null {
-  const nameRef = context.read(site.entry.element, 'name.ref');
+function rubatoDefOf(
+  context: PlanContext,
+  site: InstructionSite<RubatoRecord>,
+): RubatoDefRecord | null {
+  const nameRef = textAt(site.instruction, 'name.ref');
   if (nameRef === null) return null;
   const style = findStyleDef(
     RUBATO_STYLE_COLLECTION,
@@ -290,7 +293,7 @@ function planWindow(
   rows: RubatoRows,
   window: RubatoWindow,
 ): Result<{ readonly findings: Findings; readonly bound: number | null }, EngineFault> {
-  const { read, factor, options } = context;
+  const { factor, options } = context;
   const unwritten = (findings: Findings) => ok({ findings, bound: null });
   if (!hasBound(window)) return unwritten(NO_FINDINGS);
 
@@ -355,10 +358,10 @@ function planWindow(
       counted('transformed'),
       window.lateStart === null
         ? NO_FINDINGS
-        : edited(editTo(read, window.element, rows.lateStart.attribute, trimmed.value.lateStart)),
+        : edited(editTo(window.node, rows.lateStart.attribute, trimmed.value.lateStart)),
       window.earlyEnd === null
         ? NO_FINDINGS
-        : edited(editTo(read, window.element, rows.earlyEnd.attribute, trimmed.value.earlyEnd)),
+        : edited(editTo(window.node, rows.earlyEnd.attribute, trimmed.value.earlyEnd)),
     ),
     bound: guardBoundFor(totalTrim, options.minRubatoWindow),
   });

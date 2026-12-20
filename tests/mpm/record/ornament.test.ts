@@ -1,14 +1,18 @@
 /**
  * The record's ornament readings answer what the element readers the renderer runs answer, for
  * the element each record node was read from: over every ornament, ornament definition and pool
- * note under `tests/`, and over a document written to reach each rule's edges.
+ * note under `tests/`, and over a document written to reach each rule's edges. The frame as
+ * written, `frameOf`, has no element reader to answer to, so its rules are pinned one by one.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Builder, type Element } from '../../../src/xml/XomTypes.js';
-import { readParsed } from '../../../src/mpm/read/attributes.js';
-import { readPerformedFrame } from '../../../src/mpm/read/frame.js';
+import { readPerformedFrame, usedFrameBounds } from '../../../src/mpm/read/frame.js';
+import {
+  FrameDomain,
+  TemporalSpread,
+} from '../../../src/mpm/elements/styles/defs/TemporalSpread.js';
 import {
   performedTransformer,
   readGradientEndpoints,
@@ -21,9 +25,12 @@ import type {
   OrnamentDefRecord,
   OrnamentRecord,
   PoolNoteRecord,
+  TemporalSpreadRecord,
 } from '../../../src/mpm/record/document.js';
+import { amend } from '../../../src/expression/edits.js';
 import {
   ABSENT_REPETITIONS,
+  frameOf,
   gradientEndpointsOf,
   isUsablePoolNote,
   noteOrderTextOf,
@@ -82,21 +89,19 @@ function expectReadingsAgree(text: string): number {
     expect(spread === null).toBe(spreadElement === null);
     if (spread !== null && spreadElement !== null) {
       expect(performedFrameOf(spread)).toEqual(readPerformedFrame(spreadElement));
-      expect(spreadIntensityOf(spread)).toBe(readSpreadIntensity(readParsed, spreadElement));
+      expect(spreadIntensityOf(spread)).toBe(readSpreadIntensity(spreadElement));
     }
     const gradient = performedGradientOf(def);
     const gradientElement = performedTransformer(element, 'dynamicsGradient');
     expect(gradient === null).toBe(gradientElement === null);
     if (gradient !== null && gradientElement !== null)
-      expect(gradientEndpointsOf(gradient)).toEqual(
-        readGradientEndpoints(readParsed, gradientElement),
-      );
+      expect(gradientEndpointsOf(gradient)).toEqual(readGradientEndpoints(gradientElement));
     compared += 1;
   }
   for (const [node, element] of nodesWithElements(text, 'ornament')) {
     // Sound: a node of kind `ornament` is an `OrnamentRecord`.
     const ornament = node as unknown as OrnamentRecord;
-    expect(ornamentScaleOf(ornament)).toBe(readOrnamentScale(readParsed, element));
+    expect(ornamentScaleOf(ornament)).toBe(readOrnamentScale(element));
     expect(noteOrderTextOf(ornament)).toBe(readNoteOrderText(element));
     const text = element.getAttributeValue('repetitions');
     const reports: string[] = [];
@@ -212,5 +217,142 @@ describe('the record ornament readings', () => {
       'v2',
       null,
     ]);
+  });
+});
+
+/** The `<temporalSpread>` with `attributes`, as the record reads it, beside its element. */
+function spreadOf(attributes: string): readonly [TemporalSpreadRecord, Element] {
+  const text =
+    `<mpm xmlns="${NS}"><performance name="p"><global><header><ornamentationStyles>` +
+    `<styleDef name="S"><ornamentDef name="o"><temporalSpread ${attributes}/></ornamentDef>` +
+    '</styleDef></ornamentationStyles></header></global></performance></mpm>';
+  const [node, element] = elementAt(nodesWithElements(text, 'temporalSpread'), 0, 'the spread');
+  // Sound: a node of kind `temporalSpread` is a `TemporalSpreadRecord`.
+  return [node as unknown as TemporalSpreadRecord, element];
+}
+
+/** {@link frameOf} of the `<temporalSpread>` with `attributes`. */
+const frameWith = (attributes: string) => frameOf(spreadOf(attributes)[0]);
+
+describe('frameOf — v2', () => {
+  it('reads bare doubles with parseFloat, and no suffix', () => {
+    expect(frameWith('frame.start="-20.0" frameLength="40.0"')).toEqual({
+      ok: true,
+      value: {
+        format: 'v2',
+        bounds: [
+          { attribute: 'frame.start', value: -20, suffix: '', domain: 'ticks' },
+          { attribute: 'frameLength', value: 40, suffix: '', domain: 'ticks' },
+        ],
+      },
+    });
+  });
+
+  it('keeps the renderer’s lenience: a non-numeric v2 bound is a NaN bound, not a refusal', () => {
+    const frame = frameWith('frame.start="wide" frameLength="40.0"');
+    expect(frame.ok && frame.value.bounds[0]?.value).toBeNaN();
+  });
+
+  it('reads a malformed v2 bound with parseFloat, as the renderer does', () => {
+    const frame = frameWith('frame.start="12abc" frameLength="40"');
+    expect(frame.ok && frame.value.bounds[0]?.value).toBe(12);
+  });
+
+  it('treats an absent bound as no bound', () => {
+    expect(frameWith('frameLength="40.0"')).toEqual({
+      ok: true,
+      value: {
+        format: 'v2',
+        bounds: [{ attribute: 'frameLength', value: 40, suffix: '', domain: 'ticks' }],
+      },
+    });
+    expect(frameWith('intensity="1.0"')).toEqual({ ok: true, value: { format: 'v2', bounds: [] } });
+  });
+});
+
+describe('frameOf — v3', () => {
+  it('keeps each value’s own unit suffix', () => {
+    expect(frameWith('frame.offset="-22ms" frameLength="80%"')).toEqual({
+      ok: true,
+      value: {
+        format: 'v3',
+        bounds: [
+          { attribute: 'frame.offset', value: -22, suffix: 'ms', domain: 'milliseconds' },
+          { attribute: 'frameLength', value: 80, suffix: '%', domain: 'relative' },
+        ],
+      },
+    });
+  });
+
+  it('reads the legacy frame.start alias when frame.offset is absent', () => {
+    const frame = frameWith('frame.start="10ticks" frameLength="40"');
+    expect(frame.ok && frame.value.bounds.map(({ attribute }) => attribute)).toEqual([
+      'frame.start',
+      'frameLength',
+    ]);
+  });
+
+  it('refuses a value outside the v3 grammar, naming the attribute', () => {
+    const frame = frameWith('frame.offset="1e2ms" frameLength="80%"');
+    expect(frame.ok).toBe(false);
+    expect(!frame.ok && frame.error.attribute).toBe('frame.offset');
+    expect(!frame.ok && frame.error.detail).toMatch(/no MPM v3 temporal value/);
+  });
+
+  it('refuses the offset before the length when both are outside the grammar', () => {
+    const frame = frameWith('frame.offset="1e2ms" frameLength="abc%"');
+    expect(!frame.ok && frame.error.attribute).toBe('frame.offset');
+  });
+});
+
+describe('frameOf — through an amended record', () => {
+  it('reads the planned values, keeping the format the record decides', () => {
+    const [spread] = spreadOf('frame.offset="-22ms" frameLength="80%"');
+    if (spread.ref === null) throw new Error('a read spread has a ref');
+    const amended = amend(spread, [
+      { node: spread.ref, attribute: 'frameLength', value: { value: 120, suffix: '%' } },
+    ]);
+    const frame = frameOf(amended);
+    expect(frame.ok && frame.value.bounds[1]).toEqual({
+      attribute: 'frameLength',
+      value: 120,
+      suffix: '%',
+      domain: 'relative',
+    });
+  });
+});
+
+describe('frameOf — each bound on the renderer’s clock', () => {
+  it.each([
+    ['time.unit="milliseconds"', 'milliseconds', FrameDomain.Milliseconds],
+    ['time.unit="ticks"', 'ticks', FrameDomain.Ticks],
+    // v2 has no relative domain: the renderer counts this frame in ticks.
+    ['time.unit="relative"', 'ticks', FrameDomain.Ticks],
+    ['', 'ticks', FrameDomain.Ticks],
+  ] as const)('reads a v2 frame under %j on %s', (unit, domain, renderer) => {
+    const [spread, element] = spreadOf(`frame.start="-20.0" frameLength="40.0" ${unit}`);
+    const frame = frameOf(spread);
+    expect(frame.ok && frame.value.bounds.map((bound) => bound.domain)).toEqual([domain, domain]);
+    expect(new TemporalSpread(element).frameDomain).toBe(renderer);
+  });
+
+  it('reads a suffix-less v3 bound under the legacy @time.unit, relative included', () => {
+    const [spread, element] = spreadOf('frame.offset="-20" frameLength="40%" time.unit="relative"');
+    const frame = frameOf(spread);
+    expect(frame.ok && frame.value.bounds.map((bound) => bound.domain)).toEqual([
+      'relative',
+      'relative',
+    ]);
+    expect(new TemporalSpread(element).getFrameOffset()?.domain).toBe('relative');
+  });
+
+  it.each([
+    ['frame.offset="5ms" frameLength="44ticks"', ['frameLength']],
+    ['frame.offset="5ms"', []],
+    ['frame.offset="360ticks" frameLength="50%"', ['frame.offset', 'frameLength']],
+    ['frame.start="-22" frameLength="44" time.unit="milliseconds"', ['frame.start', 'frameLength']],
+  ] as const)('counts the bounds of %j the renderer uses: %j', (attributes, used) => {
+    const frame = frameWith(attributes);
+    expect(frame.ok && usedFrameBounds(frame.value).map((bound) => bound.attribute)).toEqual(used);
   });
 });

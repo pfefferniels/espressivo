@@ -1,0 +1,647 @@
+/**
+ * The record view: performances and their environments, the date-stable order of a map, the
+ * positional style scope, and level resolution, each pinned where the renderer has a reading of
+ * its own against that reading on a separate parse.
+ *
+ * The documents are hand-built: every `<articulation>` in the integration corpus carries only
+ * `name.ref` and `noteid`, its maps are already in date order, and none of them puts a `<style>`
+ * switch at the same date as the instruction it would govern, so a test drawn from those
+ * fixtures could not fail on any of the orderings or scope rules this layer exists to reproduce.
+ */
+import { describe, it, expect } from 'vitest';
+import type { DynamicsDefRecord, MapRecord } from '../../../src/mpm/record/document.js';
+import { attributeText } from '../../../src/mpm/record/schema.js';
+import {
+  defValueOf,
+  environmentsOf,
+  findStyleDef,
+  orderedEntriesOf,
+  performancesOf,
+  readLevel,
+  resolveLevel,
+  styleNameAt,
+  styleNamesOf,
+  styleSwitchAt,
+  type EnvironmentView,
+  type LevelReading,
+  type OrderedEntry,
+  type PerformanceView,
+} from '../../../src/mpm/record/view.js';
+import { readMpm, writeMpm } from '../../../src/mpm/record/xml.js';
+import { Mpm } from '../../../src/mpm/Mpm.js';
+import { DynamicsMap } from '../../../src/mpm/elements/maps/DynamicsMap.js';
+import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
+import { numericDynamicsValue, parseStyle } from '../../../src/mpm/elements/styles/style.js';
+import {
+  DYNAMICS_MAP,
+  DYNAMICS_STYLE,
+  IMPRECISION_MAP_TIMING,
+  MPM_NAMESPACE,
+  TEMPO_MAP,
+  TEMPO_STYLE,
+} from '../../../src/mpm/names.js';
+import { elementAt, unwrapOr } from '../../../src/prelude/index.js';
+import { attribute } from '../../../src/xml/tree.js';
+import { okValue } from '../../support/result.js';
+import { rootOf } from '../../support/xom.js';
+
+/** Wrap a body in an `<mpm>` root carrying the MPM default namespace. */
+function mpmDocument(body: string): string {
+  return `<mpm xmlns="${MPM_NAMESPACE}">${body}</mpm>`;
+}
+
+/** Wrap a body in a single named `<performance>` inside an `<mpm>` root. */
+function performanceDocument(body: string, name = 'P'): string {
+  return mpmDocument(`<performance name="${name}">${body}</performance>`);
+}
+
+/** A `<global>` environment from its header and dated bodies. */
+function globalEnvironment(header: string, dated: string): string {
+  return `<global><header>${header}</header><dated>${dated}</dated></global>`;
+}
+
+/** A `<part>` environment from its header and dated bodies. */
+function partEnvironment(header: string, dated: string, name = 'A', number = 1): string {
+  return (
+    `<part name="${name}" number="${number}" midi.channel="0" midi.port="0">` +
+    `<header>${header}</header><dated>${dated}</dated></part>`
+  );
+}
+
+/** The performances of `text`, read. */
+function performancesIn(text: string): readonly PerformanceView[] {
+  return performancesOf(okValue(readMpm(text)).record);
+}
+
+/** The sole performance of `text`. */
+function soleOf(text: string): PerformanceView {
+  return elementAt(performancesIn(text), 0, 'the document’s performances');
+}
+
+/** Part `index` of `performance`. */
+function partAt(performance: PerformanceView, index: number): EnvironmentView {
+  return elementAt(performance.parts, index, 'the performance’s parts');
+}
+
+/** The map `name` of `environment`, checked. */
+function mapOf(environment: EnvironmentView, name: string): MapRecord {
+  const map = environment.maps.get(name);
+  if (map === undefined) throw new Error(`no ${name}`);
+  return map;
+}
+
+/** The `@xml:id` of an entry's instruction, `?` where it carries none. */
+const idOf = (entry: OrderedEntry): string => attributeText(entry.instruction, 'xml:id') ?? '?';
+
+/** A global `<tempoMap>` holding `children`, as a document. */
+function tempoMapDocument(children: string): string {
+  return performanceDocument(globalEnvironment('', `<tempoMap>${children}</tempoMap>`));
+}
+
+/** The ordered entries of the global tempo map of `children`. */
+function entriesOf(children: string): readonly OrderedEntry[] {
+  return orderedEntriesOf(mapOf(soleOf(tempoMapDocument(children)).global, TEMPO_MAP));
+}
+
+/** The ids of the ordered entries of the global tempo map of `children`. */
+function viewIds(children: string): string[] {
+  return entriesOf(children).map(idOf);
+}
+
+/** The same map read through the real `GenericMap`, the behaviour the view reproduces. */
+function genericMapIds(children: string): string[] {
+  const element = rootOf(`<tempoMap xmlns="${MPM_NAMESPACE}">${children}</tempoMap>`);
+  const parsed = okValue(GenericMap.createGenericMap(element));
+  return parsed.getAllElements().map((kv) => attribute('id', kv.value)?.getValue() ?? '?');
+}
+
+const FULL = performanceDocument(
+  globalEnvironment(
+    '<tempoStyles><styleDef name="S"/></tempoStyles><dynamicsStyles><styleDef name="S"/></dynamicsStyles>',
+    '<tempoMap><tempo date="0" bpm="120" beatLength="0.25"/></tempoMap>' +
+      '<imprecisionMap.timing><distribution.uniform date="0"/></imprecisionMap.timing>',
+  ) +
+    partEnvironment('<dynamicsStyles><styleDef name="P"/></dynamicsStyles>', '<dynamicsMap/>') +
+    partEnvironment('', '<articulationMap/>', 'B', 2),
+);
+
+describe('performancesOf', () => {
+  it('reads performances in document order with their names', () => {
+    const text = mpmDocument('<performance name="one"/><performance name="two"/>');
+    expect(performancesIn(text).map((p) => [p.index, p.name])).toEqual([
+      [0, 'one'],
+      [1, 'two'],
+    ]);
+  });
+
+  it('gives an unnamed performance the empty name rather than null', () => {
+    expect(soleOf(mpmDocument('<performance/>')).name).toBe('');
+  });
+
+  it('finds no performances in a document that has none', () => {
+    expect(performancesIn(mpmDocument('<metadata/>'))).toEqual([]);
+  });
+
+  it('scopes and indexes the environments', () => {
+    expect(environmentsOf(soleOf(FULL)).map((e) => [e.scope, e.partIndex])).toEqual([
+      ['global', null],
+      ['part', 0],
+      ['part', 1],
+    ]);
+  });
+
+  it('indexes maps by element local name, imprecision domains included', () => {
+    const performance = soleOf(FULL);
+    expect([...performance.global.maps.keys()]).toEqual([TEMPO_MAP, IMPRECISION_MAP_TIMING]);
+    expect(mapOf(performance.global, TEMPO_MAP).localName).toBe('tempoMap');
+  });
+
+  it('gives each part only the maps physically present in it', () => {
+    const performance = soleOf(FULL);
+    expect([...partAt(performance, 0).maps.keys()]).toEqual(['dynamicsMap']);
+    expect([...partAt(performance, 1).maps.keys()]).toEqual(['articulationMap']);
+  });
+
+  it('keeps the LAST of two maps of the same type, and writes both back', () => {
+    // Dated.addMap removes the earlier map's element from the document; the view keeps the
+    // renderer's choice without performing the deletion.
+    const text = performanceDocument(
+      globalEnvironment(
+        '',
+        '<tempoMap><tempo xml:id="first" date="0" bpm="1"/></tempoMap>' +
+          '<tempoMap><tempo xml:id="second" date="0" bpm="2"/></tempoMap>',
+      ),
+    );
+    const { record, layout } = okValue(readMpm(text));
+    const map = mapOf(elementAt(performancesOf(record), 0, 'the performances').global, TEMPO_MAP);
+    expect(orderedEntriesOf(map).map(idOf)).toEqual(['second']);
+    expect(writeMpm(record, layout)).toContain('xml:id="first"');
+  });
+
+  it('yields no maps when the environment has no <dated>', () => {
+    expect(soleOf(performanceDocument('<global><header/></global>')).global.maps.size).toBe(0);
+  });
+
+  it('indexes style collections by kind', () => {
+    const performance = soleOf(FULL);
+    expect([...performance.global.styleCollections.keys()]).toEqual([TEMPO_STYLE, DYNAMICS_STYLE]);
+    expect([...partAt(performance, 0).styleCollections.keys()]).toEqual([DYNAMICS_STYLE]);
+    expect(partAt(performance, 1).styleCollections.size).toBe(0);
+  });
+
+  it('discovers a collection by name shape, not by an allow-list', () => {
+    const text = performanceDocument(
+      globalEnvironment('<vendorStyles><styleDef name="V"/></vendorStyles>', ''),
+    );
+    expect([...soleOf(text).global.styleCollections.keys()]).toEqual(['vendorStyles']);
+  });
+
+  it('yields no style collections when the environment has no <header>', () => {
+    const text = performanceDocument('<global><dated/></global>');
+    expect(soleOf(text).global.styleCollections.size).toBe(0);
+  });
+
+  it('yields an empty global environment for a performance without a <global>', () => {
+    const text = performanceDocument(partEnvironment('', '<dynamicsMap/>'));
+    const performance = soleOf(text);
+    expect(performance.global.scope).toBe('global');
+    expect(performance.global.maps.size).toBe(0);
+    expect(performance.parts).toHaveLength(1);
+  });
+});
+
+describe('orderedEntriesOf', () => {
+  it('sorts out-of-order children by @date', () => {
+    expect(
+      viewIds(
+        '<tempo xml:id="c" date="2"/><tempo xml:id="a" date="0"/><tempo xml:id="b" date="1"/>',
+      ),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps document order among equal dates', () => {
+    expect(
+      viewIds(
+        '<tempo xml:id="a" date="0"/><tempo xml:id="b" date="0"/><tempo xml:id="c" date="0"/>',
+      ),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
+  it('interleaves an equal-dated late arrival after its equals, not before them', () => {
+    expect(
+      viewIds(
+        '<tempo xml:id="a" date="0"/><tempo xml:id="z" date="9"/><tempo xml:id="b" date="0"/>',
+      ),
+    ).toEqual(['a', 'b', 'z']);
+  });
+
+  it('excludes children without @date', () => {
+    expect(
+      viewIds('<tempo xml:id="a" date="1"/><tempo xml:id="nodate"/><tempo xml:id="b" date="0"/>'),
+    ).toEqual(['b', 'a']);
+  });
+
+  it('excludes a <style> without @name.ref', () => {
+    expect(viewIds('<style xml:id="s" date="0"/><tempo xml:id="a" date="0"/>')).toEqual(['a']);
+  });
+
+  it('puts a child whose @date does not parse at the front, as the insertion loop does', () => {
+    // parseFloat('later') is NaN, every `date >= key` comparison against it is false, and the
+    // loop therefore falls through to its initial index 0. A comparator-based sort would not
+    // agree, and the placement decides which <style> is in scope after it.
+    expect(
+      viewIds(
+        '<tempo xml:id="a" date="0"/><tempo xml:id="nan" date="later"/><tempo xml:id="b" date="1"/>',
+      ),
+    ).toEqual(['nan', 'a', 'b']);
+  });
+
+  it('carries the document-order position, not the view position', () => {
+    expect(
+      entriesOf('<tempo xml:id="c" date="2"/><tempo xml:id="a" date="0"/>').map(
+        (e) => e.documentIndex,
+      ),
+    ).toEqual([1, 0]);
+  });
+
+  it.each([
+    ['already ordered', '<tempo xml:id="a" date="0"/><tempo xml:id="b" date="1"/>'],
+    ['reversed', '<tempo xml:id="b" date="1"/><tempo xml:id="a" date="0"/>'],
+    [
+      'ties, a style and a dateless child',
+      '<tempo xml:id="c" date="2"/><tempo xml:id="a" date="0"/><style xml:id="s" date="0" name.ref="S"/>' +
+        '<tempo xml:id="nodate"/><tempo xml:id="b" date="0"/><tempo xml:id="d" date="3"/>',
+    ],
+    [
+      'an unparseable date among the rest',
+      '<tempo xml:id="c" date="2"/><tempo xml:id="a" date="0"/><tempo xml:id="nan" date="later"/>' +
+        '<tempo xml:id="d" date="3"/>',
+    ],
+    ['a style without name.ref', '<style xml:id="s" date="0"/><tempo xml:id="a" date="0"/>'],
+  ])('agrees with GenericMap.parseData: %s', (_label, children) => {
+    expect(viewIds(children)).toEqual(genericMapIds(children));
+  });
+});
+
+describe('styleSwitchAt / styleNameAt', () => {
+  const EQUAL_DATES =
+    '<tempo xml:id="before" date="0.0" bpm="f"/><style xml:id="s" date="0.0" name.ref="MEI export"/>' +
+    '<tempo xml:id="after" date="0.0" bpm="f"/>';
+
+  it('gives an instruction BEFORE the switch no style, even at the same date', () => {
+    // `findStyleSwitchAt` is positional scope, not date-based. getStyleAt would hand this
+    // instruction the switch and resolve a different number.
+    const entries = entriesOf(EQUAL_DATES);
+    expect(entries.map(idOf)).toEqual(['before', 's', 'after']);
+    expect(styleSwitchAt(entries, 0)).toBeNull();
+    expect(styleNameAt(entries, 0)).toBeNull();
+  });
+
+  it('gives an instruction AFTER the switch that style', () => {
+    expect(styleNameAt(entriesOf(EQUAL_DATES), 2)).toBe('MEI export');
+  });
+
+  it('puts a switch in scope at its own position — the scan starts AT the index', () => {
+    expect(styleNameAt(entriesOf(EQUAL_DATES), 1)).toBe('MEI export');
+  });
+
+  it('takes the nearest preceding switch when several precede', () => {
+    const entries = entriesOf(
+      '<style date="0" name.ref="first"/><style date="1" name.ref="second"/>' +
+        '<tempo xml:id="a" date="2" bpm="120"/>',
+    );
+    expect(styleNameAt(entries, 2)).toBe('second');
+  });
+
+  it('distinguishes "no switch yet" from "a switch to nothing"', () => {
+    const entries = entriesOf(
+      '<style date="0" name.ref=""/><tempo xml:id="a" date="1" bpm="120"/>',
+    );
+    expect(styleNameAt(entries, 1)).toBe('');
+  });
+});
+
+describe('styleNamesOf', () => {
+  // `styleNamesOf` is `styleNameAt` for every position in one forward pass, a `scanl`; the
+  // `+ 1` inside is where an off-by-one would live, since `scanl` is seed-first. These cases
+  // catch a slip in either direction: `before` must not see the switch that shares its date,
+  // `s` and `after` must.
+  it.each([
+    [
+      'no styles at all',
+      '<tempo xml:id="a" date="0" bpm="120"/><tempo xml:id="b" date="1" bpm="130"/>',
+    ],
+    [
+      'a switch between two instructions',
+      '<tempo xml:id="a" date="0" bpm="120"/><style date="1" name.ref="s1"/><tempo xml:id="b" date="2" bpm="130"/>',
+    ],
+    [
+      'co-dated switch — positional scope',
+      '<tempo xml:id="before" date="0.0" bpm="f"/><style xml:id="s" date="0.0" name.ref="MEI export"/>' +
+        '<tempo xml:id="after" date="0.0" bpm="f"/>',
+    ],
+    [
+      'several switches, nearest preceding wins',
+      '<style date="0" name.ref="first"/><style date="1" name.ref="second"/>' +
+        '<tempo xml:id="a" date="2" bpm="120"/>',
+    ],
+    [
+      'a switch to nothing, which is not "no switch yet"',
+      '<style date="0" name.ref=""/><tempo xml:id="a" date="1" bpm="120"/>',
+    ],
+    ['a map with a single instruction', '<tempo xml:id="a" date="0" bpm="120"/>'],
+  ])('agrees with styleNameAt at every index: %s', (_label, children) => {
+    const entries = entriesOf(children);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(styleNamesOf(entries)).toEqual(
+      entries.map((_entry, index) => styleNameAt(entries, index)),
+    );
+  });
+
+  it('answers an empty view with an empty list', () => {
+    expect(styleNamesOf(entriesOf(''))).toEqual([]);
+  });
+
+  it('keeps "no switch yet" as null rather than collapsing it to the empty string', () => {
+    const entries = entriesOf(
+      '<tempo xml:id="a" date="0" bpm="120"/><style date="1" name.ref=""/>',
+    );
+    expect(styleNamesOf(entries)).toEqual([null, '']);
+  });
+});
+
+/** Resolve every `<dynamics>` of a map the way the engine's walker does. */
+function resolveMap(
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
+): LevelReading[] {
+  const entries = orderedEntriesOf(mapOf(environment, DYNAMICS_MAP));
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.instruction.kind !== 'style')
+    .map(({ entry, index }) => {
+      const level = attributeText(entry.instruction, 'volume');
+      if (level === null) throw new Error('a <dynamics> without @volume');
+      return resolveLevel(
+        level,
+        'dynamics',
+        styleNameAt(entries, index),
+        environment,
+        globalEnvironment,
+      );
+    });
+}
+
+/** Reading `index` of a resolved map, checked. */
+function readingAt(readings: readonly LevelReading[], index: number): LevelReading {
+  return elementAt(readings, index, 'the readings this map resolved to');
+}
+
+const MEI_STYLES =
+  '<dynamicsStyles><styleDef name="MEI export">' +
+  '<dynamicsDef name="f" value="97"/><dynamicsDef name="p" value="48"/>' +
+  '</styleDef></dynamicsStyles>';
+
+describe('positional style scope decides which levels resolve', () => {
+  const EQUAL_DATES = performanceDocument(
+    globalEnvironment(
+      MEI_STYLES,
+      '<dynamicsMap><dynamics date="0.0" volume="f"/><style date="0.0" name.ref="MEI export"/>' +
+        '<dynamics date="1.0" volume="p"/></dynamicsMap>',
+    ),
+  );
+
+  it('leaves the instruction before the equal-dated switch unresolvable', () => {
+    const { global } = soleOf(EQUAL_DATES);
+    const readings = resolveMap(global, global);
+    expect(readingAt(readings, 0).kind).toBe('unresolvable');
+    expect(readingAt(readings, 0).value).toBeNaN();
+    expect(readingAt(readings, 1)).toMatchObject({ kind: 'def', value: 48 });
+  });
+
+  it('agrees with the renderer, which reads the same two levels as 100 and 48', () => {
+    // 100.0 is `numericDynamicsValue`'s unresolvable fallback, not a reading of the document,
+    // which is why the engine reports NaN there and skips the site instead of exaggerating a
+    // level nobody wrote.
+    const map = new Mpm(EQUAL_DATES)
+      .getPerformance(0)!
+      .getGlobal()!
+      .getDated()!
+      .getMap(DYNAMICS_MAP) as DynamicsMap;
+    const rendered = [0, 2].map((i) => map.getDynamicsDataOf(i)!.volume);
+    expect(rendered).toEqual([100, 48]);
+
+    const { global } = soleOf(EQUAL_DATES);
+    const readings = resolveMap(global, global);
+    expect(readingAt(readings, 0).kind).toBe('unresolvable');
+    expect(readingAt(readings, 1).value).toBe(elementAt(rendered, 1, 'the rendered levels'));
+  });
+});
+
+describe('whole-styleDef shadowing, part over global', () => {
+  const SHADOWED = performanceDocument(
+    globalEnvironment(
+      '<dynamicsStyles><styleDef name="S">' +
+        '<dynamicsDef name="f" value="97"/><dynamicsDef name="p" value="48"/>' +
+        '</styleDef></dynamicsStyles>',
+      '',
+    ) +
+      partEnvironment(
+        '<dynamicsStyles><styleDef name="S"><dynamicsDef name="p" value="10"/></styleDef></dynamicsStyles>',
+        '<dynamicsMap><style date="0.0" name.ref="S"/><dynamics date="0.0" volume="p"/>' +
+          '<dynamics date="1.0" volume="f"/></dynamicsMap>',
+      ),
+  );
+
+  it('takes the part styleDef whole — a def missing from it does NOT fall back per-def', () => {
+    const performance = soleOf(SHADOWED);
+    const readings = resolveMap(partAt(performance, 0), performance.global);
+    expect(readingAt(readings, 0)).toMatchObject({ kind: 'def', value: 10 });
+    // The global "S" HAS an f=97; whole-styleDef shadowing means it is unreachable here.
+    expect(readingAt(readings, 1).kind).toBe('unresolvable');
+  });
+
+  it('agrees with the renderer on both levels', () => {
+    const map = elementAt(
+      new Mpm(SHADOWED).getPerformance(0)!.getAllParts(),
+      0,
+      'the performance’s parts',
+    )
+      .getDated()!
+      .getMap(DYNAMICS_MAP) as DynamicsMap;
+    // Index 0 is the <style> switch; the two instructions follow it.
+    expect([map.getDynamicsDataOf(1)!.volume, map.getDynamicsDataOf(2)!.volume]).toEqual([10, 100]);
+  });
+
+  it('falls back to the global header when the part declares no styleDef of that name', () => {
+    const text = performanceDocument(
+      globalEnvironment(MEI_STYLES, '') +
+        partEnvironment(
+          '<dynamicsStyles><styleDef name="other"><dynamicsDef name="p" value="10"/></styleDef></dynamicsStyles>',
+          '<dynamicsMap><style date="0.0" name.ref="MEI export"/><dynamics date="0.0" volume="p"/></dynamicsMap>',
+        ),
+    );
+    const performance = soleOf(text);
+    const p = readingAt(resolveMap(partAt(performance, 0), performance.global), 0);
+    expect(p).toMatchObject({ kind: 'def', value: 48 });
+    // The site reported is the GLOBAL one — its blast radius is the whole performance.
+    expect(p.kind === 'def' && p.environment.scope).toBe('global');
+  });
+
+  it('reports a part-local def as a part site', () => {
+    const performance = soleOf(SHADOWED);
+    const p = readingAt(resolveMap(partAt(performance, 0), performance.global), 0);
+    expect(p.kind === 'def' && p.environment.scope).toBe('part');
+    expect(p.kind === 'def' && p.environment.partIndex).toBe(0);
+  });
+
+  it('resolves nothing for an absent or empty style name', () => {
+    const { global } = soleOf(SHADOWED);
+    expect(findStyleDef(DYNAMICS_STYLE, null, global, global)).toBeNull();
+    expect(findStyleDef(DYNAMICS_STYLE, '', global, global)).toBeNull();
+    expect(findStyleDef(DYNAMICS_STYLE, 'nonexistent', global, global)).toBeNull();
+    expect(findStyleDef(TEMPO_STYLE, 'S', global, global)).toBeNull();
+  });
+});
+
+describe('def lookup first, then parseFloat', () => {
+  const NUMERIC_NAME = performanceDocument(
+    globalEnvironment(
+      '<tempoStyles><styleDef name="S"><tempoDef name="120" value="60"/></styleDef></tempoStyles>',
+      '',
+    ),
+  );
+
+  it('lets a def named "120" shadow the numeric reading of bpm="120"', () => {
+    const { global } = soleOf(NUMERIC_NAME);
+    expect(resolveLevel('120', 'tempo', 'S', global, global)).toMatchObject({
+      kind: 'def',
+      value: 60,
+    });
+  });
+
+  it('reads bpm="120bpm" as 120, exactly as parseFloat does', () => {
+    const { global } = soleOf(NUMERIC_NAME);
+    expect(resolveLevel('120bpm', 'tempo', 'S', global, global)).toEqual({
+      kind: 'literal',
+      value: 120,
+    });
+  });
+
+  it.each(['+', '-', '?', '', 'sfz'])(
+    'reports the MEI placeholder %s as unresolvable rather than as the renderer 100.0',
+    (placeholder) => {
+      const { global } = soleOf(NUMERIC_NAME);
+      const reading = resolveLevel(placeholder, 'tempo', 'S', global, global);
+      expect(reading.kind).toBe('unresolvable');
+      expect(reading.value).toBeNaN();
+    },
+  );
+
+  it('agrees with numericDynamicsValue everywhere except the fallback', () => {
+    const text = performanceDocument(globalEnvironment(MEI_STYLES, ''));
+    const { global } = soleOf(text);
+    const styleDefElement = rootOf(text)
+      .getFirstChildElement('performance', MPM_NAMESPACE)!
+      .getFirstChildElement('global', MPM_NAMESPACE)!
+      .getFirstChildElement('header', MPM_NAMESPACE)!
+      .getFirstChildElement(DYNAMICS_STYLE, MPM_NAMESPACE)!
+      .getFirstChildElement('styleDef', MPM_NAMESPACE)!;
+    const style = unwrapOr(parseStyle('dynamics', styleDefElement), null)!;
+
+    for (const level of ['f', 'p', '64', '64.5', '120bpm']) {
+      expect(resolveLevel(level, 'dynamics', 'MEI export', global, global).value).toBe(
+        numericDynamicsValue(level, style),
+      );
+    }
+    // The one divergence, and it is deliberate: 100.0 is invented, NaN is reported.
+    expect(numericDynamicsValue('?', style)).toBe(100);
+    expect(resolveLevel('?', 'dynamics', 'MEI export', global, global).value).toBeNaN();
+  });
+});
+
+describe('def validity mirrors the def classes', () => {
+  function defsIn(defs: string): EnvironmentView {
+    return soleOf(
+      performanceDocument(
+        globalEnvironment(
+          `<dynamicsStyles><styleDef name="S">${defs}</styleDef></dynamicsStyles>`,
+          '',
+        ),
+      ),
+    ).global;
+  }
+
+  it('skips a def whose @value Java would reject, falling through to parseFloat', () => {
+    const global = defsIn('<dynamicsDef name="f" value="loud"/>');
+    expect(resolveLevel('f', 'dynamics', 'S', global, global).kind).toBe('unresolvable');
+    // Same def, a level string that IS numeric: the literal path still works.
+    expect(resolveLevel('64', 'dynamics', 'S', global, global)).toEqual({
+      kind: 'literal',
+      value: 64,
+    });
+  });
+
+  it('skips a def with no @value at all', () => {
+    const global = defsIn('<dynamicsDef name="f"/>');
+    expect(resolveLevel('f', 'dynamics', 'S', global, global).kind).toBe('unresolvable');
+  });
+
+  it('skips a def with no @name', () => {
+    const global = defsIn('<dynamicsDef value="97"/>');
+    expect(resolveLevel('', 'dynamics', 'S', global, global).kind).toBe('unresolvable');
+  });
+
+  it('keeps the LAST of duplicate names, as the name-keyed index does', () => {
+    const global = defsIn('<dynamicsDef name="f" value="97"/><dynamicsDef name="f" value="110"/>');
+    expect(resolveLevel('f', 'dynamics', 'S', global, global)).toMatchObject({ value: 110 });
+  });
+
+  it('does not let an INVALID duplicate displace the valid def before it', () => {
+    // parseDefs `continue`s past a rejected def without assigning it (`GenericStyle.parseDefs`).
+    const global = defsIn('<dynamicsDef name="f" value="97"/><dynamicsDef name="f" value="loud"/>');
+    expect(resolveLevel('f', 'dynamics', 'S', global, global)).toMatchObject({ value: 97 });
+  });
+
+  it('accepts Java-legal non-finite literals, leaving the gate to reject them', () => {
+    const global = defsIn('<dynamicsDef name="f" value="NaN"/>');
+    const reading = resolveLevel('f', 'dynamics', 'S', global, global);
+    expect(reading.kind).toBe('def');
+    expect(reading.value).toBeNaN();
+  });
+
+  it('accepts the Java type suffix and rejects hex, like parseJavaDouble', () => {
+    const withSuffix = defsIn('<dynamicsDef name="f" value="97.5f"/>');
+    expect(resolveLevel('f', 'dynamics', 'S', withSuffix, withSuffix)).toMatchObject({
+      kind: 'def',
+      value: 97.5,
+    });
+    const hex = defsIn('<dynamicsDef name="f" value="0x10"/>');
+    expect(resolveLevel('f', 'dynamics', 'S', hex, hex).kind).toBe('unresolvable');
+  });
+});
+
+describe('defValueOf / readLevel without a style', () => {
+  it('reads nothing when no style is in scope, whatever the string looks like', () => {
+    expect(readLevel('f', null, 'dynamics').kind).toBe('unresolvable');
+    expect(readLevel('64', null, 'dynamics')).toEqual({ kind: 'literal', value: 64 });
+  });
+
+  it('returns null for a def the class would have dropped', () => {
+    const { global } = soleOf(
+      performanceDocument(
+        globalEnvironment(
+          '<dynamicsStyles><styleDef name="S"><dynamicsDef name="f" value="loud"/></styleDef></dynamicsStyles>',
+          '',
+        ),
+      ),
+    );
+    const collection = global.styleCollections.get(DYNAMICS_STYLE);
+    if (collection === undefined) throw new Error('no <dynamicsStyles>');
+    const styleDef = elementAt(collection.styleDefs, 0, 'the styleDefs');
+    // Sound: a `<dynamicsDef>` under `<dynamicsStyles>` is read as a `DynamicsDefRecord`.
+    const def = elementAt(styleDef.defs, 0, 'the defs') as DynamicsDefRecord;
+    expect(def.kind).toBe('dynamicsDef');
+    expect(defValueOf(def)).toBeNull();
+  });
+});

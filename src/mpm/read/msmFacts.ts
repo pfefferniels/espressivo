@@ -82,7 +82,7 @@ export interface MsmFacts {
 /**
  * Parse MSM text into a raw XOM tree, with no MSM class constructed.
  *
- * Validation is well-formedness only, exactly as `mpmDocument.parseMpmRoot` does it: the root
+ * Validation is well-formedness only, exactly as `readMpm` does it: the root
  * element's name is the facade's check to make and its error is the facade's to type — which
  * is why the parse and the read below are two functions rather than one.
  *

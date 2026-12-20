@@ -85,9 +85,9 @@ export interface InteriorDiffOptions extends InteriorCompareOptions {
 /**
  * the canonical key: the document's canonical serialization, then the performance selector.
  *
- * `writeMpm` of a document as read writes the bytes `canonicalMpm` returns for its text — the
- * facade's function cannot be used here, since the comparison layer may not import `src/api`
- * (MINOR-5's zone). The selector joins with `U+0000`,
+ * The serialization is `writeMpm` of the document as read, every value in its codec's spelling,
+ * so two texts that differ in spelling alone share a key, and the orientation of two such inputs
+ * is irrelevant. The selector joins with `U+0000`,
  * which no XML serialization contains, so no selector can forge a key boundary.
  *
  * The separator is written as the escape `\u0000` and never as the character itself. A raw NUL

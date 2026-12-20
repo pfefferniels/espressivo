@@ -446,7 +446,7 @@ describe('the population is built from gate-surviving values', () => {
     expect(performance.centers.tempo).toBe(center);
     expect(numberAt(root, 'h1', 'bpm')).toBe(center * Math.pow(120 / center, 2));
     expect(numberAt(root, 'h2', 'bpm')).toBe(center * Math.pow(60 / center, 2));
-    expect(textAt(root, 'bad', 'bpm')).toBe('1e-320');
+    expect(numberAt(root, 'bad', 'bpm')).toBe(1e-320);
   });
 
   it('does the same on the def side, where the normalizer is the referencing beatLength', () => {
@@ -459,7 +459,7 @@ describe('the population is built from gate-surviving values', () => {
         '</tempoMap>',
     );
     const { root, performance } = exaggerate(OVERFLOWING_DEF, { tempo: 2 });
-    expect(textAt(root, 'big', 'value')).toBe('1e308');
+    expect(numberAt(root, 'big', 'value')).toBe(1e308);
     expect(performance.centers.tempo).toBe(90);
     expect(noteKinds(performance)).toContain('out-of-domain-input');
   });

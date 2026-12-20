@@ -4,7 +4,6 @@
  * `TemporalSpread` are built on.
  */
 import { describe, expect, it } from 'vitest';
-import { readParsed } from '../../../src/mpm/read/attributes.js';
 import {
   hasV3NoteOrderGrammar,
   noteOrderList,
@@ -13,12 +12,12 @@ import {
   readOrnamentScale,
   readSpreadIntensity,
 } from '../../../src/mpm/read/ornament.js';
-import { parseMpmRoot } from '../../../src/mpm/read/mpmDocument.js';
+import { rootOf } from '../../support/xom.js';
 import { MPM_NAMESPACE } from '../../../src/mpm/names.js';
 import type { Element } from '../../../src/xml/XomTypes.js';
 
 const element = (name: string, attributes: string): Element =>
-  parseMpmRoot(`<${name} xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
+  rootOf(`<${name} xmlns="${MPM_NAMESPACE}" ${attributes}/>`);
 
 describe('readOrnamentScale', () => {
   it.each([
@@ -28,7 +27,7 @@ describe('readOrnamentScale', () => {
     ['scale="abc"', NaN],
     ['scale="Infinity"', Infinity],
   ] as const)('reads %j as %d', (attributes, scale) => {
-    expect(readOrnamentScale(readParsed, element('ornament', attributes))).toBe(scale);
+    expect(readOrnamentScale(element('ornament', attributes))).toBe(scale);
   });
 });
 
@@ -41,7 +40,7 @@ describe('readGradientEndpoints', () => {
     ['transition.from="abc" transition.to="10"', NaN, 10],
     ['transition.from="abc"', NaN, NaN],
   ] as const)('reads %j as %d → %d', (attributes, from, to) => {
-    expect(readGradientEndpoints(readParsed, element('dynamicsGradient', attributes))).toEqual({
+    expect(readGradientEndpoints(element('dynamicsGradient', attributes))).toEqual({
       from,
       to,
     });
@@ -55,7 +54,7 @@ describe('readSpreadIntensity', () => {
     ['intensity="-0"', -0],
     ['intensity="abc"', NaN],
   ] as const)('reads %j as %d', (attributes, intensity) => {
-    expect(readSpreadIntensity(readParsed, element('temporalSpread', attributes))).toBe(intensity);
+    expect(readSpreadIntensity(element('temporalSpread', attributes))).toBe(intensity);
   });
 });
 

@@ -3,11 +3,11 @@
  * definitions of each header and the instructions of each dated map, every attribute decoded
  * by its table's codec (`tables.ts`).
  *
- * A record holds numbers, names and ids, and no element and no attribute text. How a value was
- * spelled, the order of an element's attributes, and every element and attribute the record does
- * not model belong to the layout `readMpm` returns beside it (`xml.ts`). Records are immutable:
- * an edit builds a new record, sharing what it does not change, and `writeMpm` writes it through
- * the layout.
+ * A record holds numbers, names and ids, and no element and no attribute text. Every element and
+ * attribute the record does not model belongs to the layout `readMpm` returns beside it
+ * (`xml.ts`); a value's spelling and an element's attribute order belong to neither. Records are
+ * immutable: an edit builds a new record, sharing what it does not change, and `writeMpm` writes
+ * it through the layout.
  *
  * Each node carries the {@link NodeRef} of the element it was read from, by which an edited
  * record finds its layout; a node the caller builds carries null and is written as meico writes

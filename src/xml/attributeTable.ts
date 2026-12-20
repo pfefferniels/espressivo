@@ -1,6 +1,7 @@
 import type { Element } from './XomTypes.js';
 import { attributeTextOf, newAttribute, setAttributeText } from './attributes.js';
 import { fromEntriesExact, identity, mapValues } from '../prelude/index.js';
+import { javaDoubleOrNull } from '../supplementary/parseJavaDouble.js';
 
 /**
  * Attribute tables: each attribute of an element kind named once, with the codec that spells its
@@ -102,17 +103,14 @@ export const TRUE_OR_ABSENT_CODEC: AttributeCodec<boolean> = absentAt(false, BOO
 /**
  * A number or a name, such as `@bpm="120"` or `@bpm="Allegro"`.
  *
- * A text decodes to a number only where writing that number back reproduces the text, so `"120"`
- * is 120 while `"Allegro"`, `"120.0"` and `"1e2"` stay strings. That makes `decode` an exact
- * inverse of `encode` on every text, not only on those `encode` produces: a document's spelling
- * survives a round trip. Every text is well formed.
+ * A text decodes to a number wherever Java's `Double.parseDouble` reads one in it, in any
+ * spelling: `"120"`, `"120.0"`, `"1.2E2"` and `"NaN"` are numbers, `"Allegro"` and `""` names.
+ * A number is written as `String` spells it, so a name that reads as a number is not one this
+ * codec can write back as a name. Every text is well formed.
  */
 export const NUMBER_OR_STRING_CODEC: AttributeCodec<number | string> = {
   encode: String,
-  decode: (text) => {
-    const value = parseFloat(text);
-    return Number.isFinite(value) && String(value) === text ? value : text;
-  },
+  decode: (text) => javaDoubleOrNull(text) ?? text,
 };
 
 /**

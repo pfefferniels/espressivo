@@ -32,8 +32,11 @@ import {
   rowForIn,
 } from './registry.js';
 import { instructionSiteRef, siteRefOf } from './siteRef.js';
-import { environmentsOf, type PerformanceView } from '../mpm/read/mpmTree.js';
+import type { DistributionRecord, MeasurementRecord } from '../mpm/record/document.js';
+import { environmentsOf, localNameOf, type PerformanceView } from '../mpm/record/view.js';
+import type { DocumentSites } from './siteRef.js';
 import {
+  isPresent,
   mapEntriesOf,
   planScalar,
   type InstructionSite,
@@ -50,7 +53,9 @@ export function planImprecision(context: PlanContext, dimension: ImprecisionDime
   const mapName = IMPRECISION_DIMENSION_MAPS[dimension];
   if (mapName === undefined) return NO_FINDINGS;
   const distributions = mapEntriesOf(context.performance, mapName)
-    .filter(({ entry }) => DISTRIBUTION_ELEMENTS.includes(entry.element.getLocalName()))
+    .filter((site): site is InstructionSite<DistributionRecord> =>
+      DISTRIBUTION_ELEMENTS.includes(localNameOf(site.instruction)),
+    )
     .map((site) => planDistribution(context, dimension, site));
   return dimension === 'imprecisionDynamics'
     ? combine(REPORTS_VELOCITY, ...distributions)
@@ -71,33 +76,31 @@ export function planImprecision(context: PlanContext, dimension: ImprecisionDime
 function planDistribution(
   context: PlanContext,
   dimension: ImprecisionDimension,
-  { environment, mapName, entry }: InstructionSite,
+  { environment, mapName, entry, instruction: distribution }: InstructionSite<DistributionRecord>,
 ): Findings {
-  const { read, factor } = context;
-  const element = entry.element;
-  const localName = element.getLocalName();
+  const { sites, factor } = context;
+  const localName = distribution.localName;
   const listed = localName === DISTRIBUTION_LIST_ELEMENT;
   const attributes = imprecisionGroupAttributes(
     dimension,
     listed ? MEASUREMENT_ELEMENT : localName,
   );
   if (attributes.length === 0) return NO_FINDINGS;
-  const site = instructionSiteRef(environment, mapName, entry, localName);
+  const site = instructionSiteRef(sites, environment, mapName, entry, localName);
 
-  const targets = listed ? element.getChildElements(MEASUREMENT_ELEMENT).toArray() : [element];
+  const targets: readonly (DistributionRecord | MeasurementRecord)[] = listed
+    ? distribution.measurements
+    : [distribution];
   const members = targets.flatMap((target) =>
     attributes.flatMap((attribute) => {
-      const row = rowForIn(dimension, target.getLocalName(), attribute);
-      return row === null || read(target, attribute) === null ? [] : [{ target, attribute, row }];
+      const row = rowForIn(dimension, listed ? MEASUREMENT_ELEMENT : localName, attribute);
+      return row === null || !isPresent(target, attribute) ? [] : [{ target, attribute, row }];
     }),
   );
   const planned: Result<readonly PlannedValue[], string> = traverse(
     members,
     ({ target, attribute, row }) =>
-      mapErr(
-        planScalar(read, row, target, factor),
-        (refusal) => `@${attribute}: ${refusal.detail}`,
-      ),
+      mapErr(planScalar(row, target, factor), (refusal) => `@${attribute}: ${refusal.detail}`),
   );
   if (!planned.ok) {
     return combine(
@@ -118,7 +121,7 @@ function planDistribution(
     counted('transformed'),
     ...planned.value.map(({ edit }) => edited(edit)),
     dimension === 'imprecisionDynamics' ? contributed(0, magnitude) : NO_FINDINGS,
-    dimension === 'imprecisionTiming' && read(element, TIMING_BASIS_ATTRIBUTE) === null
+    dimension === 'imprecisionTiming' && !isPresent(distribution, TIMING_BASIS_ATTRIBUTE)
       ? noted(
           'derived-timing-basis',
           dimension,
@@ -135,7 +138,10 @@ function planDistribution(
  * One `tuning-domain-inert` note per tuning imprecision map. Nothing reads `tuning.offset`, so
  * the domain is reported and never offered as a knob.
  */
-export function reportInertTuningDomain(performance: PerformanceView): Findings {
+export function reportInertTuningDomain(
+  performance: PerformanceView,
+  sites: DocumentSites,
+): Findings {
   return combineAll(
     environmentsOf(performance).flatMap((environment) => {
       const map = environment.maps.get(INERT_IMPRECISION_MAP);
@@ -145,7 +151,14 @@ export function reportInertTuningDomain(performance: PerformanceView): Findings 
             noted(
               'tuning-domain-inert',
               null,
-              siteRefOf(environment, INERT_IMPRECISION_MAP, map, map, 'imprecisionMap.tuning'),
+              siteRefOf(
+                sites,
+                environment,
+                INERT_IMPRECISION_MAP,
+                map,
+                map,
+                'imprecisionMap.tuning',
+              ),
               'nothing in this codebase reads tuning.offset, so the whole domain is inert by ' +
                 'construction and is reported rather than offered as a knob that cannot be heard',
             ),

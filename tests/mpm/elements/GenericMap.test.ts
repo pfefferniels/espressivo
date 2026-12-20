@@ -773,7 +773,7 @@ describe('GenericMap', () => {
 
       // Positional and not date-based: a switch at the SAME date but a later position is not
       // in scope for the instruction ahead of it, although `getStyleNameAt(0)` would find it.
-      // This is the divergence `mpm/read/datedView.ts` documents at length.
+      // The renderer resolves levels by position (`mpm/record/view.ts`'s `styleSwitchAt`).
       const map2 = ExposedMap.make('tempoMap');
       const t2 = new Element('tempo', Mpm.MPM_NAMESPACE);
       t2.addAttribute(new Attribute('date', '0'));

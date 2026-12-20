@@ -1,47 +1,95 @@
 /**
  * The walks every dimension planner shares — instructions of a map, defs of a style collection —
- * and the scalar site, the shape most rows take.
+ * the readings of a record node's attributes they plan from, and the scalar site, the shape most
+ * rows take.
  *
  * Walk order is the engine's report order: environments global first then parts in document
- * order, and inside a map the date-stable view `datedView.ts` reproduces. The style name in
+ * order, and inside a map the date-stable order `orderedEntriesOf` reproduces. The style name in
  * scope at each instruction is computed once per map walk, by `styleNamesOf`'s single forward
  * pass.
  */
-import type { Element } from '../xml/XomTypes.js';
 import { mapOk, zipWith, type Result } from '../prelude/index.js';
-import { readAttributeValue } from '../mpm/read/attributes.js';
-import { orderedEntries, styleNamesOf, type DatedEntry } from '../mpm/read/datedView.js';
-import { editTo, type Edit } from './edits.js';
-import { readNumber, type AttributeReader } from '../mpm/read/attributes.js';
+import type {
+  DefRecord,
+  InstructionRecord,
+  RecordNode,
+  StyleDefRecord,
+} from '../mpm/record/document.js';
+import { attributeText } from '../mpm/record/schema.js';
+import {
+  environmentsOf,
+  localNameOf,
+  orderedEntriesOf,
+  styleNamesOf,
+  type EnvironmentView,
+  type OrderedEntry,
+  type PerformanceView,
+} from '../mpm/record/view.js';
+import { editTo, fieldOf, type Edit } from './edits.js';
 import { combine, counted, edited, noted, type Findings } from './findings.js';
 import { gateAndTransform, type GateRefusal } from './gate.js';
-import { environmentsOf, type MpmEnvironment, type PerformanceView } from '../mpm/read/mpmTree.js';
 import type { ResolvedOptions } from './options.js';
 import { bindRowSpace, rowFor, type RegistryRow } from './registry.js';
-import { defContainerLabel, type SiteRef } from './siteRef.js';
+import { defContainerLabel, type DocumentSites, type SiteRef } from './siteRef.js';
 import type { ScaleSpace } from './transforms.js';
 
-/** What every dimension planner reads: one performance, its factor, the options, the document. */
+/** What every dimension planner reads: one performance, its factor, the options, the sites. */
 export interface PlanContext {
+  /** The performance, read from the record as amended by the dimensions planned before this one. */
   readonly performance: PerformanceView;
   readonly factor: number;
   readonly options: ResolvedOptions;
-  /** The document as amended by the dimensions planned before this one. */
-  readonly read: AttributeReader;
+  /** Where each element of the document sits, for the site references the report carries. */
+  readonly sites: DocumentSites;
 }
 
-/** One entry of a map's date-stable view, with the style the renderer resolves it against. */
-export interface InstructionSite {
-  readonly environment: MpmEnvironment;
+/** Whether `node` carries `@attribute`. Precondition: its kind has a row for it. */
+export function isPresent(node: RecordNode, attribute: string): boolean {
+  return fieldOf(node, attribute) !== null;
+}
+
+/**
+ * `node@attribute` as the text the document is written with (`attributeText`): a value in its
+ * codec's spelling, a malformed text or a name as read; null where absent. Precondition: the
+ * node's kind has a row for it.
+ */
+export function textAt(node: RecordNode, attribute: string): string | null {
+  fieldOf(node, attribute);
+  return attributeText(node, attribute);
+}
+
+/**
+ * `node@attribute` as `parseFloat` reads it: a number as it is, and the text of anything else
+ * under `parseFloat`; null where absent. Precondition: the node's kind has a row for it.
+ */
+export function numberAt(node: RecordNode, attribute: string): number | null {
+  const field = fieldOf(node, attribute);
+  if (typeof field === 'number') return field;
+  const text = attributeText(node, attribute);
+  return text === null ? null : parseFloat(text);
+}
+
+/** {@link numberAt}, with NaN for an absent attribute. */
+export function readNumber(node: RecordNode, attribute: string): number {
+  return numberAt(node, attribute) ?? NaN;
+}
+
+/** The instruction kinds a map holds, named as their elements are. */
+type InstructionKind = InstructionRecord['kind'];
+
+/** One entry of a map's date-stable order, with the style the renderer resolves it against. */
+export interface InstructionSite<I extends InstructionRecord = InstructionRecord> {
+  readonly environment: EnvironmentView;
   readonly mapName: string;
-  readonly entry: DatedEntry;
-  /** The `<style>` name in scope at this entry (`datedView.styleNameAt`), or null. */
+  readonly entry: OrderedEntry;
+  readonly instruction: I;
+  /** The `<style>` name in scope at this entry (`styleNameAt`), or null. */
   readonly styleName: string | null;
 }
 
 /**
  * Every entry of `mapName` in every environment of `performance`, `<style>` switches included,
- * in walk order. Complexity: one `orderedEntries` and one `styleNamesOf` per map.
+ * in walk order. Complexity: one `orderedEntriesOf` and one `styleNamesOf` per map.
  */
 export function mapEntriesOf(
   performance: PerformanceView,
@@ -50,73 +98,82 @@ export function mapEntriesOf(
   return environmentsOf(performance).flatMap((environment) => {
     const map = environment.maps.get(mapName);
     if (map === undefined) return [];
-    const entries = orderedEntries(map);
+    const entries = orderedEntriesOf(map);
     return zipWith(entries, styleNamesOf(entries), (entry, styleName) => ({
       environment,
       mapName,
       entry,
+      instruction: entry.instruction,
       styleName,
     }));
   });
 }
 
 /** The entries of {@link mapEntriesOf} whose element is named `elementName`. */
-export function instructionsOf(
+export function instructionsOf<K extends InstructionKind>(
   performance: PerformanceView,
   mapName: string,
-  elementName: string,
-): readonly InstructionSite[] {
+  elementName: K,
+): readonly InstructionSite<Extract<InstructionRecord, { readonly kind: K }>>[] {
   return mapEntriesOf(performance, mapName).filter(
-    (site) => site.entry.element.getLocalName() === elementName,
+    (site): site is InstructionSite<Extract<InstructionRecord, { readonly kind: K }>> =>
+      localNameOf(site.instruction) === elementName,
   );
 }
 
-/** One def element inside a `<styleDef>`, with the label its sites are reported under. */
-export interface DefSite {
-  readonly environment: MpmEnvironment;
-  readonly styleDef: Element;
-  readonly def: Element;
+/** The definition kinds a style holds, named as their elements are. */
+type DefKind = Exclude<DefRecord['kind'], 'unmodelled'>;
+
+/** One def inside a `<styleDef>`, with the label its sites are reported under. */
+export interface DefSite<D extends DefRecord = DefRecord> {
+  readonly environment: EnvironmentView;
+  readonly styleDef: StyleDefRecord;
+  readonly def: D;
   /** `'rubatoStyles/MEI export'` — the `SiteRef` container label for a def under it. */
   readonly container: string;
 }
 
-/** Every `<defElement>` of every `<styleDef>` of one collection, in every environment. */
-export function defsOf(
+/** True where `def` is a definition of `kind`. */
+function isDefOf<K extends DefKind>(
+  def: DefRecord,
+  kind: K,
+): def is Extract<DefRecord, { readonly kind: K }> {
+  return def.kind === kind;
+}
+
+/** Every `<defKind>` of every `<styleDef>` of one collection, in every environment. */
+export function defsOf<K extends DefKind>(
   performance: PerformanceView,
   collectionName: string,
-  defElement: string,
-): readonly DefSite[] {
+  defKind: K,
+): readonly DefSite<Extract<DefRecord, { readonly kind: K }>>[] {
   return environmentsOf(performance).flatMap((environment) => {
     const collection = environment.styleCollections.get(collectionName);
     if (collection === undefined) return [];
-    return collection
-      .getChildElements('styleDef')
-      .toArray()
-      .flatMap((styleDef) => {
-        const container = defContainerLabel(
-          collectionName,
-          readAttributeValue(styleDef, 'name') ?? '',
-        );
-        return styleDef
-          .getChildElements(defElement)
-          .toArray()
-          .map((def) => ({ environment, styleDef, def, container }));
-      });
+    return collection.styleDefs.flatMap((styleDef) => {
+      const container = defContainerLabel(collectionName, styleDef.name ?? '');
+      return styleDef.defs
+        .filter((def) => isDefOf(def, defKind))
+        .map((def) => ({ environment, styleDef, def, container }));
+    });
   });
 }
 
 /**
- * The last `<defElement name="name">` child of a `styleDef`, or null.
+ * The last `<defKind name="name">` of a `styleDef`, or null.
  *
  * Last, because `GenericStyle.parseDefs` builds its index by assigning into a map keyed by name
  * in document order, so a duplicate name keeps the later element.
  */
-export function findNamedDef(styleDef: Element, defElement: string, name: string): Element | null {
+export function findNamedDef<K extends DefKind>(
+  styleDef: StyleDefRecord,
+  defKind: K,
+  name: string,
+): Extract<DefRecord, { readonly kind: K }> | null {
   return (
-    styleDef
-      .getChildElements(defElement)
-      .toArray()
-      .findLast((def) => readAttributeValue(def, 'name') === name) ?? null
+    styleDef.defs
+      .filter((def) => isDefOf(def, defKind))
+      .findLast((def) => 'name' in def && def.name === name) ?? null
   );
 }
 
@@ -147,19 +204,18 @@ export interface PlannedValue {
 }
 
 /**
- * Read `element@row.attribute` through `read`, gate and transform it by `factor`, and plan the
- * write. Precondition: the attribute is present.
+ * Read `node@row.attribute`, gate and transform it by `factor`, and plan the write.
+ * Precondition: the attribute is present.
  */
 export function planScalar(
-  read: AttributeReader,
   row: RegistryRow,
-  element: Element,
+  node: RecordNode,
   factor: number,
 ): Result<PlannedValue, GateRefusal> {
-  const value = readNumber(read, element, row.attribute);
+  const value = readNumber(node, row.attribute);
   return mapOk(gateAndTransform(row, unparameterizedSpaceOf(row), value, factor), (planned) => ({
     value: planned,
-    edit: editTo(read, element, row.attribute, planned),
+    edit: editTo(node, row.attribute, planned),
   }));
 }
 

@@ -234,7 +234,7 @@ export function foldl<A, B>(xs: Iterable<A>, seed: B, step: (acc: B, a: A, index
  * A fold that keeps every intermediate state, seed first.
  *
  * Only for a running quantity whose intermediate states are actually read; where just the
- * final state is wanted, that is {@link foldl}. `datedView.styleNamesOf` is the shape this
+ * final state is wanted, that is {@link foldl}. The record view's `styleNamesOf` is the shape this
  * fits — "the `<style>` in scope at view position i" — and it replaces a backwards scan
  * re-run once per index.
  *

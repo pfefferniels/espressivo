@@ -599,7 +599,7 @@ describe('renderer-default level resolution', () => {
   });
 
   it('performs an UNRESOLVABLE tempo level at the renderer default of 100, not as a gap', () => {
-    // styleScope refuses to invent a level, which is right for a write transform and
+    // resolveLevel refuses to invent a level, which is right for a write transform and
     // wrong for a read of what is performed.
     const resolved = resolveIn(
       '<tempoMap><tempo date="0.0" bpm="Allegrissimo" beatLength="0.25"/></tempoMap>',
@@ -639,7 +639,7 @@ describe('renderer-default level resolution', () => {
     expect(unresolvable.value).toBe(literal.value);
   });
 
-  it('honours per-name styleDef shadowing through styleScope, not a header scan', () => {
+  it('honours per-name styleDef shadowing through findStyleDef, not a header scan', () => {
     // A part styleDef "T" hides the global "T" entirely, defs and all, so resolving "Andante"
     // under it finds no def and falls through to the renderer default.
     const text =

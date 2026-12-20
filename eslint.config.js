@@ -30,18 +30,19 @@ import importPlugin from 'eslint-plugin-import';
  * below it is fair game for the converter; its only entry is the reverse guard below.
  *
  * An `expression` glob appears in every renderer zone for the REVERSE direction: the expression
- * transform sits above the whole renderer and reads raw XML, so no renderer module may reach up
- * into it. Fencing only the downward direction would leave the new layer half-enforced — the
+ * transform sits above the whole renderer and reads the MPM record, so no renderer module may
+ * reach up into it. Fencing only the downward direction would leave the new layer half-enforced — the
  * edge count is zero today, and these entries are what keeps it there.
  *
  * A `comparison` glob appears in every zone below it for the same reason, the `expression` zone
  * included: the comparison module sits above the expression
  * transform, which it reads for the forward scale-space maps and nothing else.
  *
- * `src/mpm/read/**` is the one directory under `src/mpm/` that expression and comparison may
- * import: the raw, non-mutating MPM readers. Its own zone comes after the `mpm` zone, so that for
- * its files it replaces the `mpm` zone's rule rather than adding to it, and lets it import
- * leaves and `src/mpm/names.ts` only.
+ * `src/mpm/record/**` and six modules of `src/mpm/read/**` are what expression and comparison
+ * may import under `src/mpm/`: the MPM record and the value rules of the raw, non-mutating MPM
+ * readers. The `read` and `record` zones come after the `mpm` zone, so that for their files they
+ * replace the `mpm` zone's rule rather than adding to it, and let them import leaves,
+ * `src/mpm/names.ts` and, for the record, the raw readers only.
  */
 const LAYER_ZONES = [
   {
@@ -166,30 +167,45 @@ const LAYER_ZONES = [
   {
     layer: 'expression',
     files: ['src/expression/**/*.ts'],
-    // Negated last, gitignore-style: everything under `src/mpm/` is forbidden EXCEPT
-    // `names.ts`, which is the MPM vocabulary — the namespace URI plus the six style-collection
-    // and thirteen map local names — and the raw reader layer `read/`. `names.ts` is a
-    // documented leaf that imports nothing (it exists precisely to break the `Mpm` ⇄
-    // element-module cycle), and `read/` imports leaves and `names.ts` only, so depending on
-    // either is depending on the format, not on the renderer. `!**/mpm/read` re-includes the
-    // directory `**/mpm/**` excluded, which a re-include of its files needs first.
+    // Negated last, gitignore-style, by the comparison zone's staircase: everything under
+    // `src/mpm/` is forbidden EXCEPT `names.ts`, the MPM vocabulary, a documented leaf that
+    // imports nothing; `record/`, the MPM record the transform reads and amends; and the six
+    // modules of `read/` that hold rules over values and texts (`articulation`, `frame`,
+    // `ornament`, `temporalValue`) and the MSM facts and part identities (`msmFacts`, `parts`).
+    // The rest of `read/` takes elements only, and with `src/xml/` closed but for its errors the
+    // transform holds no element to hand any reader: it reads and writes records only. Verified
+    // by negative control: `../xml/XomTypes.js`, `../xml/tree.js` and
+    // `../mpm/read/attributes.js` error while `../mpm/record/view.js`, `../mpm/read/frame.js`
+    // and `../xml/errors.js` pass.
     forbidden: [
+      '**/api/**',
       '**/midi/**',
       '**/msm/**',
       '**/mei/**',
       '**/musicxml/**',
-      '**/mpm/**',
       '**/comparison/**',
+      '**/xml/**',
+      '!**/xml/errors.js',
+      '**/mpm/**',
       '!**/mpm/names.js',
+      '!**/mpm/record',
+      '!**/mpm/record/*',
       '!**/mpm/read',
-      '!**/mpm/read/*',
+      '**/mpm/read/*',
+      '!**/mpm/read/articulation.js',
+      '!**/mpm/read/frame.js',
+      '!**/mpm/read/msmFacts.js',
+      '!**/mpm/read/ornament.js',
+      '!**/mpm/read/parts.js',
+      '!**/mpm/read/temporalValue.js',
     ],
     why:
-      'src/expression/** is a document transform over raw MPM XML: it may use src/xml/**, ' +
-      'src/supplementary/**, the MPM name constants and the raw MPM readers in src/mpm/read/**, ' +
-      'and nothing else. Importing a renderer ' +
-      'class would reintroduce exactly what this layering forbids — `new Mpm(text)` runs the ' +
-      'mutating def parsers in its CONSTRUCTOR, so merely parsing a document rewrites it.',
+      'src/expression/** is a transform over the MPM record: it may use src/xml/errors.ts, ' +
+      'src/supplementary/**, the MPM name constants, the MPM record in src/mpm/record/** and ' +
+      'the value rules of six raw readers in src/mpm/read/**, and nothing else: no element and ' +
+      'no XML tree. Importing a renderer class would reintroduce exactly what this layering ' +
+      'forbids — `new Mpm(text)` runs the mutating def parsers in its CONSTRUCTOR, so merely ' +
+      'parsing a document rewrites it.',
   },
   {
     layer: 'comparison',
@@ -222,7 +238,7 @@ const LAYER_ZONES = [
     // import is allowed while `mpm/Mpm.js`, `mpm/elements/GenericMap.js`,
     // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/tempo.js` still error, and
     // `mpm/record/view.js`, `mpm/read/frame.js` and `xml/errors.js` are allowed while
-    // `mpm/read/mpmTree.js`, `mpm/read/attributes.js` and `xml/XomTypes.js` error.
+    // `mpm/read/attributes.js` and `xml/XomTypes.js` error.
     forbidden: [
       '**/api/**',
       '**/midi/**',

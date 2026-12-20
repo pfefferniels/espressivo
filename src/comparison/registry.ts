@@ -186,7 +186,7 @@ export interface ComparisonRegistryRow {
   /**
    * Whether a *resolved* value is comparable at all.
    *
-   * Resolved is the load-bearing word: def inheritance (the `styleScope` route) and any
+   * Resolved is the load-bearing word: def inheritance (the record view's `findStyleDef`) and any
    * renderer clamp the dimension section names — the `lateStart`/`earlyEnd` floor and cap,
    * for one — are applied before this predicate runs, so a document the renderer repairs
    * compares as what the renderer performs. A value that still fails has no comparable
@@ -682,7 +682,7 @@ const TEMPO_ROWS: readonly ComparisonRegistryRow[] = [
     notes:
       'the def spelling of a level, which is the MEI norm for named tempi. It is ' +
       'the same quantity as @bpm once resolved, and resolution MUST route through ' +
-      'styleScope.findStyleDef: a part header declaring styleDef name="A" hides the global ' +
+      'the record view’s findStyleDef: a part header declaring styleDef name="A" hides the global ' +
       '"A" entirely, defs and all, while leaving "B" visible. An unresolvable ' +
       'name has no tempo default — unlike dynamics’ velocity 100 — so the instruction is a ' +
       'skip. ln(1.025) [literature].',
@@ -968,8 +968,8 @@ const DYNAMICS_ROWS: readonly ComparisonRegistryRow[] = [
     ppqSensitive: false,
     notes:
       'the def spelling of a level, and the one that matters: name-valued ' +
-      'volumes are the MEI norm. Resolution routes through styleScope (the header of ' +
-      'styleScope.ts documents the trap); unresolvable names are performed at velocity 100.0 and ' +
+      'volumes are the MEI norm. Resolution routes through the record view’s findStyleDef, ' +
+      'which takes a part styleDef whole; unresolvable names are performed at velocity 100.0 and ' +
       'reported, never skipped. ln(1.10) [convention], as the level row.',
   },
 ];

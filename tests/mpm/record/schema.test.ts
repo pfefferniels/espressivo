@@ -63,9 +63,9 @@ describe('attributeField', () => {
 });
 
 describe('attributeText', () => {
-  it('spells a number as its codec writes it, and a name as read', () => {
+  it('spells a number as its codec writes it, whatever its spelling read, and a name as read', () => {
     expect(attributeText(TEMPO, 'beatLength')).toBe('0.25');
-    expect(attributeText(TEMPO, 'transition.to')).toBe('1e2');
+    expect(attributeText(TEMPO, 'transition.to')).toBe('100');
     expect(attributeText(TEMPO, 'bpm')).toBe('Allegro');
     expect(attributeText(RUBATO, 'loop')).toBe('true');
   });
@@ -110,7 +110,7 @@ describe('the lenient field readings', () => {
 
   it('spell a level as the number or the name it was read as', () => {
     expect(levelText(120)).toBe('120');
-    expect(levelText('120.0')).toBe('120.0');
+    expect(levelText('Allegro')).toBe('Allegro');
     expect(levelText(null)).toBeNull();
   });
 });

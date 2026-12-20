@@ -69,6 +69,23 @@ export function encodeField<V>(codec: AttributeCodec<V>, field: Field<V>): strin
 }
 
 /**
+ * The text `field` is written as on an element the record was read from: null as no attribute,
+ * a malformed text as it was, and a value as its codec encodes it where that text reads back as
+ * the same field. A codec may clamp a value or spell a default by absence, as meico's writer
+ * does for a new element (`absentAt`); a number, flag or name it would so change is written as
+ * `String` spells it instead, so a value the document states is written as stated. O(text).
+ */
+export function writtenText<V>(codec: AttributeCodec<V>, field: Field<V>): string | undefined {
+  if (field === null) return undefined;
+  if (isMalformed(field)) return field.malformed;
+  // Sound: as in `encodeField`.
+  const value = field as V;
+  const text = codec.encode(value);
+  if (text !== undefined && sameField(codec, decodeField(codec, text), field)) return text;
+  return typeof value === 'object' ? text : String(value);
+}
+
+/**
  * Whether two fields say the same: both absent, both malformed with the same text, the same
  * number, flag or name (`Object.is`), or two structured values the codec writes alike. A value
  * written as `720.0` reads as the same field as one written `720`. O(text).
