@@ -70,6 +70,15 @@ describe('deleteEmptyMaps', () => {
     deleteEmptyMaps(msm);
     expect(JSON.stringify(msm)).toBe(before);
   });
+
+  it('shares each entry it keeps that holds no children, and copies one that holds some', () => {
+    const msm = document('', '<score><note date="0"/><chord><note/></chord></score>');
+    const [note, chord] = msm.parts[0]!.dated!.maps[0]!.entries;
+    const [keptNote, keptChord] = deleteEmptyMaps(msm).parts[0]!.dated!.maps[0]!.entries;
+    expect(keptNote).toBe(note);
+    expect(keptChord).not.toBe(chord);
+    expect(keptChord).toEqual(chord);
+  });
 });
 
 describe('removeRests', () => {
@@ -85,8 +94,12 @@ describe('removeRests', () => {
     expect(shape(msm.parts[0]?.dated)).toEqual([{ score: ['note', 'chord', 'note'] }]);
   });
 
-  it('keeps a document without rests as it is', () => {
+  it('keeps a document without rests as it is, sharing each entry that holds no children', () => {
     const msm = document('', '<score><note date="0"/></score>');
-    expect(removeRests(msm)).toEqual(msm);
+    const kept = removeRests(msm);
+    expect(kept).toEqual(msm);
+    expect(kept.parts[0]!.dated!.maps[0]!.entries[0]).toBe(
+      msm.parts[0]!.dated!.maps[0]!.entries[0],
+    );
   });
 });

@@ -5,7 +5,8 @@ import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
 import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
 import { collectInto, elementAt } from '../../src/prelude/index.js';
-import type { Element } from '../../src/xml/XomTypes.js';
+import { writeMsm, type MsmRead } from '../../src/msm/record/xml.js';
+import { Builder, type Element } from '../../src/xml/XomTypes.js';
 
 /**
  * Converter behaviour the byte-equivalence corpus cannot see.
@@ -49,13 +50,16 @@ function score(sections: string): string {
 </mei>`;
 }
 
+/** the root element of the text `writeMsm` writes for a converted MSM */
+function rootOf(msm: MsmRead): Element {
+  return new Builder().build(writeMsm(msm.record, msm.layout)).getRootElement();
+}
+
 /** convert `xml`, returning the single MSM's root element */
 function convertToMsm(xml: string, cleanup = true): Element {
   const msms = convertMei(Mei.fromXml(xml), { cleanup }).map(({ msm }) => msm);
   expect(msms.length).toBe(1);
-  const root = msms[0]?.getRootElement();
-  expect(root).not.toBeNull();
-  return root as Element;
+  return rootOf(elementAt(msms, 0, 'the converted movements'));
 }
 
 /** every descendant element of `root` with the given local name, in document order */
@@ -250,20 +254,6 @@ function twoMovements(first: string, second: string): string {
     </score></mdiv>
   </body></music>
 </mei>`;
-}
-
-/**
- * The root element of a converted document.
- *
- * `Msm` and `Mpm` both answer `getRootElement(): Element | null`, and the null is the
- * "nothing was built" case `Msm.isEmpty` reports — never reached here, but stated rather
- * than asserted away, since `src/mei` carries no non-null assertions and neither should
- * its tests.
- */
-function rootOf(document: { getRootElement(): Element | null }): Element {
-  const root = document.getRootElement();
-  if (root === null) throw new Error('the converted document has no root element');
-  return root;
 }
 
 /** convert a multi-movement document; `cleanup` defaults to *off* so working state is visible */

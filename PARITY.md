@@ -83,7 +83,8 @@ what that measurement returned, and the standing hash from `TD3` onwards is
 the order of an element's attributes are artifacts of Java and XOM, not of MSM or MPM: a reader of
 either format reads a number's value and an attribute by its name. This port writes every number
 as `String` writes it, the shortest text that reads back to the same double, and writes attributes
-in the order its own code adds them. Its output is the same XML by value as meico's and the same
+in an order of its own, such as `writeMsm`'s: the attributes the record does not model first, and
+then its fields, in table order. Its output is the same XML by value as meico's and the same
 MIDI bytes (`docs/equivalence.md`): the same element tree, the same attributes on each element in
 any order, each value equal as text or, where both read as numbers, as the same number.
 
@@ -102,6 +103,11 @@ What that covers:
   first write it, so its order records which pass came first; here `writeMsm` writes the
   attributes the record does not model first, as the score has them, and then each field the
   record holds, in table order.
+- The order of the attributes of each element the converter writes into MSM. meico's converter
+  adds them in the order its code sets them; here the converter's MSM is a record, and
+  `writeMsm` writes each element's attributes the record does not model first, in the order the
+  converter set them, and then each field, in table order: a note's `xml:id`, which meico writes
+  first, is written last, after its `pitchname`, `accidentals` and `octave` and its other fields.
 - Java's scientific notation (`1.2345678E7`, `1.0E-4`, from `>= 1e7` and below `1e-3`) and the
   sign of zero: `1.2345678E7` and `12345678` are the same number, and `-0.0` equals `0` (the note
   in `tests/support/xmlByValue.ts` says why).

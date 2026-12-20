@@ -7,9 +7,8 @@
  *   free: text is plain data, so inputs cannot be mutated (RULE I3(a)) and outputs are
  *   `structuredClone`-safe (RULE F1). No XomTypes type appears in any exported signature
  *   here, only in the module-private readers below;
- * - **document text is produced by `getRootElement().toXML()`** (RULE F2a), never
- *   `Document.toXML()`: the declaration-free form is the exact byte sequence the equivalence
- *   suite compares against the Java fixtures;
+ * - **document text is written from records** (RULE F2a): an MSM by `writeMsm`, through the
+ *   layout it was read or made with, in the one declaration-free form;
  * - **failures throw** (RULE E2). The interior logs and returns null, bug-for-bug with Java
  *   (RULE E1); every one of those nulls becomes a typed error here, and no function in this
  *   module returns `null`;
@@ -160,11 +159,6 @@ function toGraceGroup(group: ConvertedGraceGroup): GraceGroup {
       slot: note.slot,
     })),
   };
-}
-
-/** RULE F2a: the declaration-free serialization, which is what the fixtures are compared as. */
-function serialize(doc: Rooted): XmlText {
-  return doc.getRootElement().toXML();
 }
 
 // ---------------------------------------------------------------------------
@@ -529,10 +523,10 @@ export function convertMeiToMsm(
   if (movements.length === 0)
     throw new EmptyDocumentError('MEI: no convertible movement (mdiv) in this document');
 
-  return movements.map(({ msm, graces }, index) => ({
+  return movements.map(({ msm, title, graces }, index) => ({
     index,
-    title: msm.getTitle(),
-    msm: serialize(msm),
+    title,
+    msm: writeMsm(msm.record, msm.layout),
     graces: graces.map(toGraceGroup),
   }));
 }

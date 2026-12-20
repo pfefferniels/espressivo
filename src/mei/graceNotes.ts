@@ -25,6 +25,7 @@
 import { Element } from '../xml/XomTypes.js';
 import { attribute, parentElement } from '../xml/tree.js';
 import { filterMap, foldl, head, isNonEmpty } from '../prelude/index.js';
+import { descendantsWhere, xmlIdOf, type MsmDraft } from './msmDraft.js';
 
 /** One grace note. */
 export interface GraceNote {
@@ -89,8 +90,6 @@ export interface PendingGraceGroup {
   readonly clock: number;
   readonly notes: readonly PendingGraceNote[];
 }
-
-const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
 
 const idOf = (element: Element): string | null => attribute('id', element)?.getValue() ?? null;
 
@@ -369,18 +368,10 @@ export function resolveGraceGroups(
   return resolved;
 }
 
-/** The `xml:id` of every note under `root`. */
-export function noteIdsOf(root: Element): Set<string> {
-  const ids = new Set<string>();
-  const visit = (element: Element): void => {
-    for (const child of element.getChildElements().toArray()) {
-      if (child.getLocalName() === 'note') {
-        const id = child.getAttributeValue('id', XML_NAMESPACE);
-        if (id !== null) ids.add(id);
-      }
-      visit(child);
-    }
-  };
-  visit(root);
-  return ids;
+/** The `xml:id` of every note `msm` drafts, at any depth of any map. O(drafts). */
+export function noteIdsOf(msm: MsmDraft): Set<string> {
+  const notes = [msm.global, ...msm.parts].flatMap((environment) =>
+    descendantsWhere(environment, (draft) => draft.localName === 'note'),
+  );
+  return new Set(filterMap(notes, (note) => xmlIdOf(note)?.value ?? null));
 }

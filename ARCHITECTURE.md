@@ -149,9 +149,9 @@ RULE F2 (XML crosses as text). MEI, MSM and MPM enter and leave the facade as XM
 facade's serialize-and-reparse between stages must be byte-identical to the class API's in-memory
 path; `tests/api/facade-equivalence.test.ts` is that gate.
 
-RULE F2a (one serializer). The facade writes document text with `getRootElement().toXML()`, never
-`Document.toXML()` or a document class's `toXML()`, so every document it returns has the one
-declaration-free form. Inputs may carry an XML declaration or not.
+RULE F2a (one serializer). The facade writes document text from records, an MSM with `writeMsm`
+and an MPM with `writeMpm`, never with a document class's `toXML()`, so every document it returns
+has the one declaration-free form. Inputs may carry an XML declaration or not.
 
 RULE F3 (MIDI is bytes). MIDI leaves the facade as a `Uint8Array`, which is structured-clone safe
 but not JSON safe; a caller that needs JSON base64-encodes it.
@@ -241,8 +241,9 @@ RULE I1 (mutation boundaries). An object that outlives the current expression is
 inside one of these boundaries:
 
 1. a XomTypes document tree;
-2. one `convertMei` call: the private MEI copy it preprocesses, and each movement's
-   `MovementContext`;
+2. one `convertMei` call: the private MEI copy it preprocesses, each movement's
+   `MovementContext`, and the drafts of the MSM it fills (`src/mei/msmDraft.ts`) until they are
+   frozen into a record;
 3. `perform` (`src/mpm/render/perform.ts`) and its render passes: the elements pass one of
    ornamentation is given, built from the record of each score it ornaments and read back after,
    and a map the render makes while it is built (`madeMap`). `perform` writes no record it is
@@ -403,9 +404,10 @@ and no inheritance or incidental data structures. In order:
    successor or last in its container. Neither builds an element tree: `readMsm` walks the parser's
    DOM once, into the record and the layout of every element in the form it is written in
    (`src/xml/layout.ts`), and `writeMsm` writes text from the two. A document made rather than
-   read has the layout `madeMsm` lays out for its record, from what each node's element holds
-   beyond the node's fields (`MadeElement`: its namespace, unmodelled attributes, leading
-   elements and text); with no layout, `writeMsm` writes every node new. An entry a pass makes as
+   read is read from the tree of the elements it is written as (`madeMsm` of a `MadeTree`), into
+   the record and layout `readMsm` reads from the text of that tree; the MEI converter fills
+   drafts of the tree (`src/mei/msmDraft.ts`) and freezes them so into the MSM it returns. With no
+   layout, `writeMsm` writes every node new. An entry a pass makes as
    a copy of one read names it (`copyOf`) and is written as its element is, with the copy's fields,
    so that a copy keeps what the record does not model. It models every attribute a
    reader of MSM reads, found as meico's readers of it find it, by the one rule the MPM record
@@ -427,7 +429,8 @@ and no inheritance or incidental data structures. In order:
    of its empty maps and rests (`prune.ts`), each a function from a record to a new one
    (PARITY.md §15). Remaining: pass one of
    ornamentation, which runs on elements built from the record (move 3); and authoring on
-   records, which retires the `Msm` and `Mpm` class families.
+   records, which retires the `Msm` and `Mpm` class families, of which `Msm` stays for
+   `Performance` and the class API.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed

@@ -4,6 +4,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
 import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
+import { writeMsm } from '../../src/msm/record/xml.js';
 import { canonicalMeicoUuids, firstXmlDifference } from '../support/xmlByValue.js';
 
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
@@ -35,13 +36,13 @@ describe('Cross-validation: TypeScript port vs Java reference', () => {
     const baseName = meiFile.replace('.mei', '');
 
     describe(baseName, () => {
-      let actualMsms: any[];
+      let actualMsms: string[];
 
       beforeAll(() => {
         const meiXml = readFileSync(join(MEI_DIR, meiFile), 'utf-8');
         const mei = Mei.fromXml(meiXml);
         mei.setFile(meiFile);
-        actualMsms = convertMei(mei).map(({ msm }) => msm);
+        actualMsms = convertMei(mei).map(({ msm }) => writeMsm(msm.record, msm.layout));
       });
 
       it('should produce 1 MSM', () => {
@@ -50,7 +51,7 @@ describe('Cross-validation: TypeScript port vs Java reference', () => {
 
       it('MSM output should match Java reference', () => {
         const refMsm = readFileSync(join(REF_DIR, `${baseName}.msm`), 'utf-8');
-        const actualMsmXml = actualMsms[0].toXML();
+        const actualMsmXml = actualMsms[0] ?? '';
 
         expect(firstXmlDifference(normalizeXml(actualMsmXml), normalizeXml(refMsm))).toBeNull();
       });

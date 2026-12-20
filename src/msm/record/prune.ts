@@ -31,13 +31,14 @@ function namesMap(localName: string): boolean {
  * no entry or child in `msm`. One pass over what `msm` holds: a map that holds nothing but maps
  * this removes is kept, empty.
  *
- * Postcondition: a new record, `msm` as it was. O(nodes).
+ * Postcondition: a new record, sharing each entry it keeps that holds no children; `msm` as it
+ * was. O(nodes).
  */
 export function deleteEmptyMaps(msm: MsmRecord): MsmRecord {
-  const entry = (node: MsmEntryRecord): MsmEntryRecord | null =>
-    namesMap(node.localName) && node.children.length === 0
-      ? null
-      : { ...node, children: filterMap(node.children, entry) };
+  const entry = (node: MsmEntryRecord): MsmEntryRecord | null => {
+    if (node.children.length > 0) return { ...node, children: filterMap(node.children, entry) };
+    return namesMap(node.localName) ? null : node;
+  };
   return pruned(msm, (node) =>
     namesMap(node.localName) && node.entries.length === 0
       ? null
@@ -48,11 +49,16 @@ export function deleteEmptyMaps(msm: MsmRecord): MsmRecord {
 /**
  * `msm` without every map and entry, at any depth, named `rest`, and what it holds.
  *
- * Postcondition: a new record, `msm` as it was. O(nodes).
+ * Postcondition: a new record, sharing each entry it keeps that holds no children; `msm` as it
+ * was. O(nodes).
  */
 export function removeRests(msm: MsmRecord): MsmRecord {
-  const entry = (node: MsmEntryRecord): MsmEntryRecord | null =>
-    node.localName === 'rest' ? null : { ...node, children: filterMap(node.children, entry) };
+  const entry = (node: MsmEntryRecord): MsmEntryRecord | null => {
+    if (node.localName === 'rest') return null;
+    return node.children.length === 0
+      ? node
+      : { ...node, children: filterMap(node.children, entry) };
+  };
   return pruned(msm, (node) =>
     node.localName === 'rest' ? null : { ...node, entries: filterMap(node.entries, entry) },
   );

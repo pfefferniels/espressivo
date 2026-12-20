@@ -4,6 +4,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
 import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
+import { writeMsm } from '../../src/msm/record/xml.js';
 import { Msm } from '../../src/msm/Msm.js';
 import { Mpm } from '../../src/mpm/Mpm.js';
 import { firstXmlDifference } from '../support/xmlByValue.js';
@@ -39,9 +40,9 @@ describe('<pedal> against the Java reference', () => {
   beforeAll(() => {
     const mei = Mei.fromXml(read('pedal.mei'));
     mei.setFile('pedal.mei');
-    const msms = convertMei(mei).map(({ msm }) => msm);
+    const msms = convertMei(mei).map(({ msm }) => writeMsm(msm.record, msm.layout));
     expect(msms.length).toBe(1);
-    msmXml = msms[0]!.toXML();
+    msmXml = msms[0]!;
   });
 
   it('converts MEI to MSM as Java does', () => {

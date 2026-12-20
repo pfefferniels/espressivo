@@ -41,6 +41,22 @@ const graces = (mei: string): readonly GraceGroup[] => convertMeiToMsm(mei)[0]?.
 const msmOf = (mei: string): string =>
   (convertMeiToMsm(mei)[0]?.msm ?? '').replace(/meico_[0-9a-f-]{36}/g, 'meico_X');
 
+/**
+ * The `date`, `midi.pitch` and `duration` of the `<note>` with `xml:id` `id` in `msm`, in any
+ * attribute order; null where none has that id.
+ */
+const noteOf = (msm: string, id: string): Record<string, string | undefined> | null => {
+  const tag = msm.match(new RegExp(`<note [^>]*xml:id="${id}"[^>]*>`))?.[0];
+  if (tag === undefined) return null;
+  const attribute = (name: string) =>
+    tag.match(new RegExp(` ${name.replace('.', '\\.')}="([^"]*)"`))?.[1];
+  return {
+    date: attribute('date'),
+    pitch: attribute('midi.pitch'),
+    duration: attribute('duration'),
+  };
+};
+
 /** The same score with every grace group and grace chord taken out. */
 const withoutGraces = (mei: string): string =>
   mei
@@ -117,7 +133,7 @@ describe('a grace note tied into the note it leads to', () => {
 
   it('still converts the principal on its own date, once', () => {
     expect(msmOf(mei)).toBe(msmOf(withoutGraces(mei)));
-    expect(msmOf(mei)).toMatch(/xml:id="p" date="720" midi\.pitch="53"/);
+    expect(noteOf(msmOf(mei), 'p')).toMatchObject({ date: '720', pitch: '53' });
   });
 });
 
@@ -141,7 +157,7 @@ describe('the pitch is the converter’s', () => {
       </layer></staff></measure>`);
     expect(pitches(graces(mei)[0])).toEqual([66]);
     // The reference never sees the grace note's sharp, so the F later in the bar stays natural.
-    expect(msmOf(mei)).toMatch(/xml:id="b" date="720" midi\.pitch="65"/);
+    expect(noteOf(msmOf(mei), 'b')).toMatchObject({ date: '720', pitch: '65' });
     expect(msmOf(mei)).toBe(msmOf(withoutGraces(mei)));
   });
 });
@@ -287,7 +303,7 @@ describe('what is not reported', () => {
         <note xml:id="p" dur="1" pname="c" oct="4"/>
       </layer></staff></measure>`);
     expect(graces(mei)).toEqual([]);
-    expect(msmOf(mei)).toMatch(/xml:id="g" date="0" midi\.pitch="62"[^>]*duration="0"/);
+    expect(noteOf(msmOf(mei), 'g')).toEqual({ date: '0', pitch: '62', duration: '0' });
   });
 
   it('nothing, for a score that writes no grace notes', () => {
