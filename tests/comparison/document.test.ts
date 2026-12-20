@@ -20,7 +20,8 @@ import {
   PerformanceSelectionNotFoundError,
   PerformanceSelectorInvalidError,
 } from '../../src/comparison/errors.js';
-import { DEFAULT_PPQ, normalizePpq, readPpq } from '../../src/comparison/ppq.js';
+import { normalizePpq, readPpq } from '../../src/comparison/ppq.js';
+import { DEFAULT_PULSES_PER_QUARTER } from '../../src/mpm/record/view.js';
 import { matchScopes, readScopes } from '../../src/comparison/parts.js';
 import { spanEndRuleOf } from '../../src/comparison/spanEnds.js';
 import { computeWindow } from '../../src/comparison/window.js';
@@ -65,7 +66,7 @@ describe('ppq normalization', () => {
       '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p"><global/></performance></mpm>';
     const performance = solePerformance(text);
     expect(readPpq(performance.performance)).toEqual({
-      value: DEFAULT_PPQ,
+      value: DEFAULT_PULSES_PER_QUARTER,
       declared: false,
       unusableDeclaration: null,
     });
@@ -76,7 +77,7 @@ describe('ppq normalization', () => {
     // unusable did declare one, so it must not be reported as silent.
     const performance = solePerformance(globalDoc('', 'lots'));
     expect(readPpq(performance.performance)).toEqual({
-      value: DEFAULT_PPQ,
+      value: DEFAULT_PULSES_PER_QUARTER,
       declared: true,
       unusableDeclaration: 'lots',
     });
@@ -135,7 +136,7 @@ describe('ppq normalization', () => {
     const declared = { value: 720, declared: true, unusableDeclaration: null } as const;
     const assumed = { value: 720, declared: false, unusableDeclaration: null } as const;
     expect(normalizePpq(declared, assumed).fallbackUsed).toBe(true);
-    expect(normalizePpq(assumed, declared).assumed).toBe(DEFAULT_PPQ);
+    expect(normalizePpq(assumed, declared).assumed).toBe(DEFAULT_PULSES_PER_QUARTER);
     expect(normalizePpq(declared, declared).assumed).toBeNull();
   });
 });

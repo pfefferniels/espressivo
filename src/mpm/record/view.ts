@@ -29,7 +29,10 @@ import type {
   TempoDefRecord,
 } from './document.js';
 
-/** The resolution of a performance that declares none, as MPM documents it. */
+/**
+ * The resolution of a performance that declares none, as MPM documents it: what the renderer,
+ * the comparison, the expression estimates and `Performance` assume.
+ */
 export const DEFAULT_PULSES_PER_QUARTER = 720;
 
 /** Which environment of a performance: its `<global>` or one of its `<part>`s. */
@@ -162,8 +165,8 @@ export function renderedPerformancesOf(record: MpmRecord): readonly PerformanceV
 }
 
 /**
- * The resolution the renderer gives `performance`: `@pulsesPerQuarter` under `parseInt`, 720
- * where absent. O(1).
+ * The resolution the renderer gives `performance`: `@pulsesPerQuarter` under `parseInt`,
+ * {@link DEFAULT_PULSES_PER_QUARTER} where absent. O(1).
  */
 export function pulsesPerQuarterOf(performance: PerformanceRecord): number {
   const declared = performance.pulsesPerQuarter;

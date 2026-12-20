@@ -18,20 +18,15 @@
  */
 import type { PerformanceRecord } from '../mpm/record/document.js';
 import { isMalformed } from '../mpm/record/fields.js';
-
-/**
- * MPM's documented default, and the value `Performance` assumes when a document declares none
- * (`Performance`'s `pulsesPerQuarter` initialiser, written back into the document by its parse,
- * `readFrom` — one of the parse-time mutations this module exists to avoid provoking).
- */
-export const DEFAULT_PPQ = 720;
+import { DEFAULT_PULSES_PER_QUARTER } from '../mpm/record/view.js';
 
 /** One document's tick grid, and whether the document actually said so. */
 export interface PpqReading {
   readonly value: number;
   /**
-   * False when `@pulsesPerQuarter` was absent and {@link DEFAULT_PPQ} was assumed — which is
-   * the *only* thing the `fallbackUsed` stamp is allowed to mean.
+   * False when `@pulsesPerQuarter` was absent and {@link DEFAULT_PULSES_PER_QUARTER}, the
+   * renderer's default, was assumed — which is the *only* thing the `fallbackUsed` stamp is
+   * allowed to mean.
    */
   readonly declared: boolean;
   /**
@@ -55,12 +50,13 @@ export interface PpqReading {
  */
 export function readPpq(performance: PerformanceRecord): PpqReading {
   const declared = performance.pulsesPerQuarter;
-  if (declared === null) return { value: DEFAULT_PPQ, declared: false, unusableDeclaration: null };
+  if (declared === null)
+    return { value: DEFAULT_PULSES_PER_QUARTER, declared: false, unusableDeclaration: null };
 
   const parsed = isMalformed(declared) ? parseInt(declared.malformed) : declared;
   if (!Number.isFinite(parsed) || parsed <= 0)
     return {
-      value: DEFAULT_PPQ,
+      value: DEFAULT_PULSES_PER_QUARTER,
       declared: true,
       unusableDeclaration: isMalformed(declared) ? declared.malformed : String(declared),
     };
@@ -98,8 +94,9 @@ export interface PpqNormalization {
 /**
  * The common tick grid for a pair.
  *
- * The two readings are already resolved (a missing declaration has become {@link DEFAULT_PPQ}),
- * so the lcm is always well defined and the factors are always integers. Equal grids give
+ * The two readings are already resolved (a missing declaration has become
+ * {@link DEFAULT_PULSES_PER_QUARTER}), so the lcm is always well defined and the factors are
+ * always integers. Equal grids give
  * `factorA === factorB === 1`, the overwhelmingly common case in the corpus — 279 of the 283
  * `pulsesPerQuarter` occurrences surveyed are 720 — and are not special-cased.
  */
@@ -113,7 +110,7 @@ export function normalizePpq(a: PpqReading, b: PpqReading): PpqNormalization {
     factorA: lcm / a.value,
     factorB: lcm / b.value,
     fallbackUsed,
-    assumed: fallbackUsed ? DEFAULT_PPQ : null,
+    assumed: fallbackUsed ? DEFAULT_PULSES_PER_QUARTER : null,
   };
 }
 

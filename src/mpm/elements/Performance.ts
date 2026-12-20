@@ -26,6 +26,7 @@ import { Part } from './Part.js';
 import { correspondingPart, partIdentity } from '../read/parts.js';
 import type { RenderOptions } from '../RenderOptions.js';
 import type { Msm } from '../../msm/Msm.js';
+import { DEFAULT_PULSES_PER_QUARTER } from '../record/view.js';
 import { readElement } from '../record/xml.js';
 import { perform as performRecord } from '../render/perform.js';
 
@@ -47,7 +48,7 @@ export class Performance extends AbstractXmlSubtree {
    * escape the factory.
    */
   private nameAttr: Attribute;
-  private pulsesPerQuarter = 720;
+  private pulsesPerQuarter = DEFAULT_PULSES_PER_QUARTER;
   private global: Global | null = null;
   private readonly parts: Part[] = [];
 
@@ -115,9 +116,9 @@ export class Performance extends AbstractXmlSubtree {
 
     let ppqAtt = attribute('pulsesPerQuarter', this.getXml());
     if (ppqAtt === null) {
-      ppqAtt = new Attribute('pulsesPerQuarter', '720');
+      ppqAtt = new Attribute('pulsesPerQuarter', String(DEFAULT_PULSES_PER_QUARTER));
       this.getXml().addAttribute(ppqAtt);
-      this.pulsesPerQuarter = 720;
+      this.pulsesPerQuarter = DEFAULT_PULSES_PER_QUARTER;
     } else {
       this.pulsesPerQuarter = parseInt(ppqAtt.getValue());
     }

@@ -49,6 +49,7 @@ import type {
 import { NEUTRAL_ARTICULATION_MODIFIERS } from '../mpm/record/definitions.js';
 import { frameOf, performedSpreadOf } from '../mpm/record/ornament.js';
 import {
+  DEFAULT_PULSES_PER_QUARTER,
   environmentsOf,
   isRenderablePart,
   localNameOf,
@@ -87,9 +88,6 @@ const ARTICULATION_DURATION_CHANGE_MS = 'absoluteDurationChangeMs';
  * that domain whatever the score says — the one cliff comparison no MSM is needed for.
  */
 const RELATIVE_NOTE_LENGTH = 100;
-
-/** The MPM's own tick grid, used when a `<performance>` declares none (`Performance`'s default). */
-const DEFAULT_PERFORMANCE_PPQ = 720;
 
 /**
  * One site's verdict: at risk, clear, or not decidable from this MSM. A site with nothing to
@@ -362,7 +360,7 @@ function temporalSpreads(performance: PerformanceView): readonly TemporalSpreadR
 
 function performancePpq(performance: PerformanceView): number {
   const declared = finiteNumberAt(performance.performance, 'pulsesPerQuarter');
-  return declared !== null && declared > 0 ? declared : DEFAULT_PERFORMANCE_PPQ;
+  return declared !== null && declared > 0 ? declared : DEFAULT_PULSES_PER_QUARTER;
 }
 
 function scaleOrNull(value: number | null, factor: number): number | null {

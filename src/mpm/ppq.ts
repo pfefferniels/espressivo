@@ -23,7 +23,7 @@
  */
 
 /** Ticks per quarter note to assume where a document declares no `@pulsesPerQuarter`. */
-export const DEFAULT_PULSES_PER_QUARTER = 720;
+export { DEFAULT_PULSES_PER_QUARTER } from './record/view.js';
 
 /** Ticks per whole note at `ppq` — the unit `@beatLength` is a fraction of. */
 export const pulsesPerWhole = (ppq: number): number => 4 * ppq;
