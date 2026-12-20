@@ -749,37 +749,38 @@ describe('TempoMap', () => {
 
   describe('resolveTempo', () => {
     const span = { startDate: 0, endDate: 720, beatLength: 0.25 };
+    const level = (text: string) => ({ text, value: parseFloat(text) });
 
     it('no @transition.to at all is the constant arm', () => {
-      const t = resolveTempo(span, '120', null, null, null);
+      const t = resolveTempo(span, level('120'), null, null);
       expect(t).toEqual({ kind: 'constant', ...span, bpmString: '120', bpm: 120 });
     });
 
     it('a @transition.to equal to @bpm is the constant arm', () => {
-      expect(resolveTempo(span, '120', '120', '0.5', null).kind).toBe('constant');
+      expect(resolveTempo(span, level('120'), level('120'), 0.5).kind).toBe('constant');
     });
 
     it('a differing @transition.to is the transitioning arm, with its exponent', () => {
-      const t = expectTransitioning(resolveTempo(span, '60', '120', '0.3', null));
+      const t = expectTransitioning(resolveTempo(span, level('60'), level('120'), 0.3));
       expect(t.transitionTo).toBe(120);
       expect(t.meanTempoAt).toBe(0.3);
       expect(t.exponent).toBeCloseTo(Math.log(0.5) / Math.log(0.3), 10);
     });
 
     it('an absent @meanTempoAt is a linear ramp', () => {
-      const t = expectTransitioning(resolveTempo(span, '60', '120', null, null));
+      const t = expectTransitioning(resolveTempo(span, level('60'), level('120'), null));
       expect(t.meanTempoAt).toBe(0.5);
       expect(t.exponent).toBe(1.0);
     });
 
     it('@meanTempoAt <= 0 collapses onto the target, written form included', () => {
-      const t = expectConstant(resolveTempo(span, '60', '120', '0', null));
+      const t = expectConstant(resolveTempo(span, level('60'), level('120'), 0));
       expect(t.bpm).toBe(120);
       expect(t.bpmString).toBe('120');
     });
 
     it('@meanTempoAt >= 1 collapses onto the original tempo', () => {
-      const t = expectConstant(resolveTempo(span, '60', '120', '1.0', null));
+      const t = expectConstant(resolveTempo(span, level('60'), level('120'), 1));
       expect(t.bpm).toBe(60);
       expect(t.bpmString).toBe('60');
     });
@@ -791,7 +792,7 @@ describe('TempoMap', () => {
      * `?? 0.5` "tidy-up" here would silently retime every document that has one.
      */
     it('a malformed @meanTempoAt transitions along a NaN exponent', () => {
-      const t = expectTransitioning(resolveTempo(span, '60', '120', 'nonsense', null));
+      const t = expectTransitioning(resolveTempo(span, level('60'), level('120'), NaN));
       expect(t.meanTempoAt).toBeNaN();
       expect(t.exponent).toBeNaN();
     });
@@ -802,7 +803,9 @@ describe('TempoMap', () => {
      * divides by `bpm`.
      */
     it('an unresolvable name resolves to 100.0, never to an absence', () => {
-      const t = expectConstant(resolveTempo(span, 'Allegro', null, null, null));
+      const map = TempoMap.createTempoMap();
+      map.addTempo({ date: 0, bpm: 'Allegro', beatLength: 0.25 });
+      const t = expectConstant(map.getTempoDataOf(0));
       expect(t.bpm).toBe(100.0);
       expect(t.bpmString).toBe('Allegro');
     });

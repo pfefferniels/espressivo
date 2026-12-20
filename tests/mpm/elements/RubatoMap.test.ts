@@ -357,14 +357,12 @@ describe('RubatoMap', () => {
     /** An element that carries no warp attribute at all — every parameter comes from the def. */
     const absent: RubatoDeclaration = {};
 
-    const def = (frameLength: number, intensity: number, lateStart: number, earlyEnd: number) =>
-      okValue(
-        RubatoDef.fromName('d', frameLength, {
-          intensity: intensity,
-          lateStart: lateStart,
-          earlyEnd: earlyEnd,
-        }),
-      );
+    const def = (frameLength: number, intensity: number, lateStart: number, earlyEnd: number) => ({
+      frameLength,
+      intensity,
+      lateStart,
+      earlyEnd,
+    });
 
     it('rejects an instruction with no frame from either source', () => {
       expect(resolveRubato(span, absent, null)).toBeNull();

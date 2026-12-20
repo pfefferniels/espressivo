@@ -1,4 +1,7 @@
-import { elementAt } from '../../prelude/index.js';
+import { elementAt, withNext } from '../../prelude/index.js';
+import type { MapRecord } from '../record/document.js';
+import { numberOrNaN } from '../record/read.js';
+import { orderedEntriesOf } from '../record/view.js';
 import {
   modifiedBy,
   doneAll,
@@ -21,8 +24,8 @@ export interface AsynchronySpan {
   readonly startDate: number;
   /** The next entry's date, or `Number.MAX_VALUE` for the last. */
   readonly endDate: number;
-  /** `xml:id`, recorded in the `modified` of every entry it shifts; the empty string for none. */
-  readonly id: string;
+  /** `xml:id`, recorded in the `modified` of every entry it shifts; null for none. */
+  readonly id: string | null;
   /** `@milliseconds.offset`, by `parseFloat`; NaN where the entry has none. */
   readonly offset: number;
 }
@@ -78,4 +81,37 @@ function shiftBy(span: AsynchronySpan, revision: Revision): boolean {
     modifiedBy(revision.set('millisecondsDateEnd', Math.max(ms, startDateMs + 1)), span.id);
   }
   return true;
+}
+
+/**
+ * The spans of `map`: every indexed entry, of any kind, in force until the next one; an entry
+ * that is no `<asynchrony>` shifts by NaN, as meico reads the offset it does not carry.
+ * O(entries).
+ */
+export function readAsynchronySpans(map: MapRecord): readonly AsynchronySpan[] {
+  return withNext(orderedEntriesOf(map)).map(([{ instruction, date }, next]) => ({
+    startDate: date,
+    endDate: next === null ? Number.MAX_VALUE : next.date,
+    id: instruction.id,
+    offset: instruction.kind === 'asynchrony' ? numberOrNaN(instruction.millisecondsOffset) : NaN,
+  }));
+}
+
+/**
+ * The offset in force at `date`: that of the latest `<asynchrony>` dated at or before it, or 0
+ * where there is none. O(entries).
+ */
+export function asynchronyAt(map: MapRecord, date: number): number {
+  const found = orderedEntriesOf(map).findLast(
+    ({ instruction, date: at }) => at <= date && instruction.kind === 'asynchrony',
+  )?.instruction;
+  return found?.kind === 'asynchrony' ? numberOrNaN(found.millisecondsOffset) : 0.0;
+}
+
+/** `notes` shifted by `spans` ({@link asynchronyNotes}); no spans leave them alone. */
+export function renderAsynchrony(
+  notes: PerformedNotes,
+  spans: readonly AsynchronySpan[],
+): PerformedNotes {
+  return spans.length === 0 ? notes : asynchronyNotes(notes, spans);
 }

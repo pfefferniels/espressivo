@@ -1,4 +1,4 @@
-import type { AccentuationPatternDef } from '../../styles/defs/AccentuationPatternDef.js';
+import type { AccentuationPattern } from '../../../record/definitions.js';
 
 /**
  * One `<accentuationPattern>` as the renderer places it: where the pattern starts, how far
@@ -43,7 +43,7 @@ export interface MetricalAccentuation {
    * The def {@link accentuationPatternDefName} resolved to, or null where the style is in
    * scope but carries no def by that name. See the header: null here aborts the render.
    */
-  readonly accentuationPatternDef: AccentuationPatternDef | null;
+  readonly accentuationPatternDef: AccentuationPattern | null;
   /** `@scale` — the factor each accentuation is multiplied by before being added. */
   readonly scale: number;
   /** `@loop`; false means the pattern applies once and the rest of the span is untouched. */

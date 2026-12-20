@@ -1,28 +1,22 @@
 import { Attribute, Element } from '../../../xml/XomTypes.js';
-import { attribute, getAttributeValue } from '../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../names.js';
-import type { KeyValue } from '../../../supplementary/KeyValue.js';
-import { discard, type Report } from '../../../prelude/index.js';
+import { discard, optionAt, type Report } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { ARTICULATION_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { attributeTextOf } from '../../../xml/attributes.js';
-import { NEUTRAL_ARTICULATION_MODIFIERS, type Articulation } from './data/articulation.js';
-import { ArticulationDef } from '../styles/defs/ArticulationDef.js';
-import type { ArticulationStyle } from '../styles/style.js';
+import type { Articulation } from './data/articulation.js';
 import {
-  firstRowsById,
-  performedXml,
   readPerformedNotes,
-  rowsAt,
   writePerformedNotes,
   type PerformedNotes,
 } from '../../render/performedNotes.js';
 import {
-  articulate,
   articulateMilliseconds,
+  readArticulationInstructions,
+  renderArticulation,
   type ArticulatedNotes,
+  type ArticulationInstructions,
 } from '../../render/articulation.js';
 
 /**
@@ -152,70 +146,22 @@ export class ArticulationMap extends GenericMap {
   }
 
   /**
-   * Read the articulation at `index` into an {@link Articulation}, or null if that
-   * entry is not an `<articulation>`.
-   *
-   * Both halves of an articulation are read: the identifying fields, which resolve the
-   * `articulationDef` the style in scope supplies, and the twelve numeric modifiers the
-   * element may carry itself. The two meet in `articulatedBy` (`src/mpm/render/articulation.ts`),
-   * which runs the def first and these on top of its result — so an inline *absolute*
-   * modifier replaces what the def wrote, while an inline *relative* one compounds with
-   * it. An absent modifier keeps its neutral default (`relativeDuration` 1.0,
-   * `absoluteVelocityChange` 0.0, …), which is what makes an articulation naming nothing
-   * but a def render as that def alone.
-   *
-   * `noteid` has its first character stripped — the attribute holds an XML reference
-   * (`#note123`) while the map is keyed by bare IDs.
+   * The articulation instruction at `index` (clamped into the map) as the renderer reads it
+   * (`readArticulationInstructions`). Null if the entry is not an `<articulation>`.
+   * O(entries + headers).
    */
   getArticulationDataOf(index: number): Articulation | null {
-    const i = this.resolveEntryIndex(index, ARTICULATION.localName);
+    const i = this.clampEntryIndex(index);
     if (i < 0) return null;
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const a = ARTICULATION.attributes;
+    return (
+      optionAt(this.instructions().articulations, i, 'articulation entry')?.articulation ?? null
+    );
+  }
 
-    const style = this.findStyle(i);
-    const articulationDefName = attributeTextOf(e, a.nameRef.name);
-    const articulationDef =
-      style === null || articulationDefName === null
-        ? null
-        : (style.getDef(articulationDefName) ?? null);
-
-    // `attributeTextOf` finds `xml:id` by its local name `id`, as `attribute()` matches local
-    // names only. PARITY.md §1.
-    const xmlId = attributeTextOf(e, a.id.name);
-    const noteid = attributeTextOf(e, a.noteid.name);
-
-    // null = attribute absent, so the field keeps its neutral. Reads through `parseFloat`
-    // rather than `ArticulationDef.parseData`'s `parseJavaDouble`: a def can be skipped by the
-    // factory above it, an articulation entry cannot, so there is nowhere for a
-    // NumberFormatError to go. One of the map-level reads PARITY.md's P1 entry leaves open.
-    const numeric = (field: { readonly name: string }): number | null => {
-      const text = attributeTextOf(e, field.name);
-      return text === null ? null : parseFloat(text);
-    };
-    const neutral = NEUTRAL_ARTICULATION_MODIFIERS;
-
-    return {
-      xmlId,
-      date: entry.key,
-      noteid: noteid === null ? null : noteid.substring(1),
-      articulationDefName,
-      articulationDef,
-      absoluteDuration: numeric(a.absoluteDuration) ?? neutral.absoluteDuration,
-      absoluteDurationChange: numeric(a.absoluteDurationChange) ?? neutral.absoluteDurationChange,
-      relativeDuration: numeric(a.relativeDuration) ?? neutral.relativeDuration,
-      absoluteDurationMs: numeric(a.absoluteDurationMs) ?? neutral.absoluteDurationMs,
-      absoluteDurationChangeMs:
-        numeric(a.absoluteDurationChangeMs) ?? neutral.absoluteDurationChangeMs,
-      absoluteVelocityChange: numeric(a.absoluteVelocityChange) ?? neutral.absoluteVelocityChange,
-      absoluteVelocity: numeric(a.absoluteVelocity) ?? neutral.absoluteVelocity,
-      relativeVelocity: numeric(a.relativeVelocity) ?? neutral.relativeVelocity,
-      absoluteDelayMs: numeric(a.absoluteDelayMs) ?? neutral.absoluteDelayMs,
-      absoluteDelay: numeric(a.absoluteDelay) ?? neutral.absoluteDelay,
-      detuneCents: numeric(a.detuneCents) ?? neutral.detuneCents,
-      detuneHz: numeric(a.detuneHz) ?? neutral.detuneHz,
-    };
+  /** This map read as the symbolic half of articulation reads it. O(entries + headers). */
+  private instructions(): ArticulationInstructions {
+    const { map, scope } = this.renderReading();
+    return readArticulationInstructions(map, scope, discard);
   }
 
   /**
@@ -246,21 +192,13 @@ export class ArticulationMap extends GenericMap {
     return this.updateInstructionAt(index, ARTICULATION, patch);
   }
 
-  /** The articulation style in force at `index`, or null where no switch precedes it. */
-  private findStyle(index: number): ArticulationStyle | null {
-    const s = this.findStyleSwitchAt(index);
-    if (s === null) return null;
-    return this.getStyle('articulation', getAttributeValue('name.ref', s));
-  }
-
   /**
-   * Pass one of two over a table: apply every tick-domain articulation to `notes`, and park the
-   * millisecond ones for later (see the class doc).
+   * Pass one of two over a table (`renderArticulation`): apply every tick-domain articulation to
+   * `notes`, and park the millisecond ones for later (see the class doc).
    *
    * Explicit articulations are filed under the note they target (one note can collect several):
    * by `noteid`, the first row carrying that id, reporting a date that does not match the
-   * note's; without one, every note among the rows `GenericMap.getAllElementsAt` answers for the
-   * instruction's date. The style switches are resolved into a date-ordered list of default
+   * note's; without one, every note at the instruction's date. The style switches are resolved into a date-ordered list of default
    * defs, reporting a `defaultArticulation` that names no def. {@link articulate} then walks the
    * table once: a note with explicit articulations gets those and *only* those, every other note
    * the default in force.
@@ -269,57 +207,7 @@ export class ArticulationMap extends GenericMap {
    * whether any `date.perf` moved. O(rows + instructions × log rows).
    */
   renderArticulation(notes: PerformedNotes, report: Report = discard): ArticulatedNotes {
-    // Notes with an explicit (i.e. non-default) articulation, and the data targeting each.
-    const noteArtics = new Map<Element, Articulation[]>();
-    /** Append to the note's list, starting one where there is none. */
-    const fileUnder = (note: Element, ad: Articulation): void => {
-      const adList = noteArtics.get(note);
-      if (adList === undefined) noteArtics.set(note, [ad]);
-      else adList.push(ad);
-    };
-    const rowsById = firstRowsById(notes);
-
-    for (let articIndex = 0; articIndex < this.size(); ++articIndex) {
-      const ad = this.getArticulationDataOf(articIndex);
-      if (ad === null) continue;
-
-      if (ad.noteid !== null) {
-        const referee = rowsById.get(ad.noteid);
-        if (referee === undefined) continue;
-        if (referee.date !== ad.date)
-          report(
-            `articulation date and referee date do not match!\n    ${this.entryAt(articIndex).value.toXML()}\n    ${performedXml(referee)}`,
-          );
-        fileUnder(referee.element, ad);
-        continue;
-      }
-
-      // With no noteid the articulation applies to every note at its own date.
-      for (const row of rowsAt(notes, ad.date)) if (row.isNote) fileUnder(row.element, ad);
-    }
-
-    // The default articulation def in force from each style switch, in date order.
-    const defaultArticulations: KeyValue<number, ArticulationDef | null>[] = [];
-    const styleSwitchList = this.getAllElementsOfType('style');
-    for (const styleEntry of styleSwitchList) {
-      const aStyle = this.getStyle('articulation', getAttributeValue('name.ref', styleEntry.value));
-      if (aStyle === null) continue;
-
-      const defaultArticulationAtt = attribute('defaultArticulation', styleEntry.value);
-      if (defaultArticulationAtt === null) {
-        defaultArticulations.push({ key: styleEntry.key, value: null });
-        continue;
-      }
-
-      const aDef = aStyle.getDef(defaultArticulationAtt.getValue()) ?? null;
-      if (aDef === null)
-        report(
-          `attribute ${defaultArticulationAtt.toXML()} in style element refers to an unknown articulationDef.`,
-        );
-      defaultArticulations.push({ key: styleEntry.key, value: aDef });
-    }
-
-    return articulate(notes, noteArtics, defaultArticulations);
+    return renderArticulation(notes, this.instructions(), report);
   }
 
   /**

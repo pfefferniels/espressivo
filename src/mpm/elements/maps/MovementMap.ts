@@ -1,14 +1,17 @@
-import { Attribute, Element } from '../../../xml/XomTypes.js';
+import { Element } from '../../../xml/XomTypes.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { MOVEMENT_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { movementSegment, resolveMovement, type Movement } from './data/movement.js';
-import { discard, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
-import { DEFAULT_MOVEMENT_SAMPLE_MAX_STEP } from '../../RenderOptions.js';
+import type { Movement } from './data/movement.js';
+import { discard, elementAt, replay, type Report } from '../../../prelude/index.js';
 import type { RenderContext } from '../../RenderOptions.js';
 import type { Normalized } from '../../../units.js';
-import { attributeTextOf } from '../../../xml/attributes.js';
+import {
+  readMovementInstructions,
+  renderPositionMap,
+  type MovementInstructions,
+} from '../../render/movement.js';
 
 /**
  * Everything a `<movement>` element can say, for {@link MovementMap.addMovement} (RULE F5's
@@ -88,75 +91,19 @@ export class MovementMap extends GenericMap {
   }
 
   /**
-   * Read the movement at `index` into the {@link Movement} arm it names, or null if that
-   * entry is not a `<movement>`. An out-of-range index is clamped to the last entry rather
-   * than rejected, matching the reference.
-   *
-   * A `<movement>` without a `position` inherits where the previous one ended, so that a
-   * chain of movements is continuous by default; where there is nothing to inherit, the
-   * instruction is reported and skipped (see {@link getPreviousPosition}).
-   *
-   * Everything else is handed to {@link resolveMovement}, which picks the arm and applies
-   * the defaults. Note that it branches on the *absence* of `@transition.to`, not on the
-   * usability of its value: `parseFloat('x')` is `NaN`, which is not null, so a malformed
-   * target still builds the transitioning arm and the span travels towards `NaN`.
+   * The movement instruction at `index` (clamped into the map) as the renderer reads it
+   * (`readMovementInstructions`), its reading reported to `report`. Null if the entry is not a
+   * `<movement>`, or has no position to read or inherit. O(entries).
    */
   getMovementDataOf(index: number, report: Report = discard): Movement | null {
-    const i = this.resolveEntryIndex(index, MOVEMENT.localName);
+    const i = this.clampEntryIndex(index);
     if (i < 0) return null;
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const a = MOVEMENT.attributes;
-
-    const positionText = attributeTextOf(e, a.position.name);
-    let position: number;
-    if (positionText === null) {
-      const inherited = this.getPreviousPosition(i);
-      if (inherited === null) {
-        report(
-          `Cannot read movement at index ${String(i)}: it has no position attribute and the preceding movement has no transition.to to inherit one from. Skipping it.`,
-        );
-        return null;
-      }
-      position = inherited;
-    } else position = parseFloat(positionText);
-
-    // [knowledge] curvature, protraction and controller are read from the element, as Java's
-    // getMovementDataOf reads them; resolveMovement supplies the defaults (curvature 0.4,
-    // protraction 0, controller "sustain") only where the element is silent.
-    return resolveMovement({
-      startDate: entry.key,
-      endDate: this.nextDateOfType(i, MOVEMENT.localName),
-      position: position as Normalized,
-      transitionTo: mapPresent(
-        attributeTextOf(e, a.transitionTo.name),
-        a.transitionTo.codec.decode,
-      ),
-      curvature: mapPresent(attributeTextOf(e, a.curvature.name), parseFloat),
-      protraction: mapPresent(attributeTextOf(e, a.protraction.name), parseFloat),
-      controller: attributeTextOf(e, a.controller.name),
-    });
+    return replay(elementAt(this.instructions().movements, i, 'movement entry'), report);
   }
 
-  /**
-   * The end position of the nearest preceding `<movement>`; 0 if there is none, and null if
-   * the one found cannot supply a position.
-   *
-   * The null return is a deliberate divergence: for a preceding `<movement>` with no
-   * `transition.to` Java dereferences null and aborts the whole render, and leaving the
-   * position at 0 instead would silently place the movement at "fully released". So this
-   * reports "no position available" and {@link getMovementDataOf} reports and skips just that
-   * movement (ARCHITECTURE.md RULE E1). PARITY.md §1, P2.
-   */
-  private getPreviousPosition(index: number): number | null {
-    for (let j = index - 1; j >= 0; --j) {
-      const previous = this.entryAt(j).value;
-      if (previous.getLocalName() === MOVEMENT.localName) {
-        const ttAtt = previous.getAttribute(MOVEMENT.attributes.transitionTo.name);
-        return ttAtt === null ? null : parseFloat(ttAtt.getValue());
-      }
-    }
-    return 0;
+  /** This map read as the movement pass reads it. O(entries). */
+  private instructions(): MovementInstructions {
+    return readMovementInstructions(this.renderReading().map);
   }
 
   /**
@@ -200,16 +147,7 @@ export class MovementMap extends GenericMap {
    *   generated with.
    */
   renderMovementToMap(ctx?: RenderContext): GenericMap | null {
-    // `'positionMap'` contains "Map", so this cannot fail.
-    const movementMap = unwrapOr(GenericMap.createGenericMap('positionMap'), null);
-    for (let movementIndex = 0; movementIndex < this.size(); ++movementIndex) {
-      const md = this.getMovementDataOf(movementIndex, ctx?.report ?? discard);
-      if (md === null) continue;
-      if (movementMap !== null && movementIndex < this.size() - 1 && md.startDate >= 0) {
-        MovementMap.generateMovement(md, movementMap, ctx);
-      }
-    }
-    return movementMap;
+    return renderPositionMap(this.instructions(), ctx);
   }
 
   static renderMovementToMap(
@@ -218,26 +156,5 @@ export class MovementMap extends GenericMap {
   ): GenericMap | null {
     if (movementMap === null) return null;
     return movementMap.renderMovementToMap(ctx);
-  }
-
-  private static generateMovement(
-    movementData: Movement,
-    movementMap: GenericMap,
-    ctx?: RenderContext,
-  ): void {
-    // The default is resolved at the point of use inside `src/mpm/`, never by a caller:
-    // `src/msm/` may only `import type` from this layer (RULE M1), so it cannot reach the
-    // constant. The `as` is RULE U3a's single boundary cast — options are plain numbers on the
-    // way in, branded where they are consumed.
-    const maxStepSize = (ctx?.options.movementSampleMaxStep ??
-      DEFAULT_MOVEMENT_SAMPLE_MAX_STEP) as Normalized;
-    const segment = movementSegment(movementData, maxStepSize);
-    for (const event of segment) {
-      const e = new Element('position', movementMap.getXml().getNamespaceURI());
-      e.addAttribute(new Attribute('date', String(event[0])));
-      e.addAttribute(new Attribute('value', String(event[1])));
-      e.addAttribute(new Attribute('controller', movementData.controller));
-      movementMap.addElement(e);
-    }
   }
 }

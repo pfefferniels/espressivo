@@ -40,7 +40,12 @@
  * `./ppq.js` for why this layer has a default but no constant.
  */
 import { TempoMap, type AddTempoOptions } from './elements/maps/TempoMap.js';
-import { resolveTempo, tempoAt, type Tempo as ResolvedTempo } from './elements/maps/data/tempo.js';
+import {
+  resolveTempo,
+  tempoAt,
+  type Tempo as ResolvedTempo,
+  type TempoLevel,
+} from './elements/maps/data/tempo.js';
 
 export interface WithEndDate {
   endDate: number;
@@ -66,20 +71,14 @@ export type TempoWithEndDate = AddTempoOptions & WithEndDate;
  * absent. Three of those normalisations are the ones the hand-written version got wrong (see the
  * module header), and they are made here, once, rather than at each evaluation.
  *
- * Exported because it is worth calling once per span and then evaluating many times: it parses
- * `@bpm` and `@transition.to` out of text, and a walk over a score asks about the same span once
- * per note. `tempoAt`, {@link millisecondsAt} and {@link dateAtMilliseconds} all take the result
+ * Exported because it is worth calling once per span and then evaluating many times: a walk
+ * over a score asks about the same span once per note. `tempoAt`, {@link millisecondsAt} and {@link dateAtMilliseconds} all take the result
  * rather than the options record.
  *
- * `@bpm` and `@transition.to` go across as text because that is what `resolveTempo` resolves
- * from: a style-relative name (`"Allegro"`) is as legal an `@bpm` as a number. `String(x)`
- * round-trips a double exactly, so a numeric one is unchanged.
- *
  * No style is in scope here, because an options record is a bare set of attributes with no
- * `<tempoDef>` collection behind it: an unresolvable name therefore lands on meico's default of
- * 100.0 rather than on the `NaN` arithmetic a string would otherwise give. A caller holding a
- * real document should use `TempoMap.getTempoDataOf`, which scans backwards for the `<style>` in
- * scope and passes it.
+ * `<tempoDef>` collection behind it: `@bpm` and `@transition.to` resolve as {@link unstyledLevel}
+ * reads them. A caller holding a real document should read its tempo map with
+ * `readTempoInstructions`, which resolves a level under the `<style>` in scope.
  */
 export const resolveSpan = (tempo: TempoWithEndDate): ResolvedTempo =>
   resolveTempo(
@@ -88,11 +87,19 @@ export const resolveSpan = (tempo: TempoWithEndDate): ResolvedTempo =>
       endDate: tempo.endDate,
       beatLength: tempo.beatLength,
     },
-    String(tempo.bpm),
-    tempo.transitionTo === undefined ? null : String(tempo.transitionTo),
-    tempo.meanTempoAt === undefined ? null : String(tempo.meanTempoAt),
-    null,
+    unstyledLevel(tempo.bpm),
+    tempo.transitionTo === undefined ? null : unstyledLevel(tempo.transitionTo),
+    tempo.meanTempoAt ?? null,
   );
+
+/**
+ * A tempo level with no style to name it: a number as it is, a name as `parseFloat` reads it,
+ * and meico's default of 100 for one that reads as no number.
+ */
+function unstyledLevel(level: number | string): TempoLevel {
+  const value = typeof level === 'number' ? level : parseFloat(level);
+  return { text: String(level), value: Number.isNaN(value) ? 100.0 : value };
+}
 
 /**
  * The instantaneous tempo of an already-resolved span at `date`, clamped to the span's own ends.

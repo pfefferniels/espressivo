@@ -18,7 +18,8 @@ difference deliberately left in place (§2, §3), a behaviour that reads as a bu
 of the reference deliberately **not** ported (§9). §10 is a record the converter now keeps of
 what it skips — grace notes — and moves no byte of what it converts. §11 lists where the
 expression and comparison layers read a document differently from the renderer and now read it
-as the renderer does; no renderer byte moves there either. Nothing is undocumented, and this file is
+as the renderer does; no renderer byte moves there either. §12 lists where the renderer's own
+reading changed when it came to read the MPM record. Nothing is undocumented, and this file is
 the audit trail for [README.md](README.md#equivalence-with-java-meico)'s equivalence claim.
 
 **One divergence is large enough to change what the claim covers.** §9 removes the MEI → MPM
@@ -2085,3 +2086,28 @@ together with its length, since the frame is one atomic pair and the offset is u
 the length is on its clock; and `ornamentScales` counts a non-finite `@scale` as 0, so the
 `ornamentDynamics` plan reports the gradient dead where the renderer writes a NaN or infinite
 velocity onto the pool.
+
+---
+
+## 12. The renderer reads the MPM record
+
+The tempo, dynamics, rubato, articulation, asynchrony, metrical accentuation, movement and
+imprecision passes read the record of their map (`src/mpm/record/`), the reading the comparison
+and the expression transform take, through the readers of `src/mpm/render/`. A map reaches its
+pass as `GenericMap.renderReading` reads it: its record, and the styles of the environment it
+belongs to. The record holds a number by its value and not its spelling, and finds an attribute
+by `attribute`'s namespace priority (no namespace, then the element's own, then XML's). Where an
+element reader read the text, the renderer now reads what the record holds. No reference fixture
+holds an input below, and the gate is unchanged; each row is pinned by a test that fails on the
+element readers.
+
+| Input                                                                                               | Reading before                       | Reading now                                                                  |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------- |
+| `bpm="120.0"` under a style holding `<tempoDef name="120.0">`; likewise `@volume`, `@transition.to` | that definition                      | the number 120: a level that reads as a number names the definition `"120"`  |
+| `bpm="120.0"` under a style holding `<tempoDef name="120">`                                         | the number 120                       | that definition                                                              |
+| a `distribution.*` with `x:limit.lower`, `x` bound to a foreign namespace                           | read as `@limit.lower`               | absent                                                                       |
+| `seed="1e3"` on a `distribution.*`                                                                  | seed 1, as `parseInt` reads the text | seed 1000, the number's value                                                |
+| the articulation whose date its referee note does not share, quoted in the diagnostic               | the element as written               | the record: each number as `String` spells it, the attributes in table order |
+
+_Pinned:_ `tests/mpm/render/recordReadings.test.ts`, which also holds that a distribution
+attribute in the MPM namespace is read as before.

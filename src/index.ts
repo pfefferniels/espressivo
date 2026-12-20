@@ -321,10 +321,8 @@ export type {
   TimedTempoTransitionSpan,
 } from './mpm/tempoFit.js';
 export type { Rubato, RubatoSpan, RubatoDeclaration } from './mpm/elements/maps/data/rubato.js';
-export {
-  articulateNote,
-  NEUTRAL_ARTICULATION_MODIFIERS,
-} from './mpm/elements/maps/data/articulation.js';
+export { articulateNote } from './mpm/elements/maps/data/articulation.js';
+export { NEUTRAL_ARTICULATION_MODIFIERS } from './mpm/record/definitions.js';
 export type { Articulation } from './mpm/elements/maps/data/articulation.js';
 export type { MetricalAccentuation } from './mpm/elements/maps/data/metricalAccentuation.js';
 export { principalNoteId } from './mpm/elements/maps/data/ornament.js';

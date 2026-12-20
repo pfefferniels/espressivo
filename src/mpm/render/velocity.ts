@@ -1,4 +1,10 @@
-import { elementAt, filterMap } from '../../prelude/index.js';
+import { elementAt, filterMap, optionAt, type Report } from '../../prelude/index.js';
+import { accentuationAt } from '../record/definitions.js';
+import type { MapRecord } from '../record/document.js';
+import { lenientValue } from '../record/read.js';
+import { ACCENTUATION_PATTERN_TABLE } from '../record/tables.js';
+import { mapReadingOf, nextDatesOf } from './mapReading.js';
+import { styleDefinitions, type RenderScope } from './scope.js';
 import { MissingNodeError } from '../../xml/errors.js';
 import { dynamicsAt, type Dynamics } from '../elements/maps/data/dynamics.js';
 import type { MetricalAccentuation } from '../elements/maps/data/metricalAccentuation.js';
@@ -132,7 +138,7 @@ export function accentuate(
           `<accentuationPatternDef name="${md.accentuationPatternDefName}">`,
       );
     }
-    let patternLengthTicks = (def.getLength() * ppq4) / tsDenominator;
+    let patternLengthTicks = (def.length * ppq4) / tsDenominator;
     for (; row < out.length; ++row) {
       const note = elementAt(out, row, 'performed note');
       if (note.date < md.startDate) continue;
@@ -151,7 +157,7 @@ export function accentuate(
         tsDenominator = timeSign.denominator;
         ticksPerBeat = ppq4 / tsDenominator;
         tickLengthOfOneMeasure = ticksPerBeat * tsNumerator;
-        patternLengthTicks = (def.getLength() * ppq4) / tsDenominator;
+        patternLengthTicks = (def.length * ppq4) / tsDenominator;
       }
       if (note.date >= md.endDate || (!md.loop && note.date >= md.startDate + patternLengthTicks))
         break;
@@ -162,7 +168,7 @@ export function accentuate(
       if (md.stickToMeasures)
         beat = 1.0 + ((note.date - tsDate) % tickLengthOfOneMeasure) / ticksPerBeat;
       else beat = 1.0 + ((note.date - tsDate) % patternLengthTicks) / ticksPerBeat;
-      const accentuation = def.getAccentuationAt(beat);
+      const accentuation = accentuationAt(def, beat);
       out[row] = { ...note, velocity: velocity + accentuation * md.scale };
     }
   }
@@ -212,4 +218,77 @@ export function figureVelocities(
     const velocity = loud.get(note.element);
     return velocity === undefined ? note : { ...note, velocity };
   });
+}
+
+/** A `<metricalAccentuationMap>` as the accentuation pass reads it. */
+export interface AccentuationInstructions {
+  /** How many entries the map indexes, of any kind: a map of none leaves the notes alone. */
+  readonly size: number;
+  /**
+   * Per indexed entry, in order, its pattern: null for an entry that is no
+   * `<accentuationPattern>`, lacks `@name.ref` or `@scale`, or has no style in scope.
+   */
+  readonly patterns: readonly (MetricalAccentuation | null)[];
+}
+
+/**
+ * `map` read as the accentuation pass reads it: each `<accentuationPattern>` with the pattern its
+ * `@name.ref` names in the style in scope, its `@scale` read as its codec reads any text, `@loop`
+ * true only where it says so and `@stickToMeasures` false only where it says so. The definitions
+ * a style holds are reported to `report` the first time the render looks it up.
+ * O(entries + styles).
+ */
+export function readAccentuationInstructions(
+  map: MapRecord,
+  scope: RenderScope,
+  report: Report,
+): AccentuationInstructions {
+  const { entries, styleNames } = mapReadingOf(map);
+  const ends = nextDatesOf(entries, 'accentuationPattern');
+  return {
+    size: entries.length,
+    patterns: entries.map(({ instruction, date }, index) => {
+      if (instruction.kind !== 'accentuationPattern') return null;
+      const name = instruction.accentuationPatternDefName;
+      if (name === null || instruction.scale === null) return null;
+      const definitions = styleDefinitions(
+        scope,
+        'metricalAccentuation',
+        optionAt(styleNames, index, 'style in scope'),
+        report,
+      );
+      if (definitions === null) return null;
+      return {
+        startDate: date,
+        endDate: elementAt(ends, index, 'accentuation span end'),
+        accentuationPatternDefName: name,
+        accentuationPatternDef: definitions.get(name) ?? null,
+        scale: lenientValue(ACCENTUATION_PATTERN_TABLE.attributes.scale.codec, instruction.scale),
+        loop: instruction.loop === true,
+        stickToMeasures:
+          instruction.stickToMeasures === null || instruction.stickToMeasures === true,
+      };
+    }),
+  };
+}
+
+/** The readable patterns of `instructions`, in order. O(entries). */
+export function accentuationPatternsOf(
+  instructions: AccentuationInstructions,
+): readonly MetricalAccentuation[] {
+  return filterMap(instructions.patterns, (pattern) => pattern);
+}
+
+/**
+ * `notes` accented under `instructions` ({@link accentuate}); a map of no entries leaves them
+ * alone. O(rows + entries + time signatures).
+ */
+export function renderAccentuation(
+  notes: PerformedNotes,
+  instructions: AccentuationInstructions,
+  timeSignatures: readonly TimeSignature[],
+  ppq: number,
+): PerformedNotes {
+  if (instructions.size === 0) return notes;
+  return accentuate(notes, accentuationPatternsOf(instructions), timeSignatures, ppq);
 }

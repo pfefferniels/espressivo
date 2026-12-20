@@ -1,6 +1,4 @@
-import { withNext } from '../../../prelude/index.js';
 import type { Element } from '../../../xml/XomTypes.js';
-import { getAttributeValue } from '../../../xml/tree.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { ASYNCHRONY_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
@@ -10,7 +8,12 @@ import {
   writePerformedNotes,
   type PerformedNotes,
 } from '../../render/performedNotes.js';
-import { asynchronyNotes, type AsynchronySpan } from '../../render/asynchrony.js';
+import {
+  asynchronyAt,
+  readAsynchronySpans,
+  renderAsynchrony,
+  type AsynchronySpan,
+} from '../../render/asynchrony.js';
 
 /**
  * Everything an `<asynchrony>` element can say, for {@link AsynchronyMap.addAsynchrony}
@@ -110,15 +113,9 @@ export class AsynchronyMap extends GenericMap {
     return this.updateInstructionAt(index, ASYNCHRONY, patch);
   }
 
+  /** The offset in force at `date` (`asynchronyAt`). O(entries). */
   getAsynchronyAt(date: number): number {
-    // The nearest entry at or before `date` whose name says `asynchrony`, skipping back over
-    // the `<style>` switches in between. No asynchrony in scope means an offset of 0.
-    for (let i = this.getElementIndexBeforeAt(date); i >= 0; --i) {
-      const e = this.entryAt(i).value;
-      if (e.getLocalName().includes(ASYNCHRONY.localName))
-        return parseFloat(getAttributeValue(ASYNCHRONY.attributes.millisecondsOffset.name, e));
-    }
-    return 0.0;
+    return asynchronyAt(this.renderReading().map, date);
   }
 
   /**
@@ -127,19 +124,7 @@ export class AsynchronyMap extends GenericMap {
    * O(entries).
    */
   getAsynchronySpans(): readonly AsynchronySpan[] {
-    return withNext(this.getAllElements()).map(([entry, next]) => ({
-      startDate: entry.key,
-      endDate: next === null ? Number.MAX_VALUE : next.key,
-      // `'id'`, not `'xml:id'` — see `Msm.exportMidi`'s note. `@modified` records which
-      // performance elements modified a note; the misspelled lookup recorded an empty string
-      // for every one of them, fixed in the fork at `meico@68ccd3b8`. No reference fixture
-      // shows the difference — `GenerateAllMapsReference` builds its asynchrony instructions
-      // with no id at all — so a unit test pins it instead.
-      id: getAttributeValue('id', entry.value),
-      offset: parseFloat(
-        getAttributeValue(ASYNCHRONY.attributes.millisecondsOffset.name, entry.value),
-      ),
-    }));
+    return readAsynchronySpans(this.renderReading().map);
   }
 
   /**
@@ -153,8 +138,7 @@ export class AsynchronyMap extends GenericMap {
    * O(entries × rows).
    */
   renderAsynchrony(notes: PerformedNotes): PerformedNotes {
-    if (this.size() === 0) return notes;
-    return asynchronyNotes(notes, this.getAsynchronySpans());
+    return renderAsynchrony(notes, this.getAsynchronySpans());
   }
 
   /**

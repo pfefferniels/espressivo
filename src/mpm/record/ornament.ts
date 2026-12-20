@@ -9,6 +9,7 @@
  */
 import {
   discard,
+  elementAt,
   err,
   filterMap,
   isNonEmpty,
@@ -27,16 +28,21 @@ import {
   FRAME_OFFSET_ATTRIBUTE,
   FRAME_START_ATTRIBUTE,
   malformedV3Bound,
+  NoteOffShift,
+  parseOrnamentAlignment,
+  DEFAULT_ORNAMENT_ALIGNMENT,
   V2_ABSENT_BOUND,
   V3_UNIT_SUFFIX,
   type Frame,
   type FrameBound,
   type FrameFormat,
   type FrameRefusal,
+  type OrnamentAlignment,
   type PerformedFrame,
 } from '../read/frame.js';
 import { ABSENT_ORNAMENT_SCALE, type GradientEndpoints } from '../read/ornament.js';
-import { parseOrnamentRepetitions } from '../read/ornamentPool.js';
+import { parseOrnamentRepetitions, type OrnamentPitchSpec } from '../read/ornamentPool.js';
+import { newAttribute } from '../../xml/attributes.js';
 import {
   domainOfSuffix,
   type TemporalDomain,
@@ -50,9 +56,10 @@ import type {
   PoolNoteRecord,
   TemporalSpreadRecord,
 } from './document.js';
-import { isMalformed, type Field } from './fields.js';
+import { isMalformed, writtenText, type Field } from './fields.js';
 import { javaDouble, parsedNumber } from './read.js';
-import { ORNAMENT_TABLE } from './tables.js';
+import { ORNAMENT_TABLE, POOL_NOTE_TABLE, TEMPORAL_SPREAD_TABLE } from './tables.js';
+import { elementTextOf } from './xml.js';
 
 /**
  * The transformer of a kind an `<ornamentDef>` performs: the last of them, or null where it has
@@ -112,19 +119,67 @@ export function repetitionsOf(ornament: OrnamentRecord, report: Report = discard
   return field < -1 ? parseOrnamentRepetitions(String(field), report) : field;
 }
 
+/** One note of an ornament's pool as the renderer reads it: its id and its pitch. */
+export interface OrnamentPoolNote {
+  readonly id: string;
+  readonly pitchSpec: OrnamentPitchSpec;
+}
+
+/** A pool note's pitch attributes, in the order the first one present wins. */
+const PITCH_FIELDS = [
+  ['midi', 'midiPitch', 'midi.pitch'],
+  ['chromatic', 'intervalChromatic', 'interval.chromatic'],
+  ['diatonic', 'intervalDiatonic', 'interval.diatonic'],
+] as const;
+
+/** The pitch of a pool note that states none: no interval from its principal. */
+const DEFAULT_PITCH_SPEC: OrnamentPitchSpec = { kind: 'chromatic', value: 0.0 };
+
 /**
- * True where `note` joins the pool the renderer reads (`readPoolNote`): it has an `xml:id`, and
- * the first of `@midi.pitch`, `@interval.chromatic` and `@interval.diatonic` it carries is a
- * finite number under Java's reading, or it carries none. O(text).
+ * `note` as the renderer reads it into an ornament's pool (`readPoolNote`): null, reported,
+ * where it has no `xml:id` or where the first of `@midi.pitch`, `@interval.chromatic` and
+ * `@interval.diatonic` it carries is no finite number under Java's reading; a note stating
+ * more than one is reported and read by the first. O(text).
  */
+export function poolNoteOf(
+  note: PoolNoteRecord,
+  report: Report = discard,
+): OrnamentPoolNote | null {
+  if (note.id === null) {
+    report(
+      `ornament pool note ${elementTextOf(note)} has no xml:id and cannot be referenced from note.order; the note is skipped.`,
+    );
+    return null;
+  }
+  const present = PITCH_FIELDS.filter(([, key]) => note[key] !== null);
+  if (present.length > 1)
+    report(
+      `ornament pool note ${elementTextOf(note)} sets more than one of midi.pitch, interval.chromatic and interval.diatonic; only ${elementAt(present, 0, 'pitch attribute')[2]} is used.`,
+    );
+  if (!isNonEmpty(present)) return { id: note.id, pitchSpec: DEFAULT_PITCH_SPEC };
+  const [kind, key, name] = present[0];
+  const field = note[key];
+  const value = javaDouble(field);
+  if (value === null || !Number.isFinite(value)) {
+    report(
+      `attribute ${newAttribute(name, writtenText(POOL_NOTE_TABLE.attributes[key].codec, field) ?? '').toXML()} of an ornament pool note is no number; the note is skipped.`,
+    );
+    return null;
+  }
+  return { id: note.id, pitchSpec: { kind, value } };
+}
+
+/** The pool of `ornament`: every note of it {@link poolNoteOf} reads, in order. O(notes). */
+export function poolOf(
+  ornament: OrnamentRecord,
+  report: Report = discard,
+): readonly OrnamentPoolNote[] {
+  return filterMap(ornament.notes, (note) => poolNoteOf(note, report));
+}
+
+/** True where `note` joins the pool the renderer reads ({@link poolNoteOf}). O(text). */
 export function isUsablePoolNote(note: PoolNoteRecord): boolean {
-  if (note.id === null) return false;
-  const pitch = [note.midiPitch, note.intervalChromatic, note.intervalDiatonic].find(
-    (field) => field !== null,
-  );
-  if (pitch === undefined) return true;
-  const value = javaDouble(pitch);
-  return value !== null && Number.isFinite(value);
+  return poolNoteOf(note) !== null;
 }
 
 /** True where a bound's text ends in a v3 unit, whether or not the rest parses. O(text). */
@@ -154,14 +209,33 @@ function legacyDomainOf(spread: TemporalSpreadRecord): TemporalDomain {
 }
 
 /**
- * A v3 bound as performed: null where its text is no v3 temporal value or overflows, which the
- * renderer ignores (`performedV3Bound`). O(1).
+ * A v3 bound as performed: null, reported to `report`, where its text is no v3 temporal value
+ * or overflows, which the renderer ignores (`performedV3Bound`). O(text).
  */
 function performedV3Bound(
   spread: TemporalSpreadRecord,
+  attribute: string,
   field: Field<TemporalText>,
+  report: Report,
 ): TemporalValue | null {
-  if (field === null || isMalformed(field) || !Number.isFinite(field.value)) return null;
+  if (field === null) return null;
+  const quoted = (): string =>
+    newAttribute(
+      attribute,
+      writtenText(TEMPORAL_SPREAD_TABLE.attributes.frameLength.codec, field) ?? '',
+    ).toXML();
+  if (isMalformed(field)) {
+    report(
+      `attribute ${quoted()} of a temporalSpread element is no MPM v3 temporal value; the attribute is ignored.`,
+    );
+    return null;
+  }
+  if (!Number.isFinite(field.value)) {
+    report(
+      `attribute ${quoted()} of a temporalSpread element is out of range; the attribute is ignored.`,
+    );
+    return null;
+  }
   return { value: field.value, domain: v3DomainOf(spread, field.suffix) };
 }
 
@@ -179,9 +253,12 @@ function v2Bound(field: Field<TemporalText>): number | null {
 /**
  * The frame the renderer performs for `spread` (`readPerformedFrame`): the v2 reading with its
  * absent bounds at 0 and its length clamped at 0, or the v3 reading with every unusable bound at
- * its default and a negative length clamped. O(text).
+ * its default and a negative length clamped, each such repair reported to `report`. O(text).
  */
-export function performedFrameOf(spread: TemporalSpreadRecord): PerformedFrame {
+export function performedFrameOf(
+  spread: TemporalSpreadRecord,
+  report: Report = discard,
+): PerformedFrame {
   if (frameFormatOf(spread) === 'v2') {
     const length = v2Bound(spread.frameLength);
     return {
@@ -191,13 +268,104 @@ export function performedFrameOf(spread: TemporalSpreadRecord): PerformedFrame {
       domain: spread.timeUnit === 'milliseconds' ? 'milliseconds' : 'ticks',
     };
   }
-  const offsetField = spread.frameOffset ?? spread.frameStart;
-  const offset = performedV3Bound(spread, offsetField);
-  const length = performedV3Bound(spread, spread.frameLength);
+  const offset =
+    spread.frameOffset === null
+      ? performedV3Bound(spread, FRAME_START_ATTRIBUTE, spread.frameStart, report)
+      : performedV3Bound(spread, FRAME_OFFSET_ATTRIBUTE, spread.frameOffset, report);
+  const length = performedV3Bound(spread, FRAME_LENGTH_ATTRIBUTE, spread.frameLength, report);
   return {
     format: 'v3',
     offset: offset ?? DEFAULT_V3_FRAME_OFFSET,
-    length: length === null ? DEFAULT_V3_FRAME_LENGTH : clampV3FrameLength(length, discard),
+    length: length === null ? DEFAULT_V3_FRAME_LENGTH : clampV3FrameLength(length, report),
+  };
+}
+
+/** `@noteoff.shift`: `true` and `monophonic` as named, anything else, absence included, false. */
+export function noteOffShiftOf(spread: TemporalSpreadRecord): NoteOffShift {
+  switch (spread.noteoffShift) {
+    case 'true':
+      return NoteOffShift.True;
+    case 'monophonic':
+      return NoteOffShift.Monophonic;
+    case null:
+    default:
+      return NoteOffShift.False;
+  }
+}
+
+/**
+ * An `@alignment` of an element named `owner`: the alignment it names, or null where absent or
+ * where it names none, which is reported to `report`. O(text).
+ */
+function alignmentOf(
+  field: string | null,
+  owner: string,
+  report: Report,
+): OrnamentAlignment | null {
+  if (field === null) return null;
+  const alignment = parseOrnamentAlignment(field);
+  if (alignment === null)
+    report(
+      `attribute ${newAttribute('alignment', field).toXML()} of ${owner} element is no legal alignment ("at start" or "at end"); the attribute is ignored.`,
+    );
+  return alignment;
+}
+
+/** The spread an ornament definition performs: its frame, how it shapes it and its note-offs. */
+export interface OrnamentSpread {
+  readonly frame: PerformedFrame;
+  readonly intensity: number;
+  readonly noteOffShift: NoteOffShift;
+}
+
+/**
+ * An `<ornamentDef>` as the renderer performs it: the spread and the dynamics gradient it
+ * applies, each the last of its kind or null, where its frame is anchored, and the generation
+ * it is written in, v3 where a v3 frame or an `@alignment` says so.
+ */
+export interface OrnamentDefinition {
+  readonly name: string;
+  readonly spread: OrnamentSpread | null;
+  readonly gradient: GradientEndpoints | null;
+  readonly alignment: OrnamentAlignment;
+  readonly sourceFormat: FrameFormat;
+}
+
+/**
+ * `def` as the renderer performs it, or null, reported, where it has no `@name`, which nothing
+ * could name it by. Every `<temporalSpread>` it holds is read and reports its repairs, in
+ * document order, though only the last is performed; a legal `@alignment` of the performed
+ * spread anchors the frame unless the def's own names one. O(transformers × text).
+ */
+export function ornamentDefinitionOf(
+  def: OrnamentDefRecord,
+  report: Report = discard,
+): OrnamentDefinition | null {
+  if (def.name === null) {
+    report('Cannot generate OrnamentDef object. Missing name attribute.');
+    return null;
+  }
+  const spreads = def.temporalSpreads.map((spread) => ({
+    spread: {
+      frame: performedFrameOf(spread, report),
+      intensity: spreadIntensityOf(spread),
+      noteOffShift: noteOffShiftOf(spread),
+    },
+    alignment: alignmentOf(spread.alignment, 'a temporalSpread', report),
+    format: frameFormatOf(spread),
+  }));
+  const performed = isNonEmpty(spreads) ? last(spreads) : null;
+  const gradient = performedGradientOf(def);
+  const ownAlignment = alignmentOf(def.alignment, 'an ornamentDef', report);
+  const v3 =
+    def.alignment !== null ||
+    (performed !== null && (performed.alignment !== null || performed.format === 'v3'));
+  return {
+    name: def.name,
+    spread: performed?.spread ?? null,
+    gradient: gradient === null ? null : gradientEndpointsOf(gradient),
+    alignment: ownAlignment ?? performed?.alignment ?? DEFAULT_ORNAMENT_ALIGNMENT,
+    sourceFormat: v3 ? 'v3' : 'v2',
   };
 }
 

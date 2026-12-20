@@ -15,6 +15,8 @@ import type { PartIdentity } from '../read/parts.js';
 import type {
   DefRecord,
   DynamicsDefRecord,
+  EnvironmentRecord,
+  HeaderRecord,
   InstructionRecord,
   MapRecord,
   MpmRecord,
@@ -66,7 +68,7 @@ function environmentOf(
   scope: EnvironmentScope,
   partIndex: number | null,
   part: PartRecord | null,
-  environment: PerformanceRecord['global'] | PartRecord | null,
+  environment: EnvironmentRecord | null,
 ): EnvironmentView {
   return {
     scope,
@@ -75,6 +77,17 @@ function environmentOf(
     maps: lastByLocalName(environment?.dated?.maps ?? []),
     styleCollections: lastByLocalName(environment?.header?.styleCollections ?? []),
   };
+}
+
+/**
+ * The environment a lone `<header>` provides, as a map outside any performance resolves its
+ * styles: `header`'s style collections, no part and no maps. O(collections).
+ */
+export function headerEnvironmentOf(
+  scope: EnvironmentScope,
+  header: HeaderRecord | null,
+): EnvironmentView {
+  return environmentOf(scope, null, null, { header, dated: null });
 }
 
 /**

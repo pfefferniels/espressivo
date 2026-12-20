@@ -7,9 +7,9 @@ import {
 } from '../../../src/mpm/elements/maps/ArticulationMap.js';
 import {
   articulateNote,
-  NEUTRAL_ARTICULATION_MODIFIERS,
   type Articulation,
 } from '../../../src/mpm/elements/maps/data/articulation.js';
+import { NEUTRAL_ARTICULATION_MODIFIERS } from '../../../src/mpm/record/definitions.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { Element, Attribute, Builder } from '../../../src/xml/XomTypes.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';

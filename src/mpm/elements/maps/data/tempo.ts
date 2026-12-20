@@ -1,6 +1,3 @@
-import { numericBpmValue, type TempoStyle } from '../../styles/style.js';
-import { discard, type Report } from '../../../../prelude/index.js';
-
 /**
  * One `<tempo>` instruction as the renderer sees it: the two-armed sum an MPM tempo
  * actually is, with every style-relative name already resolved to a number.
@@ -19,14 +16,15 @@ import { discard, type Report } from '../../../../prelude/index.js';
  * Every optional attribute of a `<tempo>` is resolved to a total value before any
  * arithmetic sees it, by the reader, not by this type:
  *
- * - `@bpm` and `@transition.to` are run through {@link numericBpmValue}, whose third step
- *   is a hardcoded 100.0. An unresolvable name is therefore a *number*, not an absence.
+ * - `@bpm` and `@transition.to` are resolved as levels of the style in scope, an unresolvable
+ *   one to a hardcoded 100.0 (`src/mpm/render/tempo.ts`). An unresolvable name is therefore a
+ *   *number*, not an absence.
  * - `@meanTempoAt` absent on a declared transition means a linear ramp — the reader
  *   substitutes 0.5 / exponent 1.0, and has always done so.
- * - `@beatLength` and `@bpm` absent make the whole instruction unreadable:
- *   `getTempoDataOf` returns null and the renderer skips to the previous instruction.
- * - The span's end is `GenericMap.nextDateOfType`, which answers `Number.MAX_VALUE` for the
- *   last instruction rather than null — "runs to the end of time", spelled as a number.
+ * - `@beatLength` and `@bpm` absent make the whole instruction unreadable: the reader answers
+ *   null and the renderer skips to the previous instruction.
+ * - The span's end is the next `<tempo>`'s date, `Number.MAX_VALUE` for the last instruction
+ *   rather than null — "runs to the end of time", spelled as a number.
  *
  * A malformed value still travels as `NaN` (`parseFloat('x')` for `@meanTempoAt` fails both
  * `<= 0` and `>= 1`, so it becomes an exponent of `log(0.5)/log(NaN)` = `NaN`, and every
@@ -43,19 +41,27 @@ export interface TempoSpan {
   readonly startDate: number;
   /**
    * Where the instruction stops being in force: the next `<tempo>`'s date, or
-   * `Number.MAX_VALUE` when there is none (`GenericMap.nextDateOfType`).
+   * `Number.MAX_VALUE` when there is none.
    */
   readonly endDate: number;
   /** `@beatLength` as a fraction of a whole note — 0.25 is a quarter. */
   readonly beatLength: number;
 }
 
+/** A tempo level as the document names it and as it resolves. */
+export interface TempoLevel {
+  /** The level's canonical text: a number's shortest spelling, or the name of a `<tempoDef>`. */
+  readonly text: string;
+  /** {@link text} resolved through the style in scope; never null, see the header. */
+  readonly value: number;
+}
+
 /** What both arms carry. */
 interface TempoCommon extends TempoSpan {
   /**
-   * `@bpm` as written — a number, or a style-relative name such as `"Allegro"`. Kept
-   * beside the resolved {@link bpm} because serialization prefers it, so a round trip
-   * keeps the original wording.
+   * `@bpm` as the document names it — a number, or a style-relative name such as
+   * `"Allegro"` — kept beside the resolved {@link bpm} for a reader that prints what the
+   * document says.
    */
   readonly bpmString: string;
   /** {@link bpmString} resolved through the style in scope; never null, see the header. */
@@ -85,7 +91,7 @@ export interface ConstantTempo extends TempoCommon {
  */
 export interface TransitioningTempo extends TempoCommon {
   readonly kind: 'transitioning';
-  /** `@transition.to` as written; see {@link TempoCommon.bpmString}. */
+  /** `@transition.to` as the document names it; see {@link TempoCommon.bpmString}. */
   readonly transitionToString: string;
   /** {@link transitionToString} resolved through the style in scope. */
   readonly transitionTo: number;
@@ -110,8 +116,8 @@ function computeExponent(meanTempoAt: number): number {
 }
 
 /** The constant arm, spelled once so the four ways of reaching it read as four returns. */
-function constantTempo(span: TempoSpan, bpmString: string, bpm: number): ConstantTempo {
-  return { kind: 'constant', ...span, bpmString, bpm };
+function constantTempo(span: TempoSpan, bpm: TempoLevel): ConstantTempo {
+  return { kind: 'constant', ...span, bpmString: bpm.text, bpm: bpm.value };
 }
 
 /**
@@ -128,56 +134,36 @@ function constantTempo(span: TempoSpan, bpmString: string, bpm: number): Constan
  * malformed `@meanTempoAt` (`NaN`, which compares false against both) falls through to the
  * transition arm and poisons the exponent rather than collapsing the instruction.
  *
- * @param transitionToString `@transition.to` as written, or null where the element has no
- *   such attribute — the one genuine absence in a `<tempo>`, and the one this function
- *   exists to turn into a choice of arm.
- * @param meanTempoAtString `@meanTempoAt` as written, or null. Parsed here rather than by
- *   the caller so that the "absent means linear" default cannot drift away from the
- *   comparisons that consume it.
+ * @param bpm `@bpm`
+ * @param transitionTo `@transition.to`, or null where the element has no such attribute — the
+ *   one genuine absence in a `<tempo>`, and the one this function exists to turn into a choice
+ *   of arm.
+ * @param meanTempoAt `@meanTempoAt`, or null where absent. Defaulted here rather than by the
+ *   caller so that the "absent means linear" default cannot drift away from the comparisons
+ *   that consume it.
  */
 export function resolveTempo(
   span: TempoSpan,
-  bpmString: string,
-  transitionToString: string | null,
-  meanTempoAtString: string | null,
-  style: TempoStyle | null,
-  report: Report = discard,
+  bpm: TempoLevel,
+  transitionTo: TempoLevel | null,
+  meanTempoAt: number | null,
 ): Tempo {
-  const bpm = numericBpmValue(bpmString, style, report);
-  if (transitionToString === null) return constantTempo(span, bpmString, bpm);
-
-  const transitionTo = numericBpmValue(transitionToString, style, report);
-  if (transitionTo === bpm) return constantTempo(span, bpmString, bpm);
-
-  const transition = { transitionToString, transitionTo };
-  if (meanTempoAtString === null)
-    return {
-      kind: 'transitioning',
-      ...span,
-      bpmString,
-      bpm,
-      ...transition,
-      meanTempoAt: 0.5,
-      exponent: 1.0,
-    };
-
-  const meanTempoAt = parseFloat(meanTempoAtString);
-  // <= 0: the mean tempo is reached before the span begins, so the instruction is the
-  // target tempo, in force from the start. Note that this is the one branch that changes
-  // which string survives — `addTempoData` would write the target back out as `@bpm`.
-  if (meanTempoAt <= 0.0) return constantTempo(span, transitionToString, transitionTo);
-  // >= 1: the mean tempo is never reached, so the instruction never leaves `@bpm`.
-  if (meanTempoAt >= 1.0) return constantTempo(span, bpmString, bpm);
-
-  return {
+  if (transitionTo === null || transitionTo.value === bpm.value) return constantTempo(span, bpm);
+  const transitioning = {
     kind: 'transitioning',
     ...span,
-    bpmString,
-    bpm,
-    ...transition,
-    meanTempoAt,
-    exponent: computeExponent(meanTempoAt),
-  };
+    bpmString: bpm.text,
+    bpm: bpm.value,
+    transitionToString: transitionTo.text,
+    transitionTo: transitionTo.value,
+  } as const;
+  if (meanTempoAt === null) return { ...transitioning, meanTempoAt: 0.5, exponent: 1.0 };
+  // <= 0: the mean tempo is reached before the span begins, so the instruction is the target
+  // tempo, in force from the start, named as the target is.
+  if (meanTempoAt <= 0.0) return constantTempo(span, transitionTo);
+  // >= 1: the mean tempo is never reached, so the instruction never leaves `@bpm`.
+  if (meanTempoAt >= 1.0) return constantTempo(span, bpm);
+  return { ...transitioning, meanTempoAt, exponent: computeExponent(meanTempoAt) };
 }
 
 /**

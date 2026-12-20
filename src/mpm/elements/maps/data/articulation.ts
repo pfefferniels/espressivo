@@ -1,6 +1,6 @@
 import type { Element } from '../../../../xml/XomTypes.js';
 import { getAttributeValue } from '../../../../xml/tree.js';
-import type { ArticulationDef } from '../../styles/defs/ArticulationDef.js';
+import type { ArticulationModifiers } from '../../../record/definitions.js';
 import { articulatedBy } from '../../../render/articulation.js';
 import { readPerformedNote, writePerformedNotes } from '../../../render/performedNotes.js';
 
@@ -17,7 +17,7 @@ import { readPerformedNote, writePerformedNotes } from '../../../render/performe
  * `ArticulationMap.renderArticulationToMap_millisecondModifiers` consumes and removes them in
  * a later pass. That two-phase split is why the pipeline calls ArticulationMap twice.
  *
- * Build these with `ArticulationMap.getArticulationDataOf`. It is the only reader that
+ * Build these with `readArticulationInstructions`. It is the only reader that
  * resolves the `articulationDef`, and it strips the leading `#` off `@noteid` — the map is
  * keyed by bare ids, so a `noteid` that keeps its `#` targets a note that cannot exist.
  *
@@ -48,7 +48,7 @@ export interface Articulation {
    * or it carries no def by that name. {@link articulateNote} then applies the local modifiers
    * alone.
    */
-  readonly articulationDef: ArticulationDef | null;
+  readonly articulationDef: ArticulationModifiers | null;
 
   /** `@absoluteDuration`, in ticks; null where the element does not carry one. */
   readonly absoluteDuration: number | null;
@@ -75,25 +75,6 @@ export interface Articulation {
   /** `@detuneHz`. */
   readonly detuneHz: number;
 }
-
-/**
- * The neutral value of every modifier — what an articulation that names nothing but a def
- * renders as, which is that def alone.
- */
-export const NEUTRAL_ARTICULATION_MODIFIERS = {
-  absoluteDuration: null,
-  absoluteDurationChange: 0.0,
-  absoluteDurationMs: null,
-  absoluteDurationChangeMs: 0.0,
-  relativeDuration: 1.0,
-  absoluteDelay: 0.0,
-  absoluteDelayMs: 0.0,
-  absoluteVelocity: null,
-  absoluteVelocityChange: 0.0,
-  relativeVelocity: 1.0,
-  detuneCents: 0.0,
-  detuneHz: 0.0,
-} as const;
 
 /**
  * Apply `articulation` to `note`, in place: {@link articulatedBy} on the tree. Returns whether the

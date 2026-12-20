@@ -376,3 +376,36 @@ export function readPerformedFrame(spread: Element, report: Report = discard): P
     length: length === null ? DEFAULT_V3_FRAME_LENGTH : clampV3FrameLength(length, report),
   };
 }
+
+/**
+ * Whether a spread also moves note-offs (MPM's `noteoff.shift`). `Monophonic` additionally
+ * shortens each note to end where the next one begins, so the ornament never overlaps.
+ *
+ * Unchanged in v3 — `temporalSpread.xml:39-41` only restates the `false` default.
+ */
+export enum NoteOffShift {
+  False = 'false',
+  True = 'true',
+  Monophonic = 'monophonic',
+}
+
+/**
+ * MPM v3's `alignment`: whether the ornament sits at the beginning or at the end of its
+ * principal note (`ornamentDef.xml:25-33`, closed value list, default `at start`). The value is
+ * accepted on both an `<ornamentDef>` and its `<temporalSpread>`, the def's winning, and
+ * {@link parseOrnamentAlignment} is the one place that decides what a legal value is.
+ */
+export type OrnamentAlignment = 'at start' | 'at end';
+
+/** The `alignment` default (`ornamentDef.xml:28`). */
+export const DEFAULT_ORNAMENT_ALIGNMENT: OrnamentAlignment = 'at start';
+
+/**
+ * Read an `alignment` attribute value. The value list is closed, so anything else is a
+ * document error; the caller logs it and falls back (RULE E1 — the interior logs and
+ * carries on, it does not throw).
+ */
+export function parseOrnamentAlignment(raw: string): OrnamentAlignment | null {
+  if (raw === 'at start' || raw === 'at end') return raw;
+  return null;
+}

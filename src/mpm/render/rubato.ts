@@ -1,6 +1,81 @@
-import { elementAt } from '../../prelude/index.js';
-import { rubatoAt, type Rubato } from '../elements/maps/data/rubato.js';
+import { elementAt, filterMap, optional, optionAt, type Report } from '../../prelude/index.js';
+import type { AttributeCodec } from '../../xml/attributeTable.js';
+import type { MapRecord } from '../record/document.js';
+import type { Field } from '../record/fields.js';
+import { lenientValue } from '../record/read.js';
+import { RUBATO_TABLE } from '../record/tables.js';
+import { resolveRubato, rubatoAt, type Rubato } from '../elements/maps/data/rubato.js';
+import { mapReadingOf, nextDatesOf } from './mapReading.js';
+import { styleDefinitions, type RenderScope } from './scope.js';
 import { doneAll, revise, type PerformedNotes } from './performedNotes.js';
+
+/** A `<rubatoMap>` as the rubato pass reads it. */
+export interface RubatoInstructions {
+  /** How many entries the map indexes, of any kind: a map of none leaves the notes alone. */
+  readonly size: number;
+  /**
+   * Per indexed entry, in order, its rubato: null for an entry that is no `<rubato>`, or one
+   * whose frame length neither it nor the `<rubatoDef>` it names declares.
+   */
+  readonly rubatos: readonly (Rubato | null)[];
+}
+
+/**
+ * `map` read as the rubato pass reads it: each `<rubato>`'s declared attributes, read as their
+ * codecs read any text, over the `<rubatoDef>` its `@name.ref` names in the style in scope. The
+ * definitions a style holds are reported to `report` the first time the render looks it up.
+ * O(entries + styles).
+ */
+export function readRubatoInstructions(
+  map: MapRecord,
+  scope: RenderScope,
+  report: Report,
+): RubatoInstructions {
+  const { entries, styleNames } = mapReadingOf(map);
+  const ends = nextDatesOf(entries, 'rubato');
+  const declared = <V>(codec: AttributeCodec<V>, field: Field<V>): V | undefined =>
+    optional(lenientValue(codec, field));
+  const { attributes } = RUBATO_TABLE;
+  return {
+    size: entries.length,
+    rubatos: entries.map(({ instruction, date }, index) => {
+      if (instruction.kind !== 'rubato') return null;
+      const definitions = styleDefinitions(
+        scope,
+        'rubato',
+        optionAt(styleNames, index, 'style in scope'),
+        report,
+      );
+      const nameRef = instruction.nameRef;
+      const def =
+        definitions === null || nameRef === null ? null : (definitions.get(nameRef) ?? null);
+      return resolveRubato(
+        { startDate: date, endDate: elementAt(ends, index, 'rubato span end') },
+        {
+          frameLength: declared(attributes.frameLength.codec, instruction.frameLength),
+          intensity: declared(attributes.intensity.codec, instruction.intensity),
+          lateStart: declared(attributes.lateStart.codec, instruction.lateStart),
+          earlyEnd: declared(attributes.earlyEnd.codec, instruction.earlyEnd),
+          loop: declared(attributes.loop.codec, instruction.loop),
+        },
+        def,
+      );
+    }),
+  };
+}
+
+/** The readable rubatos of `instructions`, in order. O(entries). */
+export function rubatosOf(instructions: RubatoInstructions): readonly Rubato[] {
+  return filterMap(instructions.rubatos, (rubato) => rubato);
+}
+
+/** `notes` displaced by `instructions`; a map of no entries leaves them alone. O(notes + entries). */
+export function renderRubato(
+  notes: PerformedNotes,
+  instructions: RubatoInstructions,
+): PerformedNotes {
+  return instructions.size === 0 ? notes : rubatoNotes(notes, rubatosOf(instructions));
+}
 
 /**
  * Rubato over a table of performed notes: the performed dates of every entry under a rubato

@@ -720,11 +720,12 @@ describe('ImprecisionMap', () => {
       expect(Number.isNaN(r.value.lowerLimit)).toBe(true);
     });
 
-    it('keeps the source element, which the correlated handover reads its date off', () => {
+    it('reads the @milliseconds.date the correlated handover reads its date off', () => {
       const e = bare(DISTRIBUTION_BROWNIAN);
+      e.addAttribute(new Attribute('milliseconds.date', '2000'));
       const r = parseDistribution(e);
       assume(r.ok);
-      expect(r.value.xml).toBe(e);
+      expect(r.value.millisecondsDate).toBe(2000);
     });
 
     it('should have the correct local names for the six families', () => {

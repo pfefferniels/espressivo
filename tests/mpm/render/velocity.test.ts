@@ -6,6 +6,7 @@ import { MissingNodeError } from '../../../src/xml/errors.js';
 import { resolveDynamics, type Dynamics } from '../../../src/mpm/elements/maps/data/dynamics.js';
 import type { MetricalAccentuation } from '../../../src/mpm/elements/maps/data/metricalAccentuation.js';
 import { AccentuationPatternDef } from '../../../src/mpm/elements/styles/defs/AccentuationPatternDef.js';
+import type { AccentuationPattern } from '../../../src/mpm/record/definitions.js';
 import {
   readPerformedNote,
   seedPerformance,
@@ -147,10 +148,10 @@ describe('dynamicsVelocities', () => {
 });
 
 /** Length 4; the accentuation at beat `k` is `5 - k` and holds until the next beat. */
-function descendingDef(): AccentuationPatternDef {
+function descendingDef(): AccentuationPattern {
   const def = okValue(AccentuationPatternDef.fromNameLength('descending', 4));
   [1, 2, 3, 4].forEach((beat) => def.addAccentuation(beat, 5 - beat, 5 - beat, 5 - beat));
-  return def;
+  return def.pattern();
 }
 
 function pattern(overrides: Partial<MetricalAccentuation> = {}): MetricalAccentuation {

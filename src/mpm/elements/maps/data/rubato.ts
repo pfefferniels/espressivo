@@ -1,4 +1,4 @@
-import type { RubatoDef } from '../../styles/defs/RubatoDef.js';
+import type { RubatoDefinition } from '../../../record/definitions.js';
 
 /**
  * One `<rubato>` instruction as the renderer applies it — a frame, a curve, and the
@@ -92,14 +92,14 @@ export interface RubatoSpan {
 export function resolveRubato(
   span: RubatoSpan,
   declared: RubatoDeclaration,
-  def: RubatoDef | null,
+  def: RubatoDefinition | null,
 ): Rubato | null {
-  const frameLength = declared.frameLength ?? def?.getFrameLength() ?? null;
+  const frameLength = declared.frameLength ?? def?.frameLength ?? null;
   if (frameLength === null) return null;
 
-  const intensity = declared.intensity ?? def?.getIntensity() ?? 1.0;
-  let lateStart = declared.lateStart ?? def?.getLateStart() ?? 0.0;
-  let earlyEnd = declared.earlyEnd ?? def?.getEarlyEnd() ?? 1.0;
+  const intensity = declared.intensity ?? def?.intensity ?? 1.0;
+  let lateStart = declared.lateStart ?? def?.lateStart ?? 0.0;
+  let earlyEnd = declared.earlyEnd ?? def?.earlyEnd ?? 1.0;
 
   if (lateStart < 0.0) lateStart = 0.0;
   if (earlyEnd > 1.0) earlyEnd = 1.0;

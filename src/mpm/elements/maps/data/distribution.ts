@@ -19,6 +19,9 @@ import {
   ok,
   type Result,
 } from '../../../../prelude/index.js';
+import type { DistributionRecord } from '../../../record/document.js';
+import { numberText, parsedNumber } from '../../../record/read.js';
+import { readElement } from '../../../record/xml.js';
 
 /**
  * One MPM `distribution.*` element, read into the six-armed sum type the six families
@@ -78,17 +81,13 @@ export function distributionKindOf(localName: string): DistributionKind | null {
   return KIND_OF_LOCAL_NAME.get(localName) ?? null;
 }
 
-/**
- * What every family carries, whichever it is.
- *
- * `xml` is kept because the correlated families need the element's own
- * `milliseconds.date` when they hand over from their predecessor
- * (`ImprecisionMap`'s `handoverValue`) — that read goes through the namespace-tolerant
- * `attribute()` rather than the plain `@date` this module parses into `startDate`, and the
- * two are not interchangeable.
- */
+/** What every family carries, whichever it is. */
 interface DistributionCommon {
-  readonly xml: Element;
+  /**
+   * `@milliseconds.date`, which the correlated families hand their predecessor's sequence over
+   * at (`render/imprecision.ts`'s `handoverValue`); null where the element carries none.
+   */
+  readonly millisecondsDate: number | null;
   /** `@date`, in ticks — where this distribution starts governing. 0 when absent. */
   readonly startDate: number;
   /**
@@ -193,41 +192,21 @@ export interface UnknownDistributionFamily {
   readonly millisecondsTimingBasis: number | null;
 }
 
-/**
- * `parseFloat` of an attribute, or null where the element does not carry it.
- *
- * Deliberately `Element.getAttribute` and not `xml/tree.ts`'s namespace-tolerant
- * `attribute()`: a distribution's parameters are unprefixed by the schema, and widening the
- * lookup would change which documents parse. `parseFloat` and not `parseJavaDouble` for the
- * same reason — a malformed value becomes `NaN` and travels, which is the ⊥ route
- * `imprecisionLaws.ts` documents.
- */
-function floatAttribute(xml: Element, name: string): number | null {
-  return mapPresent(xml.getAttribute(name), (a) => parseFloat(a.getValue()));
-}
-
-/** As {@link floatAttribute}, for the one integer-valued attribute (`@seed`). */
-function intAttribute(xml: Element, name: string): number | null {
-  return mapPresent(xml.getAttribute(name), (a) => parseInt(a.getValue()));
-}
-
-/** A `distribution.list` child, one per value of the series, and the attribute holding it. */
+/** A `<measurement>`'s name and its value attribute, as `appendMeasurements` writes them. */
 const MEASUREMENT = 'measurement';
 const MEASUREMENT_VALUE = 'value';
 
 /**
- * The `<measurement value="…">` children, in document order. A child with no value is skipped.
- * O(children).
+ * The `@value` of every `<measurement>` child of a `distribution.list` element, in order, under
+ * `parseFloat`; a measurement without one is skipped. O(children).
  */
 export function measurementValues(xml: Element): readonly number[] {
-  return filterMap(xml.getChildElements(MEASUREMENT), (m) => floatAttribute(m, MEASUREMENT_VALUE));
+  return filterMap(xml.getChildElements(MEASUREMENT), (m) =>
+    mapPresent(m.getAttribute(MEASUREMENT_VALUE), (a) => parseFloat(a.getValue())),
+  );
 }
 
-/**
- * Append to `list` a `<measurement value="…">` per value, in order, each value spelled as
- * `String` spells it, so that {@link measurementValues} reads `values` back after any
- * measurements `list` already has. O(values).
- */
+/** Append one `<measurement value="…"/>` per value to `list`, in order. O(values). */
 export function appendMeasurements(list: Element, values: readonly number[]): void {
   for (const value of values) {
     const measurement = new Element(MEASUREMENT, MPM_NAMESPACE);
@@ -236,88 +215,85 @@ export function appendMeasurements(list: Element, values: readonly number[]): vo
   }
 }
 
-/**
- * One builder per family, as a total table over {@link DistributionKind}.
- *
- * A seventh family added to the union fails to compile here as well as at every read site:
- * this is the parse end of the same guarantee `matchKind` gives the render end.
- */
+/** How each family's parameters are read off its record. */
 const BUILD_DISTRIBUTION: {
   readonly [K in DistributionKind]: (
-    xml: Element,
+    record: DistributionRecord,
     common: DistributionCommon,
   ) => Extract<Distribution, { readonly kind: K }>;
 } = {
-  uniform: (xml, common) => ({
+  uniform: (record, common) => ({
     ...common,
     kind: 'uniform',
-    lowerLimit: floatAttribute(xml, 'limit.lower'),
-    upperLimit: floatAttribute(xml, 'limit.upper'),
+    lowerLimit: parsedNumber(record.lowerLimit),
+    upperLimit: parsedNumber(record.upperLimit),
   }),
-  gaussian: (xml, common) => ({
+  gaussian: (record, common) => ({
     ...common,
     kind: 'gaussian',
-    standardDeviation: floatAttribute(xml, 'deviation.standard'),
-    lowerLimit: floatAttribute(xml, 'limit.lower'),
-    upperLimit: floatAttribute(xml, 'limit.upper'),
+    standardDeviation: parsedNumber(record.standardDeviation),
+    lowerLimit: parsedNumber(record.lowerLimit),
+    upperLimit: parsedNumber(record.upperLimit),
   }),
-  triangular: (xml, common) => ({
+  triangular: (record, common) => ({
     ...common,
     kind: 'triangular',
-    lowerLimit: floatAttribute(xml, 'limit.lower'),
-    upperLimit: floatAttribute(xml, 'limit.upper'),
-    mode: floatAttribute(xml, 'mode'),
-    lowerClip: floatAttribute(xml, 'clip.lower'),
-    upperClip: floatAttribute(xml, 'clip.upper'),
+    lowerLimit: parsedNumber(record.lowerLimit),
+    upperLimit: parsedNumber(record.upperLimit),
+    mode: parsedNumber(record.mode),
+    lowerClip: parsedNumber(record.lowerClip),
+    upperClip: parsedNumber(record.upperClip),
   }),
-  brownian: (xml, common) => ({
+  brownian: (record, common) => ({
     ...common,
     kind: 'brownian',
-    maxStepWidth: floatAttribute(xml, 'stepWidth.max'),
-    lowerLimit: floatAttribute(xml, 'limit.lower'),
-    upperLimit: floatAttribute(xml, 'limit.upper'),
+    maxStepWidth: parsedNumber(record.maxStepWidth),
+    lowerLimit: parsedNumber(record.lowerLimit),
+    upperLimit: parsedNumber(record.upperLimit),
   }),
-  compensatingTriangle: (xml, common) => ({
+  compensatingTriangle: (record, common) => ({
     ...common,
     kind: 'compensatingTriangle',
-    degreeOfCorrelation: floatAttribute(xml, 'degreeOfCorrelation'),
-    lowerLimit: floatAttribute(xml, 'limit.lower'),
-    upperLimit: floatAttribute(xml, 'limit.upper'),
-    lowerClip: floatAttribute(xml, 'clip.lower'),
-    upperClip: floatAttribute(xml, 'clip.upper'),
+    degreeOfCorrelation: parsedNumber(record.degreeOfCorrelation),
+    lowerLimit: parsedNumber(record.lowerLimit),
+    upperLimit: parsedNumber(record.upperLimit),
+    lowerClip: parsedNumber(record.lowerClip),
+    upperClip: parsedNumber(record.upperClip),
   }),
-  list: (xml, common) => ({
+  list: (record, common) => ({
     ...common,
     kind: 'list',
-    distributionList: measurementValues(xml),
+    distributionList: filterMap(record.measurements, (m) => parsedNumber(m.value)),
   }),
 };
 
 /**
- * Read one `distribution.*` element. Only the attributes the element's own family consumes
- * are read — the partition `tests/comparison/registry.test.ts` declares as the meaningful
- * one ("the consumed set is read off the factory calls").
+ * One `distribution.*` record as the renderer reads it. Only the attributes the record's own
+ * family consumes are read — the partition `tests/comparison/registry.test.ts` declares as the
+ * meaningful one ("the consumed set is read off the factory calls"). Every number is read as
+ * `parseFloat` reads its text, so a malformed value becomes `NaN` and travels, the ⊥ route
+ * `imprecisionLaws.ts` documents; `@seed` as `parseInt` reads it. O(measurements).
  */
-export function parseDistribution(xml: Element): Result<Distribution, UnknownDistributionFamily> {
-  const localName = xml.getLocalName();
-  const kind = KIND_OF_LOCAL_NAME.get(localName);
+export function distributionOf(
+  record: DistributionRecord,
+): Result<Distribution, UnknownDistributionFamily> {
+  const kind = KIND_OF_LOCAL_NAME.get(record.localName);
+  const millisecondsTimingBasis = parsedNumber(record.millisecondsTimingBasis);
   if (kind === undefined)
-    return err({
-      kind: 'unknownFamily',
-      localName,
-      millisecondsTimingBasis: floatAttribute(xml, 'milliseconds.timingBasis'),
-    });
+    return err({ kind: 'unknownFamily', localName: record.localName, millisecondsTimingBasis });
+  return ok(
+    BUILD_DISTRIBUTION[kind](record, {
+      millisecondsDate: parsedNumber(record.millisecondsDate),
+      startDate: parsedNumber(record.date) ?? 0.0,
+      seed: mapPresent(numberText(record.seed), (text) => parseInt(text)),
+      millisecondsTimingBasis,
+    }),
+  );
+}
 
-  const common: DistributionCommon = {
-    xml,
-    // The default defends against absence, not against `NaN` — a malformed `@date` stays
-    // `NaN` and travels.
-    startDate: floatAttribute(xml, 'date') ?? 0.0,
-    seed: intAttribute(xml, 'seed'),
-    millisecondsTimingBasis: floatAttribute(xml, 'milliseconds.timingBasis'),
-  };
-
-  return ok(BUILD_DISTRIBUTION[kind](xml, common));
+/** {@link distributionOf} on an element, read as its record. O(subtree). */
+export function parseDistribution(xml: Element): Result<Distribution, UnknownDistributionFamily> {
+  return distributionOf(readElement(xml, 'distribution'));
 }
 
 /** The extent of a {@link ListDistribution}'s measurements. */

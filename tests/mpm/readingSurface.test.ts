@@ -197,7 +197,7 @@ describe('the MPM object model is reachable and nameable from the package root',
     // `@name.ref` is resolved through the style in scope for the caller — the reason
     // `docs/reading.md` does not publish a separate def reader.
     expect(md?.accentuationPatternDef).not.toBeNull();
-    expect(md?.accentuationPatternDef?.getLength()).toBe(2880);
+    expect(md?.accentuationPatternDef?.length).toBe(2880);
     expect(md?.loop).toBe(true);
   });
 });

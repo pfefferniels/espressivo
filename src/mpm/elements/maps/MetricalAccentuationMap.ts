@@ -1,11 +1,10 @@
 import type { Element } from '../../../xml/XomTypes.js';
-import { filterMap } from '../../../prelude/index.js';
+import { discard, optionAt } from '../../../prelude/index.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { ACCENTUATION_PATTERN_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
 import type { MetricalAccentuation } from './data/metricalAccentuation.js';
-import { attributeTextOf } from '../../../xml/attributes.js';
 import {
   readPerformedNotes,
   readTimeSignatures,
@@ -13,7 +12,12 @@ import {
   type PerformedNotes,
   type TimeSignature,
 } from '../../render/performedNotes.js';
-import { accentuate } from '../../render/velocity.js';
+import {
+  accentuationPatternsOf,
+  readAccentuationInstructions,
+  renderAccentuation,
+  type AccentuationInstructions,
+} from '../../render/velocity.js';
 
 /**
  * Everything an `<accentuationPattern>` element can say, for
@@ -142,31 +146,15 @@ export class MetricalAccentuationMap extends GenericMap {
    * of {@link MetricalAccentuation}. The no-style case above it is the skip.
    */
   getMetricalAccentuationDataOf(index: number): MetricalAccentuation | null {
-    const i = this.resolveEntryIndex(index, ACCENTUATION_PATTERN.localName);
+    const i = this.clampEntryIndex(index);
     if (i < 0) return null;
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const a = ACCENTUATION_PATTERN.attributes;
+    return optionAt(this.instructions().patterns, i, 'accentuation entry');
+  }
 
-    const accentuationPatternDefName = attributeTextOf(e, a.accentuationPatternDefName.name);
-    if (accentuationPatternDefName === null) return null;
-    const scale = attributeTextOf(e, a.scale.name);
-    if (scale === null) return null;
-    const style = this.getStyle('metricalAccentuation', this.findStyleNameAt(i));
-    if (style === null) return null;
-
-    const loop = attributeTextOf(e, a.loop.name);
-    const stickToMeasures = attributeTextOf(e, a.stickToMeasures.name);
-
-    return {
-      startDate: entry.key,
-      endDate: this.nextDateOfType(i, ACCENTUATION_PATTERN.localName),
-      accentuationPatternDefName,
-      accentuationPatternDef: style.getDef(accentuationPatternDefName) ?? null,
-      scale: a.scale.codec.decode(scale),
-      loop: loop !== null && a.loop.codec.decode(loop),
-      stickToMeasures: stickToMeasures === null || a.stickToMeasures.codec.decode(stickToMeasures),
-    };
+  /** This map read as the accentuation pass reads it. O(entries + headers). */
+  private instructions(): AccentuationInstructions {
+    const { map, scope } = this.renderReading();
+    return readAccentuationInstructions(map, scope, discard);
   }
 
   /**
@@ -204,9 +192,7 @@ export class MetricalAccentuationMap extends GenericMap {
    * {@link accentuate} walks them; a pattern whose def did not resolve is among them. O(entries).
    */
   getMetricalAccentuationPatterns(): readonly MetricalAccentuation[] {
-    return filterMap(this.getAllElements(), (_entry, index) =>
-      this.getMetricalAccentuationDataOf(index),
-    );
+    return accentuationPatternsOf(this.instructions());
   }
 
   /**
@@ -225,8 +211,7 @@ export class MetricalAccentuationMap extends GenericMap {
     timeSignatures: readonly TimeSignature[],
     ppq: number,
   ): PerformedNotes {
-    if (this.size() === 0) return notes;
-    return accentuate(notes, this.getMetricalAccentuationPatterns(), timeSignatures, ppq);
+    return renderAccentuation(notes, this.instructions(), timeSignatures, ppq);
   }
 
   /**

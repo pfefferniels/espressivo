@@ -4,10 +4,11 @@ import { at } from '../../support/at.js';
 import { Attribute, Element } from '../../../src/xml/XomTypes.js';
 import { GenericMap } from '../../../src/mpm/elements/maps/GenericMap.js';
 import { ArticulationDef } from '../../../src/mpm/elements/styles/defs/ArticulationDef.js';
+import { type Articulation } from '../../../src/mpm/elements/maps/data/articulation.js';
 import {
   NEUTRAL_ARTICULATION_MODIFIERS,
-  type Articulation,
-} from '../../../src/mpm/elements/maps/data/articulation.js';
+  type ArticulationModifiers,
+} from '../../../src/mpm/record/definitions.js';
 import { Mpm } from '../../../src/mpm/Mpm.js';
 import { Msm } from '../../../src/msm/Msm.js';
 import { firstXmlDifference } from '../../support/xmlByValue.js';
@@ -36,11 +37,11 @@ function seeded(attributes: Record<string, string>): PerformedNote {
     .done();
 }
 
-function def(attributes: Record<string, string>): ArticulationDef {
+function def(attributes: Record<string, string>): ArticulationModifiers {
   const e = new Element('articulationDef');
   e.addAttribute(new Attribute('name', 'd'));
   Object.entries(attributes).forEach(([key, value]) => e.addAttribute(new Attribute(key, value)));
-  return okValue(ArticulationDef.createArticulationDef(e));
+  return okValue(ArticulationDef.createArticulationDef(e)).modifiers();
 }
 
 function articulation(overrides: Partial<Articulation> = {}): Articulation {

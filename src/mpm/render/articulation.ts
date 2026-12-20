@@ -1,12 +1,32 @@
-import { elementAt } from '../../prelude/index.js';
+import {
+  elementAt,
+  filterMap,
+  optionAt,
+  replay,
+  reporting,
+  type Report,
+  type Reported,
+} from '../../prelude/index.js';
 import type { Element } from '../../xml/XomTypes.js';
+import { newAttribute } from '../../xml/attributes.js';
 import type { KeyValue } from '../../supplementary/KeyValue.js';
 import type { Articulation } from '../elements/maps/data/articulation.js';
-import type { ArticulationDef } from '../elements/styles/defs/ArticulationDef.js';
+import {
+  NEUTRAL_ARTICULATION_MODIFIERS,
+  type ArticulationModifiers,
+} from '../record/definitions.js';
+import type { ArticulationRecord, MapRecord } from '../record/document.js';
+import { parsedNumber } from '../record/read.js';
+import { elementTextOf } from '../record/xml.js';
+import { mapReadingOf } from './mapReading.js';
+import { styleDefinitions, type RenderScope } from './scope.js';
 import {
   doneAll,
+  firstRowsById,
   modifiedBy,
+  performedXml,
   revise,
+  rowsAt,
   type PerformedNote,
   type PerformedNotes,
   type Revision,
@@ -48,59 +68,59 @@ function shortened(duration: number, change: number): number {
  *
  * Postcondition: `dateChanged` exactly when an `absoluteDelay` moved a `date.perf`. O(slots).
  */
-export function articulatedByDef(def: ArticulationDef, note: PerformedNote): Articulated {
+export function articulatedByDef(def: ArticulationModifiers, note: PerformedNote): Articulated {
   const out = revise(note);
   const dateChanged = articulateByDef(def, out);
   return { note: out.done(), dateChanged };
 }
 
 /** {@link articulatedByDef} as edits of `out`; answers `dateChanged`. */
-function articulateByDef(def: ArticulationDef, out: Revision): boolean {
+function articulateByDef(def: ArticulationModifiers, out: Revision): boolean {
   let dateChanged = false;
 
   if (out.row.durationPerf !== null) {
-    const absoluteDurationMs = def.getAbsoluteDurationMs();
+    const absoluteDurationMs = def.absoluteDurationMs;
     if (absoluteDurationMs !== null) {
       out.set('articulationAbsoluteDurationMs', absoluteDurationMs);
     } else {
-      const absoluteDuration = def.getAbsoluteDuration();
+      const absoluteDuration = def.absoluteDuration;
       if (absoluteDuration !== null) out.set('durationPerf', absoluteDuration);
-      const relativeDuration = def.getRelativeDuration();
+      const relativeDuration = def.relativeDuration;
       if (relativeDuration !== 1.0) out.set('durationPerf', durationOf(out.row) * relativeDuration);
-      const absoluteDurationChange = def.getAbsoluteDurationChange();
+      const absoluteDurationChange = def.absoluteDurationChange;
       if (absoluteDurationChange !== 0.0) {
         const dur = durationOf(out.row);
         if (dur > 0.0) out.set('durationPerf', shortened(dur, absoluteDurationChange));
       }
     }
-    const absoluteDurationChangeMs = def.getAbsoluteDurationChangeMs();
+    const absoluteDurationChangeMs = def.absoluteDurationChangeMs;
     if (absoluteDurationChangeMs !== 0.0)
       out.set('articulationAbsoluteDurationChangeMs', absoluteDurationChangeMs);
   }
 
   if (out.row.datePerf !== null) {
-    const absoluteDelay = def.getAbsoluteDelay();
+    const absoluteDelay = def.absoluteDelay;
     if (absoluteDelay !== 0.0) {
       out.set('datePerf', out.row.datePerf + absoluteDelay);
       dateChanged = true;
     }
-    const absoluteDelayMs = def.getAbsoluteDelayMs();
+    const absoluteDelayMs = def.absoluteDelayMs;
     if (absoluteDelayMs !== 0.0) out.set('articulationAbsoluteDelayMs', absoluteDelayMs);
   }
 
   if (out.row.velocity !== null) {
-    const absoluteVelocity = def.getAbsoluteVelocity();
+    const absoluteVelocity = def.absoluteVelocity;
     if (absoluteVelocity !== null) out.set('velocity', absoluteVelocity);
-    const relativeVelocity = def.getRelativeVelocity();
+    const relativeVelocity = def.relativeVelocity;
     if (relativeVelocity !== 1.0) out.set('velocity', velocityOf(out.row) * relativeVelocity);
-    const absoluteVelocityChange = def.getAbsoluteVelocityChange();
+    const absoluteVelocityChange = def.absoluteVelocityChange;
     if (absoluteVelocityChange !== 0.0)
       out.set('velocity', velocityOf(out.row) + absoluteVelocityChange);
   }
 
-  const detuneCents = def.getDetuneCents();
+  const detuneCents = def.detuneCents;
   if (detuneCents !== 0.0) out.set('detuneCents', detuneCents);
-  const detuneHz = def.getDetuneHz();
+  const detuneHz = def.detuneHz;
   if (detuneHz !== 0.0) out.set('detuneHz', detuneHz);
 
   return dateChanged;
@@ -243,7 +263,7 @@ export interface ArticulatedNotes {
 export function articulate(
   notes: PerformedNotes,
   explicit: ReadonlyMap<Element, readonly Articulation[]>,
-  defaults: readonly KeyValue<number, ArticulationDef | null>[],
+  defaults: readonly KeyValue<number, ArticulationModifiers | null>[],
 ): ArticulatedNotes {
   // One revision a row, for all of a note's articulations, each reading what the last wrote.
   const out = notes.map(revise);
@@ -325,4 +345,142 @@ function articulateInMilliseconds(out: Revision): Revision {
  */
 export function articulateMilliseconds(notes: PerformedNotes): PerformedNotes {
   return doneAll(notes.map(revise).map(articulateInMilliseconds));
+}
+
+/** One `<articulation>` as the symbolic half reads it, beside the record it was read from. */
+export interface ArticulationEntry {
+  readonly articulation: Articulation;
+  /** The instruction, quoted where its date and its referee's disagree. */
+  readonly instruction: ArticulationRecord;
+}
+
+/** An `<articulationMap>` as the symbolic half reads it. */
+export interface ArticulationInstructions {
+  /** Per indexed entry, in order, its articulation: null for an entry that is no `<articulation>`. */
+  readonly articulations: readonly (ArticulationEntry | null)[];
+  /**
+   * The default each style switch whose style resolves puts in force, in date order: null where
+   * the switch names none, or one its style does not define, which is reported.
+   */
+  readonly defaults: Reported<readonly KeyValue<number, ArticulationModifiers | null>[]>;
+}
+
+/** `instruction` read under the articulation style named `styleName`. O(1). */
+function articulationOf(
+  instruction: ArticulationRecord,
+  date: number,
+  styleName: string | null,
+  scope: RenderScope,
+  report: Report,
+): Articulation {
+  const definitions = styleDefinitions(scope, 'articulation', styleName, report);
+  const name = instruction.nameRef;
+  const neutral = NEUTRAL_ARTICULATION_MODIFIERS;
+  const numeric = (key: keyof ArticulationModifiers): number | null =>
+    parsedNumber(instruction[key]);
+  return {
+    xmlId: instruction.id,
+    date,
+    noteid: instruction.noteid === null ? null : instruction.noteid.substring(1),
+    articulationDefName: name,
+    articulationDef: definitions === null || name === null ? null : (definitions.get(name) ?? null),
+    absoluteDuration: numeric('absoluteDuration') ?? neutral.absoluteDuration,
+    absoluteDurationChange: numeric('absoluteDurationChange') ?? neutral.absoluteDurationChange,
+    relativeDuration: numeric('relativeDuration') ?? neutral.relativeDuration,
+    absoluteDurationMs: numeric('absoluteDurationMs') ?? neutral.absoluteDurationMs,
+    absoluteDurationChangeMs:
+      numeric('absoluteDurationChangeMs') ?? neutral.absoluteDurationChangeMs,
+    absoluteVelocityChange: numeric('absoluteVelocityChange') ?? neutral.absoluteVelocityChange,
+    absoluteVelocity: numeric('absoluteVelocity') ?? neutral.absoluteVelocity,
+    relativeVelocity: numeric('relativeVelocity') ?? neutral.relativeVelocity,
+    absoluteDelayMs: numeric('absoluteDelayMs') ?? neutral.absoluteDelayMs,
+    absoluteDelay: numeric('absoluteDelay') ?? neutral.absoluteDelay,
+    detuneCents: numeric('detuneCents') ?? neutral.detuneCents,
+    detuneHz: numeric('detuneHz') ?? neutral.detuneHz,
+  };
+}
+
+/**
+ * `map` read as the symbolic half reads it: each `<articulation>` under the style in scope at
+ * its position, and the default each style switch names. The definitions a style holds are
+ * reported to `report` the first time the render looks it up. O(entries + styles).
+ */
+export function readArticulationInstructions(
+  map: MapRecord,
+  scope: RenderScope,
+  report: Report,
+): ArticulationInstructions {
+  const { entries, styleNames } = mapReadingOf(map);
+  const articulations = entries.map(({ instruction, date }, index) =>
+    instruction.kind === 'articulation'
+      ? {
+          articulation: articulationOf(
+            instruction,
+            date,
+            optionAt(styleNames, index, 'style in scope'),
+            scope,
+            report,
+          ),
+          instruction,
+        }
+      : null,
+  );
+  const switches = filterMap(entries, ({ instruction, date }) =>
+    instruction.kind === 'style' ? { instruction, date } : null,
+  );
+  const styles = switches.map(({ instruction }) =>
+    styleDefinitions(scope, 'articulation', instruction.nameRef, report),
+  );
+  const defaults = reporting((sink) =>
+    filterMap(switches, ({ instruction, date }, index) => {
+      const definitions = optionAt(styles, index, 'switched style');
+      if (definitions === null) return null;
+      const name = instruction.defaultArticulation;
+      if (name === null) return { key: date, value: null };
+      const def = definitions.get(name) ?? null;
+      if (def === null)
+        sink(
+          `attribute ${newAttribute('defaultArticulation', name).toXML()} in style element refers to an unknown articulationDef.`,
+        );
+      return { key: date, value: def };
+    }),
+  );
+  return { articulations, defaults };
+}
+
+/**
+ * The symbolic half of articulation over `notes` under `instructions` ({@link articulate}): an
+ * instruction with a `@noteid` articulates the first row of that id, reporting a date it
+ * disagrees with, one without every note at its date; every other note takes the default in
+ * force. O(rows + entries).
+ */
+export function renderArticulation(
+  notes: PerformedNotes,
+  instructions: ArticulationInstructions,
+  report: Report,
+): ArticulatedNotes {
+  const explicit = new Map<Element, Articulation[]>();
+  const fileUnder = (note: Element, articulation: Articulation): void => {
+    const filed = explicit.get(note);
+    if (filed === undefined) explicit.set(note, [articulation]);
+    else filed.push(articulation);
+  };
+  const rowsById = firstRowsById(notes);
+  for (const entry of instructions.articulations) {
+    if (entry === null) continue;
+    const { articulation } = entry;
+    if (articulation.noteid !== null) {
+      const referee = rowsById.get(articulation.noteid);
+      if (referee === undefined) continue;
+      if (referee.date !== articulation.date)
+        report(
+          `articulation date and referee date do not match!\n    ${elementTextOf(entry.instruction)}\n    ${performedXml(referee)}`,
+        );
+      fileUnder(referee.element, articulation);
+      continue;
+    }
+    for (const row of rowsAt(notes, articulation.date))
+      if (row.isNote) fileUnder(row.element, articulation);
+  }
+  return articulate(notes, explicit, replay(instructions.defaults, report));
 }

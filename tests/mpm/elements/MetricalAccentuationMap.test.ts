@@ -176,10 +176,10 @@ describe('MetricalAccentuationMap', () => {
       expect(md.scale).toBe(1.5);
       expect(md.loop).toBe(true);
       expect(md.stickToMeasures).toBe(false);
-      // The def's own name, not merely a non-null def: this is what pins that the resolution
-      // landed on the right one of the styleDef's two patterns.
+      // The pattern's own length, not merely a non-null pattern: this is what pins that the
+      // resolution landed on the right one of the styleDef's two patterns.
       expect(md.accentuationPatternDef).not.toBeNull();
-      expect(md.accentuationPatternDef?.getName()).toBe('waltzPattern');
+      expect(md.accentuationPatternDef?.length).toBe(3);
     });
 
     it('reads loop=false when the attribute says so', () => {

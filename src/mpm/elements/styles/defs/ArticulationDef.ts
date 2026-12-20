@@ -1,3 +1,4 @@
+import type { ArticulationModifiers } from '../../../record/definitions.js';
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { attribute, getAttributeValue } from '../../../../xml/tree.js';
 import { articulatedByDef } from '../../../render/articulation.js';
@@ -338,6 +339,24 @@ export class ArticulationDef extends AbstractXmlSubtree {
     return created;
   }
 
+  /** The twelve modifiers this def applies, as plain data. */
+  modifiers(): ArticulationModifiers {
+    return {
+      absoluteDuration: this.getAbsoluteDuration(),
+      absoluteDurationChange: this.getAbsoluteDurationChange(),
+      absoluteDurationMs: this.getAbsoluteDurationMs(),
+      absoluteDurationChangeMs: this.getAbsoluteDurationChangeMs(),
+      relativeDuration: this.getRelativeDuration(),
+      absoluteDelay: this.getAbsoluteDelay(),
+      absoluteDelayMs: this.getAbsoluteDelayMs(),
+      absoluteVelocity: this.getAbsoluteVelocity(),
+      absoluteVelocityChange: this.getAbsoluteVelocityChange(),
+      relativeVelocity: this.getRelativeVelocity(),
+      detuneCents: this.getDetuneCents(),
+      detuneHz: this.getDetuneHz(),
+    };
+  }
+
   /**
    * Apply this articulation to a note element, in place: `articulatedByDef` on the tree.
    * @returns whether `date.perf` changed — the caller has to re-sort the map if it did; false
@@ -352,7 +371,7 @@ export class ArticulationDef extends AbstractXmlSubtree {
   articulateNote(note: Element | null): boolean {
     if (note === null) return false;
     const { note: articulated, dateChanged } = articulatedByDef(
-      this,
+      this.modifiers(),
       readPerformedNote(note, parseFloat(getAttributeValue('date', note))),
     );
     writePerformedNotes([articulated]);

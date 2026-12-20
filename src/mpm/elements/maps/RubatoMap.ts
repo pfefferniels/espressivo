@@ -3,16 +3,19 @@ import { GenericMap, type InstructionCodec } from './GenericMap.js';
 import { RUBATO_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { resolveRubato, type Rubato, type RubatoDeclaration } from './data/rubato.js';
-import { mapPresent, optional } from '../../../prelude/index.js';
-import { attributeTextOf } from '../../../xml/attributes.js';
-import { type AttributeField } from '../../../xml/attributeTable.js';
+import type { Rubato, RubatoDeclaration } from './data/rubato.js';
+import { discard, optionAt } from '../../../prelude/index.js';
 import {
   readPerformedNotes,
   writePerformedNotes,
   type PerformedNotes,
 } from '../../render/performedNotes.js';
-import { rubatoNotes } from '../../render/rubato.js';
+import {
+  readRubatoInstructions,
+  renderRubato,
+  rubatosOf,
+  type RubatoInstructions,
+} from '../../render/rubato.js';
 
 /**
  * Everything a `<rubato>` element can say, for {@link RubatoMap.addRubato} (RULE F5's
@@ -82,50 +85,20 @@ export class RubatoMap extends GenericMap {
   }
 
   /**
-   * Read the rubato instruction at `index` into a {@link Rubato}. Returns null if the
-   * entry is not a `<rubato>`, or if no `frameLength` can be determined — without a frame
-   * there is nothing to warp, so that case is a hard reject rather than a default.
-   *
-   * This method says which of the five parameters the *element* declares;
-   * {@link resolveRubato} owns what to do about the rest — inherit from the `rubatoDef`,
-   * fall back to the identity warp, clamp the window, or reject. "Declares" means carries the
-   * attribute, not carries a usable value: `parseFloat` of a malformed value is `NaN`, which
-   * is not nullish and therefore still beats the def.
-   * `tests/comparison/malformedValues.test.ts` pins that.
-   *
-   * The `rubatoDef` is resolved only through a style in scope; a `@name.ref` with no style
-   * switched on resolves to nothing, and the instruction then stands on its own attributes.
+   * The rubato instruction at `index` (clamped into the map) as the renderer reads it
+   * (`readRubatoInstructions`). Null if the entry is not a usable `<rubato>`.
+   * O(entries + headers).
    */
   getRubatoDataOf(index: number): Rubato | null {
-    const i = this.resolveEntryIndex(index, RUBATO.localName);
+    const i = this.clampEntryIndex(index);
     if (i < 0) return null;
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const a = RUBATO.attributes;
+    return optionAt(this.instructions().rubatos, i, 'rubato entry');
+  }
 
-    const style = this.getStyle('rubato', this.findStyleNameAt(i));
-    const nameRef = attributeTextOf(e, a.nameRef.name);
-    const def = style === null || nameRef === null ? null : (style.getDef(nameRef) ?? null);
-
-    const declared = <V>(field: AttributeField<V>): V | undefined =>
-      optional(mapPresent(attributeTextOf(e, field.name), field.codec.decode));
-
-    const declaration: RubatoDeclaration = {
-      frameLength: declared(a.frameLength),
-      intensity: declared(a.intensity),
-      lateStart: declared(a.lateStart),
-      earlyEnd: declared(a.earlyEnd),
-      loop: declared(a.loop),
-    };
-
-    return resolveRubato(
-      {
-        startDate: entry.key,
-        endDate: this.nextDateOfType(i, RUBATO.localName),
-      },
-      declaration,
-      def,
-    );
+  /** This map read as the rubato pass reads it. O(entries + headers). */
+  private instructions(): RubatoInstructions {
+    const { map, scope } = this.renderReading();
+    return readRubatoInstructions(map, scope, discard);
   }
 
   /**
@@ -162,32 +135,14 @@ export class RubatoMap extends GenericMap {
     return this.updateInstructionAt(index, RUBATO, patch);
   }
 
-  /**
-   * The readable rubato instructions, in map order: every entry {@link getRubatoDataOf} answers
-   * for. O(entries), plus each instruction's def lookup.
-   */
+  /** The readable rubatos of this map, in order (`rubatosOf`). O(entries + headers). */
   getRubatos(): readonly Rubato[] {
-    const rubatos: Rubato[] = [];
-    for (let i = 0; i < this.size(); ++i) {
-      const rd = this.getRubatoDataOf(i);
-      if (rd !== null) rubatos.push(rd);
-    }
-    return rubatos;
+    return rubatosOf(this.instructions());
   }
 
-  /**
-   * Warp `date.perf` and `date.end.perf` of every row of `notes` under a rubato instruction
-   * ({@link rubatoNotes}); a row with a `duration.perf` but no `date.end.perf` gets one.
-   *
-   * The warp itself is `rubatoAt`, beside `resolveRubato` in `./data/rubato.js`, so a
-   * caller can know where a rubato puts a note without rendering one.
-   *
-   * Postcondition: the rows of `notes`, in order, with only `datePerf` and `dateEndPerf`
-   * changed. O(rows + entries).
-   */
+  /** `notes` displaced by this map (`renderRubato`). O(notes + entries + headers). */
   renderRubato(notes: PerformedNotes): PerformedNotes {
-    if (this.size() === 0) return notes;
-    return rubatoNotes(notes, this.getRubatos());
+    return renderRubato(notes, this.instructions());
   }
 
   /**

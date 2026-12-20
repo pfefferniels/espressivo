@@ -433,9 +433,9 @@ export const DISTRIBUTION_TABLES = {
 } as const;
 
 /**
- * Every attribute any family has, each once, and the `xml:id` any element may carry: what the
- * record reads from a `distribution.*` element whatever its family, a family this port does not
- * know included. A reader that knows the family takes only that family's fields; the adapter
+ * Every attribute any family has, each once, the `@milliseconds.date` a correlated family hands
+ * its sequence over at, and the `xml:id` any element may carry: what the record reads from a
+ * `distribution.*` element whatever its family, a family this port does not know included. A reader that knows the family takes only that family's fields; the adapter
  * writes a new element with {@link DISTRIBUTION_TABLES}' table for its family, in that family's
  * order, and its id last.
  */
@@ -451,6 +451,7 @@ export const DISTRIBUTION_FIELDS = {
   upperClip: UPPER_CLIP,
   millisecondsTimingBasis: TIMING_BASIS,
   seed: SEED,
+  millisecondsDate: { name: 'milliseconds.date', codec: NUMBER_CODEC, required: false },
   id: ID,
 } as const;
 
@@ -523,10 +524,16 @@ export const ACCENTUATION_TABLE = {
   },
 } as const;
 
-/** An `<ornamentDef>`: an ornament name; its transformers are its children. */
+/** An `@alignment`: where an ornament's frame is anchored, `at start` or `at end` (MPM v3). */
+const ALIGNMENT = { name: 'alignment', codec: STRING_CODEC, required: false } as const;
+
+/**
+ * An `<ornamentDef>`: an ornament name and the alignment it states; its transformers are its
+ * children.
+ */
 export const ORNAMENT_DEF_TABLE = {
   localName: 'ornamentDef',
-  attributes: { name: NAME, id: ID },
+  attributes: { name: NAME, alignment: ALIGNMENT, id: ID },
 } as const;
 
 /**
@@ -550,6 +557,7 @@ export const TEMPORAL_SPREAD_TABLE = {
     timeUnit: { name: 'time.unit', codec: STRING_CODEC, required: false },
     intensity: { name: 'intensity', codec: NUMBER_CODEC, required: false },
     noteoffShift: { name: 'noteoff.shift', codec: STRING_CODEC, required: false },
+    alignment: ALIGNMENT,
     id: ID,
   },
 } as const;

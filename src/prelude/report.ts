@@ -16,3 +16,25 @@ export function collectInto(into: string[]): Report {
     into.push(message);
   };
 }
+
+/**
+ * A value and the reports its reading made, in order: a reading done once and reported where
+ * it is used, as often as it is used.
+ */
+export interface Reported<T> {
+  readonly value: T;
+  readonly reports: readonly string[];
+}
+
+/** What `read` answers, and what it reports to its sink, in order. O(read). */
+export function reporting<T>(read: (report: Report) => T): Reported<T> {
+  const reports: string[] = [];
+  const value = read(collectInto(reports));
+  return { value, reports };
+}
+
+/** Send the reports of `reported` to `report`, in order, and answer its value. O(reports). */
+export function replay<T>(reported: Reported<T>, report: Report): T {
+  for (const message of reported.reports) report(message);
+  return reported.value;
+}

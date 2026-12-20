@@ -7,6 +7,7 @@
  * read it as the raw readers do, and answer what they answer for every text.
  */
 import { parseJavaDouble } from '../../supplementary/parseJavaDouble.js';
+import type { AttributeCodec } from '../../xml/attributeTable.js';
 import { isMalformed, type Field } from './fields.js';
 
 /**
@@ -16,6 +17,18 @@ import { isMalformed, type Field } from './fields.js';
 export function parsedNumber(field: Field<number>): number | null {
   if (field === null) return null;
   return isMalformed(field) ? parseFloat(field.malformed) : field;
+}
+
+/**
+ * `field` as its codec decodes the attribute's text: its value, the codec's reading of a
+ * malformed text, or null where absent. O(text).
+ */
+export function lenientValue<V>(codec: AttributeCodec<V>, field: Exclude<Field<V>, null>): V;
+export function lenientValue<V>(codec: AttributeCodec<V>, field: Field<V>): V | null;
+export function lenientValue<V>(codec: AttributeCodec<V>, field: Field<V>): V | null {
+  if (field === null) return null;
+  // Sound: a field that is not malformed is a value of the codec's domain.
+  return isMalformed(field) ? codec.decode(field.malformed) : (field as V);
 }
 
 /** {@link parsedNumber}, with NaN for an absent attribute, as `readNumericAttributeValue`. */
@@ -58,6 +71,8 @@ export function numberText(field: Field<number>): string | null {
 // as a number as that number. A definition whose name reads as a number is therefore found under
 // different texts: for `bpm="120.0"` the renderer finds one named `"120.0"`, a reader of this
 // text one named `"120"`.
+export function levelText(field: number | string): string;
+export function levelText(field: Field<number | string>): string | null;
 export function levelText(field: Field<number | string>): string | null {
   return typeof field === 'number' ? String(field) : field;
 }

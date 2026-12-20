@@ -1,5 +1,6 @@
 import { discard, foldl, type Report } from '../prelude/index.js';
 import type { Normalized } from '../units.js';
+import { StyleDefinitions } from './render/scope.js';
 
 /**
  * Caller-supplied knobs for one performance render (ARCHITECTURE.md RULE F8).
@@ -84,11 +85,18 @@ export interface RenderContext {
   readonly report: Report;
   /** Monotonic ordinal of imprecision streams within this render. Mutable by design. */
   streamOrdinal: number;
+  /** The style definitions this render has read, each style's once. */
+  readonly definitions: StyleDefinitions;
 }
 
 /** A fresh context for one render. */
 export function renderContext(options: RenderOptions = {}): RenderContext {
-  return { options, report: options.onDiagnostic ?? discard, streamOrdinal: 0 };
+  return {
+    options,
+    report: options.onDiagnostic ?? discard,
+    streamOrdinal: 0,
+    definitions: new StyleDefinitions(),
+  };
 }
 
 /**

@@ -1,19 +1,23 @@
-import { Attribute, Element } from '../../../xml/XomTypes.js';
-import { getAttributeValue } from '../../../xml/tree.js';
+import { Element } from '../../../xml/XomTypes.js';
 import { GenericMap, type InstructionCodec } from './GenericMap.js';
-import { DYNAMICS_TABLE, clampCurvature, clampProtraction } from '../../record/tables.js';
+import { DYNAMICS_TABLE } from '../../record/tables.js';
 import { type Result } from '../../../prelude/index.js';
 import { type MpmParseError } from '../parseError.js';
-import { resolveDynamics, subNoteDynamicsSegment, type Dynamics } from './data/dynamics.js';
-import { numericDynamicsValue } from '../styles/style.js';
-import { discard, filterMap, mapPresent, unwrapOr, type Report } from '../../../prelude/index.js';
-import { attributeTextOf } from '../../../xml/attributes.js';
+import type { Dynamics } from './data/dynamics.js';
+import { discard, elementAt, replay, type Report } from '../../../prelude/index.js';
 import {
   readPerformedNotes,
   writePerformedNotes,
   type PerformedNotes,
 } from '../../render/performedNotes.js';
-import { defaultVelocities, dynamicsVelocities, type DynamicsSpan } from '../../render/velocity.js';
+import { defaultVelocities, type DynamicsSpan } from '../../render/velocity.js';
+import {
+  dynamicsAtOrBefore,
+  dynamicsSpansOf,
+  readDynamicsInstructions,
+  renderDynamics,
+  type DynamicsInstructions,
+} from '../../render/dynamics.js';
 
 /**
  * Everything a `<dynamics>` element can say, for {@link DynamicsMap.addDynamics} (RULE F5's
@@ -98,66 +102,29 @@ export class DynamicsMap extends GenericMap {
     return this.addInstruction(DYNAMICS, dynamics);
   }
 
+  /**
+   * The latest readable `<dynamics>` dated at or before `date`, or null where there is none
+   * (`dynamicsAtOrBefore`). O(entries + headers).
+   */
   getDynamicsDataAt(date: number): Dynamics | null {
-    for (let i = this.getElementIndexBeforeAt(date); i >= 0; --i) {
-      const dd = this.getDynamicsDataOf(i);
-      if (dd !== null) return dd;
-    }
-    return null;
+    return dynamicsAtOrBefore(this.instructions(), date);
   }
 
   /**
-   * Read the dynamics instruction at `index` into a {@link Dynamics}, resolving
-   * style-relative names such as `"forte"` through the style in scope (found by scanning
-   * backwards for the nearest preceding `<style>`). Returns null if the entry is not a
-   * usable `<dynamics>`.
-   *
-   * The two curve parameters are read only in the transition branch: a constant
-   * instruction has no curve for them to shape. Each is clamped to its valid range on the
-   * way in (see {@link clampCurvature}).
-   *
-   * What the declared shape leaves out, {@link resolveDynamics} fills in — an absent
-   * `transition.to` becomes a target equal to `volume`, and absent curve parameters become
-   * 0.0.
+   * The dynamics instruction at `index` (clamped into the map) as the renderer reads it
+   * (`readDynamicsInstructions`), its reading reported to `report`. Null if the entry is not a
+   * usable `<dynamics>`. O(entries + headers).
    */
   getDynamicsDataOf(index: number, report: Report = discard): Dynamics | null {
-    const i = this.resolveEntryIndex(index, DYNAMICS.localName);
+    const i = this.clampEntryIndex(index);
     if (i < 0) return null;
-    const entry = this.entryAt(i);
-    const e = entry.value;
-    const a = DYNAMICS.attributes;
+    return replay(elementAt(this.instructions().dynamics, i, 'dynamics entry'), report);
+  }
 
-    const volumeString = attributeTextOf(e, a.volume.name);
-    if (volumeString === null) return null;
-    const style = this.getStyle('dynamics', this.findStyleNameAt(i));
-
-    const transitionToString = attributeTextOf(e, a.transitionTo.name);
-    const subNoteDynamics = attributeTextOf(e, a.subNoteDynamics.name);
-
-    return resolveDynamics({
-      startDate: entry.key,
-      endDate: this.nextDateOfType(i, DYNAMICS.localName),
-      volumeString,
-      volume: numericDynamicsValue(volumeString, style, report),
-      transitionToString,
-      transitionTo:
-        transitionToString === null
-          ? null
-          : numericDynamicsValue(transitionToString, style, report),
-      curvature:
-        transitionToString === null
-          ? null
-          : mapPresent(attributeTextOf(e, a.curvature.name), (text) =>
-              clampCurvature(parseFloat(text), report),
-            ),
-      protraction:
-        transitionToString === null
-          ? null
-          : mapPresent(attributeTextOf(e, a.protraction.name), (text) =>
-              clampProtraction(parseFloat(text), report),
-            ),
-      subNoteDynamics: subNoteDynamics !== null && a.subNoteDynamics.codec.decode(subNoteDynamics),
-    });
+  /** This map read as the dynamics pass reads it. O(entries + headers). */
+  private instructions(): DynamicsInstructions {
+    const { map, scope } = this.renderReading();
+    return readDynamicsInstructions(map, scope);
   }
 
   /**
@@ -191,38 +158,17 @@ export class DynamicsMap extends GenericMap {
     return this.updateInstructionAt(index, DYNAMICS, patch);
   }
 
-  /**
-   * This map's readable `<dynamics>` instructions, in its order, as the velocity and
-   * channel-volume passes walk them. A span is sub-note where its instruction says so and is not
-   * the map's last entry. Reports what resolving a style-relative volume reports, once per call.
-   * O(entries).
-   */
+  /** The spans the pass shapes (`dynamicsSpansOf`). O(entries + headers). */
   getDynamicsSpans(report: Report = discard): readonly DynamicsSpan[] {
-    return filterMap(this.getAllElements(), (_entry, index) => {
-      const dynamics = this.getDynamicsDataOf(index, report);
-      if (dynamics === null) return null;
-      return { dynamics, subNote: dynamics.subNoteDynamics && index < this.size() - 1 };
-    });
+    return dynamicsSpansOf(this.instructions(), report);
   }
 
-  /**
-   * Render this map over a score's table: the notes with their velocities
-   * ({@link dynamicsVelocities}), and the `channelVolumeMap` the sub-note spans need (see the
-   * class doc). A map with no entries renders nothing: the notes come back as they were, with no
-   * `channelVolumeMap`.
-   *
-   * O(rows + entries), plus the sampling of each sub-note curve.
-   */
+  /** `notes` under this map (`renderDynamics`). O(notes + entries + headers). */
   renderDynamics(
     notes: PerformedNotes,
     report: Report = discard,
   ): { readonly notes: PerformedNotes; readonly channelVolumeMap: GenericMap | null } {
-    if (this.size() === 0) return { notes, channelVolumeMap: null };
-    const spans = this.getDynamicsSpans(report);
-    return {
-      notes: dynamicsVelocities(notes, spans),
-      channelVolumeMap: DynamicsMap.renderChannelVolumeMap(spans),
-    };
+    return renderDynamics(notes, this.instructions(), report);
   }
 
   /**
@@ -235,60 +181,6 @@ export class DynamicsMap extends GenericMap {
     const rendered = this.renderDynamics(readPerformedNotes(map), report);
     writePerformedNotes(rendered.notes);
     return rendered.channelVolumeMap;
-  }
-
-  /**
-   * The CC 7 curve of the sub-note spans, as `<volume>` entries.
-   *
-   * The channel volume is pinned back to 100 at the start of every ordinary span, but only when
-   * the map's last entry does not already hold 100, so that a run of ordinary instructions, or a
-   * sub-note curve that ends at 100, does not emit a redundant CC 7 event. Those entries carry `mandatory="true"`, which stops the MIDI export from
-   * optimising them away; without it, the reset after a sub-note curve could be dropped and the
-   * curve's final volume would leak into the following notes.
-   *
-   * Postcondition: a new map, empty where no span needs a curve or a reset. O(spans), plus the
-   * sampling of each sub-note curve.
-   */
-  private static renderChannelVolumeMap(spans: readonly DynamicsSpan[]): GenericMap | null {
-    // `'channelVolumeMap'` contains "Map", so this cannot fail.
-    const chanVolMap = unwrapOr(GenericMap.createGenericMap('channelVolumeMap'), null);
-    if (chanVolMap === null) return null;
-    for (const { dynamics: dd, subNote } of spans) {
-      if (subNote) {
-        DynamicsMap.generateSubNoteDynamics(dd, chanVolMap);
-        continue;
-      }
-      // [knowledge] Compared by value: Java compares the text with "100.0", which is how Java
-      // spells every 100 it writes, and this port writes it "100".
-      if (
-        chanVolMap.isEmpty() ||
-        parseFloat(getAttributeValue('value', chanVolMap.getLastElement())) !== 100
-      ) {
-        const volE = new Element('volume', chanVolMap.getXml().getNamespaceURI());
-        volE.addAttribute(new Attribute('date', String(dd.startDate)));
-        volE.addAttribute(new Attribute('value', '100'));
-        volE.addAttribute(new Attribute('mandatory', 'true'));
-        chanVolMap.addElement(volE);
-      }
-    }
-    return chanVolMap;
-  }
-
-  private static generateSubNoteDynamics(
-    dynamicsData: Dynamics,
-    channelVolumeMap: GenericMap,
-  ): void {
-    const segment = subNoteDynamicsSegment(dynamicsData, 2.0);
-    // Only the first event of the curve is marked mandatory.
-    let first: Element | null = null;
-    for (const event of segment) {
-      const e = new Element('volume', channelVolumeMap.getXml().getNamespaceURI());
-      e.addAttribute(new Attribute('date', String(event[0])));
-      e.addAttribute(new Attribute('value', String(event[1])));
-      channelVolumeMap.addElement(e);
-      first ??= e;
-    }
-    first?.addAttribute(new Attribute('mandatory', 'true'));
   }
 
   /**

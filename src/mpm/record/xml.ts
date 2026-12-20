@@ -16,9 +16,18 @@ import { attributeOf, newAttribute } from '../../xml/attributes.js';
 import { elementAt, err, ok, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
 import { decodeField, encodeField, nodeRef, writtenText, type NodeRef } from './fields.js';
-import type { MpmRecord } from './document.js';
+import type {
+  DistributionRecord,
+  HeaderRecord,
+  InstructionRecord,
+  MapRecord,
+  MpmRecord,
+  PerformanceRecord,
+  PoolNoteRecord,
+} from './document.js';
 import {
   ROOT,
+  SCHEMA_OF_KIND,
   schemaOf,
   slotNodes,
   type NodeProperties,
@@ -221,6 +230,47 @@ export function readMpm(text: string): Result<MpmRead, MpmReadError> {
     record,
     layout: { [LAYOUT]: { skeleton: root.toXML(), names: reading.names, slots } },
   });
+}
+
+/** The record node each kind {@link readElement} reads names. */
+interface NodeOfKind {
+  readonly map: MapRecord;
+  readonly header: HeaderRecord;
+  readonly performance: PerformanceRecord;
+  readonly distribution: DistributionRecord;
+}
+
+/**
+ * The record node `element` reads as under the schema of `kind`: what {@link readMpm} reads
+ * for it inside a document, every ref null. `element` is left as it is.
+ *
+ * Precondition: `element` is an element of `kind`, a map of any name for `'map'`, a
+ * `distribution.*` element for `'distribution'`. O(subtree).
+ */
+export function readElement<K extends keyof NodeOfKind>(element: Element, kind: K): NodeOfKind[K] {
+  const schema = SCHEMA_OF_KIND.get(kind);
+  if (schema === undefined) throw new Error(`no schema reads a node of kind ${kind}`);
+  // Sound: the schema of `kind` reads the properties of `NodeOfKind[K]` (`document.ts`).
+  return readNode(element.copy(), schema, {
+    refOf: new Map(),
+    names: new Map(),
+  }) as unknown as NodeOfKind[K];
+}
+
+/**
+ * The text of the element `node` is written as when meico writes a new one of its kind, in the
+ * MPM namespace with its fields in table order and its children left out: how a diagnostic
+ * quotes an instruction or a pool note. O(fields).
+ */
+export function elementTextOf(node: InstructionRecord | PoolNoteRecord): string {
+  const properties = node as unknown as NodeProperties;
+  const schema = schemaOf(properties);
+  const element = new Element(schema.localName ?? (properties.localName as string), MPM_NAMESPACE);
+  for (const [key, row] of Object.entries(schema.fields)) {
+    const text = writtenText(row.codec, properties[key] as never);
+    if (text !== undefined) element.addAttribute(newAttribute(row.name, text));
+  }
+  return element.toXML();
 }
 
 /** Every ref the record under `node` holds, `node`'s included. O(nodes). */

@@ -1,3 +1,4 @@
+import { accentuationAt, type AccentuationPattern } from '../../../record/definitions.js';
 import { Attribute, Element } from '../../../../xml/XomTypes.js';
 import { allChildElements, attribute } from '../../../../xml/tree.js';
 import { MPM_NAMESPACE } from '../../../names.js';
@@ -7,7 +8,7 @@ import { AbstractXmlSubtree } from '../../../../xml/AbstractXmlSubtree.js';
 import { requireDefName, skipMalformedDef } from './defName.js';
 import { isOk, ok, type Result } from '../../../../prelude/index.js';
 import { type MpmParseError } from '../../parseError.js';
-import { elementAt, head, isNonEmpty, last } from '../../../../prelude/index.js';
+import { elementAt } from '../../../../prelude/index.js';
 
 /**
  * One accentuation's four numbers, in Java's order: `[beat, value, transition.from,
@@ -320,32 +321,12 @@ export class AccentuationPatternDef extends AbstractXmlSubtree {
    * `MetricalAccentuationMap` only reach it through parsed patterns that have some.
    */
   getAccentuationAt(beatPosition: number): number {
-    const all = this.accentuations;
-    if (!isNonEmpty(all))
-      throw new RangeError('accentuationPatternDef has no accentuation to read a beat position at');
-    if (beatPosition < head(all).key[0]) return 0.0;
-    if (beatPosition >= this.length + 1.0) return last(all).key[3];
+    return accentuationAt(this.pattern(), beatPosition);
+  }
 
-    // Seeded with the FIRST accentuation, which is not a fallback: the loop's last possible
-    // iteration is `i === 0` and it assigns exactly this. The guard above has established
-    // `beatPosition >= all[0].beat`, so that iteration either returns (equal) or breaks
-    // (greater); it cannot fall out of the bottom leaving the seed in place.
-    let accentuation: AccentuationTuple = head(all).key;
-    let segmentEnd = this.length + 1.0;
-    for (let i = all.length - 1; i >= 0; --i) {
-      accentuation = elementAt(all, i, 'accentuation').key;
-      if (beatPosition === accentuation[0]) return accentuation[1];
-      if (beatPosition > accentuation[0]) {
-        if (i < all.length - 1) segmentEnd = elementAt(all, i + 1, 'accentuation').key[0];
-        break;
-      }
-    }
-
-    return (
-      ((beatPosition - accentuation[0]) * (accentuation[3] - accentuation[2])) /
-        (segmentEnd - accentuation[0]) +
-      accentuation[2]
-    );
+  /** This def as plain data: its length and its accentuations in order. O(accentuations). */
+  pattern(): AccentuationPattern {
+    return { length: this.length, accentuations: this.accentuations.map(({ key }) => key) };
   }
 
   size(): number {

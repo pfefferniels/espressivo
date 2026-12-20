@@ -21,6 +21,10 @@ import {
   type Result,
 } from '../../../prelude/index.js';
 import { attemptParse, type MpmParseError } from '../parseError.js';
+import type { MapRecord } from '../../record/document.js';
+import { headerEnvironmentOf } from '../../record/view.js';
+import { readElement } from '../../record/xml.js';
+import { StyleDefinitions, type RenderScope } from '../../render/scope.js';
 import {
   patchAttributes,
   readAttributes,
@@ -312,6 +316,22 @@ export class GenericMap extends AbstractXmlSubtree {
   setHeaders(globalHeader: Header | null, localHeader: Header | null): void {
     this.globalHeader = globalHeader;
     this.localHeader = localHeader;
+  }
+  /**
+   * This map as the record renderer reads it, and the scope its style names resolve in: the
+   * local header's styles, then the global header's. The headers are read as they stand now,
+   * and a style's definitions are read afresh for each call. O(subtree + headers).
+   */
+  renderReading(): { readonly map: MapRecord; readonly scope: RenderScope } {
+    const headerOf = (header: Header | null) =>
+      header === null ? null : readElement(header.getXml(), 'header');
+    const global = headerEnvironmentOf('global', headerOf(this.globalHeader));
+    const environment =
+      this.localHeader === null ? global : headerEnvironmentOf('part', headerOf(this.localHeader));
+    return {
+      map: readElement(this.getXml(), 'map'),
+      scope: { environment, global, definitions: new StyleDefinitions() },
+    };
   }
   getGlobalHeader(): Header | null {
     return this.globalHeader;

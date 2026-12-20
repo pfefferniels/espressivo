@@ -29,7 +29,7 @@ function tempoMap(n: number): TempoMap {
 /** How often resolving every instruction of `map` asks an element for its local name. */
 function localNameReads(map: TempoMap): number {
   const spy = vi.spyOn(Element.prototype, 'getLocalName');
-  for (let i = 0; i < map.size(); ++i) map.getTempoDataOf(i);
+  map.renderTempo([], 720);
   const calls = spy.mock.calls.length;
   spy.mockRestore();
   return calls;
