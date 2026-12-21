@@ -170,6 +170,13 @@ export type {
   ArticulationModifiers,
   RubatoDefinition,
 } from './mpm/record/definitions.js';
+export {
+  ornamentDefinitionOf,
+  performedFrameOf,
+  poolOf,
+  ornamentScaleOf,
+  gradientEndpointsOf,
+} from './mpm/record/ornament.js';
 export type {
   OrnamentDefinition,
   OrnamentPoolNote,

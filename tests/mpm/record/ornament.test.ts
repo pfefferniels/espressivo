@@ -569,3 +569,20 @@ describe('ornamentDefinitionOf', () => {
     });
   });
 });
+
+describe('the ornament readings at the package root', () => {
+  it('are the record module functions, and read a node mpmNode makes', async () => {
+    const root = await import('../../../src/index.js');
+    const own = await import('../../../src/mpm/record/ornament.js');
+    for (const name of [
+      'ornamentDefinitionOf',
+      'performedFrameOf',
+      'poolOf',
+      'ornamentScaleOf',
+      'gradientEndpointsOf',
+    ] as const)
+      expect(root[name], name).toBe(own[name]);
+    expect(root.ornamentScaleOf(root.mpmNode('ornament', {}))).toBe(0);
+    expect(root.poolOf(root.mpmNode('ornament', {}))).toEqual([]);
+  });
+});
