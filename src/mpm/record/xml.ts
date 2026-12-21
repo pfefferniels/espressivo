@@ -36,7 +36,7 @@ import {
   type DomElement,
   type ParsedAttribute,
 } from '../../xml/layout.js';
-import { elementAt, err, ok, type Result } from '../../prelude/index.js';
+import { elementAt, err, lowerBoundBy, ok, optionAt, type Result } from '../../prelude/index.js';
 import { MPM_NAMESPACE } from '../names.js';
 import {
   decodeField,
@@ -369,11 +369,40 @@ function laidOutRefs(fill: Fill, ref: NodeRef, key: string): readonly (NodeRef |
   return refs;
 }
 
-/** Put `element` right after `previous`, or first in `container` where there is none. */
-function insertAfter(element: Element, previous: Element | null, container: Element): void {
-  const parent = previous?.getParent() ?? null;
-  if (previous === null || parent === null) container.insertChild(element, 0);
-  else parent.insertChild(element, parent.indexOf(previous) + 1);
+/** Put `element` right before `successor`, or last in `container` where there is none. */
+function insertBefore(element: Element, successor: Element | null, container: Element): void {
+  const parent = successor?.getParent() ?? null;
+  if (successor === null || parent === null) container.appendChild(element);
+  else parent.insertChild(element, parent.indexOf(successor));
+}
+
+/**
+ * The positions in `order` of a longest strictly increasing run of its numbers, null entries
+ * left out: of the record children of a slot, by the position each had among the slot's nodes
+ * as read, the most that can keep their places, the rest being moved. Patience sorting, with the
+ * run read back from its last element. O(n log n).
+ */
+function longestIncreasingRun(order: readonly (number | null)[]): ReadonlySet<number> {
+  // `tails[k]` is the position of the least last number of an increasing run of length k + 1.
+  const tails: number[] = [];
+  const before: (number | null)[] = order.map(() => null);
+  order.forEach((value, position) => {
+    if (value === null) return;
+    const length = lowerBoundBy(tails, (tail) => numberOrThrow(order, tail), value);
+    before[position] = length === 0 ? null : elementAt(tails, length - 1, 'a run tail');
+    tails[length] = position;
+  });
+  const run = new Set<number>();
+  for (let at = tails.at(-1) ?? null; at !== null; at = optionAt(before, at, 'a run link'))
+    run.add(at);
+  return run;
+}
+
+/** The number at `position` of `order`. Precondition: it is not null. */
+function numberOrThrow(order: readonly (number | null)[], position: number): number {
+  const value = optionAt(order, position, 'a run position');
+  if (value === null) throw new Error(`a run holds the empty position ${String(position)}`);
+  return value;
 }
 
 /**
@@ -404,9 +433,12 @@ function createElement(node: NodeProperties, schema: Schema, fill: Fill): Elemen
 }
 
 /**
- * Bring the children of `element` in each slot of `schema` to what `node` holds: a laid-out
- * child keeps its place while the record keeps the document's order, and is moved right after
- * its record predecessor otherwise; a new child is put there too. O(subtree).
+ * Bring the children of `element` in each slot of `schema` to what `node` holds: of the children
+ * the slot held as read, a longest run the record keeps in the document's order keeps its places,
+ * and every other child, a new one included, is put right before its record successor, or last
+ * in `element` where it has none, as `writeMsm` places one. A slot's children are placed from its
+ * last, so each successor is in place before the child put before it. O(subtree + n log n) for
+ * a slot of n children.
  */
 function writeSlots(element: Element, schema: Schema, node: NodeProperties, fill: Fill): void {
   for (const slot of schema.slots) {
@@ -415,26 +447,26 @@ function writeSlots(element: Element, schema: Schema, node: NodeProperties, fill
         (ref, index) => [ref, index] as const,
       ),
     );
-    let previous: Element | null = null;
-    let reached = -1;
-    for (const child of slotNodes(node, slot)) {
+    const children = slotNodes(node, slot);
+    const kept = longestIncreasingRun(
+      children.map((child) => (child.ref === null ? null : (laidOut.get(child.ref) ?? null))),
+    );
+    let successor: Element | null = null;
+    for (const [position, child] of [...children.entries()].reverse()) {
       const childSchema = schemaOf(child);
-      const ref = child.ref;
       let childElement: Element;
-      if (ref === null) {
+      if (child.ref === null) {
         childElement = createElement(child, childSchema, fill);
-        insertAfter(childElement, previous, element);
+        insertBefore(childElement, successor, element);
       } else {
-        childElement = elementAt(fill.order, ref, 'the layout of a record node');
-        const position = laidOut.get(ref);
-        if (position !== undefined && position > reached) reached = position;
-        else {
+        childElement = elementAt(fill.order, child.ref, 'the layout of a record node');
+        if (!kept.has(position)) {
           childElement.detach();
-          insertAfter(childElement, previous, element);
+          insertBefore(childElement, successor, element);
         }
         writeNode(childElement, childSchema, child, fill);
       }
-      previous = childElement;
+      successor = childElement;
     }
   }
 }
@@ -455,9 +487,11 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
  * names of the elements, their unmodelled attributes and elements, and the text between them.
  * A node removed from the record removes its element, and only it, as meico's `removeChild`
  * does; a node with no ref is written as meico writes a new element of its kind, attributes in
- * table order with each row's `writeDefault` for a null field and no whitespace, right after its
- * predecessor in the record, or first in its container where it has none. A laid-out node the
- * record moves is moved likewise.
+ * table order with each row's `writeDefault` for a null field and no whitespace, right before
+ * its record successor in its slot, or last in its container where it has none, as meico appends
+ * a part, a map or a style collection. A laid-out node the record moves is moved likewise; of
+ * the nodes a slot held as read, a longest run the record keeps in the document's order stays in
+ * place, so a node moved alone is the only element that moves.
  *
  * With no layout, every node is a new one: the document is the root element alone, in the MPM
  * namespace, every element written as meico writes a new element of its kind.

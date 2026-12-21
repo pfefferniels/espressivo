@@ -8,6 +8,7 @@ import type {
   MapRecord,
   MpmRecord,
   OrnamentRecord,
+  PartRecord,
   PerformanceRecord,
   TempoRecord,
 } from '../../../src/mpm/record/document.js';
@@ -290,7 +291,7 @@ describe('writeMpm', () => {
     expect(gone).not.toContain('subNoteDynamics');
   });
 
-  it('writes an added instruction as meico writes a new one, after its predecessor', () => {
+  it('writes an added instruction as meico writes a new one, right before its successor', () => {
     const { record, layout } = read(SPELLED);
     const [first, second] = entriesOf(record) as [TempoRecord, TempoRecord];
     const added: TempoRecord = {
@@ -306,14 +307,14 @@ describe('writeMpm', () => {
     const edited = withEntries(record, [first, added, second]);
     expect(writeMpm(edited, layout)).toBe(
       WRITTEN.replace(
-        'xml:id="t1" />',
-        'xml:id="t1" /><tempo date="720" bpm="100" ' +
-          'transition.to="80" beatLength="0.25" xml:id="new" />',
+        '<tempo date="1440"',
+        '<tempo date="720" bpm="100" transition.to="80" beatLength="0.25" xml:id="new" />' +
+          '<tempo date="1440"',
       ),
     );
   });
 
-  it('writes an instruction added first in its map first in the map element', () => {
+  it('writes an instruction added first in its map right before the first one read', () => {
     const { record, layout } = read(SPELLED);
     const entries = entriesOf(record);
     const added: TempoRecord = {
@@ -327,7 +328,27 @@ describe('writeMpm', () => {
       id: null,
     };
     expect(writeMpm(withEntries(record, [added, ...entries]), layout)).toBe(
-      WRITTEN.replace('<tempoMap>', '<tempoMap><tempo date="0" bpm="60" beatLength="0.25" />'),
+      WRITTEN.replace(
+        '<tempo date="0"',
+        '<tempo date="0" bpm="60" beatLength="0.25" /><tempo date="0"',
+      ),
+    );
+  });
+
+  it('writes an instruction added last in its map last in the map element', () => {
+    const { record, layout } = read(SPELLED);
+    const added: TempoRecord = {
+      kind: 'tempo',
+      ref: null,
+      date: 2880,
+      bpm: 60,
+      transitionTo: null,
+      meanTempoAt: null,
+      beatLength: 0.25,
+      id: null,
+    };
+    expect(writeMpm(withEntries(record, [...entriesOf(record), added]), layout)).toBe(
+      WRITTEN.replace('</tempoMap>', '<tempo date="2880" bpm="60" beatLength="0.25" /></tempoMap>'),
     );
   });
 
@@ -346,10 +367,77 @@ describe('writeMpm', () => {
     const firstElement = '<tempo date="0" bpm="120" beatLength="0.25" xml:id="t1" />';
     const secondElement = '<tempo date="1440" bpm="90" beatLength="0.25" />';
     expect(written).toBe(
-      WRITTEN.replace(firstElement, '').replace(secondElement, secondElement + firstElement),
+      WRITTEN.replace(secondElement, '').replace(firstElement, secondElement + firstElement),
     );
     const reread = read(written).record;
     expect(entriesOf(reread).map((entry) => entry.date)).toEqual([1440, 0]);
+  });
+
+  /** A map of tempos with `ids`, one per line, as read and as written unedited. */
+  const FOUR = (ids: readonly string[]): string => {
+    const tempos = ids.map((id) => `\n  <tempo date="0" bpm="60" xml:id="${id}" />`).join('');
+    return (
+      `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720"><global><dated>` +
+      `<tempoMap>${tempos}\n</tempoMap></dated></global></performance></mpm>`
+    );
+  };
+
+  it.each([
+    { way: 'later', order: ['t1', 't2', 't0', 't3'], moved: 't0', successor: 't3' },
+    { way: 'earlier', order: ['t0', 't3', 't1', 't2'], moved: 't3', successor: 't1' },
+  ])('moves an instruction the record moves $way past two others, and only it', (row) => {
+    const read4 = read(FOUR(['t0', 't1', 't2', 't3']));
+    const byId = new Map(entriesOf(read4.record).map((entry) => [entry.id, entry] as const));
+    const reordered = row.order.map((id) => byId.get(id)!);
+    const written = writeMpm(withEntries(read4.record, reordered), read4.layout);
+    expect(entriesOf(read(written).record).map((entry) => entry.id)).toEqual(row.order);
+    // Every other element keeps its line; the moved one goes right before its successor.
+    const element = (id: string): string => `<tempo date="0" bpm="60" xml:id="${id}" />`;
+    expect(written).toBe(
+      FOUR(['t0', 't1', 't2', 't3'])
+        .replace(element(row.moved), '')
+        .replace(element(row.successor), element(row.moved) + element(row.successor)),
+    );
+  });
+
+  it('writes a new node with no successor in its slot last in its container', () => {
+    const text =
+      `<mpm xmlns="${NS}">\n  <metadata/>\n  <performance name="p" pulsesPerQuarter="720">\n` +
+      '    <global>\n      <header/>\n    </global>\n  </performance>\n</mpm>';
+    const { record, layout } = read(text);
+    const performance = record.performances[0]!;
+    const part: PartRecord = {
+      kind: 'part',
+      ref: null,
+      name: 'v',
+      number: 1,
+      midiChannel: 0,
+      midiPort: 0,
+      id: null,
+      header: null,
+      dated: null,
+    };
+    const added: PerformanceRecord = { ...AUTHORED, name: 'q', global: null };
+    const edited: MpmRecord = {
+      ...record,
+      performances: [
+        added,
+        {
+          ...performance,
+          global: { ...performance.global!, dated: { kind: 'dated', ref: null, maps: [] } },
+          parts: [part],
+        },
+      ],
+    };
+    // The new performance goes before the one read, after `<metadata>`; the part after
+    // `<global>`; the `<dated>` after `<header>`: each where meico appends one.
+    expect(writeMpm(edited, layout)).toBe(
+      `<mpm xmlns="${NS}">\n  <metadata />\n  ` +
+        '<performance name="q" pulsesPerQuarter="720" />' +
+        '<performance name="p" pulsesPerQuarter="720">\n' +
+        '    <global>\n      <header />\n    <dated /></global>\n  ' +
+        '<part name="v" number="1" midi.channel="0" midi.port="0" /></performance>\n</mpm>',
+    );
   });
 
   it('writes a malformed value as it was read', () => {
