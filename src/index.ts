@@ -228,6 +228,7 @@ export type {
   AuthoringFault,
   NamedDefRecord,
   FoundInstruction,
+  InstructionKey,
 } from './mpm/record/author.js';
 export { perform } from './mpm/render/perform.js';
 export { performedLayout } from './mpm/render/msmTables.js';
@@ -401,6 +402,10 @@ export {
   upperBoundBy,
   insertionIndexBy,
 } from './prelude/seq.js';
+
+// The tree helpers that walk an `Element`, and the pretty printer, for consumers that hold one.
+export * from './xml/tree.js';
+export { prettyXml } from './xml/prettyPrint.js';
 
 export { RandomNumberProvider } from './supplementary/RandomNumberProvider.js';
 
