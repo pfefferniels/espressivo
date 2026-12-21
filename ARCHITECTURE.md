@@ -55,8 +55,9 @@ up. A module imports from its own directory and from the layers named for it, no
 - record: `src/mpm/record/`, an MPM document as an immutable value (`document.ts`), the attribute
   tables of every element kind it models (`tables.ts`), its XML adapter (`readMpm` and `writeMpm`
   in `xml.ts`), and the readings of a record: performances, environments, the date-stable map
-  view and style and level resolution (`view.ts`), fields by XML name (`schema.ts`) and the
-  ornament readings (`ornament.ts`). Imports leaves, read and `src/mpm/names.ts`.
+  view and style and level resolution (`view.ts`), fields by XML name (`schema.ts`), the
+  ornament readings (`ornament.ts`) and the authoring functions (`author.ts`). Imports leaves,
+  read and `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
 - msm: `src/msm/`. Imports leaves and midi. The MSM record, `src/msm/record/` (the document as a
   value in `document.ts`, its attribute tables in `tables.ts`, its XML adapter `readMsm` and
@@ -76,7 +77,8 @@ up. A module imports from its own directory and from the layers named for it, no
 - api: `src/api/`, the facade. It has no zone and may import any layer; no layer imports it, and
   the comparison zone forbids it by name.
 - barrel: `src/index.ts`. Re-exports the facade, the MPM record surface (the record, its XML
-  adapter, its views and readings, `perform` and `applyEdits`), the MSM record surface (the record,
+  adapter, its views and readings, its authoring functions, `perform` and `applyEdits`), the MSM
+  record surface (the record,
   its XML adapter, its passes and its MIDI export) and the classes `Mei` and `Midi`.
 
 The renderer is midi, msm, mpm and mei. Expression and comparison sit beside it and read MPM
@@ -376,8 +378,10 @@ and no inheritance or incidental data structures. In order:
    alone. `tests/mpm/record/xml.test.ts` holds the value round trip over every MPM document
    under `tests/` (the text written says what the text read says, value for value, and reads back
    as the same record) and the bytes written after an edit. An MPM document is authored as a
-   record: built from literals and written with no layout, or read, amended (`applyEdits`) and
-   written through its layout (`tests/mpm/writingSurface.test.ts`). `Mei` holds its document rather
+   record: built from literals or with the authoring functions of `src/mpm/record/author.ts` and
+   written with no layout, or read, amended (`applyEdits`, or the authoring functions, which add,
+   replace and remove nodes) and written through its layout (`tests/mpm/writingSurface.test.ts`,
+   `tests/mpm/record/author.test.ts`). `Mei` holds its document rather
    than inherit it. The comparison reads records only: the facade reads each MPM text once with
    `readMpm` and the MSM text once with `readMsmRecord`, into its facts (`readMsmFacts` in
    `src/mpm/read/msmFacts.ts`, over the record), and `src/comparison/` imports no `src/xml/` module

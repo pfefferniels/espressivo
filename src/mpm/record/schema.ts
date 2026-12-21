@@ -178,6 +178,15 @@ function instructionSchema(localName: string): Schema | null {
   return INSTRUCTIONS.get(localName) ?? UNMODELLED;
 }
 
+/**
+ * The kind of the record node an element child of a map named `localName` reads as: an
+ * instruction's kind, `'style'`, `'distribution'` or `'unmodelled'`; null for a map, which is a
+ * map of its own. O(1).
+ */
+export function entryKindOf(localName: string): string | null {
+  return instructionSchema(localName)?.kind ?? null;
+}
+
 /** The definition kinds a style holds, by local name. */
 const DEFS: ReadonlyMap<string, Schema> = new Map(
   [

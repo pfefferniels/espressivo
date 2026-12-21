@@ -204,6 +204,31 @@ export type {
 export type { PartIdentity } from './mpm/read/parts.js';
 export { applyEdits, editTo } from './expression/edits.js';
 export type { Edit, EditValue, EngineFault } from './expression/edits.js';
+// Authoring a record: performances, parts, instructions and definitions added, replaced and
+// removed, each by a pure function from a record to a new one (docs/authoring.md).
+export {
+  emptyMpm,
+  addPerformance,
+  addPart,
+  updatePart,
+  insertInstruction,
+  removeInstruction,
+  replaceInstruction,
+  findInstruction,
+  withoutMaps,
+  insertDef,
+  replaceDef,
+  removeDef,
+} from './mpm/record/author.js';
+export type {
+  Place,
+  PartPlace,
+  PartValues,
+  PartChanges,
+  AuthoringFault,
+  NamedDefRecord,
+  FoundInstruction,
+} from './mpm/record/author.js';
 export { perform } from './mpm/render/perform.js';
 export { performedLayout } from './mpm/render/msmTables.js';
 export type { RenderOptions } from './mpm/RenderOptions.js';
