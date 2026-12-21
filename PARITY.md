@@ -567,13 +567,13 @@ P1 fixed, but a def can be skipped by the factory above it and a map entry canno
 nowhere for a `NumberFormatError` to go. These are two of the map-level reads P1's closing note
 lists as open.
 
-### `Builder.build` — a UTF-8 BOM no longer rejects the document
+### `parseDocument` — a UTF-8 BOM no longer rejects the document
 
 |                           |                                                                                    |
 | ------------------------- | ---------------------------------------------------------------------------------- |
 | Item                      | `CMP1`                                                                             |
 | Java                      | `XmlBase.java:99`, `:128`, `:162`; `mei/Helper.java:1042`, `:1061`                 |
-| TypeScript                | `src/xml/XomTypes.ts` — `stripByteOrderMark`, applied in `Builder.build`           |
+| TypeScript                | `src/xml/XomTypes.ts` — `stripByteOrderMark`, applied in `parseDocument`           |
 | Guard tests               | `tests/xml/XomTypes.test.ts` (Builder), `tests/api/bom-tolerance.test.ts` (facade) |
 | Reachable from a fixture? | No — no fixture carries a BOM; reached from the MPM format's own sample corpus     |
 
@@ -596,10 +596,9 @@ xml declaration which is only at the start of the document` — so the whole doc
 The divergence is an artefact of parsing characters where Java parses bytes; it is not a
 decision either side made about BOMs.
 
-**Where the fix goes, and why not higher up.** In `Builder.build`, which is the one choke point
-every document passes through: the `Mei` constructor, and the raw parses in
-`src/mpm/record/xml.ts` and `src/msm/record/xml.ts`, which deliberately bypass that
-class. The obvious alternative, `src/api/parse.ts`, cannot do it:
+**Where the fix goes, and why not higher up.** In `parseDocument`, which is the one choke point
+every document passes through: `Builder.build`, which the `Mei` constructor uses, and
+`parseLaidOut` (`src/xml/layout.ts`), which `readMpm` and `readMsm` use. The obvious alternative, `src/api/parse.ts`, cannot do it:
 `parseOrThrow` receives an already-bound `() => parse(text)` closure and never sees the text, so
 normalising there would have meant changing its signature and would still have covered only the
 facade — leaving the expression engine, and any future module that follows its raw-`Builder`
