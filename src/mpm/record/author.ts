@@ -104,6 +104,8 @@ export type AuthoringFault =
   | { readonly kind: 'partNumberTaken'; readonly performance: number; readonly part: number }
   /** No instruction of the document carries the id. */
   | { readonly kind: 'idNotFound'; readonly id: string }
+  /** No instruction of the document carries the ref. */
+  | { readonly kind: 'refNotFound'; readonly ref: NodeRef }
   /** More than one instruction carries the id, so it names none. */
   | { readonly kind: 'idAmbiguous'; readonly id: string; readonly count: number }
   /** A node of the document, or another node of the one added, carries the id already. */
@@ -159,6 +161,13 @@ export type AuthoringFault =
       readonly styleDef: string;
       readonly def: string;
     };
+
+/**
+ * What names one instruction: its `xml:id`, or the ref of an instruction read from a document. A
+ * node read has a ref and a node added has an id, so every instruction is named by one or the
+ * other; a ref names the node `readMpm` read it from and is kept through a replacement.
+ */
+export type InstructionKey = string | NodeRef;
 
 /** A definition a styleDef holds by name: every {@link DefRecord} but an unmodelled element. */
 export type NamedDefRecord = Exclude<DefRecord, UnmodelledRecord>;
@@ -795,26 +804,39 @@ function datedEnvironments(
   });
 }
 
-/** The path of every instruction of `record` that carries `id`, in document order. O(nodes). */
-function entryPathsOf(record: MpmRecord, id: string): readonly EntryPath[] {
+/** Whether `entry` is the instruction `key` names: by its `xml:id`, or by its ref. O(1). */
+function isNamedBy(entry: InstructionRecord, key: InstructionKey): boolean {
+  return typeof key === 'string' ? entry.id === key : entry.ref === key;
+}
+
+/** The path of every instruction of `record` that `key` names, in document order. O(nodes). */
+function entryPathsOf(record: MpmRecord, key: InstructionKey): readonly EntryPath[] {
   return datedEnvironments(record).flatMap(([performance, environment, dated]) =>
     mapsWithPaths(dated.maps).flatMap(([map, maps]) =>
       filterMap(map.entries, (entry, position) =>
-        entry.id === id ? { performance, environment, maps, entry: position } : null,
+        isNamedBy(entry, key) ? { performance, environment, maps, entry: position } : null,
       ),
     ),
   );
 }
 
-/** The one instruction carrying `id`, with its path; the fault where none or several carry it. */
+/**
+ * The one instruction `key` names, with its path; the fault where none or, for an id, several
+ * carry it. A ref names one node at most: `readMpm` gives each its own, and every function here
+ * gives an added node none and a replacement the ref of the node it replaces.
+ */
 function entryOf(
   record: MpmRecord,
-  id: string,
+  key: InstructionKey,
 ): Result<{ readonly path: EntryPath; readonly instruction: InstructionRecord }, AuthoringFault> {
-  const paths = entryPathsOf(record, id);
+  const paths = entryPathsOf(record, key);
   const [path] = paths;
-  if (path === undefined) return err({ kind: 'idNotFound', id });
-  if (paths.length > 1) return err({ kind: 'idAmbiguous', id, count: paths.length });
+  if (path === undefined)
+    return err(
+      typeof key === 'string' ? { kind: 'idNotFound', id: key } : { kind: 'refNotFound', ref: key },
+    );
+  if (typeof key === 'string' && paths.length > 1)
+    return err({ kind: 'idAmbiguous', id: key, count: paths.length });
   const map = mapAt(datedOf(record, path).maps, path.maps);
   return ok({ path, instruction: elementAt(map.entries, path.entry, 'the entry found') });
 }
@@ -955,25 +977,26 @@ function newMap(localName: string, entry: InstructionRecord): MapRecord {
 }
 
 /**
- * `record` without the instruction that carries `xmlId`, wherever it is; its map stays, empty
- * where it held nothing else, as meico's `GenericMap.removeElement` leaves it.
+ * `record` without the instruction `key` names, wherever it is; its map stays, empty where it
+ * held nothing else, as meico's `GenericMap.removeElement` leaves it.
  *
- * Refuses an id no instruction carries (`idNotFound`) and one more than one carries
- * (`idAmbiguous`): an id names one instruction or none, and an absent one is not a removal done.
+ * Refuses an id no instruction carries (`idNotFound`), one more than one carries (`idAmbiguous`)
+ * and a ref no instruction carries (`refNotFound`): a key names one instruction or none, and an
+ * absent one is not a removal done.
  * Precondition, as `writeMpm`'s: no map the record keeps was read inside the instruction's
  * element. O(nodes).
  */
 export function removeInstruction(
   record: MpmRecord,
-  xmlId: string,
+  key: InstructionKey,
 ): Result<MpmRecord, AuthoringFault> {
-  return mapOk(entryOf(record, xmlId), ({ path }) =>
+  return mapOk(entryOf(record, key), ({ path }) =>
     withMap(record, path, (map) => ({ ...map, entries: removedAt(map.entries, path.entry) })),
   );
 }
 
 /**
- * `record` with `next` in place of the instruction that carries `xmlId`, the whole node: every
+ * `record` with `next` in place of the instruction `key` names, the whole node: every
  * field and child of `next`, attributes added and dropped and the date included.
  *
  * The replacement keeps the replaced node's ref, whatever `next.ref` holds, so `writeMpm` writes
@@ -989,17 +1012,19 @@ export function removeInstruction(
  * after it; among the entries at the new date, first where the date grew or was no number, last
  * where it shrank. No other entry moves.
  *
- * Refuses an id no instruction or several carry, a `next` of another element name than the one
- * replaced (`otherKind`: a removal and an insertion say that), and what {@link insertInstruction}
- * refuses of an instruction; `next` may keep an id the replaced node or a node under it carries.
+ * Refuses a key that names no instruction or, as an id, several; a `next` of another element name
+ * than the one replaced (`otherKind`: a removal and an insertion say that); and what
+ * {@link insertInstruction} refuses of an instruction, but that `next` needs no `xml:id` where
+ * the replaced node has a ref, which it keeps and stays named by. `next` may keep an id the
+ * replaced node or a node under it carries.
  * O(nodes).
  */
 export function replaceInstruction(
   record: MpmRecord,
-  xmlId: string,
+  key: InstructionKey,
   next: InstructionRecord,
 ): Result<MpmRecord, AuthoringFault> {
-  return andThen(entryOf(record, xmlId), ({ path, instruction }) => {
+  return andThen(entryOf(record, key), ({ path, instruction }) => {
     const was = localNameOf(instruction);
     const is = localNameOf(next);
     if (was !== is) return err({ kind: 'otherKind', was, is });
@@ -1007,7 +1032,9 @@ export function replaceInstruction(
     if (fault !== null) return err(fault);
     const replaced = propertiesOf(instruction);
     const taken = idsOf(record, replaced);
-    const replacement = prepared(next, taken, true, (node) => replacing(node, replaced));
+    const replacement = prepared(next, taken, instruction.ref === null, (node) =>
+      replacing(node, replaced),
+    );
     return mapOk(replacement, (valid) =>
       withMap(record, path, (map) => {
         const before = parsedNumber(instruction.date);
@@ -1025,15 +1052,15 @@ export function replaceInstruction(
 }
 
 /**
- * The instruction that carries `xmlId`, the place of its environment and the name of its map.
- * Refuses an id no instruction carries (`idNotFound`) and one more than one carries
- * (`idAmbiguous`). O(nodes).
+ * The instruction `key` names, the place of its environment and the name of its map. Refuses an
+ * id no instruction carries (`idNotFound`), one more than one carries (`idAmbiguous`) and a ref
+ * no instruction carries (`refNotFound`). O(nodes).
  */
 export function findInstruction(
   record: MpmRecord,
-  xmlId: string,
+  key: InstructionKey,
 ): Result<FoundInstruction, AuthoringFault> {
-  return mapOk(entryOf(record, xmlId), ({ path, instruction }) => ({
+  return mapOk(entryOf(record, key), ({ path, instruction }) => ({
     instruction,
     place: placeOf(elementAt(record.performances, path.performance, 'the performance found'), path),
     mapLocalName: mapAt(datedOf(record, path).maps, path.maps).localName,

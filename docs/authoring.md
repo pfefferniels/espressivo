@@ -16,9 +16,9 @@ the layout `readMpm` returned where the record was read, or as a new document wh
 | `addPart`            | A part with its `@number`, `@name`, `@midi.channel` and `@midi.port`, last in its performance |
 | `updatePart`         | A part's attributes set, its header and its maps as they were                                 |
 | `insertInstruction`  | An instruction, a style switch or a distribution in a map, in date order                      |
-| `replaceInstruction` | An instruction replaced whole, by its `xml:id`                                                |
-| `removeInstruction`  | An instruction removed, by its `xml:id`                                                       |
-| `findInstruction`    | An instruction, the place of its environment and the name of its map, by its `xml:id`         |
+| `replaceInstruction` | An instruction replaced whole, by its `xml:id` or its ref                                     |
+| `removeInstruction`  | An instruction removed, by its `xml:id` or its ref                                            |
+| `findInstruction`    | An instruction, the place of its environment and the name of its map, by its `xml:id` or ref  |
 | `withoutMaps`        | Every map of the names given removed, in every environment                                    |
 | `insertDef`          | A definition, with its children, in a styleDef                                                |
 | `replaceDef`         | A definition replaced whole, by its name                                                      |
@@ -111,9 +111,13 @@ text `writeMpm` writes reads every node back as the record holds it. A value no 
 hold is refused: a number that is not finite, a name in `@bpm` that reads as a number, a value
 whose text reads back as malformed.
 
-**Instructions are found by `xml:id`.** `insertInstruction` requires an `xml:id` that no node of
-the record carries; `findInstruction`, `replaceInstruction` and `removeInstruction` refuse an id
-no instruction carries (`idNotFound`) and one more than one carries (`idAmbiguous`).
+**Instructions are found by `xml:id` or by ref** (`InstructionKey`). `insertInstruction` requires
+an `xml:id` that no node of the record carries, so every node added can be found. A node read has
+a ref, the one `readMpm` gave it, so a node read without an `xml:id`, such as most `<style>`
+switches in files, is found by that ref; a replacement keeps it, and needs no `xml:id` of its own
+where the node it replaces has a ref. `findInstruction`, `replaceInstruction` and
+`removeInstruction` refuse an id no instruction carries (`idNotFound`), one more than one carries
+(`idAmbiguous`), and a ref no instruction carries (`refNotFound`).
 
 ## Where a node goes
 
@@ -155,6 +159,7 @@ that child's element; every other child is new.
 | `partNumberTaken`    | another part of the performance has the number                                                   |
 | `idNotFound`         | no instruction carries the id                                                                    |
 | `idAmbiguous`        | more than one instruction carries the id                                                         |
+| `refNotFound`        | no instruction carries the ref                                                                   |
 | `idTaken`            | a node of the record, or another node of the one added, carries the id                           |
 | `missingAttribute`   | an instruction's `date` or `xml:id`, a switch's `name.ref`, a definition's or performance's name |
 | `nonFiniteNumber`    | a number is NaN or infinite                                                                      |

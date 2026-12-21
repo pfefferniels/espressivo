@@ -1285,3 +1285,66 @@ describe('the worked example of docs/authoring.md', () => {
     expect(writeMpm(changed, layout)).toBe(text.replace('bpm="Allegro"', 'bpm="72"'));
   });
 });
+
+describe('an instruction named by its ref', () => {
+  // A style switch with no `xml:id`, as files carry them, beside an articulation with one.
+  const TEXT =
+    `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720"><global><dated>` +
+    `<articulationMap><style date="0.0" name.ref="default" extra="kept"/>` +
+    `<articulation date="0.0" xml:id="a1" relativeDuration="0.5"/></articulationMap>` +
+    `</dated></global></performance></mpm>`;
+  const read = okValue(readMpm(TEXT));
+  const map = (record: MpmRecord): MapRecord =>
+    globalEnvironmentOf(record.performances[0]!).maps.get('articulationMap')!;
+  const switchOf = (record: MpmRecord): StyleSwitchRecord =>
+    map(record).entries[0] as StyleSwitchRecord;
+  const ref = switchOf(read.record).ref!;
+
+  it('finds a node read with no id', () => {
+    const found = okValue(findInstruction(read.record, ref));
+    expect(found.instruction).toBe(switchOf(read.record));
+    expect(found.place).toEqual(GLOBAL);
+    expect(found.mapLocalName).toBe('articulationMap');
+  });
+
+  it('replaces it with a node that carries no id, keeping its ref and what the record does not model', () => {
+    const next: StyleSwitchRecord = { ...switchOf(read.record), defaultArticulation: 'stacc' };
+    const replaced = okValue(replaceInstruction(read.record, ref, next));
+    expect(switchOf(replaced).ref).toBe(ref);
+    expect(switchOf(replaced).defaultArticulation).toBe('stacc');
+    expect(map(replaced).entries[1]).toBe(map(read.record).entries[1]);
+    const written = writeMpm(replaced, read.layout);
+    expect(written).toContain('defaultArticulation="stacc"');
+    expect(written).toContain('extra="kept"');
+    expect(okValue(findInstruction(replaced, ref)).instruction).toBe(switchOf(replaced));
+  });
+
+  it('removes it', () => {
+    const removed = okValue(removeInstruction(read.record, ref));
+    expect(map(removed).entries.map((entry) => entry.id)).toEqual(['a1']);
+  });
+
+  it('refuses a ref no instruction carries', () => {
+    const absent = (ref + 1000) as typeof ref;
+    const fault: AuthoringFault = { kind: 'refNotFound', ref: absent };
+    expect(errOf(findInstruction(read.record, absent))).toEqual(fault);
+    expect(errOf(removeInstruction(read.record, absent))).toEqual(fault);
+    expect(errOf(replaceInstruction(read.record, absent, switchOf(read.record)))).toEqual(fault);
+  });
+
+  it('still requires an id of a replacement for a node added, which has no ref', () => {
+    const added = okValue(
+      insertInstruction(read.record, GLOBAL, 'articulationMap', {
+        ...switchOf(read.record),
+        date: 720,
+        id: 's2',
+      }),
+    );
+    const next: StyleSwitchRecord = { ...switchOf(read.record), date: 720, id: null };
+    expect(errOf(replaceInstruction(added, 's2', next))).toEqual({
+      kind: 'missingAttribute',
+      element: 'style',
+      attribute: 'xml:id',
+    });
+  });
+});
