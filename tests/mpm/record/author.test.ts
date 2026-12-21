@@ -1348,3 +1348,15 @@ describe('an instruction named by its ref', () => {
     });
   });
 });
+
+describe('a new ornamentDef', () => {
+  it('writes its dynamicsGradient before its temporalSpread', () => {
+    const def = ornamentDef('roll', { value: 200, suffix: 'ticks' } as TemporalText);
+    const record = okValue(insertDef(empty(), GLOBAL, 'ornamentationStyles', 'style', def));
+    const text = writeMpm(record);
+    const gradient = text.indexOf('<dynamicsGradient');
+    const spread = text.indexOf('<temporalSpread');
+    expect(gradient).toBeGreaterThan(-1);
+    expect(spread).toBeGreaterThan(gradient);
+  });
+});

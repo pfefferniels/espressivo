@@ -197,9 +197,12 @@ const DEFS: ReadonlyMap<string, Schema> = new Map(
     leaf('accentuationPatternDef', ACCENTUATION_PATTERN_DEF_TABLE.attributes, [
       childrenNamed('accentuations', 'accentuation', ACCENTUATION),
     ]),
+    // [knowledge] A new ornamentDef writes its gradient before its spread: every ornamentDef
+    // this repository holds with both, meico's reference output included, has that order, and a
+    // consumer that validates or compares bytes expects it. The renderer reads either order.
     leaf('ornamentDef', ORNAMENT_DEF_TABLE.attributes, [
-      childrenNamed('temporalSpreads', 'temporalSpread', TEMPORAL_SPREAD),
       childrenNamed('dynamicsGradients', 'dynamicsGradient', DYNAMICS_GRADIENT),
+      childrenNamed('temporalSpreads', 'temporalSpread', TEMPORAL_SPREAD),
     ]),
   ].map((schema) => [schema.kind, schema] as const),
 );
