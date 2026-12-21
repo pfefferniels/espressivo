@@ -1,0 +1,169 @@
+# Authoring an MPM
+
+> Back to the [README](../README.md).
+
+An editor that builds or changes a performance works on the MPM record
+([`reading.md`](reading.md) describes it): the document as an immutable plain value. The
+functions this guide covers add, replace and remove its performances, parts, instructions and
+style definitions. Each is pure: it takes a record and returns a `Result`, either a new record
+or an `AuthoringFault` that says why it refused the change. `writeMpm` writes the result, through
+the layout `readMpm` returned where the record was read, or as a new document where it was built.
+
+| Function             | What it does                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `emptyMpm`           | A new document: one performance whose `<global>` holds an empty `<header>` and `<dated>`      |
+| `addPerformance`     | A further performance, last in the document                                                   |
+| `addPart`            | A part with its `@number`, `@name`, `@midi.channel` and `@midi.port`, last in its performance |
+| `updatePart`         | A part's attributes set, its header and its maps as they were                                 |
+| `insertInstruction`  | An instruction, a style switch or a distribution in a map, in date order                      |
+| `replaceInstruction` | An instruction replaced whole, by its `xml:id`                                                |
+| `removeInstruction`  | An instruction removed, by its `xml:id`                                                       |
+| `findInstruction`    | An instruction, the place of its environment and the name of its map, by its `xml:id`         |
+| `withoutMaps`        | Every map of the names given removed, in every environment                                    |
+| `insertDef`          | A definition, with its children, in a styleDef                                                |
+| `replaceDef`         | A definition replaced whole, by its name                                                      |
+| `removeDef`          | A definition removed, by its name                                                             |
+
+## A worked example
+
+```ts
+import {
+  emptyMpm,
+  insertDef,
+  insertInstruction,
+  readMpm,
+  removeInstruction,
+  replaceInstruction,
+  writeMpm,
+  type AuthoringFault,
+  type MpmRecord,
+  type Place,
+  type Result,
+  type TempoRecord,
+} from 'espressivo';
+
+/** The value of a change that must succeed. */
+function must(result: Result<MpmRecord, AuthoringFault>): MpmRecord {
+  if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.error)}`);
+  return result.value;
+}
+
+function tempo(id: string, date: number, bpm: number | string): TempoRecord {
+  const values = { date, bpm, transitionTo: null, meanTempoAt: null, beatLength: 0.25, id };
+  return { kind: 'tempo', ref: null, ...values };
+}
+
+const global: Place = { performance: 0, environment: 'global' };
+const soprano: Place = {
+  performance: 0,
+  // The part is found by its number, and created with these values where there is none.
+  environment: { part: 1, create: { name: 'Soprano', midiChannel: 0, midiPort: 0 } },
+};
+
+let record = must(emptyMpm('rehearsal', 720));
+record = must(
+  insertDef(record, global, 'tempoStyles', 'basic', {
+    kind: 'tempoDef',
+    ref: null,
+    name: 'Allegro',
+    value: 132,
+  }),
+);
+record = must(insertInstruction(record, global, 'tempoMap', tempo('t1', 0, 'Allegro')));
+record = must(insertInstruction(record, global, 'tempoMap', tempo('t2', 2880, 96)));
+record = must(insertInstruction(record, soprano, 'tempoMap', tempo('t3', 0, 60)));
+record = must(replaceInstruction(record, 't2', tempo('t2', 1440, 100)));
+record = must(removeInstruction(record, 't3'));
+
+const text = writeMpm(record); // a new document: no layout
+const back = readMpm(text); // reads back as `record`, every ref aside
+```
+
+A record read from a document is changed the same way and written through its layout, so that
+everything the record does not model is written as it was read:
+
+```ts
+const read = readMpm(mpmText);
+if (!read.ok) throw new Error(read.error.message);
+const { record, layout } = read.value;
+const changed = must(replaceInstruction(record, 'tempo-42', tempo('tempo-42', 0, 72)));
+const written = writeMpm(changed, layout);
+```
+
+## What the functions promise
+
+**Nothing the change does not reach is copied.** A record a function returns shares every node
+the change does not reach with the record it was given, by reference. The node added, replaced or
+removed and every node on its path from the root are new objects; nothing else is. An editor
+finds what changed with `===`, and a view memoized on a map is invalidated only when that map
+changed.
+
+**A new node is written as meico writes a new element.** A node a function adds carries
+`ref: null` at every depth, whatever the node it was given carried, so a copy of a read node is
+written as a new element. Written through a layout, a new node goes right before its successor in
+the record, or last in its container where it has none, as meico appends a part, a map or a style
+collection.
+
+**A node holds what it reads back as.** An added node holds each value as its element is written
+and read back: a new `<dynamics>`' `@curvature` clamped into `[0, 1]` as meico's writer clamps
+it, a new `<movement>`'s absent `@controller` as the `sustain` meico writes. So `readMpm` of the
+text `writeMpm` writes reads every node back as the record holds it. A value no document could
+hold is refused: a number that is not finite, a name in `@bpm` that reads as a number, a value
+whose text reads back as malformed.
+
+**Instructions are found by `xml:id`.** `insertInstruction` requires an `xml:id` that no node of
+the record carries; `findInstruction`, `replaceInstruction` and `removeInstruction` refuse an id
+no instruction carries (`idNotFound`) and one more than one carries (`idAmbiguous`).
+
+## Where a node goes
+
+A part, a map, a style collection, a styleDef and a definition each go last in their container.
+A `Place` names a part by its `@number`, the first part of the number, as meico's
+`Performance.getPart` finds one; an insertion creates the part, last in its performance, where
+the place gives `create` values and no part has the number. An instruction goes into the last map
+of its name in the environment, a map nested in another included: the map the renderer reads.
+
+Among the map's entries:
+
+- an instruction goes after every entry dated at or before it;
+- a `<style>` switch goes before every entry dated at or after it, and last where none is;
+- an entry `replaceInstruction` gives another date moves as meico's re-sort moves it: first among
+  the entries at its new date where its date grew, last where it shrank. With the same date it
+  stays where it is.
+
+The first two are meico's `GenericMap.addElement` and `GenericMap.addStyleSwitch`, but for one
+case: meico puts a switch dated after every entry first in its map ([PARITY.md](../PARITY.md)
+§16).
+
+## What a replacement keeps
+
+`replaceInstruction` and `replaceDef` replace the whole node: every attribute of the replacement,
+a null field as no attribute, and its date. The replacement keeps the ref of the node it
+replaces, so `writeMpm` writes it through the element read: the attributes and child elements the
+record does not model are written as they were read, and only those the record models change. A
+child of the replacement that carries the ref of a child of the node replaced is written through
+that child's element; every other child is new.
+
+## The faults
+
+`AuthoringFault` is a union discriminated by `kind`:
+
+| `kind`               | Refused because                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| `noPerformance`      | the document has no performance at the position                                                  |
+| `noPart`             | the performance has no part of the number, and the place gives none to create                    |
+| `partNumberTaken`    | another part of the performance has the number                                                   |
+| `idNotFound`         | no instruction carries the id                                                                    |
+| `idAmbiguous`        | more than one instruction carries the id                                                         |
+| `idTaken`            | a node of the record, or another node of the one added, carries the id                           |
+| `missingAttribute`   | an instruction's `date` or `xml:id`, a switch's `name.ref`, a definition's or performance's name |
+| `nonFiniteNumber`    | a number is NaN or infinite                                                                      |
+| `notAnInteger`       | a part's number, channel or port, or a performance's resolution, is not an integer               |
+| `notPositive`        | a performance's resolution is not above 0                                                        |
+| `nameReadsAsNumber`  | a name in `@bpm`, `@volume` or `@transition.to` reads as a number                                |
+| `unreadableValue`    | a value is written as a text that reads back as malformed                                        |
+| `unwrittenAttribute` | a new distribution holds a field of another family, which its element is not written with        |
+| `misnamed`           | a map name, a style collection name or an element name reads back as something else              |
+| `otherKind`          | a replacement is an element of another name than the node it replaces                            |
+| `noDef`              | the environment has no definition of the name in that styleDef of that collection                |
+| `defNameTaken`       | the styleDef holds a definition of the name                                                      |

@@ -1252,3 +1252,36 @@ describe('a document built by the authoring functions alone', () => {
     ]);
   });
 });
+
+describe('the worked example of docs/authoring.md', () => {
+  it('builds, inserts, replaces and removes, and reads back what it writes', () => {
+    const must = (result: Result<MpmRecord, AuthoringFault>): MpmRecord => okValue(result);
+    const soprano: Place = {
+      performance: 0,
+      environment: { part: 1, create: { name: 'Soprano', midiChannel: 0, midiPort: 0 } },
+    };
+    let record = must(emptyMpm('rehearsal', 720));
+    record = must(
+      insertDef(record, GLOBAL, 'tempoStyles', 'basic', {
+        kind: 'tempoDef',
+        ref: null,
+        name: 'Allegro',
+        value: 132,
+      }),
+    );
+    record = must(insertInstruction(record, GLOBAL, 'tempoMap', tempo('t1', 0, 'Allegro')));
+    record = must(insertInstruction(record, GLOBAL, 'tempoMap', tempo('t2', 2880, 96)));
+    record = must(insertInstruction(record, soprano, 'tempoMap', tempo('t3', 0, 60)));
+    record = must(replaceInstruction(record, 't2', tempo('t2', 1440, 100)));
+    record = must(removeInstruction(record, 't3'));
+
+    const text = writeMpm(record);
+    expect(refsCleared(read(text).record)).toEqual(record);
+    expect(idsOf(globalMap(record, 'tempoMap'))).toEqual(['t1', 't2']);
+    expect(record.performances[0]!.parts[0]!.dated!.maps[0]!.entries).toEqual([]);
+
+    const { record: reread, layout } = read(text);
+    const changed = must(replaceInstruction(reread, 't1', tempo('t1', 0, 72)));
+    expect(writeMpm(changed, layout)).toBe(text.replace('bpm="Allegro"', 'bpm="72"'));
+  });
+});
