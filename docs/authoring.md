@@ -168,7 +168,7 @@ record = must(
     kind: 'metadata',
     ref: null,
     children: [
-      { kind: 'author', ref: null, name: 'Niels Pfeffer', number: 0, id: null },
+      { kind: 'author', ref: null, name: 'Anna Muster', number: 0, id: null },
       { kind: 'comment', ref: null, text: 'Rekonstruktion', id: null },
       {
         kind: 'relatedResources',
@@ -178,7 +178,7 @@ record = must(
     ],
   }),
 );
-// <metadata><author number="0">Niels Pfeffer</author><comment>Rekonstruktion</comment>
+// <metadata><author number="0">Anna Muster</author><comment>Rekonstruktion</comment>
 // <relatedResources><resource uri="score.mei" type="mei" /></relatedResources></metadata>
 ```
 

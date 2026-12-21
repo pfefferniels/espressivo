@@ -230,14 +230,14 @@ describe('readMpm', () => {
 
   it('reads a text from before the first child element, the texts around a comment as one', () => {
     const text =
-      `<mpm xmlns="${NS}"><metadata><author>Niels<!-- x --> Pfeffer<![CDATA[ cdata]]><i>it</i>` +
+      `<mpm xmlns="${NS}"><metadata><author>Anna<!-- x --> Muster<![CDATA[ cdata]]><i>it</i>` +
       'tail</author><comment>\n  two\n  lines\n</comment></metadata></mpm>';
     const { record, layout } = read(text);
     const [author, comment] = record.metadata!.children as [AuthorRecord, CommentRecord];
-    expect(author.name).toBe('Niels Pfeffer');
+    expect(author.name).toBe('Anna Muster');
     expect(comment.text).toBe('\n  two\n  lines\n');
     // The layout leaves out comments and CDATA sections, so the text is written as it reads.
-    expect(writeMpm(record, layout)).toContain('<author>Niels Pfeffer<i>it</i>tail</author>');
+    expect(writeMpm(record, layout)).toContain('<author>Anna Muster<i>it</i>tail</author>');
   });
 });
 

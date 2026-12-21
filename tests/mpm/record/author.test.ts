@@ -1206,7 +1206,7 @@ function metadataOf(...children: readonly MetadataChildRecord[]): MetadataRecord
 
 /** The metadata of the record mpm-desk's `InsertMetadata` writes, author and comment twice. */
 const DESK_METADATA = metadataOf(
-  author('Niels Pfeffer', 0),
+  author('Anna Muster', 0),
   comment('Rekonstruktion'),
   resources('score.mei'),
   author('Axel Berndt', 1, 'a1'),
@@ -1220,7 +1220,7 @@ describe('setMetadata', () => {
     const written = writeMpm(record);
     expect(written).toBe(
       `<mpm xmlns="${NS}"><metadata>` +
-        '<author number="0">Niels Pfeffer</author><comment>Rekonstruktion</comment>' +
+        '<author number="0">Anna Muster</author><comment>Rekonstruktion</comment>' +
         '<relatedResources><resource uri="score.mei" type="mei" /></relatedResources>' +
         '<author number="1" xml:id="a1">Axel Berndt</author>' +
         '<comment xml:id="c1">zweite Fassung</comment></metadata>' +
@@ -1536,7 +1536,7 @@ describe('the worked example of docs/authoring.md', () => {
         kind: 'metadata',
         ref: null,
         children: [
-          { kind: 'author', ref: null, name: 'Niels Pfeffer', number: 0, id: null },
+          { kind: 'author', ref: null, name: 'Anna Muster', number: 0, id: null },
           { kind: 'comment', ref: null, text: 'Rekonstruktion', id: null },
           {
             kind: 'relatedResources',
@@ -1547,7 +1547,7 @@ describe('the worked example of docs/authoring.md', () => {
       }),
     );
     expect(writeMpm(record)).toContain(
-      `<mpm xmlns="${NS}"><metadata><author number="0">Niels Pfeffer</author>` +
+      `<mpm xmlns="${NS}"><metadata><author number="0">Anna Muster</author>` +
         '<comment>Rekonstruktion</comment><relatedResources><resource uri="score.mei" type="mei" />' +
         '</relatedResources></metadata><performance ',
     );
