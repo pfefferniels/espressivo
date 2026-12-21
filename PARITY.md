@@ -73,11 +73,11 @@ what that measurement returned, and the standing hash from `TD3` onwards is
 
 ## Numbers and attribute order are written as JavaScript writes them
 
-|            |                                                                                                                                                |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Java       | `Double.toString` writes every number (`720.0`, `1.0E-4`); attributes stand in the order added                                                 |
-| TypeScript | `String` writes every number (`720`, `0.0001`); attribute order is not reproduced                                                              |
-| Guard test | `tests/support/xmlByValue.test.ts`; `tests/mpm/render/performedNotes.test.ts`, "writes the seeded attributes, each number as String writes it" |
+|            |                                                                                                                                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Java       | `Double.toString` writes every number (`720.0`, `1.0E-4`); attributes stand in the order added; `toXml` writes `<?xml version="1.0"?>` before the root and a newline after it                                                    |
+| TypeScript | `String` writes every number (`720`, `0.0001`); attribute order is not reproduced; `writeMsm` and `writeMpm` write the root element alone (RULE F2a)                                                                             |
+| Guard test | `tests/support/xmlByValue.test.ts`; `tests/mpm/render/performedNotes.test.ts`, "writes the seeded attributes, each number as String writes it"; `tests/api/pipeline.test.ts`, "serializes without an XML declaration (RULE F2a)" |
 
 **A deliberate, permanent divergence, decided by the repository owner.** A number's spelling and
 the order of an element's attributes are artifacts of Java and XOM, not of MSM or MPM: a reader of
@@ -87,6 +87,10 @@ in an order of its own, such as `writeMsm`'s: the attributes the record does not
 then its fields, in table order. Its output is the same XML by value as meico's and the same
 MIDI bytes (`docs/equivalence.md`): the same element tree, the same attributes on each element in
 any order, each value equal as text or, where both read as numbers, as the same number.
+
+The XML declaration is of the same kind: `<?xml version="1.0"?>` states XML's defaults, so a
+document reads alike with it or without it. A caller writing a file that must match one meico
+wrote prepends it and a final newline.
 
 What that covers:
 
