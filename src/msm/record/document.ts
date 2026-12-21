@@ -33,6 +33,9 @@ export type MsmEntryRecord = {
   readonly copyOf: NodeRef | null;
 } & FieldsOf<typeof ENTRY_TABLE>;
 
+/** The fields of an entry a caller gives `msmEntry`: any of the entry table's, each a field value. */
+export type MsmEntryFields = Partial<FieldsOf<typeof ENTRY_TABLE>>;
+
 /** A map of a `<dated>`, of any name: `score`, `timeSignatureMap`, `channelVolumeMap`. */
 export interface MsmMapRecord {
   readonly kind: 'map';

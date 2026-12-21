@@ -54,11 +54,11 @@ import {
   encodeField,
   nodeRef,
   writtenText,
-  type FieldsOf,
   type NodeRef,
 } from '../../fields/fields.js';
 import type {
   MsmDatedRecord,
+  MsmEntryFields,
   MsmEntryRecord,
   MsmGlobalRecord,
   MsmMapRecord,
@@ -66,7 +66,7 @@ import type {
   MsmPartRecord,
   MsmRecord,
 } from './document.js';
-import { MSM_TABLE, PART_TABLE, entryTable, type ENTRY_TABLE } from './tables.js';
+import { MSM_TABLE, PART_TABLE, entryTable } from './tables.js';
 
 /** A table row with its value type erased, so that one walk reads every table. */
 interface ErasedRow {
@@ -510,10 +510,7 @@ export function readMsmRecord(text: string): Result<MsmRecord, MsmReadError> {
  * A new entry named `localName`, holding `fields` and null in every other field, with no
  * children and no ref: an entry `writeMsm` writes as a new element. O(fields of the table).
  */
-export function msmEntry(
-  localName: string,
-  fields: Partial<FieldsOf<typeof ENTRY_TABLE>>,
-): MsmEntryRecord {
+export function msmEntry(localName: string, fields: MsmEntryFields): MsmEntryRecord {
   return { ...(entryRead(localName).template as MsmEntryRecord), localName, ...fields };
 }
 

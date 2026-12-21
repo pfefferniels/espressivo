@@ -306,3 +306,13 @@ describe('madeMsm', () => {
     expect(readMsm(written).ok).toBe(true);
   });
 });
+
+describe('msmEntry at the package root', () => {
+  it('is the record module function, and makes an entry that copies nothing', async () => {
+    const root = await import('../../../src/index.js');
+    expect(root.msmEntry).toBe(msmEntry);
+    const note = root.msmEntry('note', { xmlId: 'n', date: 0, duration: 720, midiPitch: 60 });
+    expect(note.copyOf).toBeNull();
+    expect(note.velocity).toBeNull();
+  });
+});

@@ -140,7 +140,7 @@ export type { ConvertedMovement, MeiConversionSettings } from './mei/Mei2MsmConv
 // MSM
 // The MSM record: an MSM document as an immutable value. `readMsm` reads a text into the record
 // and its layout, `writeMsm` writes a record back through the layout.
-export { readMsm, writeMsm } from './msm/record/xml.js';
+export { readMsm, writeMsm, msmEntry } from './msm/record/xml.js';
 export type { MsmRead, MsmReadError, MsmLayout } from './msm/record/xml.js';
 export type * from './msm/record/document.js';
 // The passes over an MSM record: its repeats played out, its empty maps and its rests removed, its
