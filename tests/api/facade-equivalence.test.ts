@@ -15,7 +15,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
 import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
-import { Msm } from '../../src/msm/Msm.js';
+import { exportMidi } from '../../src/msm/midi.js';
 import { writeMsm, type MsmRead } from '../../src/msm/record/xml.js';
 import {
   convertMeiToMsm,
@@ -26,7 +26,7 @@ import {
 
 import { elementAt } from '../../src/prelude/index.js';
 import type { MovementDocuments } from '../../src/api/index.js';
-import { performedMidi, performedText } from '../support/perform.js';
+import { msmReadOf, performedMidi, performedText } from '../support/perform.js';
 
 /** The text of a converted MSM, as `writeMsm` writes it. */
 const textOf = ({ record, layout }: MsmRead): string => writeMsm(record, layout);
@@ -105,10 +105,8 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
       mei.setFile(`${fixture}.mei`);
       const converted = convertMei(mei);
       const classicText = textOf(elementAt(converted, 0, 'the classic converter’s MSMs').msm);
-      const classicMsm = new Msm(classicText);
       // The performance is the Java reference's own: the converter derives none (PARITY.md §9).
       const mpmText = readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8');
-      const classicMsmText = classicMsm.getRootElement()!.toXML();
 
       // --- facade: XML text at every boundary
       const movements = convertMeiToMsm(meiText, { sourceName: `${fixture}.mei` });
@@ -119,13 +117,18 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
       expect(movements.map((m) => m.title)).toEqual(converted.map((m) => m.title));
 
       expect(canonicalise(performMsm({ msm: first.msm, mpm: mpmText }))).toBe(
-        canonicalise(performedText(classicMsmText, mpmText)),
+        canonicalise(performedText(classicText, mpmText)),
       );
       expect(hex(renderExpressiveMidi({ msm: first.msm, mpm: mpmText }))).toBe(
-        hex(performedMidi(classicMsmText, mpmText).exportMidi()),
+        hex(performedMidi(classicText, mpmText).exportMidi()),
       );
       expect(hex(renderMidi({ msm: first.msm }))).toBe(
-        hex(classicMsm.exportMidi(120, true)!.exportMidi()),
+        hex(
+          exportMidi(msmReadOf(classicText).record, {
+            bpm: 120,
+            generateProgramChanges: true,
+          }).exportMidi(),
+        ),
       );
     });
   }

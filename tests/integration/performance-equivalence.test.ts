@@ -2,11 +2,11 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
 import type { PerformanceRecord } from '../../src/mpm/record/document.js';
 import { perform } from '../../src/mpm/render/perform.js';
 import { Midi } from '../../src/midi/Midi.js';
 import { exportMidi } from '../../src/msm/midi.js';
+import type { MsmRecord } from '../../src/msm/record/document.js';
 import { writeMsm, type MsmRead } from '../../src/msm/record/xml.js';
 import {
   msmReadOf,
@@ -126,14 +126,14 @@ const fixtures = readdirSync(MEI_DIR)
 describe('Performance equivalence: TypeScript vs Java reference', () => {
   for (const fixture of fixtures) {
     describe(fixture, () => {
-      let msm: Msm;
+      let msm: MsmRecord;
       let msmText: string;
       let mpmText: string;
 
       beforeAll(() => {
         msmText = readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8');
         mpmText = readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8');
-        msm = new Msm(msmText);
+        msm = msmReadOf(msmText).record;
       });
 
       it('should produce augmented MSM with same note structure as Java', () => {
@@ -204,8 +204,7 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
         const refPath = join(PERF_REF_DIR, `${fixture}_raw.mid`);
         expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-        const midi = msm.exportMidi(120, true)!;
-        expect(midi).not.toBeNull();
+        const midi = exportMidi(msm, { bpm: 120, generateProgramChanges: true });
 
         const refBytes = new Uint8Array(readFileSync(refPath));
         const comparison = compareMidiStructure(midi, refBytes);
@@ -248,13 +247,15 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
 
   describe('Edge cases', () => {
     it('should handle MSM with no parts gracefully', () => {
-      const emptyMsm = Msm.createMsm('empty', null, 720);
+      const emptyMsm = msmReadOf(
+        '<msm title="empty" pulsesPerQuarter="720"><global><header/><dated>' +
+          '<timeSignatureMap/><keySignatureMap/><markerMap/><sectionMap/><phraseMap/>' +
+          '<sequencingMap/><pedalMap/><miscMap/></dated></global></msm>',
+      ).record;
       // MSM with no parts still produces a MIDI with just the global track
-      const midi = emptyMsm.exportMidi()!;
-      if (midi !== null) {
-        const bytes = midi.exportMidi();
-        expect(bytes).not.toBeNull();
-      }
+      const midi = exportMidi(emptyMsm);
+      expect(midi.getSequence().getTracks().length).toBe(1);
+      expect(midi.exportMidi().length).toBeGreaterThan(14);
     });
 
     const simpleNotes = (): { msm: MsmRead; performance: PerformanceRecord } => ({

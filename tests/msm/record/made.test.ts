@@ -49,7 +49,7 @@ function tree(
   return { localName, namespaceURI, attributes, text, children };
 }
 
-/** What `Msm.createMsm`, `Msm.makePartFromString` and the converter's elements wrote. */
+/** What meico's `Msm.createMsm` and `Msm.makePartFromString` and the converter write. */
 const SKELETON =
   '<msm title="A Title" xml:id="mdiv1" pulsesPerQuarter="720"><global><header /><dated>' +
   '<timeSignatureMap /><keySignatureMap /><markerMap /><sectionMap /><phraseMap /><sequencingMap />' +

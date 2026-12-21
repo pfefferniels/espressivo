@@ -463,9 +463,9 @@ describe('Track.add is exactly push-then-stable-sort, without the sort', () => {
   });
 
   it('builds a score-shaped track in time that does not grow quadratically', () => {
-    // The pattern `Msm.processScore` produces: a text event, a noteOn and a noteOff per
-    // note, the noteOff landing a few notes ahead. Near-append, which is the case the
-    // binary insertion turns into O(1). (Adding in strictly *descending* tick order still
+    // The pattern a score's MIDI export produces (`src/msm/midi.ts`): a text event, a noteOn
+    // and a noteOff per note, the noteOff landing a few notes ahead. Near-append, which is the
+    // case the binary insertion turns into O(1). (Adding in strictly *descending* tick order still
     // costs an O(n) splice each time — far cheaper than the sort it replaced, but not
     // constant; no caller builds a long track that way.)
     const build = (notes: number): void => {

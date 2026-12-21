@@ -30,7 +30,6 @@ import {
   getPreviousSiblingElement,
   reverseDescendantElements,
 } from '../../src/xml/tree.js';
-import { Msm } from '../../src/msm/Msm.js';
 import { rootOf } from '../support/xom.js';
 import { bestGrowthRatio } from '../support/growthGuard.js';
 
@@ -51,9 +50,7 @@ for (const [dir, ext] of [
   [REFERENCE, '.mpm'],
 ] as const) {
   for (const file of readdirSync(dir).filter((f) => f.endsWith(ext))) {
-    const text = readFileSync(join(dir, file), 'utf-8');
-    const root = ext === '.msm' ? new Msm(text).getRootElement() : rootOf(text);
-    if (root !== null) documents.push({ name: `${file}`, root });
+    documents.push({ name: file, root: rootOf(readFileSync(join(dir, file), 'utf-8')) });
   }
 }
 

@@ -261,7 +261,7 @@ describe('ornament millisecond offsets', () => {
 
 // Per Performance.java, the global ornamentationMap applies to every MSM part whose MPM part has
 // no ornamentationMap of its own; the MSM part is found by number, then name, then channel and
-// port, as `Msm.getPart` finds it.
+// port, as meico's `Msm.getPart` finds it.
 describe('a global ornamentationMap', () => {
   const ORNAMENTATION = '<ornamentationMap/>';
   const VIOLIN = 'name="Violin" number="2" midi.channel="1" midi.port="0"';

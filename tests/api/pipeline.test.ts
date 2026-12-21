@@ -339,7 +339,7 @@ describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)
     expect(streams.length).toBeGreaterThan(0);
     for (const stream of streams) {
       expect(stream.controller).toBe('sustain');
-      expect(stream.ccNumber).toBe(64); // sustain → CC 64, as Msm.parsePositionMap maps it
+      expect(stream.ccNumber).toBe(64); // sustain → CC 64, as meico's Msm.parsePositionMap maps it
       expect(stream.points.length).toBeGreaterThan(1);
     }
 
@@ -353,7 +353,7 @@ describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)
   it('splits a mixed positionMap into one stream per controller, with the right CC numbers', () => {
     // No fixture mixes controllers — they are all `sustain` — so this is where the two readings
     // the design leaves open get pinned: one stream per distinct `controller` in first-appearance order,
-    // and `sustain` → 64, `soft` → 67, anything else → 0, as `Msm.parsePositionMap` maps them.
+    // and `sustain` → 64, `soft` → 67, anything else → 0, as meico's `Msm.parsePositionMap` maps them.
     const mixed = msmWith(
       ONE_NOTE,
       '<positionMap>' +
@@ -464,7 +464,7 @@ describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)
   it('falls back exactly as the interior does for a partially performed note', () => {
     // RULE E3: report what the interior produced, do not repair it. `milliseconds.date`
     // falls back to `date`, its end to date + duration, and velocity to 100 —
-    // `Msm.readMillisecondsDateFromElement` and `Msm.processScore` do the same.
+    // meico's `Msm.readMillisecondsDateFromElement` and `Msm.processScore` do the same.
     const partial = msmWith(
       '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" ' +
         'milliseconds.date="0.0" milliseconds.date.end="500.0" velocity="64.0" />' +

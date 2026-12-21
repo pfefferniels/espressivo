@@ -9,12 +9,9 @@
  * that is validated and then dropped passes every one of those tests.
  */
 import { describe, it, expect } from 'vitest';
-import { Element, Attribute } from '../../src/xml/XomTypes.js';
-import { Msm } from '../../src/msm/Msm.js';
 import { MPM_NAMESPACE } from '../../src/mpm/names.js';
 import { performMsm, renderExpressiveMidi } from '../../src/api/index.js';
 
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const PPQ = 720;
 
 /**
@@ -28,19 +25,20 @@ const PPQ = 720;
  * `tests/mpm/RenderOptions.test.ts` carries the same fixture and the same warning.
  */
 function msmText(): string {
-  const msm = Msm.createMsm('Facade Options Test', 'msm-id', PPQ);
-  const part = Msm.makePart('Piano', 1, 0, 0);
-  const score = part.getFirstChildElement('dated')!.getFirstChildElement('score')!;
-  for (let i = 0; i < 8; ++i) {
-    const note = new Element('note');
-    note.addAttribute(new Attribute('xml:id', XML_NS, `n${i + 1}`));
-    note.addAttribute(new Attribute('date', String(i * PPQ)));
-    note.addAttribute(new Attribute('duration', String(PPQ / 2)));
-    note.addAttribute(new Attribute('midi.pitch', String(60 + i)));
-    score.appendChild(note);
-  }
-  msm.addPart(part);
-  return msm.getRootElement()!.toXML();
+  const notes = Array.from(
+    { length: 8 },
+    (_, i) =>
+      `<note xml:id="n${String(i + 1)}" date="${String(i * PPQ)}" ` +
+      `duration="${String(PPQ / 2)}" midi.pitch="${String(60 + i)}"/>`,
+  );
+  return (
+    `<msm title="Facade Options Test" xml:id="msm-id" pulsesPerQuarter="${String(PPQ)}">` +
+    '<global><header/><dated><timeSignatureMap/><keySignatureMap/><markerMap/><sectionMap/>' +
+    '<phraseMap/><sequencingMap/><pedalMap/><miscMap/></dated></global>' +
+    '<part name="Piano" number="1" midi.channel="0" midi.port="0"><header/><dated>' +
+    '<timeSignatureMap/><keySignatureMap/><markerMap/><sequencingMap/><pedalMap/><phraseMap/>' +
+    `<miscMap><tupletSpanMap/></miscMap><score>${notes.join('')}</score></dated></part></msm>`
+  );
 }
 
 /** A performance at 120 bpm with `maps` in its global `<dated>` and one part, as MPM text. */

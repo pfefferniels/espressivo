@@ -2,16 +2,17 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
+import { exportExpressiveMidi, exportMidi } from '../../src/msm/midi.js';
+import type { MsmRecord } from '../../src/msm/record/document.js';
 import { Midi } from '../../src/midi/Midi.js';
-import { performedMidi } from '../support/perform.js';
+import { msmReadOf, performedMidi } from '../support/perform.js';
 
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
 const REF_DIR = join(__dirname2, 'fixtures', 'reference');
 
-/** A fixture's score and the Java reference performance for it. */
-function loadFixture(name: string): { msm: Msm } {
-  return { msm: new Msm(readFileSync(join(REF_DIR, `${name}.msm`), 'utf-8')) };
+/** The record of a fixture's score. */
+function loadFixture(name: string): MsmRecord {
+  return msmReadOf(readFileSync(join(REF_DIR, `${name}.msm`), 'utf-8')).record;
 }
 
 /** A fixture's score performed with the first performance of its MPM, as expressive MIDI. */
@@ -25,14 +26,14 @@ function performedFixture(name: string): Midi {
 describe('MIDI export pipeline', () => {
   describe('exportMidi (raw MIDI)', () => {
     it('should produce a non-null Midi from simple_notes', () => {
-      const { msm } = loadFixture('simple_notes');
-      const midi = msm.exportMidi()!;
+      const msm = loadFixture('simple_notes');
+      const midi = exportMidi(msm);
       expect(midi).not.toBeNull();
     });
 
     it('should produce valid binary MIDI data', () => {
-      const { msm } = loadFixture('simple_notes');
-      const midi = msm.exportMidi()!;
+      const msm = loadFixture('simple_notes');
+      const midi = exportMidi(msm);
       const bytes = midi.exportMidi();
       expect(bytes).not.toBeNull();
       expect(bytes).toBeInstanceOf(Uint8Array);
@@ -41,8 +42,8 @@ describe('MIDI export pipeline', () => {
     });
 
     it('should create tracks matching part count + 1 (global track)', () => {
-      const { msm } = loadFixture('simple_notes');
-      const midi = msm.exportMidi()!;
+      const msm = loadFixture('simple_notes');
+      const midi = exportMidi(msm);
       const seq = midi.getSequence();
       const tracks = seq.getTracks();
       // 1 global track + 1 part track
@@ -50,8 +51,8 @@ describe('MIDI export pipeline', () => {
     });
 
     it('should produce note events in the part track', () => {
-      const { msm } = loadFixture('simple_notes');
-      const midi = msm.exportMidi()!;
+      const msm = loadFixture('simple_notes');
+      const midi = exportMidi(msm);
       const seq = midi.getSequence();
       const partTrack = seq.getTracks()[1];
       // simple_notes has 8 notes -> 8 noteOn + 8 noteOff + text events + meta events
@@ -59,22 +60,22 @@ describe('MIDI export pipeline', () => {
     });
 
     it('should accept custom BPM', () => {
-      const { msm } = loadFixture('simple_notes');
-      const midi = msm.exportMidi(100);
+      const msm = loadFixture('simple_notes');
+      const midi = exportMidi(msm, { bpm: 100 });
       expect(midi).not.toBeNull();
     });
 
     it('should handle multi-part MEI', () => {
-      const { msm } = loadFixture('multi_part');
-      const midi = msm.exportMidi()!;
+      const msm = loadFixture('multi_part');
+      const midi = exportMidi(msm);
       const seq = midi.getSequence();
       // Should have global track + one track per part
       expect(seq.getTracks().length).toBeGreaterThan(2);
     });
 
     it('should round-trip: export then re-import', () => {
-      const { msm } = loadFixture('simple_notes');
-      const midi = msm.exportMidi()!;
+      const msm = loadFixture('simple_notes');
+      const midi = exportMidi(msm);
       const bytes = midi.exportMidi();
       const reimported = Midi.fromBytes(bytes);
       expect(reimported.getSequence().getTracks().length).toBeGreaterThan(0);
@@ -103,9 +104,9 @@ describe('MIDI export pipeline', () => {
   });
 
   describe('exportExpressiveMidi (without performance)', () => {
-    it('should produce MIDI even without a performance object', () => {
-      const { msm } = loadFixture('simple_notes');
-      const midi = msm.exportExpressiveMidi();
+    it('should produce MIDI from a score that was not performed', () => {
+      const msm = loadFixture('simple_notes');
+      const midi = exportExpressiveMidi(msm);
       expect(midi).not.toBeNull();
     });
   });
