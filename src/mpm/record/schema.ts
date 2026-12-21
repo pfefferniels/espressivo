@@ -15,6 +15,8 @@ import {
   ARTICULATION_DEF_TABLE,
   ARTICULATION_TABLE,
   ASYNCHRONY_TABLE,
+  AUTHOR_TABLE,
+  COMMENT_TABLE,
   DISTRIBUTION_FIELDS,
   DISTRIBUTION_TABLES,
   DYNAMICS_DEF_TABLE,
@@ -28,6 +30,7 @@ import {
   PART_TABLE,
   PERFORMANCE_TABLE,
   POOL_NOTE_TABLE,
+  RESOURCE_TABLE,
   RUBATO_DEF_TABLE,
   RUBATO_TABLE,
   STYLE_DEF_TABLE,
@@ -65,6 +68,12 @@ export interface Slot {
   readonly descendants: boolean;
   /** The schema of an element of `localName` this slot holds, or null for one it does not. */
   readonly select: (localName: string) => Schema | null;
+  /**
+   * True where the slot's nodes go before those of the slots after it: a new node with no
+   * successor in the slot is written right before the first element of the later slots' nodes,
+   * rather than last in its container. Only a schema's first slots lead.
+   */
+  readonly leads?: true;
 }
 
 /** An element kind the record models. */
@@ -76,6 +85,12 @@ export interface Schema {
   /** The table a new element of `localName` is written with; {@link fields} where absent. */
   readonly writeFields?: (localName: string) => Rows;
   readonly slots: readonly Slot[];
+  /**
+   * The key of the field that holds the element's text before its first element child, a string,
+   * for a kind whose value is its text; absent for every other kind. A kind with a text has no
+   * slots: a child removed would join the texts either side of it.
+   */
+  readonly text?: string;
 }
 
 /** A schema for the elements named `localName` with attribute table `fields`. */
@@ -259,18 +274,47 @@ const PERFORMANCE = leaf('performance', PERFORMANCE_TABLE.attributes, [
   childrenNamed('parts', 'part', PART),
 ]);
 
-/** The schema of the document root, whatever its name: its `<performance>` children. */
+const RESOURCE = leaf('resource', RESOURCE_TABLE.attributes);
+
+const RELATED_RESOURCES = leaf('relatedResources', NO_FIELDS, [
+  childrenNamed('resources', 'resource', RESOURCE),
+]);
+
+/** The element children of `<metadata>` the record models, by local name. */
+const METADATA_CHILDREN: ReadonlyMap<string, Schema> = new Map(
+  [
+    { ...leaf('author', AUTHOR_TABLE.attributes), text: 'name' },
+    { ...leaf('comment', COMMENT_TABLE.attributes), text: 'text' },
+    RELATED_RESOURCES,
+  ].map((schema) => [schema.kind, schema] as const),
+);
+
+const METADATA = leaf('metadata', NO_FIELDS, [
+  allChildren('children', (localName) => METADATA_CHILDREN.get(localName) ?? null),
+]);
+
+/**
+ * The schema of the document root, whatever its name: its first `<metadata>` child, which a new
+ * one is written before the performances as the content model `metadata? performance+` puts it,
+ * and its `<performance>` children.
+ */
 export const ROOT: Schema = {
   kind: 'mpm',
   fields: NO_FIELDS,
   localName: null,
-  slots: [childrenNamed('performances', 'performance', PERFORMANCE)],
+  slots: [
+    { ...firstNamed('metadata', 'metadata', METADATA), leads: true },
+    childrenNamed('performances', 'performance', PERFORMANCE),
+  ],
 };
 
 /** Every schema by the kind of the node it reads, for writing a node by its kind. */
 export const SCHEMA_OF_KIND: ReadonlyMap<string, Schema> = new Map(
   [
     ROOT,
+    METADATA,
+    ...METADATA_CHILDREN.values(),
+    RESOURCE,
     PERFORMANCE,
     GLOBAL,
     PART,

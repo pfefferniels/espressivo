@@ -1,7 +1,7 @@
 /**
  * Authoring an MPM record: performances, parts, instructions and style definitions added,
- * replaced and removed by pure functions, each from a record to a new record or the
- * {@link AuthoringFault} that refuses the change.
+ * replaced and removed, and the metadata replaced, by pure functions, each from a record to a new
+ * record or the {@link AuthoringFault} that refuses the change.
  *
  * No function writes its input. A record a function returns shares with the one it was given
  * every node the change does not reach, by reference, so a caller finds what changed with `===`:
@@ -41,6 +41,7 @@ import {
 } from '../../fields/fields.js';
 import { parsedNumber } from '../../fields/read.js';
 import { INTEGER_CODEC, NUMBER_OR_STRING_CODEC } from '../../xml/attributeTable.js';
+import { parsedTextValue } from '../../xml/XomTypes.js';
 import { javaDoubleOrNull } from '../../supplementary/parseJavaDouble.js';
 import { isMapName, isStyleCollectionName } from '../names.js';
 import type {
@@ -51,6 +52,7 @@ import type {
   HeaderRecord,
   InstructionRecord,
   MapRecord,
+  MetadataRecord,
   MpmRecord,
   PartRecord,
   PerformanceRecord,
@@ -353,7 +355,8 @@ function fieldAsWritten(
 /**
  * `node`'s own fields as its element is written and read back ({@link fieldAsWritten}): a new
  * element by the table its name is written with, which refuses a value of a row that table has
- * not. O(fields × text).
+ * not; and its text, where its kind has one, as the parser reads it back ({@link parsedTextValue}).
+ * O(fields × text).
  */
 function fieldsAsWritten(node: NodeProperties): Result<NodeProperties, AuthoringFault> {
   const schema = schemaOf(node);
@@ -371,7 +374,12 @@ function fieldsAsWritten(node: NodeProperties): Result<NodeProperties, Authoring
         : err({ kind: 'unwrittenAttribute', element, attribute: row.name });
     },
   );
-  return mapOk(fields, (read) => ({ ...node, ...Object.fromEntries(read) }));
+  // Sound: a schema's text key holds a string (`document.ts`).
+  const text =
+    schema.text === undefined
+      ? {}
+      : { [schema.text]: parsedTextValue(node[schema.text] as string) };
+  return mapOk(fields, (read) => ({ ...node, ...Object.fromEntries(read), ...text }));
 }
 
 /** `node` and every node under it as {@link fieldsAsWritten} reads them back. O(subtree). */
@@ -496,9 +504,9 @@ function newGlobal(): GlobalRecord {
 }
 
 /**
- * A new document: one performance named `name`, of `pulsesPerQuarter` ticks a quarter, whose
- * `<global>` holds an empty `<header>` and an empty `<dated>`, as meico's `Performance.fromName`
- * makes one, with `id` as its `xml:id` where given.
+ * A new document: no metadata, and one performance named `name`, of `pulsesPerQuarter` ticks a
+ * quarter, whose `<global>` holds an empty `<header>` and an empty `<dated>`, as meico's
+ * `Performance.fromName` makes one, with `id` as its `xml:id` where given.
  *
  * Refuses an empty `name` (`missingAttribute`), a `pulsesPerQuarter` that is not finite, not an
  * integer or not above 0, and an empty `id`. Postcondition: `readMpm` reads the text `writeMpm`
@@ -510,7 +518,7 @@ export function emptyMpm(
   id?: string,
 ): Result<MpmRecord, AuthoringFault> {
   return addPerformance(
-    { kind: 'mpm', ref: null, localName: 'mpm', performances: [] },
+    { kind: 'mpm', ref: null, localName: 'mpm', metadata: null, performances: [] },
     name,
     pulsesPerQuarter,
     id,
@@ -1368,4 +1376,43 @@ export function removeDef(
         : ok({ ...styleDef, defs: removedAt(styleDef.defs, position) });
     }),
   );
+}
+
+// --- Metadata -------------------------------------------------------------------------------
+
+/**
+ * `record` with `metadata` as its `<metadata>`, the whole element: its authors, comments and lists
+ * of related resources in the order `metadata.children` gives them; with null, `record` without
+ * one. Every performance is the one it was.
+ *
+ * Where the record has a `<metadata>`, the new one keeps its ref, whatever `metadata.ref` holds,
+ * so `writeMpm` writes it through the element read, in its place, with the children and attributes
+ * the record does not model as read; a child that carries the ref of a child of the one replaced,
+ * of its kind and element name, keeps it, the first such, as {@link replaceInstruction} keeps them,
+ * and every other node is new. Where it has none, every node is new, and `writeMpm` writes the
+ * element right before the first performance, as the content model `metadata? performance+` puts
+ * it.
+ *
+ * Each node holds what its element reads back as: an author's name and a comment's text with their
+ * line ends as the parser reads them (`\r\n` as `\n`), a new resource's null `uri` or `type` as
+ * the empty one meico writes, and a new resource's `type` without whitespace, as meico's
+ * `RelatedResource.setType` writes it.
+ *
+ * Refuses a number that is not finite (`nonFiniteNumber`), an author's number that is not an
+ * integer (`notAnInteger`), and an empty `xml:id` (`missingAttribute`) or one that a node of the
+ * record outside its `<metadata>`, or another node of `metadata`, carries (`idTaken`).
+ * O(nodes) for the id check.
+ */
+export function setMetadata(
+  record: MpmRecord,
+  metadata: MetadataRecord | null,
+): Result<MpmRecord, AuthoringFault> {
+  if (metadata === null) return ok({ ...record, metadata: null });
+  const replaced = record.metadata;
+  const refs =
+    replaced === null ? fresh : (node: NodeProperties) => replacing(node, propertiesOf(replaced));
+  return mapOk(prepared(metadata, idsOf(record, replaced), false, refs), (valid) => ({
+    ...record,
+    metadata: valid,
+  }));
 }

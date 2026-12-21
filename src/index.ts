@@ -205,7 +205,8 @@ export type { PartIdentity } from './mpm/read/parts.js';
 export { applyEdits, editTo } from './expression/edits.js';
 export type { Edit, EditValue, EngineFault } from './expression/edits.js';
 // Authoring a record: performances, parts, instructions and definitions added, replaced and
-// removed, each by a pure function from a record to a new one (docs/authoring.md).
+// removed, and the metadata replaced, each by a pure function from a record to a new one
+// (docs/authoring.md).
 export {
   emptyMpm,
   addPerformance,
@@ -219,6 +220,7 @@ export {
   insertDef,
   replaceDef,
   removeDef,
+  setMetadata,
 } from './mpm/record/author.js';
 export type {
   Place,

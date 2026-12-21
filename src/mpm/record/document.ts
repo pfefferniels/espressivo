@@ -1,13 +1,14 @@
 /**
- * An MPM document as a value: performances, their global and part environments, the style
- * definitions of each header and the instructions of each dated map, every attribute decoded
- * by its table's codec (`tables.ts`).
+ * An MPM document as a value: its metadata, its performances, their global and part
+ * environments, the style definitions of each header and the instructions of each dated map,
+ * every attribute decoded by its table's codec (`tables.ts`).
  *
- * A record holds numbers, names and ids, and no element and no attribute text. Every element and
- * attribute the record does not model belongs to the layout `readMpm` returns beside it
- * (`xml.ts`); a value's spelling and an element's attribute order belong to neither. Records are
- * immutable: an edit builds a new record, sharing what it does not change, and `writeMpm` writes
- * it through the layout.
+ * A record holds numbers, names, ids and the texts of the elements whose value is their text, an
+ * author's name and a comment, and no element and no attribute text. Every element and attribute
+ * the record does not model belongs to the layout `readMpm` returns beside it (`xml.ts`); a
+ * value's spelling and an element's attribute order belong to neither. Records are immutable: an
+ * edit builds a new record, sharing what it does not change, and `writeMpm` writes it through the
+ * layout.
  *
  * Each node carries the {@link NodeRef} of the element it was read from, by which an edited
  * record finds its layout; a node the caller builds carries null and is written as meico writes
@@ -22,6 +23,8 @@ import type {
   ARTICULATION_DEF_TABLE,
   ARTICULATION_TABLE,
   ASYNCHRONY_TABLE,
+  AUTHOR_TABLE,
+  COMMENT_TABLE,
   DISTRIBUTION_FIELDS,
   DYNAMICS_DEF_TABLE,
   DYNAMICS_GRADIENT_TABLE,
@@ -33,6 +36,7 @@ import type {
   PART_TABLE,
   PERFORMANCE_TABLE,
   POOL_NOTE_TABLE,
+  RESOURCE_TABLE,
   RUBATO_DEF_TABLE,
   RUBATO_TABLE,
   STYLE_DEF_TABLE,
@@ -229,18 +233,64 @@ export type PerformanceRecord = ElementRecord<
   readonly parts: readonly PartRecord[];
 };
 
-/** A document: its root element's name, and its performances in document order. */
+/**
+ * An `<author>` of the metadata. Its `name` is the element's text before its first element child,
+ * the empty string where there is none, as meico's `Author` reads it.
+ */
+export type AuthorRecord = ElementRecord<'author', typeof AUTHOR_TABLE.attributes> & {
+  readonly name: string;
+};
+
+/**
+ * A `<comment>` of the metadata. Its `text` is the element's text before its first element child,
+ * the empty string where there is none, as meico's `Comment` reads it.
+ */
+export type CommentRecord = ElementRecord<'comment', typeof COMMENT_TABLE.attributes> & {
+  readonly text: string;
+};
+
+/** A `<resource>`: a document the performance relates to, such as the MEI it was made from. */
+export type ResourceRecord = ElementRecord<'resource', typeof RESOURCE_TABLE.attributes>;
+
+/** A `<relatedResources>` and its resources, in document order. */
+export interface RelatedResourcesRecord {
+  readonly kind: 'relatedResources';
+  readonly ref: NodeRef | null;
+  readonly resources: readonly ResourceRecord[];
+}
+
+/** One element child of `<metadata>` the record models. */
+export type MetadataChildRecord = AuthorRecord | CommentRecord | RelatedResourcesRecord;
+
+/**
+ * A `<metadata>`: its authors, comments and lists of related resources, in document order. Every
+ * other element child stays in the layout, in its place.
+ */
+export interface MetadataRecord {
+  readonly kind: 'metadata';
+  readonly ref: NodeRef | null;
+  readonly children: readonly MetadataChildRecord[];
+}
+
+/**
+ * A document: its root element's name, its first `<metadata>` child, and its performances in
+ * document order.
+ */
 export interface MpmRecord {
   readonly kind: 'mpm';
   readonly ref: NodeRef | null;
   /** The root element's local name, `mpm` in an MPM document. */
   readonly localName: string;
+  readonly metadata: MetadataRecord | null;
   readonly performances: readonly PerformanceRecord[];
 }
 
 /** Every kind of record node, the document's own included. */
 export type RecordNode =
   | MpmRecord
+  | MetadataRecord
+  | MetadataChildRecord
+  | ResourceRecord
   | PerformanceRecord
   | GlobalRecord
   | PartRecord

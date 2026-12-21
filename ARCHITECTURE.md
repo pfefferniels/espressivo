@@ -222,13 +222,15 @@ RULE C3 (instruction data are records). An MPM element is a `readonly` record no
 attribute once, with its codec and the order a new element is written in. A row states what
 absence means: a `writeDefault` a new element is written with for a null field, and a codec that
 spells one value by absence (`absentAt`). Child content, an ornament's note pool and a distribution
-list's measurements, is a slot of the node beside its table. What the renderer makes of an
-instruction is a `readonly` value in `src/mpm/data/`, read off the record by its pass's reader
-(`read<X>Instructions` in `src/mpm/render/`), which `<x>ReadingsOf` in
-`src/mpm/render/readings.ts` hands a caller. Arithmetic shared between instruction kinds lives in
-pure modules (`src/mpm/read/bezier.ts`, `src/mpm/data/noteOrder.ts`,
-`src/mpm/data/ornamentExpansion.ts`): no XML, no class, no state, no logging; diagnostics are
-returned.
+list's measurements, is a slot of the node beside its table. The value of an element that is its
+text, an author's name and a comment, is a field beside the table that the kind's schema names
+(`Schema.text`): the element's text before its first child element, which the layout leaves out and
+`writeMpm` writes first in the element. What the renderer makes of an instruction is a `readonly`
+value in `src/mpm/data/`, read off the record by its pass's reader (`read<X>Instructions` in
+`src/mpm/render/`), which `<x>ReadingsOf` in `src/mpm/render/readings.ts` hands a caller. Arithmetic
+shared between instruction kinds lives in pure modules (`src/mpm/read/bezier.ts`,
+`src/mpm/data/noteOrder.ts`, `src/mpm/data/ornamentExpansion.ts`): no XML, no class, no state, no
+logging; diagnostics are returned.
 
 ### 3.5 Mutation
 
@@ -363,27 +365,27 @@ The code is moving from a transliterated, mutable-tree port toward plain values,
 and no inheritance or incidental data structures. In order:
 
 1. Documents are values. MSM and MPM are parsed once at the boundary into immutable, validated
-   records and serialized once at the end. A record holds numbers, names and ids: no `Element`,
-   no attribute text. Every element and attribute the record does not model, and where the
-   document puts it, belongs to the XML adapter that reads and writes the records, so a second
-   format is a second adapter and not a change to the passes. A number's spelling and an element's
-   attribute order are not kept anywhere: the adapter writes each value in its codec's spelling and
-   each element's attributes in table order. The MPM record is `src/mpm/record/`: `readMpm`
-   returns a `Result` of the record and its layout, holding an attribute whose text its codec
-   does not read as a `Malformed` field, and `writeMpm` writes a record through the layout, every
-   field from the record and new elements as meico writes them, each right before its record
-   successor or last in its container, or with no layout as a new document. `readMpm` reads the parser's DOM,
-   and writes the document without the attributes its fields are read from as the layout's
-   skeleton, with the text writer of `src/xml/layout.ts`; `readMpmRecord` reads the record
-   alone. `tests/mpm/record/xml.test.ts` holds the value round trip over every MPM document
-   under `tests/` (the text written says what the text read says, value for value, and reads back
-   as the same record) and the bytes written after an edit. An MPM document is authored as a
-   record: built from literals or with the authoring functions of `src/mpm/record/author.ts` and
-   written with no layout, or read, amended (`applyEdits`, or the authoring functions, which add,
-   replace and remove nodes) and written through its layout (`tests/mpm/writingSurface.test.ts`,
-   `tests/mpm/record/author.test.ts`). `Mei` holds its document rather
-   than inherit it. The comparison reads records only: the facade reads each MPM text once with
-   `readMpm` and the MSM text once with `readMsmRecord`, into its facts (`readMsmFacts` in
+   records and serialized once at the end. A record holds numbers, names, ids and the texts that are
+   an element's value: no `Element`, no attribute text. Every element and attribute the record does
+   not model, and where the document puts it, belongs to the XML adapter that reads and writes the
+   records, so a second format is a second adapter and not a change to the passes. A number's
+   spelling and an element's attribute order are not kept anywhere: the adapter writes each value in
+   its codec's spelling and each element's attributes in table order. The MPM record is
+   `src/mpm/record/`: `readMpm` returns a `Result` of the record and its layout, holding an
+   attribute whose text its codec does not read as a `Malformed` field, and `writeMpm` writes a
+   record through the layout, every field from the record and new elements as meico writes them,
+   each right before its record successor or last in its container, or with no layout as a new
+   document. `readMpm` reads the parser's DOM, and writes the document without the attributes its
+   fields are read from as the layout's skeleton, with the text writer of `src/xml/layout.ts`;
+   `readMpmRecord` reads the record alone. `tests/mpm/record/xml.test.ts` holds the value round trip
+   over every MPM document under `tests/` (the text written says what the text read says, value for
+   value, and reads back as the same record) and the bytes written after an edit. An MPM document is
+   authored as a record: built from literals or with the authoring functions of
+   `src/mpm/record/author.ts` and written with no layout, or read, amended (`applyEdits`, or the
+   authoring functions, which add, replace and remove nodes) and written through its layout
+   (`tests/mpm/writingSurface.test.ts`, `tests/mpm/record/author.test.ts`). `Mei` holds its document
+   rather than inherit it. The comparison reads records only: the facade reads each MPM text once
+   with `readMpm` and the MSM text once with `readMsmRecord`, into its facts (`readMsmFacts` in
    `src/mpm/read/msmFacts.ts`, over the record), and `src/comparison/` imports no `src/xml/` module
    but its errors and no `src/msm/` module. So does the expression transform: the facade reads the
    MPM text once with `readMpm` and the MSM text once with `readMsmRecord`, the transform plans its

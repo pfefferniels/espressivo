@@ -211,6 +211,25 @@ export function contentOf(
 }
 
 /**
+ * The text of `element` before its first element child, as the layout writes it: the data of its
+ * text children there, joined. Comments, processing instructions and CDATA sections are passed
+ * over, as {@link contentOf} leaves them out, so the texts either side of one are written, and
+ * read back, as one text. O(children).
+ */
+export function leadingTextOf(element: DomElement): string {
+  let text = '';
+  for (let node = element.firstChild; node !== null && !isElement(node); node = node.nextSibling)
+    if (node.nodeType === 3) text += (node as DomText).data;
+  return text;
+}
+
+/** `content` without the texts before its first element child. O(content). */
+function withoutLeadingText(content: (string | number)[]): (string | number)[] {
+  const first = content.findIndex((item) => typeof item === 'number');
+  return first < 0 ? [] : content.slice(first);
+}
+
+/**
  * Lay out `element` and its subtree into `elements`, as no record node: every attribute and every
  * child as the document has it. Returns the element's index. O(subtree).
  */
@@ -219,19 +238,27 @@ export function layOutUnmodelled(
   element: DomElement,
   parent: number | null,
 ): number {
-  return layOutSubtree(elements, element, parent, () => true);
+  return layOutSubtree(elements, element, parent, KEEP_ALL);
 }
+
+/** What a laid-out document keeps of each element, by the element's index. */
+export interface Kept {
+  /** Whether the element keeps `attribute`. */
+  readonly attribute: (index: number, attribute: ParsedAttribute) => boolean;
+  /** Whether the element keeps the text before its first element child ({@link leadingTextOf}). */
+  readonly leadingText: (index: number) => boolean;
+}
+
+/** Every attribute and every text kept. */
+const KEEP_ALL: Kept = { attribute: () => true, leadingText: () => true };
 
 /**
  * The document under `root` laid out whole, in document order, every element as no record node
- * holding the attributes `keep` keeps of it, by the element's index. O(document).
+ * holding what `kept` keeps of it. O(document).
  */
-export function layOutDocument(
-  root: DomElement,
-  keep: (index: number, attribute: ParsedAttribute) => boolean,
-): LaidOutElement[] {
+export function layOutDocument(root: DomElement, kept: Kept): LaidOutElement[] {
   const elements: LaidOutElement[] = [];
-  layOutSubtree(elements, root, null, keep);
+  layOutSubtree(elements, root, null, kept);
   return elements;
 }
 
@@ -240,16 +267,16 @@ function layOutSubtree(
   elements: LaidOutElement[],
   element: DomElement,
   parent: number | null,
-  keep: (index: number, attribute: ParsedAttribute) => boolean,
+  kept: Kept,
 ): number {
   const index = reserve(elements);
-  const content = contentOf(element, (child) => layOutSubtree(elements, child, index, keep));
-  const attributes = attributesOf(element).filter((attribute) => keep(index, attribute));
+  const content = contentOf(element, (child) => layOutSubtree(elements, child, index, kept));
+  const attributes = attributesOf(element).filter((attribute) => kept.attribute(index, attribute));
   elements[index] = laidOutElement(
     element,
     localNameOf(element),
     attributes,
-    content,
+    kept.leadingText(index) ? content : withoutLeadingText(content),
     parent,
     false,
   );

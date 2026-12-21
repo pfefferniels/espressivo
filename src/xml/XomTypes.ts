@@ -1025,6 +1025,18 @@ export function escapeTextValue(value: string): string {
 const TEXT_SPECIALS = /[&<>]/;
 
 /**
+ * The text an element's text `value` reads back as, written as {@link escapeTextValue} writes it
+ * and parsed by {@link parseDocument}: every line end `\n`, every other character as written.
+ * O(value).
+ */
+export function parsedTextValue(value: string): string {
+  // [knowledge] @xmldom/xmldom's `normalizeLineEndings` (XML 1.1 §2.11) reads `\r\n`, `\r\u0085`
+  // and a lone `\r`, `\u0085`, `\u2028` or `\u2029` as `\n`, and `escapeTextValue` escapes none of
+  // them. tests/xml/XomTypes.test.ts pins this against the parser.
+  return value.replace(/\r[\n\u0085]/g, '\n').replace(/[\r\u0085\u2028\u2029]/g, '\n');
+}
+
+/**
  * The namespace declaration an element in `namespaceURI` named with `prefix` writes after its
  * name, where the default namespace in scope is `inheritedDefault`, with its leading space: a
  * prefixed element declares its prefix, an unprefixed one declares the default namespace where

@@ -599,6 +599,41 @@ export const PART_TABLE = {
 } as const;
 
 /**
+ * An `<author>` of a document's metadata, in the order meico's `Author` writes it; the author's
+ * name is the element's text, which the record holds beside the table.
+ */
+export const AUTHOR_TABLE = {
+  localName: 'author',
+  attributes: { number: { name: 'number', codec: INTEGER_CODEC }, id: ID },
+} as const;
+
+/** A `<comment>` of a document's metadata; the comment is the element's text. */
+export const COMMENT_TABLE = { localName: 'comment', attributes: { id: ID } } as const;
+
+/**
+ * A resource's type as meico's `RelatedResource.setType` writes it, one token: every run of
+ * whitespace taken out, Java's `\s` (space, tab, line feed, vertical tab, form feed, carriage
+ * return) and no other.
+ */
+const RESOURCE_TYPE_CODEC: AttributeCodec<string> = {
+  encode: (type) => type.replace(/[ \t\n\v\f\r]+/g, ''),
+  decode: identity,
+};
+
+/**
+ * A `<resource>` of a document's related resources, in the order meico's `RelatedResource`
+ * writes it. meico gives every resource both `@uri` and `@type`, the empty one where it has none.
+ */
+export const RESOURCE_TABLE = {
+  localName: 'resource',
+  attributes: {
+    uri: { name: 'uri', codec: STRING_CODEC, writeDefault: '' },
+    type: { name: 'type', codec: RESOURCE_TYPE_CODEC, writeDefault: '' },
+    id: ID,
+  },
+} as const;
+
+/**
  * What the record reads of an element it does not model: its date, which places it in a map's
  * order, and its id. Everything else about it stays in the layout.
  */

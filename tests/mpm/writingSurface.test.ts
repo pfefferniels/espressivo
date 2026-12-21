@@ -28,6 +28,7 @@ function documentOf(maps: readonly MapRecord[]): MpmRecord {
     kind: 'mpm',
     ref: null,
     localName: 'mpm',
+    metadata: null,
     performances: [
       {
         kind: 'performance',

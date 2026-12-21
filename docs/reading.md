@@ -84,17 +84,18 @@ and `exportExpressiveMidi` plays it as it is.
 
 The record survives `structuredClone`, so it crosses to a worker and renders the same there.
 `writeMpm(record, layout)` writes a record back through the layout `readMpm` gave with it: every
-field in its codec's spelling, and what the record does not model — the `<metadata>`, the
-unmodelled attributes and elements, the text between elements — as it was read. `applyEdits`
-changes values of a record by path copy, which is how the expression transform writes. A
-document is authored as a record of plain object literals, each node with `ref: null` and a
-field per row of its table, `null` where the attribute is absent, and `writeMpm(record)` writes
-it with no layout, every element as meico writes a new one of its kind.
+field in its codec's spelling, and what the record does not model — the unmodelled attributes and
+elements, the text between elements — as it was read. `applyEdits` changes values of a record by
+path copy, which is how the expression transform writes. A document is authored as a record of plain
+object literals, each node with `ref: null` and a field per row of its table, `null` where the
+attribute is absent, and `writeMpm(record)` writes it with no layout, every element as meico writes
+a new one of its kind.
 
 ## The shape of a document
 
 ```
 MpmRecord
+├── MetadataRecord        metadata     — its authors, comments and related resources, or null
 └── PerformanceRecord[]   performances — performancesOf(record) / renderedPerformancesOf(record)
     ├── GlobalRecord       global       — view.global
     │   ├── HeaderRecord   header       — the style collections: what "forte" and "Allegro" mean

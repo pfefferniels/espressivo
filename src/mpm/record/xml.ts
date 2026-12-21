@@ -2,11 +2,12 @@
  * The XML adapter of the MPM record: {@link readMpm} reads text into a record and its layout,
  * {@link writeMpm} writes a record through a layout.
  *
- * The record holds every attribute the schema models, as a value. The layout holds the rest of
- * the document, each piece where the document puts it: every element's name and namespace, the
- * elements and attributes the record does not model, and the text between elements. Neither
- * holds a value's spelling or an element's attribute order: `writeMpm` writes each field in its
- * codec's spelling (`writtenText`), after the element's unmodelled attributes, in table order.
+ * The record holds every attribute the schema models, as a value, and the text of each element
+ * whose value is its text (`Schema.text`). The layout holds the rest of the document, each piece
+ * where the document puts it: every element's name and namespace, the elements and attributes the
+ * record does not model, and the text between elements. Neither holds a value's spelling or an
+ * element's attribute order: `writeMpm` writes each field in its codec's spelling
+ * (`writtenText`), after the element's unmodelled attributes, in table order.
  *
  * Which elements the record models, and under which key, is the schema table of `schema.ts`.
  * Reading and writing both walk it, so the two cannot disagree on what a node is. Reading walks
@@ -14,7 +15,7 @@
  * as the layout's skeleton, written by the text writer of `xml/layout.ts`; writing fills a tree
  * parsed from it.
  */
-import { Builder, Element } from '../../xml/XomTypes.js';
+import { Builder, Element, Text } from '../../xml/XomTypes.js';
 import { attributeOf, newAttribute } from '../../xml/attributes.js';
 import {
   attributeNameOf,
@@ -30,6 +31,7 @@ import {
   childElementsOf,
   laidOutText,
   layOutDocument,
+  leadingTextOf,
   localNameOf,
   namespaceOf,
   parseLaidOut,
@@ -130,15 +132,17 @@ interface Reading {
   readonly taken: Map<NodeRef, Set<string>> | null;
   /** Per node, the modelled attributes read under a name other than their row's own. */
   readonly names: Map<NodeRef, Map<string, AttributeName>> | null;
+  /** The nodes whose text, their element's text before its first element child, a field holds. */
+  readonly texts: Set<NodeRef> | null;
 }
 
 /** A read that keeps no layout. */
-const UNPLACED: Reading = { refOf: new Map(), taken: null, names: null };
+const UNPLACED: Reading = { refOf: new Map(), taken: null, names: null, texts: null };
 
 /**
  * The record node `element` reads as under `schema`. Where `reading` keeps a layout, the
  * attributes a field is read from are kept in it, with the name of each read under a name other
- * than the one the row writes. O(subtree).
+ * than the one the row writes, and the node where a field holds its element's text. O(subtree).
  */
 function readNode(element: DomElement, schema: Schema, reading: Reading): NodeProperties {
   const ref = reading.refOf.get(element) ?? null;
@@ -161,6 +165,10 @@ function readNode(element: DomElement, schema: Schema, reading: Reading): NodePr
     const named = names.get(ref);
     if (named === undefined) names.set(ref, new Map([[row.name, attributeNameOf(attribute)]]));
     else named.set(row.name, attributeNameOf(attribute));
+  }
+  if (schema.text !== undefined) {
+    node[schema.text] = leadingTextOf(element);
+    if (ref !== null) reading.texts?.add(ref);
   }
   for (const slot of schema.slots) {
     const children = slotElements(element, slot).map(([child, childSchema]) =>
@@ -273,15 +281,19 @@ export function readMpm(text: string): Result<MpmRead, MpmReadError> {
   const root = parsed.value;
   const names = new Map<NodeRef, Map<string, AttributeName>>();
   const taken = new Map<NodeRef, Set<string>>();
+  const texts = new Set<NodeRef>();
   const refOf = new Map(documentOrder(root).map((element, index) => [element, nodeRef(index)]));
-  const record = readRoot(root, { refOf, taken, names });
+  const record = readRoot(root, { refOf, taken, names, texts });
   const slots = new Map<NodeRef, SlotRefs>();
   slotRefsByRef(record as unknown as NodeProperties, slots);
   // The document laid out in the order `refOf` numbers it, so that an element's index is its ref.
   const skeleton = laidOutText(
-    layOutDocument(root, (index, attribute) => {
-      const read = taken.get(nodeRef(index));
-      return read === undefined || !read.has(attribute.qualifiedName);
+    layOutDocument(root, {
+      attribute: (index, attribute) => {
+        const read = taken.get(nodeRef(index));
+        return read === undefined || !read.has(attribute.qualifiedName);
+      },
+      leadingText: (index) => !texts.has(nodeRef(index)),
     }),
     0,
     '',
@@ -407,7 +419,7 @@ function numberOrThrow(order: readonly (number | null)[], position: number): num
 
 /**
  * Append every field `node` holds to the laid-out `element`, in table order, each under the
- * name it was read under. O(fields × attributes).
+ * name it was read under, and put its text first in it. O(fields × attributes).
  */
 function writeFields(element: Element, schema: Schema, node: NodeProperties, fill: Fill): void {
   const names = node.ref === null ? undefined : fill.layout.names.get(node.ref);
@@ -416,6 +428,19 @@ function writeFields(element: Element, schema: Schema, node: NodeProperties, fil
     if (text === undefined) continue;
     putField(element, row.name, names?.get(row.name), text);
   }
+  writeText(element, schema, node);
+}
+
+/**
+ * Put the text `node` holds, where its kind has one, first in `element`: in a laid-out element,
+ * where the text the layout left out of it stood; in a new one, before its children. Nothing for
+ * an empty text. O(text).
+ */
+function writeText(element: Element, schema: Schema, node: NodeProperties): void {
+  if (schema.text === undefined) return;
+  // Sound: a schema's text key holds a string (`document.ts`).
+  const text = node[schema.text] as string;
+  if (text !== '') element.insertChild(new Text(text), 0);
 }
 
 /** A new element for `node`, as meico writes a new element of its kind. O(subtree). */
@@ -428,47 +453,72 @@ function createElement(node: NodeProperties, schema: Schema, fill: Fill): Elemen
     const text = encodeField(row.codec, value as never);
     if (text !== undefined) element.addAttribute(newAttribute(row.name, text));
   }
+  writeText(element, schema, node);
   writeSlots(element, schema, node, fill);
   return element;
 }
 
 /**
- * Bring the children of `element` in each slot of `schema` to what `node` holds: of the children
- * the slot held as read, a longest run the record keeps in the document's order keeps its places,
- * and every other child, a new one included, is put right before its record successor, or last
- * in `element` where it has none, as `writeMsm` places one. A slot's children are placed from its
- * last, so each successor is in place before the child put before it. O(subtree + n log n) for
- * a slot of n children.
+ * Bring the children of `element` in each slot of `schema` to what `node` holds
+ * ({@link writeSlot}). The slots that lead are written after the others, so that the first element
+ * of the later slots, which a leading slot's new node goes right before, is in its place.
+ * O(subtree + n log n) for a slot of n children.
  */
 function writeSlots(element: Element, schema: Schema, node: NodeProperties, fill: Fill): void {
-  for (const slot of schema.slots) {
-    const laidOut = new Map(
-      (node.ref === null ? [] : laidOutRefs(fill, node.ref, slot.key)).map(
-        (ref, index) => [ref, index] as const,
-      ),
+  const firsts = schema.slots
+    .filter((slot) => slot.leads !== true)
+    .map((slot) => writeSlot(element, slot, node, fill, null));
+  schema.slots
+    .filter((slot) => slot.leads === true)
+    .reduceRight<Element | null>(
+      (after, slot) => writeSlot(element, slot, node, fill, after),
+      firsts.find((first) => first !== null) ?? null,
     );
-    const children = slotNodes(node, slot);
-    const kept = longestIncreasingRun(
-      children.map((child) => (child.ref === null ? null : (laidOut.get(child.ref) ?? null))),
-    );
-    let successor: Element | null = null;
-    for (const [position, child] of [...children.entries()].reverse()) {
-      const childSchema = schemaOf(child);
-      let childElement: Element;
-      if (child.ref === null) {
-        childElement = createElement(child, childSchema, fill);
+}
+
+/**
+ * Bring the children of `element` in `slot` to what `node` holds: of the children the slot held
+ * as read, a longest run the record keeps in the document's order keeps its places, and every
+ * other child, a new one included, is put right before its record successor, or, where it has
+ * none, right before `after`, or last in `element` where `after` is null, as `writeMsm` places
+ * one. The children are placed from the last, so each successor is in place before the child put
+ * before it. Returns the element of the slot's first child; `after` where the slot holds none.
+ * O(subtree + n log n) for n children.
+ */
+function writeSlot(
+  element: Element,
+  slot: Slot,
+  node: NodeProperties,
+  fill: Fill,
+  after: Element | null,
+): Element | null {
+  const laidOut = new Map(
+    (node.ref === null ? [] : laidOutRefs(fill, node.ref, slot.key)).map(
+      (ref, index) => [ref, index] as const,
+    ),
+  );
+  const children = slotNodes(node, slot);
+  const kept = longestIncreasingRun(
+    children.map((child) => (child.ref === null ? null : (laidOut.get(child.ref) ?? null))),
+  );
+  let successor = after;
+  for (const [position, child] of [...children.entries()].reverse()) {
+    const childSchema = schemaOf(child);
+    let childElement: Element;
+    if (child.ref === null) {
+      childElement = createElement(child, childSchema, fill);
+      insertBefore(childElement, successor, element);
+    } else {
+      childElement = elementAt(fill.order, child.ref, 'the layout of a record node');
+      if (!kept.has(position)) {
+        childElement.detach();
         insertBefore(childElement, successor, element);
-      } else {
-        childElement = elementAt(fill.order, child.ref, 'the layout of a record node');
-        if (!kept.has(position)) {
-          childElement.detach();
-          insertBefore(childElement, successor, element);
-        }
-        writeNode(childElement, childSchema, child, fill);
       }
-      successor = childElement;
+      writeNode(childElement, childSchema, child, fill);
     }
+    successor = childElement;
   }
+  return successor;
 }
 
 /** Fill the laid-out `element` and its subtree with what `node` says. O(subtree). */
@@ -483,13 +533,16 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
  *
  * Every field is written from the record, in its codec's spelling (`writtenText`), after the
  * element's unmodelled attributes and in table order, under the name it was read under; a
- * null field is no attribute. What the record does not model is written as it was read: the
- * names of the elements, their unmodelled attributes and elements, and the text between them.
+ * null field is no attribute. A node's text, an author's name or a comment, is written first in
+ * its element, escaped by `escapeTextValue`, and nothing for an empty one. What the record does
+ * not model is written as it was read: the names of the elements, their unmodelled attributes and
+ * elements, and the text between them.
  * A node removed from the record removes its element, and only it, as meico's `removeChild`
  * does; a node with no ref is written as meico writes a new element of its kind, attributes in
  * table order with each row's `writeDefault` for a null field and no whitespace, right before
  * its record successor in its slot, or last in its container where it has none, as meico appends
- * a part, a map or a style collection. A laid-out node the record moves is moved likewise; of
+ * a part, a map or a style collection; a new `<metadata>`, whose slot leads, right before the
+ * first performance where there is one. A laid-out node the record moves is moved likewise; of
  * the nodes a slot held as read, a longest run the record keeps in the document's order stays in
  * place, so a node moved alone is the only element that moves.
  *
@@ -501,8 +554,9 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
  * the element of one it removes, as a map nested in an entry of another is. A new distribution
  * carries only the fields of its own family's table.
  * Postcondition: read again, the text reads as `record`, refs aside, where each field holds a
- * value its codec decodes from its own encoding, and a new node's null field whose row has a
- * `writeDefault` holds that default. O(text + nodes × fields).
+ * value its codec decodes from its own encoding, each text one `parsedTextValue` keeps as it is,
+ * and a new node's null field whose row has a `writeDefault` holds that default.
+ * O(text + nodes × fields).
  */
 export function writeMpm(record: MpmRecord, layout?: MpmLayout): string {
   // Sound: a record is a tree of nodes, as `writtenTree` states.

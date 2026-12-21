@@ -21,22 +21,28 @@ import {
   removeInstruction,
   replaceDef,
   replaceInstruction,
+  setMetadata,
   updatePart,
   withoutMaps,
   writeMpm,
   type ArticulationDefRecord,
   type ArticulationRecord,
+  type AuthorRecord,
   type AuthoringFault,
+  type CommentRecord,
   type DistributionRecord,
   type DynamicsRecord,
   type InstructionRecord,
   type MapRecord,
+  type MetadataChildRecord,
+  type MetadataRecord,
   type MovementRecord,
   type MpmRecord,
   type Normalized,
   type OrnamentDefRecord,
   type OrnamentRecord,
   type Place,
+  type RelatedResourcesRecord,
   type StyleDefRecord,
   type StyleSwitchRecord,
   type TempoDefRecord,
@@ -260,6 +266,15 @@ function documentOf(body: string): string {
   return `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720">${body}</performance></mpm>`;
 }
 
+/**
+ * A document whose `<metadata>` holds what the record does not model: attributes, an element
+ * child of an author, an unknown element, and the text between the children.
+ */
+const METADATA_DOCUMENT =
+  `<mpm xmlns="${NS}">\n<metadata lang="de">\n  <author number="1" role="editor">A<b/>tail</author>\n  ` +
+  '<foo/>\n  <comment>old</comment>\n  <relatedResources>\n    <resource uri="a.mei" type="mei" extra="x"/>' +
+  '</relatedResources>\n</metadata>\n<performance name="p" pulsesPerQuarter="720"/>\n</mpm>';
+
 /** What `record`, every ref of it null, reads back as from the text `writeMpm` writes of it. */
 function writtenAndRead(record: MpmRecord): MpmRecord {
   return okValue(readMpmRecord(writeMpm(record)));
@@ -286,6 +301,7 @@ describe('emptyMpm', () => {
       kind: 'mpm',
       ref: null,
       localName: 'mpm',
+      metadata: null,
       performances: [
         {
           kind: 'performance',
@@ -1168,6 +1184,206 @@ describe('removeDef', () => {
   });
 });
 
+function author(name: string, number: number | null, id: string | null = null): AuthorRecord {
+  return { kind: 'author', ref: null, name, number, id };
+}
+
+function comment(text: string, id: string | null = null): CommentRecord {
+  return { kind: 'comment', ref: null, text, id };
+}
+
+function resources(...uris: readonly string[]): RelatedResourcesRecord {
+  return {
+    kind: 'relatedResources',
+    ref: null,
+    resources: uris.map((uri) => ({ kind: 'resource', ref: null, uri, type: 'mei', id: null })),
+  };
+}
+
+function metadataOf(...children: readonly MetadataChildRecord[]): MetadataRecord {
+  return { kind: 'metadata', ref: null, children };
+}
+
+/** The metadata of the record mpm-desk's `InsertMetadata` writes, author and comment twice. */
+const DESK_METADATA = metadataOf(
+  author('Niels Pfeffer', 0),
+  comment('Rekonstruktion'),
+  resources('score.mei'),
+  author('Axel Berndt', 1, 'a1'),
+  comment('zweite Fassung', 'c1'),
+);
+
+describe('setMetadata', () => {
+  it('holds the children in the order given and writes the element before the performances', () => {
+    const record = okValue(setMetadata(okValue(addPerformance(empty(), 'q', 480)), DESK_METADATA));
+    expect(record.metadata).toEqual(DESK_METADATA);
+    const written = writeMpm(record);
+    expect(written).toBe(
+      `<mpm xmlns="${NS}"><metadata>` +
+        '<author number="0">Niels Pfeffer</author><comment>Rekonstruktion</comment>' +
+        '<relatedResources><resource uri="score.mei" type="mei" /></relatedResources>' +
+        '<author number="1" xml:id="a1">Axel Berndt</author>' +
+        '<comment xml:id="c1">zweite Fassung</comment></metadata>' +
+        '<performance name="p" pulsesPerQuarter="720"><global><header /><dated /></global></performance>' +
+        '<performance name="q" pulsesPerQuarter="480"><global><header /><dated /></global></performance>' +
+        '</mpm>',
+    );
+    expect(writtenAndRead(record)).toEqual(record);
+  });
+
+  it('shares every performance, and makes every node new where the record has no metadata', () => {
+    const { record } = read(METADATA_DOCUMENT);
+    const base = empty();
+    const copied = okValue(setMetadata(base, record.metadata));
+    expect(copied.performances).toBe(base.performances);
+    expect(copied.metadata).toEqual(refsCleared(record.metadata));
+    const replaced = okValue(setMetadata(record, DESK_METADATA));
+    expect(replaced.performances).toBe(record.performances);
+    expect(replaced.metadata?.ref).toBe(record.metadata?.ref);
+  });
+
+  it('removes the metadata where it is given null, and only it', () => {
+    const { record, layout } = read(METADATA_DOCUMENT);
+    const removed = okValue(setMetadata(record, null));
+    expect(removed.metadata).toBeNull();
+    expect(removed.performances).toBe(record.performances);
+    expect(writeMpm(removed, layout)).toBe(
+      writeMpm(record, layout).replace(/<metadata[^]*<\/metadata>/, ''),
+    );
+    expect(okValue(setMetadata(empty(), null)).metadata).toBeNull();
+  });
+
+  it('keeps the ref of a metadata read and of each child of its kind that carries one', () => {
+    const { record, layout } = read(METADATA_DOCUMENT);
+    const old = record.metadata!;
+    const [oldAuthor, oldComment, oldResources] = old.children as [
+      AuthorRecord,
+      CommentRecord,
+      RelatedResourcesRecord,
+    ];
+    const next = metadataOf(
+      { ...oldAuthor, name: 'B & C' },
+      // A comment carrying an author's ref, which no comment was read with.
+      { ...comment('new'), ref: oldAuthor.ref },
+      { ...oldResources, resources: [...oldResources.resources, resources('b.mei').resources[0]!] },
+    );
+    const replaced = okValue(setMetadata(record, next)).metadata!;
+    expect(replaced.ref).toBe(old.ref);
+    expect(replaced.children.map((child) => child.ref)).toEqual([
+      oldAuthor.ref,
+      null,
+      oldResources.ref,
+    ]);
+    expect(oldComment.ref).not.toBeNull();
+    const written = writeMpm(okValue(setMetadata(record, next)), layout);
+    // What the record does not model is written as read: the attributes, the element `<foo>`,
+    // the author's child element and the text after it, the text between the children. The new
+    // comment goes right before its successor, the old one's element and only it removed.
+    expect(written).toContain(
+      '<metadata lang="de">\n  <author role="editor" number="1">B &amp; C<b />tail</author>\n  ' +
+        '<foo />\n  \n  <comment>new</comment>' +
+        '<relatedResources>\n    <resource extra="x" uri="a.mei" type="mei" />' +
+        '<resource uri="b.mei" type="mei" /></relatedResources>\n</metadata>',
+    );
+    expect(refsCleared(read(written).record.metadata)).toEqual(refsCleared(replaced));
+  });
+
+  it('holds what each node reads back as: text line ends, a new resource as meico writes it', () => {
+    const given = metadataOf(comment('a\r\nb\rc'), {
+      kind: 'relatedResources',
+      ref: null,
+      resources: [{ kind: 'resource', ref: null, uri: null, type: ' m e\ti ', id: null }],
+    });
+    const record = okValue(setMetadata(empty(), given));
+    expect(record.metadata).toEqual(
+      metadataOf(comment('a\nb\nc'), {
+        kind: 'relatedResources',
+        ref: null,
+        resources: [{ kind: 'resource', ref: null, uri: '', type: 'mei', id: null }],
+      }),
+    );
+    expect(writtenAndRead(record)).toEqual(record);
+  });
+
+  it('writes a read type as it states it, and a read resource without a uri without one', () => {
+    const { record, layout } = read(
+      `<mpm xmlns="${NS}"><metadata><relatedResources><resource type=" m e i "/>` +
+        '</relatedResources></metadata><performance name="p"/></mpm>',
+    );
+    const kept = okValue(setMetadata(record, record.metadata));
+    expect(kept.metadata).toEqual(record.metadata);
+    expect(writeMpm(kept, layout)).toContain('<resource type=" m e i " />');
+  });
+
+  it('refuses a number that is not a finite integer', () => {
+    expect(fault(setMetadata(empty(), metadataOf(author('a', Number.NaN))))).toEqual({
+      kind: 'nonFiniteNumber',
+      element: 'author',
+      attribute: 'number',
+    });
+    expect(fault(setMetadata(empty(), metadataOf(author('a', 1.5))))).toEqual({
+      kind: 'notAnInteger',
+      element: 'author',
+      attribute: 'number',
+    });
+  });
+
+  it('refuses an empty id and one another node carries, but not one of the metadata replaced', () => {
+    expect(fault(setMetadata(empty(), metadataOf(comment('c', ''))))).toEqual({
+      kind: 'missingAttribute',
+      element: 'comment',
+      attribute: 'xml:id',
+    });
+    expect(fault(setMetadata(empty(), metadataOf(author('a', 0, 'x'), comment('c', 'x'))))).toEqual(
+      { kind: 'idTaken', id: 'x' },
+    );
+    const record = okValue(emptyMpm('p', 720, 'perf'));
+    expect(fault(setMetadata(record, metadataOf(comment('c', 'perf'))))).toEqual({
+      kind: 'idTaken',
+      id: 'perf',
+    });
+    const withIds = okValue(setMetadata(record, metadataOf(comment('c', 'c1'))));
+    expect(setMetadata(withIds, metadataOf(author('a', 0, 'c1'))).ok).toBe(true);
+    expect(fault(insertInstruction(withIds, GLOBAL, 'tempoMap', tempo('c1', 0)))).toEqual({
+      kind: 'idTaken',
+      id: 'c1',
+    });
+  });
+});
+
+describe('the metadata of a document read', () => {
+  const VULPIUS = readFileSync('tests/comparison/fixtures/vulpius-die-helle-sonn.mpm', 'utf8');
+
+  it('is written through its layout as it was read, set again or not', () => {
+    const { record, layout } = read(VULPIUS);
+    const [first, second] = record.metadata!.children as [AuthorRecord, AuthorRecord];
+    expect([first.name, first.number, second.name, second.number]).toEqual([
+      'Pablo Carra',
+      1,
+      'Axel Berndt',
+      2,
+    ]);
+    const again = okValue(setMetadata(record, record.metadata));
+    expect(writeMpm(again, layout)).toBe(writeMpm(record, layout));
+  });
+
+  it('changes only the text it is given', () => {
+    const { record, layout } = read(VULPIUS);
+    const metadata = record.metadata!;
+    const [first, ...rest] = metadata.children as [AuthorRecord, ...MetadataChildRecord[]];
+    const renamed = okValue(
+      setMetadata(record, { ...metadata, children: [{ ...first, name: 'P. Carra' }, ...rest] }),
+    );
+    const before = writeMpm(record, layout);
+    expect(writeMpm(renamed, layout)).toBe(
+      before.replace(
+        '<author number="1">Pablo Carra</author>',
+        '<author number="1">P. Carra</author>',
+      ),
+    );
+  });
+});
+
 const ALLER_AUGEN = readFileSync('tests/comparison/fixtures/aller-augen.mpm', 'utf8');
 const ALTO_ACCENT = 'mpmToolbox_fa229073-9372-4f55-9d4c-d52cc70d71ea';
 const DYNAMICS_8640 = 'mpmToolbox_3fd6662b-424f-4f87-8a50-b11a1d1e25bd';
@@ -1312,6 +1528,29 @@ describe('the worked example of docs/authoring.md', () => {
     const { record: reread, layout } = read(text);
     const changed = must(replaceInstruction(reread, 't1', tempo('t1', 0, 72)));
     expect(writeMpm(changed, layout)).toBe(text.replace('bpm="Allegro"', 'bpm="72"'));
+  });
+
+  it('sets the metadata of its metadata example, written as the comment there says', () => {
+    const record = okValue(
+      setMetadata(empty(), {
+        kind: 'metadata',
+        ref: null,
+        children: [
+          { kind: 'author', ref: null, name: 'Niels Pfeffer', number: 0, id: null },
+          { kind: 'comment', ref: null, text: 'Rekonstruktion', id: null },
+          {
+            kind: 'relatedResources',
+            ref: null,
+            resources: [{ kind: 'resource', ref: null, uri: 'score.mei', type: 'mei', id: null }],
+          },
+        ],
+      }),
+    );
+    expect(writeMpm(record)).toContain(
+      `<mpm xmlns="${NS}"><metadata><author number="0">Niels Pfeffer</author>` +
+        '<comment>Rekonstruktion</comment><relatedResources><resource uri="score.mei" type="mei" />' +
+        '</relatedResources></metadata><performance ',
+    );
   });
 });
 

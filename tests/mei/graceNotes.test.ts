@@ -440,6 +440,7 @@ describe('the pool is writable through the public API', () => {
       kind: 'mpm',
       ref: null,
       localName: 'mpm',
+      metadata: null,
       performances: [
         {
           kind: 'performance',

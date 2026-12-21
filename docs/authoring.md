@@ -5,9 +5,10 @@
 An editor that builds or changes a performance works on the MPM record
 ([`reading.md`](reading.md) describes it): the document as an immutable plain value. The
 functions this guide covers add, replace and remove its performances, parts, instructions and
-style definitions. Each is pure: it takes a record and returns a `Result`, either a new record
-or an `AuthoringFault` that says why it refused the change. `writeMpm` writes the result, through
-the layout `readMpm` returned where the record was read, or as a new document where it was built.
+style definitions, and replace its metadata. Each is pure: it takes a record and returns a
+`Result`, either a new record or an `AuthoringFault` that says why it refused the change.
+`writeMpm` writes the result, through the layout `readMpm` returned where the record was read, or
+as a new document where it was built.
 
 | Function             | What it does                                                                                  |
 | -------------------- | --------------------------------------------------------------------------------------------- |
@@ -23,6 +24,7 @@ the layout `readMpm` returned where the record was read, or as a new document wh
 | `insertDef`          | A definition, with its children, in a styleDef                                                |
 | `replaceDef`         | A definition replaced whole, by its name                                                      |
 | `removeDef`          | A definition removed, by its name                                                             |
+| `setMetadata`        | The `<metadata>` replaced whole, its children in the order given; null removes it             |
 
 ## A worked example
 
@@ -106,10 +108,10 @@ collection.
 
 **A node holds what it reads back as.** An added node holds each value as its element is written
 and read back: a new `<dynamics>`' `@curvature` clamped into `[0, 1]` as meico's writer clamps
-it, a new `<movement>`'s absent `@controller` as the `sustain` meico writes. So `readMpm` of the
-text `writeMpm` writes reads every node back as the record holds it. A value no document could
-hold is refused: a number that is not finite, a name in `@bpm` that reads as a number, a value
-whose text reads back as malformed.
+it, a new `<movement>`'s absent `@controller` as the `sustain` meico writes, an author's name with
+its line ends as XML reads them. So `readMpm` of the text `writeMpm` writes reads every node back
+as the record holds it. A value no document could hold is refused: a number that is not finite, a
+name in `@bpm` that reads as a number, a value whose text reads back as malformed.
 
 **Instructions are found by `xml:id` or by ref** (`InstructionKey`). `insertInstruction` requires
 an `xml:id` that no node of the record carries, so every node added can be found. A node read has
@@ -139,6 +141,10 @@ The first two are meico's `GenericMap.addElement` and `GenericMap.addStyleSwitch
 case: meico puts a switch dated after every entry first in its map ([PARITY.md](../PARITY.md)
 §16).
 
+A new `<metadata>` goes right before the first performance, as the schema's content model
+`metadata? performance+` puts it, and last in the root where there is none; one read stays where
+it is.
+
 ## What a replacement keeps
 
 `replaceInstruction` and `replaceDef` replace the whole node: every attribute of the replacement,
@@ -147,6 +153,44 @@ replaces, so `writeMpm` writes it through the element read: the attributes and c
 record does not model are written as they were read, and only those the record models change. A
 child of the replacement that carries the ref of a child of the node replaced, of its kind and
 element name, is written through that child's element; every other child is new.
+
+## The metadata
+
+`MpmRecord.metadata` is the document's `<metadata>`, or null. Its `children` are its authors,
+comments and lists of related resources, in document order, and `setMetadata` replaces them all
+at once:
+
+```ts
+import { setMetadata } from 'espressivo';
+
+record = must(
+  setMetadata(record, {
+    kind: 'metadata',
+    ref: null,
+    children: [
+      { kind: 'author', ref: null, name: 'Niels Pfeffer', number: 0, id: null },
+      { kind: 'comment', ref: null, text: 'Rekonstruktion', id: null },
+      {
+        kind: 'relatedResources',
+        ref: null,
+        resources: [{ kind: 'resource', ref: null, uri: 'score.mei', type: 'mei', id: null }],
+      },
+    ],
+  }),
+);
+// <metadata><author number="0">Niels Pfeffer</author><comment>Rekonstruktion</comment>
+// <relatedResources><resource uri="score.mei" type="mei" /></relatedResources></metadata>
+```
+
+An author's name and a comment's text are the text of their element before its first child
+element, written escaped (`&amp;`, `&lt;`, `&gt;`) and read unescaped. A null `number` or `id` is
+no attribute. A new resource is written as meico writes one: with both `@uri` and `@type`, the
+empty one for null, and its `@type` without whitespace.
+
+Where the record has a `<metadata>`, the new one keeps its ref, and so does each child of the new
+one that carries the ref of a child of the old one of its kind, as a replacement keeps them: an
+element or attribute of the `<metadata>` the record does not model is written as it was read. An
+`xml:id` of the metadata must be one no node outside it carries.
 
 ## The faults
 
@@ -163,7 +207,7 @@ element name, is written through that child's element; every other child is new.
 | `idTaken`            | a node of the record, or another node of the one added, carries the id                           |
 | `missingAttribute`   | an instruction's `date` or `xml:id`, a switch's `name.ref`, a definition's or performance's name |
 | `nonFiniteNumber`    | a number is NaN or infinite                                                                      |
-| `notAnInteger`       | a part's number, channel or port, or a performance's resolution, is not an integer               |
+| `notAnInteger`       | a part's number, channel or port, an author's number or a performance's resolution is fractional |
 | `notPositive`        | a performance's resolution is not above 0                                                        |
 | `nameReadsAsNumber`  | a name in `@bpm`, `@volume` or `@transition.to` reads as a number                                |
 | `unreadableValue`    | a value is written as a text that reads back as malformed                                        |

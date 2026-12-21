@@ -9,6 +9,9 @@ import {
   Elements,
   ParsingException,
   ValidityException,
+  escapeTextValue,
+  parseDocument,
+  parsedTextValue,
 } from '../../src/xml/XomTypes.js';
 
 describe('Attribute', () => {
@@ -89,6 +92,24 @@ describe('Text', () => {
     expect(c.getValue()).toBe('data');
     t.setValue('changed');
     expect(c.getValue()).toBe('data');
+  });
+});
+
+describe('parsedTextValue', () => {
+  it('is what the parser reads back from every text written as text', () => {
+    const texts = [
+      ...Array.from({ length: 0x10000 }, (_, code) => `a${String.fromCharCode(code)}b`),
+      ...['\r\n', '\r\u0085', '\r\r', '\n\r', '\r\n\n', '\u2028\u2029'].map((ends) => `a${ends}b`),
+      '\r',
+      '\ud83c\udfbb',
+      '',
+    ];
+    const { root } = parseDocument(
+      `<r>${texts.map((text) => `<t>${escapeTextValue(text)}</t>`).join('')}</r>`,
+    );
+    const read = Array.from(root.childNodes, (t) => t.textContent ?? '');
+    expect(read).toEqual(texts.map(parsedTextValue));
+    expect(parsedTextValue('a\r\nb\u2028c')).toBe('a\nb\nc');
   });
 });
 

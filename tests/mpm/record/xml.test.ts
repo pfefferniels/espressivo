@@ -3,9 +3,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readMpm, readMpmRecord, writeMpm, type MpmRead } from '../../../src/mpm/record/xml.js';
 import type {
+  AuthorRecord,
+  CommentRecord,
   DynamicsRecord,
   InstructionRecord,
   MapRecord,
+  MetadataRecord,
   MpmRecord,
   OrnamentRecord,
   PartRecord,
@@ -196,6 +199,45 @@ describe('readMpm', () => {
     expect(first!.ref).not.toBeNull();
     expect(second!.ref).not.toBeNull();
     expect(first!.ref).not.toBe(second!.ref);
+  });
+
+  it('reads the first metadata, its known children in document order, each text unescaped', () => {
+    const { record } = read(
+      `<mpm xmlns="${NS}"><performance name="p"/><metadata>` +
+        '<comment>A &amp; B &lt;C&gt;</comment><foo/><author number="2" xml:id="a">X</author>' +
+        '<relatedResources><resource uri="u" type="t"/><bar/><resource/></relatedResources>' +
+        '<comment/></metadata><metadata><author>second</author></metadata></mpm>',
+    );
+    expect(refsCleared(record.metadata)).toEqual({
+      kind: 'metadata',
+      ref: null,
+      children: [
+        { kind: 'comment', ref: null, text: 'A & B <C>', id: null },
+        { kind: 'author', ref: null, name: 'X', number: 2, id: 'a' },
+        {
+          kind: 'relatedResources',
+          ref: null,
+          resources: [
+            { kind: 'resource', ref: null, uri: 'u', type: 't', id: null },
+            { kind: 'resource', ref: null, uri: null, type: null, id: null },
+          ],
+        },
+        { kind: 'comment', ref: null, text: '', id: null },
+      ],
+    });
+    expect(read(`<mpm xmlns="${NS}"><performance/></mpm>`).record.metadata).toBeNull();
+  });
+
+  it('reads a text from before the first child element, the texts around a comment as one', () => {
+    const text =
+      `<mpm xmlns="${NS}"><metadata><author>Niels<!-- x --> Pfeffer<![CDATA[ cdata]]><i>it</i>` +
+      'tail</author><comment>\n  two\n  lines\n</comment></metadata></mpm>';
+    const { record, layout } = read(text);
+    const [author, comment] = record.metadata!.children as [AuthorRecord, CommentRecord];
+    expect(author.name).toBe('Niels Pfeffer');
+    expect(comment.text).toBe('\n  two\n  lines\n');
+    // The layout leaves out comments and CDATA sections, so the text is written as it reads.
+    expect(writeMpm(record, layout)).toContain('<author>Niels Pfeffer<i>it</i>tail</author>');
   });
 });
 
@@ -458,7 +500,84 @@ describe('writeMpm', () => {
     const [rereadFirst] = entriesOf(read(written).record) as [TempoRecord];
     expect(rereadFirst).toMatchObject({ bpm: 96, date: 0, beatLength: 0.25, id: 't1' });
   });
+
+  it('writes a text once, first in its element, escaped', () => {
+    const text =
+      `<mpm xmlns="${NS}"><metadata><author>A &amp; B<b/>tail</author><comment>c</comment>` +
+      '</metadata></mpm>';
+    const { record, layout } = read(text);
+    expect(writeMpm(record, layout)).toBe(
+      `<mpm xmlns="${NS}"><metadata><author>A &amp; B<b />tail</author><comment>c</comment>` +
+        '</metadata></mpm>',
+    );
+    const [author, comment] = record.metadata!.children as [AuthorRecord, CommentRecord];
+    const changed: MpmRecord = {
+      ...record,
+      metadata: {
+        ...record.metadata!,
+        children: [
+          { ...author, name: '<x> & "y"' },
+          { ...comment, text: '' },
+        ],
+      },
+    };
+    const written = writeMpm(changed, layout);
+    expect(written).toBe(
+      `<mpm xmlns="${NS}"><metadata><author>&lt;x&gt; &amp; "y"<b />tail</author><comment />` +
+        '</metadata></mpm>',
+    );
+    expect(read(written).record.metadata!.children[0]).toMatchObject({ name: '<x> & "y"' });
+  });
+
+  it.each([
+    ['in a document read without one', [0]],
+    ['in a document whose performances the record reorders', [1, 0]],
+  ])('writes a new metadata right before the first performance %s', (_, order) => {
+    const text = `<mpm xmlns="${NS}">\n  <performance name="a"/>\n  <performance name="b"/>\n</mpm>`;
+    const { record, layout } = read(text);
+    const performances = order.map((index) => record.performances[index]!);
+    const edited: MpmRecord = { ...record, metadata: METADATA, performances };
+    const written = writeMpm(edited, layout);
+    const first = order[0] === 0 ? 'a' : 'b';
+    expect(written).toContain(
+      `<mpm xmlns="${NS}">\n  <metadata><author>N</author></metadata><performance name="${first}" />`,
+    );
+    expect(read(written).record.metadata).toEqual({
+      ...METADATA,
+      ref: 1,
+      children: [{ ...METADATA.children[0]!, ref: 2 }],
+    });
+  });
+
+  it('writes a new metadata last in a root that holds no performance', () => {
+    const { record, layout } = read(`<mpm xmlns="${NS}"><foo/></mpm>`);
+    expect(writeMpm({ ...record, metadata: METADATA }, layout)).toBe(
+      `<mpm xmlns="${NS}"><foo /><metadata><author>N</author></metadata></mpm>`,
+    );
+  });
+
+  it('keeps a metadata read in its place, after the performances too', () => {
+    const text = `<mpm xmlns="${NS}"><performance name="a"/><metadata/></mpm>`;
+    const { record, layout } = read(text);
+    const edited: MpmRecord = {
+      ...record,
+      metadata: { ...record.metadata!, children: METADATA.children },
+      performances: [...record.performances, { ...record.performances[0]!, ref: null }],
+    };
+    // The new performance goes last in the root, as one with no successor in its slot goes.
+    expect(writeMpm(edited, layout)).toBe(
+      `<mpm xmlns="${NS}"><performance name="a" /><metadata><author>N</author></metadata>` +
+        '<performance name="a" /></mpm>',
+    );
+  });
 });
+
+/** A metadata holding one author, every node new. */
+const METADATA: MetadataRecord = {
+  kind: 'metadata',
+  ref: null,
+  children: [{ kind: 'author', ref: null, name: 'N', number: null, id: null }],
+};
 
 /**
  * `value` as a new document's record reads back: every null field of a node whose row has a
@@ -525,6 +644,7 @@ describe('writeMpm with no layout', () => {
       kind: 'mpm',
       ref: null,
       localName: 'mpm',
+      metadata: null,
       performances: [AUTHORED],
     };
     expect(writeMpm(record)).toBe(
@@ -546,6 +666,7 @@ describe('writeMpm with no layout', () => {
         kind: 'mpm',
         ref: null,
         localName: 'mpm',
+        metadata: null,
         performances: [
           {
             ...AUTHORED,
