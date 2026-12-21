@@ -16,14 +16,14 @@ export interface AlignmentMove {
 }
 
 /** One move of a path, by its index in the move set, and the cell it ends at. */
-export interface PathStep {
+interface PathStep {
   readonly move: number;
   readonly i: number;
   readonly j: number;
 }
 
 /** What {@link leastCostMonotonePath} chose: the cost at `(n, m)` and the moves that reach it. */
-export interface MonotonePath {
+interface MonotonePath {
   /** The chosen path's cost at `(n, m)`: +Infinity where `choose` took no move there. */
   readonly cost: number;
   /**

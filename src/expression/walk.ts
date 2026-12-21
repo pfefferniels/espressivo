@@ -125,7 +125,7 @@ export function instructionsOf<K extends InstructionKind>(
 type DefKind = Exclude<DefRecord['kind'], 'unmodelled'>;
 
 /** One def inside a `<styleDef>`, with the label its sites are reported under. */
-export interface DefSite<D extends DefRecord = DefRecord> {
+interface DefSite<D extends DefRecord = DefRecord> {
   readonly environment: EnvironmentView;
   readonly styleDef: StyleDefRecord;
   readonly def: D;

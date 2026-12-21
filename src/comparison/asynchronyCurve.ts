@@ -43,14 +43,14 @@ import type { OrderedMapView } from './mapView.js';
 import { coveringSegmentAt } from './segments.js';
 
 /** One constant-offset span. `offset` is `⊥` where the renderer would emit NaN. */
-export interface AsynchronySegment {
+interface AsynchronySegment {
   readonly startTicks: number;
   readonly endTicks: number;
   /** Milliseconds. `⊥` for a `<asynchrony>` with no usable `@milliseconds.offset`. */
   readonly offset: Valued<number>;
 }
 
-export interface AsynchronyCurveNote {
+interface AsynchronyCurveNote {
   readonly kind: 'renderer-error';
   readonly dateTicks: number;
   readonly detail: string;

@@ -22,7 +22,7 @@ import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, type CanonicalPair } from './decomposition.js';
 
 /** `d_asynchrony` in JND·quarters, cell by cell, each cell at the capped local metric. */
-export interface AsynchronyDistance extends CurveDistance {
+interface AsynchronyDistance extends CurveDistance {
   readonly jnd: number;
 }
 

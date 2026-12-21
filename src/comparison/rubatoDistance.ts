@@ -100,7 +100,7 @@ export function rubatoCriticalPointTicks(
 }
 
 /** `d_rubato` in JND·quarters, cell by cell, capped at `2·δ_row`. */
-export interface RubatoDistance extends CurveDistance {
+interface RubatoDistance extends CurveDistance {
   readonly jnd: number;
 }
 

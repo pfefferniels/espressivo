@@ -51,7 +51,7 @@ import { comparisonRowFor } from './registry.js';
 /** `DEFAULT_VELOCITY` (`render/velocity.ts`): the pin for notes with no dynamics in force. */
 export const NEUTRAL_VELOCITY = 100;
 
-export type DynamicsSegment =
+type DynamicsSegment =
   | {
       readonly kind: 'constant';
       readonly startTicks: number;
@@ -69,7 +69,7 @@ export type DynamicsSegment =
       readonly x2: number;
     };
 
-export interface DynamicsCurveNote {
+interface DynamicsCurveNote {
   readonly kind:
     | 'renderer-default-level'
     | 'inert-transition'

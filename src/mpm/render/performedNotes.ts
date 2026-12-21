@@ -13,7 +13,7 @@ import { entryText } from '../../msm/record/xml.js';
  * The attributes of an entry the render passes write, each null where the entry does not carry
  * it. The keys are the slots of {@link Slot}.
  */
-export interface PerformedValues {
+interface PerformedValues {
   /** `date.perf`, in ticks: the performed onset. */
   readonly datePerf: number | null;
   /** `duration.perf`, in ticks. */

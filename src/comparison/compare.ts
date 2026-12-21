@@ -224,7 +224,7 @@ export const SUSPECT_LENGTH_RATIO = 0.8;
  * cap allows is honoured as far as the cap and then coarsened, with a `grid-truncated` note
  * saying so and naming both steps.
  */
-export const PROFILE_MAX_POINTS = 4096;
+const PROFILE_MAX_POINTS = 4096;
 
 // ---------------------------------------------------------------------------
 // Options
@@ -263,7 +263,7 @@ export type PairCompareOptions = Omit<
 >;
 
 /** Each side of a pair read at the scale factor the pair places it at. */
-export interface PairReadings {
+interface PairReadings {
   readonly a: DocumentReading;
   readonly b: DocumentReading;
 }
@@ -304,7 +304,7 @@ export function pairTimeSignatureSource(
  * Each side of `pair` read at its own scale factor, over exactly the scopes {@link scopeSides}
  * evaluates. O(Σ entries of those scopes' maps), the readers' cost.
  */
-export function readPair(pair: ComparisonPair, msm: ComparisonMsm | null): PairReadings {
+function readPair(pair: ComparisonPair, msm: ComparisonMsm | null): PairReadings {
   const source = pairTimeSignatureSource(pair, msm);
   const { sides } = scopeSides(pair, msm);
   return {
@@ -699,7 +699,7 @@ function lengthRatioOf(x: number, y: number): number {
 }
 
 /** Which document decided how many scopes the per-part sum runs over. */
-export type ScopeRule = 'msm' | 'mpm' | 'global';
+type ScopeRule = 'msm' | 'mpm' | 'global';
 
 /**
  * The scope pairs to evaluate, and what drove the count.

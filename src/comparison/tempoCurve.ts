@@ -69,7 +69,7 @@ export type TempoSegment =
     };
 
 /** One reportable event the curve reader met. */
-export interface TempoCurveNote {
+interface TempoCurveNote {
   readonly kind: 'renderer-skip' | 'renderer-default-level' | 'inert-transition';
   readonly dateTicks: number;
   readonly detail: string;
@@ -370,7 +370,7 @@ export function quarterBpmAt(curve: TempoCurve, ticks: number): number {
  * `qbpm(t)` by `segment`'s own interpolation, clamped to its endpoints outside its span; a span
  * without a positive finite length reads `qbpm0`, and `null` the no-tempo default. O(1).
  */
-export function quarterBpmOn(segment: TempoSegment | null, ticks: number): number {
+function quarterBpmOn(segment: TempoSegment | null, ticks: number): number {
   if (segment === null) return NO_TEMPO_QUARTER_BPM;
   if (segment.kind === 'constant') return segment.qbpm;
 

@@ -91,7 +91,7 @@ export interface AlignmentCost<T> {
 export const DEFAULT_LAMBDA_DATE = 16;
 
 /** One matched pair, by index into the two input lists. */
-export interface AlignedPair {
+interface AlignedPair {
   readonly a: number;
   readonly b: number;
 }
@@ -104,7 +104,7 @@ export interface AlignedPair {
  * optimum taken apart this way: an event's mass has to land in the column of the segment it
  * falls in, which a scalar total cannot say.
  */
-export interface EventCharge {
+interface EventCharge {
   readonly kind: 'matched' | 'unmatched-a' | 'unmatched-b';
   /** Index into the `a` list, or null for a drop from `b`. */
   readonly a: number | null;

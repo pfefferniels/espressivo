@@ -78,7 +78,7 @@ export type TimeSignatureSource = 'msm' | 'renderer-default';
  * `@transition.to` falls back to `@transition.from` — so a bare `<accentuation beat value>`
  * is a flat segment at `value` rather than a ramp to zero.
  */
-export interface PatternPoint {
+interface PatternPoint {
   readonly beat: number;
   readonly value: number;
   readonly transitionFrom: number;
@@ -93,7 +93,7 @@ export interface AccentuationPattern {
 }
 
 /** One `<accentuationPattern>` instruction's governed span. */
-export interface AccentuationSegment {
+interface AccentuationSegment {
   readonly startTicks: number;
   readonly endTicks: number;
   readonly scale: number;
@@ -103,7 +103,7 @@ export interface AccentuationSegment {
   readonly pattern: Valued<AccentuationPattern>;
 }
 
-export interface AccentuationCurveNote {
+interface AccentuationCurveNote {
   readonly kind: 'renderer-error' | 'renderer-skip';
   readonly dateTicks: number;
   readonly detail: string;

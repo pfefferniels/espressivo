@@ -51,7 +51,7 @@ export function isIndexed(entry: MsmEntryRecord): boolean {
 }
 
 /** An entry a map indexes, and the key it is indexed under. */
-export interface KeyedEntry {
+interface KeyedEntry {
   /** `parseFloat` of `@date`. */
   readonly key: number;
   readonly entry: MsmEntryRecord;
@@ -89,7 +89,7 @@ function addKeyed(keyed: KeyedEntry[], entry: MsmEntryRecord): void {
 }
 
 /** A map the render makes, built as `GenericMap` builds one an element at a time. */
-export interface MadeMap {
+interface MadeMap {
   /**
    * Add `entry`, which carries `@date`, where `GenericMap.addElement` puts it: after the last
    * entry keyed at or before it. O(entries keyed after it).

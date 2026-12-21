@@ -73,7 +73,7 @@ export interface TemporalValue {
  * document did not state. `domain: null` is the domain saying "there is nothing here"
  * (RULE N1) and obliges the caller to apply the domain fallback chain.
  */
-export interface UnresolvedTemporalValue {
+interface UnresolvedTemporalValue {
   readonly value: number;
   readonly domain: TemporalDomain | null;
 }

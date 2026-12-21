@@ -83,7 +83,7 @@ export const SELECTABLE_IMPRECISION_MAPS: readonly string[] = [
 ];
 
 /** One id that named an element the table maps to at least one dimension. */
-export interface ResolvedSelection {
+interface ResolvedSelection {
   readonly id: string;
   /** The local name of the element the id was found on. */
   readonly element: string;
@@ -102,7 +102,7 @@ export interface ResolvedSelection {
  * `<style>` switch, a `<styleDef>`'s def, a `<measurement>`, a distribution in the inert tuning
  * domain.
  */
-export interface SelectionOffender {
+interface SelectionOffender {
   readonly id: string;
   readonly kind: 'unresolved' | 'unmappable';
   /** The local name found, or null when nothing carried the id. */

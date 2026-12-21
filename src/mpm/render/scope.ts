@@ -23,7 +23,7 @@ import { ornamentDefinitionOf, type OrnamentDefinition } from '../record/ornamen
 import { findStyleDef, type EnvironmentView } from '../record/view.js';
 
 /** The definition each kind of style holds, by the kind's name. */
-export interface DefinitionOfKind {
+interface DefinitionOfKind {
   readonly articulation: ArticulationModifiers;
   readonly rubato: RubatoDefinition;
   readonly metricalAccentuation: AccentuationPattern;
@@ -31,7 +31,7 @@ export interface DefinitionOfKind {
 }
 
 /** A kind of style whose definitions the renderer reads beyond a level's value. */
-export type DefinitionKind = keyof DefinitionOfKind;
+type DefinitionKind = keyof DefinitionOfKind;
 
 /** The definitions of one style, by name. */
 export type Definitions<K extends DefinitionKind> = ReadonlyMap<string, DefinitionOfKind[K]>;

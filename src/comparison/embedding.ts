@@ -54,7 +54,7 @@ import { pairwise } from '../prelude/index.js';
 import { elementAt } from '../prelude/seq.js';
 
 /** A symmetric matrix in the layout: `n` rows of `n`, row-major, `m[i*n + j]`. */
-export interface SquareMatrix {
+interface SquareMatrix {
   readonly n: number;
   readonly values: readonly number[];
 }
@@ -70,7 +70,7 @@ function cell(values: readonly number[], index: number): number {
   return elementAt(values, index, 'a flat N² matrix buffer');
 }
 
-export interface Embedding {
+interface Embedding {
   /** `N × axes`, row-major. */
   readonly coordinates: readonly number[];
   /**

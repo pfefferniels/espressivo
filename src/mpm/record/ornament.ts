@@ -105,7 +105,7 @@ export function noteOrderTextOf(ornament: OrnamentRecord): string | null {
 }
 
 /** The repeat count of an `<ornament>` without `@repetitions`: its schema default. */
-export const ABSENT_REPETITIONS = 0;
+const ABSENT_REPETITIONS = 0;
 
 /**
  * `@repetitions` as the renderer reads it: {@link ABSENT_REPETITIONS} where absent, and 0, reported
@@ -149,10 +149,7 @@ const DEFAULT_PITCH_SPEC: OrnamentPitchSpec = { kind: 'chromatic', value: 0.0 };
  * `@interval.diatonic` it carries is no finite number under Java's reading; a note stating
  * more than one is reported and read by the first. O(text).
  */
-export function poolNoteOf(
-  note: PoolNoteRecord,
-  report: Report = discard,
-): OrnamentPoolNote | null {
+function poolNoteOf(note: PoolNoteRecord, report: Report = discard): OrnamentPoolNote | null {
   if (note.id === null) {
     report(
       `ornament pool note ${elementTextOf(note)} has no xml:id and cannot be referenced from note.order; the note is skipped.`,
@@ -186,7 +183,7 @@ export function poolOf(
 }
 
 /** True where `note` joins the pool the renderer reads ({@link poolNoteOf}). O(text). */
-export function isUsablePoolNote(note: PoolNoteRecord): boolean {
+function isUsablePoolNote(note: PoolNoteRecord): boolean {
   return poolNoteOf(note) !== null;
 }
 
@@ -333,7 +330,7 @@ export function performedFrameOf(
 }
 
 /** `@noteoff.shift`: `true` and `monophonic` as named, anything else, absence included, false. */
-export function noteOffShiftOf(spread: TemporalSpreadRecord): NoteOffShift {
+function noteOffShiftOf(spread: TemporalSpreadRecord): NoteOffShift {
   switch (spread.noteoffShift) {
     case 'true':
       return NoteOffShift.True;
@@ -368,7 +365,7 @@ function alignmentOf(
  * from its `<ornamentDef>`: the alignment it names, or null where absent or where it names none,
  * which is reported to `report`. O(text).
  */
-export function spreadAlignmentOf(
+function spreadAlignmentOf(
   spread: TemporalSpreadRecord,
   report: Report = discard,
 ): OrnamentAlignment | null {

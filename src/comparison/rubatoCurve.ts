@@ -117,7 +117,7 @@ export interface RubatoSegment {
   readonly poisonedEndTicks: number | null;
 }
 
-export interface RubatoCurveNote {
+interface RubatoCurveNote {
   readonly kind: 'renderer-skip' | 'grid-truncated' | 'renderer-error';
   readonly dateTicks: number;
   readonly detail: string;

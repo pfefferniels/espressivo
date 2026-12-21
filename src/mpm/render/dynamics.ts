@@ -97,7 +97,7 @@ export function readDynamicsInstructions(map: MapRecord, scope: RenderScope): Dy
  * one whose instruction asks for `@subNoteDynamics` and is not the map's last entry.
  * O(entries).
  */
-export function dynamicsSpansOf(
+function dynamicsSpansOf(
   instructions: DynamicsInstructions,
   report: Report,
 ): readonly DynamicsSpan[] {

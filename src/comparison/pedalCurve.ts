@@ -96,7 +96,7 @@ export const PEDAL_NEUTRAL_POSITION = 0;
 /** `data/movement.ts` — 0.4, and deliberately not `<dynamics>`'s 0.0. */
 export const DEFAULT_MOVEMENT_CURVATURE = 0.4;
 /** `data/movement.ts`. */
-export const DEFAULT_MOVEMENT_PROTRACTION = 0;
+const DEFAULT_MOVEMENT_PROTRACTION = 0;
 
 /** The renderer's own sentinel for "no next movement" (`GenericMap.nextDateOfType`). */
 export const UNBOUNDED_END_TICKS = Number.MAX_VALUE;
@@ -105,10 +105,10 @@ export const UNBOUNDED_END_TICKS = Number.MAX_VALUE;
 export const DEFAULT_CONTROLLER = 'sustain';
 
 /** The two controller names `Msm.parsePositionMap` knows; everything else is CC 0. */
-export const MAPPED_CONTROLLERS: readonly string[] = ['sustain', 'soft'];
+const MAPPED_CONTROLLERS: readonly string[] = ['sustain', 'soft'];
 
 /** What a span performs, once the reader has resolved it. */
-export type PedalShape =
+type PedalShape =
   | { readonly kind: 'constant'; readonly position: number }
   | {
       readonly kind: 'bezier';
@@ -120,7 +120,7 @@ export type PedalShape =
     };
 
 /** Where a segment came from — which is what makes the hold rule auditable. */
-export type PedalSegmentSource =
+type PedalSegmentSource =
   /** A rendered `<movement>`: its own span. */
   | 'movement'
   /** No event was emitted here; the last one holds. */
@@ -128,7 +128,7 @@ export type PedalSegmentSource =
   /** Before the first event of the map: the pedal has never been pressed. */
   | 'lead-in';
 
-export interface PedalSegment {
+interface PedalSegment {
   readonly startTicks: number;
   readonly endTicks: number;
   readonly controller: string;
@@ -137,7 +137,7 @@ export interface PedalSegment {
   readonly shape: Valued<PedalShape>;
 }
 
-export interface PedalCurveNote {
+interface PedalCurveNote {
   readonly kind:
     | 'renderer-error'
     | 'renderer-skip'

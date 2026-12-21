@@ -85,10 +85,10 @@ export type ExaggerationFactors = Partial<Readonly<Record<ExpressionDimension, n
  * cliff. The applier never branches on it; it is reported so that a caller sampling `s` knows
  * which rows are a reliable dial.
  */
-export type P5rVerdict = 'holds' | 'saturates' | 'non-monotone' | 'cliff';
+type P5rVerdict = 'holds' | 'saturates' | 'non-monotone' | 'cliff';
 
 /** Where a row's attribute physically lives. */
-export interface RegistrySite {
+interface RegistrySite {
   /** `instruction` = a child of a map; `def` = a child of (or under) a `<styleDef>`. */
   readonly kind: 'instruction' | 'def';
   /** The map's local name, or the style collection's — whichever contains the element. */
@@ -97,7 +97,7 @@ export interface RegistrySite {
 }
 
 /** `instruction`, `def`, or `both` — the "site discipline" column, derived from the sites. */
-export type SiteKinds = 'instruction' | 'def' | 'both';
+type SiteKinds = 'instruction' | 'def' | 'both';
 
 /**
  * A row's scale space with everything that is known statically bound.

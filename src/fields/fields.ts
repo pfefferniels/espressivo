@@ -94,7 +94,7 @@ export function writtenText<V>(codec: AttributeCodec<V>, field: Field<V>): strin
  * number, flag or name (`Object.is`), or two structured values the codec writes alike. A value
  * written as `720.0` reads as the same field as one written `720`. O(text).
  */
-export function sameField<V>(codec: AttributeCodec<V>, a: Field<V>, b: Field<V>): boolean {
+function sameField<V>(codec: AttributeCodec<V>, a: Field<V>, b: Field<V>): boolean {
   if (Object.is(a, b)) return true;
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
   if (isMalformed(a) || isMalformed(b))

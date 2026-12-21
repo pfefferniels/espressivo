@@ -82,13 +82,13 @@ import {
 // --- the law vocabulary -------------------------------------------------------------------
 
 /** A point mass. `δ₀` is this at 0 — the degenerate table's answer for five of its rows. */
-export interface DeltaLaw {
+interface DeltaLaw {
   readonly kind: 'delta';
   readonly at: number;
 }
 
 /** `lower < upper` strictly; the equal case canonicalizes to {@link DeltaLaw}. */
-export interface UniformLaw {
+interface UniformLaw {
   readonly kind: 'uniform';
   readonly lower: number;
   readonly upper: number;
@@ -98,7 +98,7 @@ export interface UniformLaw {
  * The renderer's triangular. `lower < upper` strictly; `mode` is unconstrained — see the
  * module doc on why a mode outside the limits is a different law rather than an error.
  */
-export interface TriangularLaw {
+interface TriangularLaw {
   readonly kind: 'triangular';
   readonly lower: number;
   readonly upper: number;
@@ -120,7 +120,7 @@ export interface TriangularLaw {
  * is 1, and the law is the plain `N(0, σ)` the renderer really performs — which is also what
  * ABSENT limits give, since an absent limit reads as 0 (see `imprecisionLaws`).
  */
-export interface GaussianLaw {
+interface GaussianLaw {
   readonly kind: 'gaussian';
   /** `> 0`; `σ = 0` canonicalizes to `δ₀`, and the renderer's sign is immaterial. */
   readonly sigma: number;
@@ -145,13 +145,13 @@ export interface GaussianLaw {
  * its millisecond date and the timing basis — a render-path artifact this module refuses to
  * model, for the same reason the chord shake is not modelled. The DECLARED law is the empirical one.
  */
-export interface ListLaw {
+interface ListLaw {
   readonly kind: 'list';
   /** Non-empty (established once, in {@link listLaw}) and ascending; duplicates are meaningful. */
   readonly values: NonEmptyArray<number>;
 }
 
-export type BaseLaw = DeltaLaw | UniformLaw | TriangularLaw | GaussianLaw | ListLaw;
+type BaseLaw = DeltaLaw | UniformLaw | TriangularLaw | GaussianLaw | ListLaw;
 
 /**
  * `clamp(X, lower, upper)` — the renderer's `clip`, as a law.
@@ -160,7 +160,7 @@ export type BaseLaw = DeltaLaw | UniformLaw | TriangularLaw | GaussianLaw | List
  * conditioning it away, so the result carries an atom at each bound whose weight is the tail it
  * swallowed.
  */
-export interface ClippedLaw {
+interface ClippedLaw {
   readonly kind: 'clipped';
   readonly base: BaseLaw;
   readonly lower: number;
@@ -173,7 +173,7 @@ export type ImprecisionLaw = BaseLaw | ClippedLaw;
 export const DELTA_ZERO: DeltaLaw = Object.freeze({ kind: 'delta', at: 0 });
 
 /** The mixture's `N` — `RandomNumberProvider.nextDouble`'s `attempts > 10000` escape. */
-export const GAUSSIAN_ESCAPE_ATTEMPTS = 10000;
+const GAUSSIAN_ESCAPE_ATTEMPTS = 10000;
 
 /** Tail cut for a Gaussian's finite support hull: mass beyond 12σ is under 2·10⁻³³. */
 const GAUSSIAN_TAIL_SIGMAS = 12;
@@ -724,7 +724,7 @@ export function cdfBreakpoints(law: ImprecisionLaw): readonly number[] {
 }
 
 /** The `u`-values where a law's quantile changes analytic piece. */
-export function quantileBreakpoints(law: ImprecisionLaw): readonly number[] {
+function quantileBreakpoints(law: ImprecisionLaw): readonly number[] {
   switch (law.kind) {
     case 'delta':
     case 'uniform':
@@ -757,7 +757,7 @@ const W1_PIECE_SUBDIVISIONS = 16;
  * buys the same completeness for tempo from a closed-form critical point; here the closed form
  * is a three-point fit, since the coefficients depend on which pieces of which two CDFs meet.
  */
-export function quadraticVertex(f: (x: number) => number, a: number, b: number): number | null {
+function quadraticVertex(f: (x: number) => number, a: number, b: number): number | null {
   const mid = (a + b) / 2;
   const fa = f(a);
   const fm = f(mid);
@@ -838,7 +838,7 @@ const QUANTILE_TAIL_DECADES = 12;
 /** Equal subdivision of every quantile panel — the sibling of {@link W1_PIECE_SUBDIVISIONS}. */
 const QUANTILE_PANEL_SUBDIVISIONS = 8;
 
-export interface W2Decomposition {
+interface W2Decomposition {
   /** `W₂(A, B) = ‖Q_A − Q_B‖₂`. */
   readonly w2: number;
   /** `|ℓ_A − ℓ_B|` — the location term, as a root. */

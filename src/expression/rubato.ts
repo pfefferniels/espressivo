@@ -54,7 +54,7 @@ const RUBATO_NEUTRAL_LATE_START = 0;
 const RUBATO_NEUTRAL_EARLY_END = 1;
 
 /** What planning the rubato dimension produced. */
-export interface RubatoPlan {
+interface RubatoPlan {
   readonly findings: Findings;
   /** The smallest `s` at which a trimmed window reaches the guard; null when none is trimmed. */
   readonly rubatoMaxS: number | null;

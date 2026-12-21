@@ -24,7 +24,7 @@ export interface GateRefusal {
   readonly detail: string;
 }
 
-export type GateResult = Result<number, GateRefusal>;
+type GateResult = Result<number, GateRefusal>;
 
 /** the refusal reasons, mapped onto the report's closed note vocabulary. */
 export function refusalNoteKind(reason: TransformRefusalReason): ReportNoteKind {

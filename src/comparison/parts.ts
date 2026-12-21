@@ -89,7 +89,7 @@ function readPartNumber(part: PartRecord): number | null {
  * empty-map-shadows rule, since an empty `<dynamicsMap/>` is a good map and must win over
  * the global one.
  */
-export function resolveScopeMaps(
+function resolveScopeMaps(
   part: EnvironmentView,
   global: EnvironmentView,
 ): ReadonlyMap<string, MapRecord> {

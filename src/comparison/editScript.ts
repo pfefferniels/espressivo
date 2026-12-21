@@ -89,7 +89,7 @@ export interface EditPricing<I extends EditableInstruction, S> {
   readonly norm: (x: S, y: S, previous: readonly I[], next: readonly I[]) => number;
 }
 
-export type EditMove = 'substitute' | 'delete' | 'insert' | 'fragment' | 'consolidate';
+type EditMove = 'substitute' | 'delete' | 'insert' | 'fragment' | 'consolidate';
 
 /**
  * How many instructions a `fragment` or `consolidate` may span [convention].
@@ -161,7 +161,7 @@ export interface EditScriptResult<I extends EditableInstruction> {
   readonly replayResidual: number;
 }
 
-export interface EditOpCounts {
+interface EditOpCounts {
   readonly insert: number;
   readonly delete: number;
   readonly substitute: number;
@@ -170,7 +170,7 @@ export interface EditOpCounts {
   readonly free: number;
 }
 
-export interface EditScriptSearch {
+interface EditScriptSearch {
   /**
    * Whether `fragment` and `consolidate` are in the move set (the `moves`).
    *

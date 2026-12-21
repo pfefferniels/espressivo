@@ -60,14 +60,14 @@ import { bottom, valued, isBottom, type Valued } from './values.js';
 import type { ComparisonWindow } from './window.js';
 
 /** A structural difference the design reports rather than prices. */
-export interface OrnamentFinding {
+interface OrnamentFinding {
   readonly kind: 'note-order-ids' | 'time-unit' | 'v3-spelling' | 'shape' | 'def-name';
   readonly dateTicks: number;
   readonly a: string;
   readonly b: string;
 }
 
-export interface OrnamentationDistance {
+interface OrnamentationDistance {
   readonly distance: number;
   readonly matched: number;
   readonly unmatchedA: number;

@@ -77,7 +77,7 @@ export function accentuationSampler(
 }
 
 /** `d_accentuation` in JND·quarters, cell by cell, capped at `2·δ_row`. */
-export interface AccentuationDistance extends CurveDistance {
+interface AccentuationDistance extends CurveDistance {
   readonly jnd: number;
   /** Where the two documents disagree about the beat grid the phase is anchored to. */
   readonly timeSignatureSourceMismatch: boolean;
@@ -94,7 +94,7 @@ export interface AccentuationDistance extends CurveDistance {
  * absurd) yields no breakpoints rather than looping forever; `beatAt` returns a constant 1 for
  * that case, so the curve genuinely has no interior break.
  */
-export function accentuationBreakpointsTicks(
+function accentuationBreakpointsTicks(
   curve: AccentuationCurve,
   startTicks: number,
   endTicks: number,

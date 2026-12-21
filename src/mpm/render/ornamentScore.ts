@@ -67,7 +67,7 @@ interface Keyed {
 }
 
 /** The key signature maps a score's v3 ornaments read their key from. */
-export interface KeySignatureMaps {
+interface KeySignatureMaps {
   /** The first `keySignatureMap` of the score's own part; null where it has none. */
   readonly local: MsmMapRecord | null;
   /** The first `keySignatureMap` of the MSM's global environment; null where it has none. */

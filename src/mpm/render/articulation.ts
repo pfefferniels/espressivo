@@ -45,7 +45,7 @@ import {
  */
 
 /** A row after an articulation, and whether its `date.perf` moved. */
-export interface Articulated {
+interface Articulated {
   readonly note: PerformedNote;
   readonly dateChanged: boolean;
 }
@@ -242,7 +242,7 @@ function articulateBy(articulation: Articulation, out: Revision): boolean {
 }
 
 /** A table after the symbolic half of articulation, and whether any `date.perf` moved. */
-export interface ArticulatedNotes {
+interface ArticulatedNotes {
   readonly notes: PerformedNotes;
   readonly timingChanged: boolean;
 }
@@ -348,7 +348,7 @@ export function articulateMilliseconds(notes: PerformedNotes): PerformedNotes {
 }
 
 /** One `<articulation>` as the symbolic half reads it, beside the record it was read from. */
-export interface ArticulationEntry {
+interface ArticulationEntry {
   readonly articulation: Articulation;
   /** The instruction, quoted where its date and its referee's disagree. */
   readonly instruction: ArticulationRecord;

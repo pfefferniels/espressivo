@@ -361,7 +361,7 @@ export function nodesByRef(node: RecordNode): ReadonlyMap<NodeRef, RecordNode> {
 }
 
 /** One field to put in place: the node's ref, the attribute's name, and the field. */
-export interface FieldChange {
+interface FieldChange {
   readonly ref: NodeRef;
   /** The attribute's qualified name, as {@link attributeField} takes it. */
   readonly attribute: string;

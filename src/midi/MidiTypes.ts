@@ -108,7 +108,7 @@ export type MidiMessageKind = MidiMessage['kind'];
  * seven bits. A tuple union rather than `readonly number[]`, so the arity the MIDI
  * specification allows is the arity the type allows.
  */
-export type ShortMessageData = readonly [] | readonly [number] | readonly [number, number];
+type ShortMessageData = readonly [] | readonly [number] | readonly [number, number];
 
 /**
  * A short (channel or system) MIDI message — the `javax.sound.midi.ShortMessage`

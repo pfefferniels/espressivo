@@ -54,7 +54,7 @@
  */
 
 /** One slot of the sequence: a single note, or a chord when more than one id is present. */
-export interface NoteOrderItem {
+interface NoteOrderItem {
   /** Referenced ids with the leading `#` stripped. `length > 1` means chord. */
   readonly ids: readonly string[];
 }

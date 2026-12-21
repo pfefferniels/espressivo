@@ -88,7 +88,7 @@ export const DEFAULT_MIN_RUBATO_WINDOW = 1e-6;
  * windows and factors: crossings at `2⁻⁵³` and `2⁻⁵²`, none from `2⁻⁵¹` up. `2⁻⁵⁰` keeps a
  * factor of two in hand.
  */
-export const MIN_HONOURED_RUBATO_WINDOW = 2 ** -50;
+const MIN_HONOURED_RUBATO_WINDOW = 2 ** -50;
 
 /** `global`, because the alternative is a no-op on the corpus this engine exists for. */
 export const DEFAULT_SCOPE: ExaggerationScope = 'global';
@@ -109,7 +109,7 @@ export interface ResolvedOptions {
  * A refusal, as the sentence the facade will carry. A bare string rather than a structured
  * type: the only consumer is a message, and any other field would be write-only.
  */
-export type OptionRefusal = string;
+type OptionRefusal = string;
 
 /** Validate and default the options. Refuses a programmer error; never a document. */
 export function resolveOptions(

@@ -70,7 +70,7 @@ export interface ResolvedSpread {
 }
 
 /** The markers a spread writes, by the field each is held in. */
-export interface SpreadMarkers {
+interface SpreadMarkers {
   /** A chord's onset offset. */
   readonly date: MarkerField;
   /** A chord's duration, under `noteoff.shift="monophonic"`. */

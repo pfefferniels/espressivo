@@ -381,7 +381,7 @@ export function integrateCappedAbsolute(
 }
 
 /** {@link integrateCappedAbsolute}'s result: the mass, and whether the cap bound anywhere. */
-export interface CappedIntegral {
+interface CappedIntegral {
   readonly mass: number;
   /** True where the cap replaced the raw difference on at least one piece of `[a, b]`. */
   readonly capped: boolean;

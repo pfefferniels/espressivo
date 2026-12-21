@@ -67,7 +67,7 @@ interface Offset {
 type Offsets = Map<number, Offset[]>;
 
 /** One distribution together with the stretch of the timeline it governs. */
-export interface DistributionSpan {
+interface DistributionSpan {
   readonly distribution: Distribution;
   /**
    * The date of the immediately following entry, whatever kind of entry that is, or
@@ -77,7 +77,7 @@ export interface DistributionSpan {
 }
 
 /** Why an entry of an imprecision map yields no {@link DistributionSpan}. */
-export type DistributionEntryProblem =
+type DistributionEntryProblem =
   | {
       /** The map has no entry at that index — it is empty, or the index was negative. */
       readonly kind: 'noEntry';
@@ -98,7 +98,7 @@ export type DistributionEntryProblem =
  * element becomes a predecessor before any basis has been resolved for it, and that null is
  * what the handover then divides by. See {@link UnknownDistributionFamily}.
  */
-export interface Predecessor {
+interface Predecessor {
   readonly timingBasisMs: number | null;
 }
 

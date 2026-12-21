@@ -30,7 +30,7 @@ import type { PartIdentity } from '../mpm/read/parts.js';
 import type { BeatGrid } from './accentuationCurve.js';
 
 /** One `<timeSignature>` of the global map, in quarters. */
-export interface TimeSignatureEntry {
+interface TimeSignatureEntry {
   readonly startQuarters: number;
   readonly numerator: number;
   readonly denominator: number;

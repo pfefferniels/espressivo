@@ -231,7 +231,7 @@ const STYLE_SCOPE = 'the style-scope scan';
 export type LevelDomain = 'tempo' | 'dynamics';
 
 /** The style collection and the definition kind each level domain resolves through. */
-export const LEVEL_DOMAINS: Readonly<
+const LEVEL_DOMAINS: Readonly<
   Record<LevelDomain, { readonly styleKind: string; readonly defKind: 'tempoDef' | 'dynamicsDef' }>
 > = {
   tempo: { styleKind: TEMPO_STYLE, defKind: 'tempoDef' },

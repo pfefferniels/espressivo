@@ -78,7 +78,7 @@ export function childElementsOf(element: DomElement): DomElement[] {
 }
 
 /** Why a text has no layout: the XML parser's message. */
-export interface NotWellFormed {
+interface NotWellFormed {
   readonly kind: 'notWellFormed';
   readonly message: string;
 }

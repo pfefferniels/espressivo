@@ -80,7 +80,7 @@ import type {
 } from './report.js';
 
 /** One item as the facade hands it over: already read, selectors unresolved. */
-export interface InteriorCorpusItem {
+interface InteriorCorpusItem {
   readonly document: MpmRead;
   readonly performance?: string | number;
   readonly label?: string;

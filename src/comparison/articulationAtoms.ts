@@ -67,10 +67,10 @@ import { resolutionAt, type OrderedMapView } from './mapView.js';
  * The attribute whose presence takes the whole tick-domain duration branch out of play
  * (`articulateNote`'s `if (articulation.absoluteDurationMs !== null)`).
  */
-export const DURATION_SHORT_CIRCUIT = 'absoluteDurationMs';
+const DURATION_SHORT_CIRCUIT = 'absoluteDurationMs';
 
 /** Which element an attribute sits on — the key the duration rule is stated over. */
-export type ArticulationSite = 'instruction' | 'def';
+type ArticulationSite = 'instruction' | 'def';
 
 /**
  * The tick-domain duration levers in the order the renderer lets them win, highest first.
@@ -81,7 +81,7 @@ export type ArticulationSite = 'instruction' | 'def';
 export const DURATION_PRECEDENCE: readonly string[] = INLINE_DURATION_PRECEDENCE;
 
 /** Every attribute an {@link Articulation} carries, in the order `articulateNote` applies them. */
-export const ARTICULATION_ATTRIBUTES: readonly string[] = [
+const ARTICULATION_ATTRIBUTES: readonly string[] = [
   'absoluteDelay',
   'absoluteDelayMs',
   'absoluteDurationMs',
@@ -121,7 +121,7 @@ export const ARTICULATION_NEUTRALS: Readonly<Record<string, number | null>> = {
 };
 
 /** One attribute of one atom, as written and as the renderer disposes of it. */
-export interface AtomAttribute {
+interface AtomAttribute {
   readonly attribute: string;
   /** The number the renderer parses, or `NaN` where the text is unparseable. */
   readonly value: number;
@@ -157,7 +157,7 @@ export interface ArticulationAtom {
   readonly attributes: readonly AtomAttribute[];
 }
 
-export interface ArticulationAtomNote {
+interface ArticulationAtomNote {
   readonly kind: 'unresolved-def' | 'shadowed-lever' | 'noteid-targeted' | 'renderer-skip';
   readonly dateTicks: number;
   readonly detail: string;

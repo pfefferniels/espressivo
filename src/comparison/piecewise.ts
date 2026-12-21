@@ -26,7 +26,7 @@ export interface CellPrice {
 }
 
 /** One cell of the grid, `[startTicks, endTicks)`, with its price. */
-export type PricedCell<P extends CellPrice = CellPrice> = {
+type PricedCell<P extends CellPrice = CellPrice> = {
   readonly startTicks: number;
   readonly endTicks: number;
   readonly startQuarters: number;

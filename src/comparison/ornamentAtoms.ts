@@ -123,10 +123,10 @@ import { resolutionAt, type OrderedMapView } from './mapView.js';
 export const DEFAULT_ORNAMENT_SCALE = ABSENT_ORNAMENT_SCALE;
 
 /** Which engine the renderer runs this ornament through (`generatesNotesOf`). */
-export type OrnamentShape = 'v2' | 'v3';
+type OrnamentShape = 'v2' | 'v3';
 
 /** The three v3 time domains, and the two a v2 frame can be in. */
-export type FrameDomain = TemporalDomain;
+type FrameDomain = TemporalDomain;
 
 /** The performed dynamics ramp: both endpoints already multiplied by `@scale`. */
 export interface PerformedGradient {
@@ -165,7 +165,7 @@ export const NEUTRAL_SPREAD: PerformedSpread = {
 };
 
 /** What `@note.order` says, once classified. */
-export type NoteOrderKind = 'ascending' | 'descending' | 'id-list' | 'v3-grammar';
+type NoteOrderKind = 'ascending' | 'descending' | 'id-list' | 'v3-grammar';
 
 export interface OrnamentAtom {
   readonly dateTicks: number;
@@ -195,7 +195,7 @@ export interface OrnamentAtom {
   readonly spread: Valued<PerformedSpread> | null;
 }
 
-export interface OrnamentAtomNote {
+interface OrnamentAtomNote {
   readonly kind:
     | 'no-style-in-scope'
     | 'unresolved-def'

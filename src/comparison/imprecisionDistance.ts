@@ -175,7 +175,7 @@ function memoized(
 }
 
 /** An imprecision cell's two components, each constant across the cell; its price is their sum. */
-export interface ImprecisionComponents {
+interface ImprecisionComponents {
   /** `W₁/jnd`, capped: the marginal's density. */
   readonly density: number;
   /** The `processParameters` component's density. */
@@ -208,9 +208,7 @@ export interface ImprecisionDecomposition {
 }
 
 /** `d_imprecision` in JND·quarters, cell by cell, with its process share and decomposition. */
-export interface ImprecisionDistanceResult extends CurveDistance<
-  CellPrice & ImprecisionComponents
-> {
+interface ImprecisionDistanceResult extends CurveDistance<CellPrice & ImprecisionComponents> {
   readonly jnd: number;
   /** The `processParameters` component's own total, already included in `distance`. */
   readonly processDistance: number;

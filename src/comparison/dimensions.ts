@@ -126,7 +126,7 @@ export interface RawNote {
  * dimension with no pointwise density; `ComparisonReport.cellQuantizedDimensions` names one when
  * it appears, and is empty on every document the engine can produce today.
  */
-export interface EvaluationCell {
+interface EvaluationCell {
   readonly startQuarters: number;
   readonly endQuarters: number;
   readonly mass: number;
@@ -177,7 +177,7 @@ export interface DimensionEvaluation {
 }
 
 /** the four fields plus the signed level and the closing check (the `Decomposition`). */
-export interface EvaluationDecomposition {
+interface EvaluationDecomposition {
   readonly level: number;
   readonly levelSigned: number;
   readonly gain: number;
@@ -601,7 +601,7 @@ export function editScriptForDimension(
 }
 
 /** Knobs the edit path takes; the default is the shipped behaviour in every case. */
-export interface EditScriptOptions {
+interface EditScriptOptions {
   /**
    * Integrate each transition over the interval it can change rather than over the window.
    *

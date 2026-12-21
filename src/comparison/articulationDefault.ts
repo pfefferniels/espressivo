@@ -52,9 +52,9 @@ import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /** Why a switch left no default in force — the two cancelling dispositions. */
-export type DefaultCancelCause = 'no-attribute' | 'unknown-def';
+type DefaultCancelCause = 'no-attribute' | 'unknown-def';
 
-export interface DefaultArticulationStep {
+interface DefaultArticulationStep {
   /** The switch's own date, in common ticks. */
   readonly startTicks: number;
   /** Until the next switch that survived the style test; `+∞` for the last one. */
@@ -66,7 +66,7 @@ export interface DefaultArticulationStep {
   readonly cancelCause: DefaultCancelCause | null;
 }
 
-export interface DefaultArticulationNote {
+interface DefaultArticulationNote {
   readonly kind: 'retroactive' | 'unresolved-style' | 'cancelled';
   readonly dateTicks: number;
   readonly detail: string;
@@ -86,7 +86,7 @@ export interface DefaultArticulationCurve {
 }
 
 /** The empty default: no switch survives, so no note is defaulted at all. */
-export function neutralDefaultArticulation(): DefaultArticulationCurve {
+function neutralDefaultArticulation(): DefaultArticulationCurve {
   return { steps: [], firstSwitchTicks: null, breakpointsTicks: [0], notes: [] };
 }
 

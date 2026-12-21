@@ -85,14 +85,14 @@ import type { ArticulationDefRecord } from '../mpm/record/document.js';
 import type { ComparisonWindow } from './window.js';
 
 /** `x ↦ (replacement ?? x)·factor + offset` — the closed form both families take. */
-export interface AffineEffect {
+interface AffineEffect {
   readonly replacement: number | null;
   readonly factor: number;
   readonly offset: number;
 }
 
 /** The identity: no atom touched this family. */
-export const NEUTRAL_EFFECT: AffineEffect = { replacement: null, factor: 1, offset: 0 };
+const NEUTRAL_EFFECT: AffineEffect = { replacement: null, factor: 1, offset: 0 };
 
 /**
  * Apply `first`, then `second` — the order two atoms on one note are applied in.
@@ -102,7 +102,7 @@ export const NEUTRAL_EFFECT: AffineEffect = { replacement: null, factor: 1, offs
  * later factor. Both follow from substituting one map into the other, and the test suite checks
  * the composition against the renderer rather than against this algebra.
  */
-export function composeEffects(first: AffineEffect, second: AffineEffect): AffineEffect {
+function composeEffects(first: AffineEffect, second: AffineEffect): AffineEffect {
   if (second.replacement !== null) return second;
   return {
     replacement: first.replacement,
@@ -112,7 +112,7 @@ export function composeEffects(first: AffineEffect, second: AffineEffect): Affin
 }
 
 /** Everything one anchor performs, in the four families the renderer keeps apart. */
-export interface EffectiveModifier {
+interface EffectiveModifier {
   /** Ticks. `@absoluteDuration` / `@relativeDuration` / `@absoluteDurationChange`. */
   readonly duration: AffineEffect;
   /** Milliseconds. `@absoluteDurationMs` / `@absoluteDurationChangeMs`, never mixed with ticks. */
@@ -128,7 +128,7 @@ export interface EffectiveModifier {
   readonly detuneHz: number;
 }
 
-export const NEUTRAL_MODIFIER: EffectiveModifier = {
+const NEUTRAL_MODIFIER: EffectiveModifier = {
   duration: NEUTRAL_EFFECT,
   durationMs: NEUTRAL_EFFECT,
   velocity: NEUTRAL_EFFECT,
@@ -139,7 +139,7 @@ export const NEUTRAL_MODIFIER: EffectiveModifier = {
 };
 
 /** One anchor: a date, or a note id, with the composed modifier every atom there built. */
-export interface ArticulationAnchor extends AlignableEvent {
+interface ArticulationAnchor extends AlignableEvent {
   readonly dateTicks: number;
   /** The note id for an id-anchored group, else null — and the aligner's pin. */
   readonly id: string | null;
@@ -179,7 +179,7 @@ function additiveOf(atom: ArticulationAtom, name: string): number {
 }
 
 /** One atom's own effective modifier, before it is composed with its neighbours. */
-export function modifierOf(atom: ArticulationAtom): EffectiveModifier {
+function modifierOf(atom: ArticulationAtom): EffectiveModifier {
   return {
     duration: effectOf(atom, 'absoluteDuration', 'relativeDuration', 'absoluteDurationChange'),
     durationMs: effectOf(atom, 'absoluteDurationMs', '', 'absoluteDurationChangeMs'),
@@ -191,10 +191,7 @@ export function modifierOf(atom: ArticulationAtom): EffectiveModifier {
   };
 }
 
-export function composeModifiers(
-  first: EffectiveModifier,
-  second: EffectiveModifier,
-): EffectiveModifier {
+function composeModifiers(first: EffectiveModifier, second: EffectiveModifier): EffectiveModifier {
   return {
     duration: composeEffects(first.duration, second.duration),
     durationMs: composeEffects(first.durationMs, second.durationMs),
@@ -288,7 +285,7 @@ function replacementValue(effect: AffineEffect): Valued<number> {
  * a structural finding would contribute 0 and give `A=2, B=absent, C=100` the zero-set
  * violation `d(A,B) = d(B,C) = 0 < d(A,C)`.
  */
-export function modifierDistance(
+function modifierDistance(
   a: EffectiveModifier,
   b: EffectiveModifier,
   ticksPerQuarter: number,
@@ -381,14 +378,14 @@ export function modifierDistance(
 }
 
 /** A difference in an inert attribute: reported, never priced. */
-export interface InertFinding {
+interface InertFinding {
   readonly attribute: 'detuneCents' | 'detuneHz';
   readonly dateTicks: number;
   readonly a: number;
   readonly b: number;
 }
 
-export interface ArticulationDistance {
+interface ArticulationDistance {
   readonly distance: number;
   readonly matched: number;
   readonly unmatchedA: number;
@@ -496,7 +493,7 @@ export function articulationDistance(
 }
 
 /** One cell of the two default step functions' joint refinement. */
-export interface DefaultArticulationCell {
+interface DefaultArticulationCell {
   readonly startQuarters: number;
   readonly endQuarters: number;
   /** JND per quarter — constant across the cell, since both defaults are. */
@@ -506,7 +503,7 @@ export interface DefaultArticulationCell {
   readonly capped: boolean;
 }
 
-export interface DefaultArticulationDistance {
+interface DefaultArticulationDistance {
   readonly distance: number;
   readonly cells: readonly DefaultArticulationCell[];
   readonly cappedCells: number;

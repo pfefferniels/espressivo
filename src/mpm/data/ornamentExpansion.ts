@@ -68,7 +68,7 @@ export interface PitchSpec {
  * `null` is the third case: an ornament with no principal at all, which is renderable only
  * if every referenced pool note carries an absolute `midi.pitch`.
  */
-export interface Principal {
+interface Principal {
   readonly id: string;
   readonly midiPitch: number;
 }
@@ -78,7 +78,7 @@ export interface Principal {
  * position on the circle of fifths, negative for flats (−7 = C♭ major … 0 = C major … +7 =
  * C♯ major). The renderer reads it from the MSM key signature in force at the ornament's date.
  */
-export interface DiatonicContext {
+interface DiatonicContext {
   readonly keyFifths: number;
 }
 

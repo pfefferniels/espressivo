@@ -31,13 +31,13 @@ import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 /** A controller one document drives and the other does not — the structural channel. */
-export interface ControllerFinding {
+interface ControllerFinding {
   readonly onlyIn: 'a' | 'b';
   readonly controller: string;
 }
 
 /** `d_pedal` in JND·quarters, cell by cell, capped at `2·δ_row`. */
-export interface PedalDistance extends CurveDistance {
+interface PedalDistance extends CurveDistance {
   readonly jnd: number;
   /**
    * Controller mismatches, reported and never folded into the distance.

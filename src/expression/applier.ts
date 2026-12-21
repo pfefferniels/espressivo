@@ -73,7 +73,7 @@ export interface ExaggerationPlan {
 }
 
 /** The document a run plans over: its record as read, and where each of its elements sits. */
-export interface ExpressionDocument {
+interface ExpressionDocument {
   readonly record: MpmRecord;
   readonly sites: DocumentSites;
 }

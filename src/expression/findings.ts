@@ -31,7 +31,7 @@ import type { SiteRef } from './siteRef.js';
  * dimension's attributes, whether or not a site was counted. `velocity` is null for a dimension
  * that reports no coefficients and the componentwise maximum over contributions otherwise.
  */
-export interface Tally {
+interface Tally {
   readonly present: boolean;
   readonly transformed: number;
   readonly partial: number;

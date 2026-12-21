@@ -65,7 +65,7 @@ export function readRubatoInstructions(
 }
 
 /** The readable rubatos of `instructions`, in order. O(entries). */
-export function rubatosOf(instructions: RubatoInstructions): readonly Rubato[] {
+function rubatosOf(instructions: RubatoInstructions): readonly Rubato[] {
   return filterMap(instructions.rubatos, (rubato) => rubato);
 }
 

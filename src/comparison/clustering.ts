@@ -18,7 +18,7 @@ const MEDOIDS = 'the medoid list';
 /** the five linkages. `ward.D2` is named in full because `ward.D` is a silent-wrong-answer trap. */
 export type Linkage = 'average' | 'single' | 'complete' | 'weighted' | 'ward.D2';
 
-export interface DendrogramMerge {
+interface DendrogramMerge {
   /** Cluster ids in the SciPy/`hclust` convention: `0..n-1` are leaves, `n+i` the `i`-th merge. */
   readonly left: number;
   readonly right: number;
@@ -28,7 +28,7 @@ export interface DendrogramMerge {
   readonly size: number;
 }
 
-export interface Dendrogram {
+interface Dendrogram {
   readonly merges: readonly DendrogramMerge[];
   /** A leaf order for plotting: depth-first, children by smallest contained label. */
   readonly order: readonly number[];
@@ -268,7 +268,7 @@ export interface Partition {
  * covers every vendored corpus outright, and a 121-item folder at `k = 2` (`7260` subsets); a
  * 121-item folder at `k = 3` is `2.9·10⁵` and falls back to PAM, which the field records.
  */
-export const PAM_EXHAUSTIVE_LIMIT = 200_000;
+const PAM_EXHAUSTIVE_LIMIT = 200_000;
 
 /**
  * `C(n, k)`, saturating at `limit + 1` so a huge corpus cannot overflow the count.

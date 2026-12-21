@@ -23,7 +23,7 @@ export interface GradientEndpoints {
 }
 
 /** The two `@note.order` values that order the date's notes by pitch rather than name them. */
-export const PITCH_NOTE_ORDERS = ['ascending pitch', 'descending pitch'] as const;
+const PITCH_NOTE_ORDERS = ['ascending pitch', 'descending pitch'] as const;
 
 /**
  * `@note.order` as the v2 renderer reads it: a pitch order kept whole in a one-element list,

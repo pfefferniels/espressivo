@@ -26,7 +26,7 @@ import type { ComparisonDocumentRole } from './errors.js';
 import type { ComparisonSiteRef } from './report.js';
 
 /** One value outside its row's `plausibleRange`, with everything needed to report it. */
-export interface PlausibilityFinding {
+interface PlausibilityFinding {
   readonly key: ComparisonJndKey;
   readonly value: number;
   readonly range: readonly [number, number];

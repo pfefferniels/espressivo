@@ -67,7 +67,7 @@ import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './d
 export const BEZIER_PAIR_SUBDIVISIONS = 16;
 
 /** `d_dynamics` in JND·quarters, cell by cell, capped at `2·δ_row`. */
-export interface DynamicsDistance extends CurveDistance {
+interface DynamicsDistance extends CurveDistance {
   readonly jnd: number;
 }
 

@@ -102,7 +102,7 @@ export interface DimensionDensity {
 }
 
 /** A cell of the segment grid, scored against the threshold. */
-export interface ScoredCell {
+interface ScoredCell {
   readonly startQuarters: number;
   readonly endQuarters: number;
   /** Mass of `p_D` in this cell, weighted. */
@@ -739,7 +739,7 @@ function aggregateDistanceFromRows(
 }
 
 /** The equivalence block — derived from numbers already present, never re-integrated. */
-export interface EquivalenceBlock {
+interface EquivalenceBlock {
   readonly subThresholdMassFraction: number;
   readonly aboveThresholdLengthFraction: number;
   readonly byDimension: Readonly<

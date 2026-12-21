@@ -15,7 +15,7 @@ import {
 import type { RenderScope } from './scope.js';
 
 /** A map's entries as the renderer walks them, and the style name in scope at each. */
-export interface MapReading {
+interface MapReading {
   readonly entries: readonly OrderedEntry[];
   readonly styleNames: readonly (string | null)[];
 }

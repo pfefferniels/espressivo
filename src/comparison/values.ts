@@ -35,10 +35,10 @@ import { resolveLevel, type EnvironmentView, type LevelDomain } from '../mpm/rec
  * One member today; a union rather than a bare string because the report's note channel keys on
  * the cause; accentuation and asynchrony add further `renderer-error` variants.
  */
-export type BottomCause = 'renderer-error';
+type BottomCause = 'renderer-error';
 
 /** the `⊥`: priced at `δ_row` from everything, 0 from itself. */
-export interface Bottom {
+interface Bottom {
   readonly kind: 'bottom';
   readonly cause: BottomCause;
 }
@@ -84,9 +84,9 @@ export const RENDERER_DEFAULT_LEVEL = 100.0;
  * `renderer-default` is not a failure state: it is a faithful reading of what the renderer
  * performs, and it exists as its own kind only so the note channel can report the span.
  */
-export type LevelSource = 'def' | 'literal' | 'renderer-default';
+type LevelSource = 'def' | 'literal' | 'renderer-default';
 
-export interface ResolvedComparisonLevel {
+interface ResolvedComparisonLevel {
   readonly value: number;
   readonly source: LevelSource;
   /** The attribute text as written, for the report's note. */

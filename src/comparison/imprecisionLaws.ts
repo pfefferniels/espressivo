@@ -136,7 +136,7 @@ export const DEFAULT_TIMING_BASIS_MS = 100.0;
  * Every member is a measured route to `milliseconds.date="NaN"` or to a thrown render, i.e.
  * to the condition — notes that vanish from the MIDI export.
  */
-export type ImprecisionBottomCause =
+type ImprecisionBottomCause =
   | 'unusable-parameter'
   | 'empty-list'
   | 'degenerate-correlation'
@@ -202,7 +202,7 @@ export interface ProcessParameter {
   readonly value: number;
 }
 
-export interface ImprecisionNote {
+interface ImprecisionNote {
   readonly kind: 'renderer-error' | 'inert' | 'structural' | 'declared-law';
   readonly dateTicks: number;
   readonly detail: string;

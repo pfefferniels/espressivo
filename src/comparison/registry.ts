@@ -131,7 +131,7 @@ export type ComparisonUnit =
  * read, consequential, and never folded into a distance — a mechanism switch or an encoding
  * mismatch, reported as a finding.
  */
-export type ComparisonRole =
+type ComparisonRole =
   | 'curve-level'
   | 'curve-shape'
   | 'step'
@@ -146,10 +146,10 @@ export type ComparisonRole =
  * The conditional form names the element and states the rule in prose, because a predicate here
  * could not see the map position an the rule needs.
  */
-export type ComparisonLiveness = 'always' | { readonly element: string; readonly rule: string };
+type ComparisonLiveness = 'always' | { readonly element: string; readonly rule: string };
 
 /** Where a comparison row's attribute physically lives — the shape of expression's site. */
-export interface ComparisonSite {
+interface ComparisonSite {
   /** `instruction` = a child of a map; `def` = a child of (or under) a `<styleDef>`. */
   readonly kind: 'instruction' | 'def';
   /** The map's local name, or the style collection's — whichever contains the element. */
@@ -273,7 +273,7 @@ export const ASYNCHRONY_JND_MS = 30;
  * The JND of the rubato curve, `|δ_A − δ_B|` in quarters. `@frameLength` reuses it because it is
  * the one other row whose value is a duration in that unit, and for no stronger reason.
  */
-export const RUBATO_DISPLACEMENT_JND_QUARTERS = 1 / 16;
+const RUBATO_DISPLACEMENT_JND_QUARTERS = 1 / 16;
 
 /**
  * The JND of a row for which no literature and no convention exists yet: 1, i.e. the row is
@@ -288,7 +288,7 @@ export const RUBATO_DISPLACEMENT_JND_QUARTERS = 1 / 16;
  * These rows are shape knobs and gates: none carries its dimension's curve, so this constant
  * never enters a density. It is read by the edit path's per-attribute `deltaJnd`.
  */
-export const UNNORMALIZED_JND = 1;
+const UNNORMALIZED_JND = 1;
 
 /**
  * MIDI velocity: 3 units [convention] — the `velocity` row, and there is only one.
@@ -301,7 +301,7 @@ export const UNNORMALIZED_JND = 1;
  * full range. [convention] for {@link DYNAMICS_JND_NEPERS}'s reason; no study measures the
  * discriminability of a metrical accent as such.
  */
-export const VELOCITY_JND = 3;
+const VELOCITY_JND = 3;
 
 /**
  * Note duration as a RATIO: `ln(1.10)` — a 10 % change in a note's sounding length
@@ -314,7 +314,7 @@ export const VELOCITY_JND = 3;
  * a duration difference as three times more salient than the evidence supports. A declared
  * choice, as {@link DYNAMICS_JND_NEPERS} is.
  */
-export const ARTICULATION_DURATION_JND_NEPERS = Math.log(1.1);
+const ARTICULATION_DURATION_JND_NEPERS = Math.log(1.1);
 
 /**
  * Pedal position, in fractions of full travel: 0.1 [convention].
@@ -2226,7 +2226,7 @@ export function comparisonRowAt(
 // --- the capped local metric ------------------------------------------------------------
 
 /** {@link localDistance}'s result: the distance, and whether the cap bound it. */
-export interface LocalDistance {
+interface LocalDistance {
   /** In JND units of the row. Always finite, always ≤ `2·δ_row`. */
   readonly distance: number;
   /** True where the cap bound the value — reported through the `capped` note kind. */

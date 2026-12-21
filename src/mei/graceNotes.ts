@@ -182,7 +182,7 @@ function within(element: Element, direction: Direction): Found {
  * The event next to `from` in its layer, looking through beams and tuplets and past other grace
  * notes, and on into the same layer of the neighbouring measure when the layer runs out.
  */
-export function adjacentEvent(from: Element, direction: Direction, mdiv: Element): Element | null {
+function adjacentEvent(from: Element, direction: Direction, mdiv: Element): Element | null {
   let layer: Element | null = null;
   for (let node: Element = from; ;) {
     const parent = parentElement(node);

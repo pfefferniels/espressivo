@@ -119,13 +119,13 @@ export const ENTRY_TIME_FIELDS = ['date', 'dateEnd', 'duration'] as const;
  * {@link ENTRY_TABLE} with `@value` as an integer: a `<programChange>`'s program, which the MIDI
  * export parses with `parseInt`.
  */
-export const PROGRAM_CHANGE_TABLE = { ...ENTRY_TABLE, value: INTEGER('value') } as const;
+const PROGRAM_CHANGE_TABLE = { ...ENTRY_TABLE, value: INTEGER('value') } as const;
 
 /**
  * {@link ENTRY_TABLE} with `@value` in no namespace alone: an `<accidental>`'s, which the MIDI
  * export reads with XOM's one-argument `getAttribute`.
  */
-export const ACCIDENTAL_TABLE = { ...ENTRY_TABLE, value: NUMBER('value', 'exact') } as const;
+const ACCIDENTAL_TABLE = { ...ENTRY_TABLE, value: NUMBER('value', 'exact') } as const;
 
 /** The table an entry named `localName` is read and written with. O(1). */
 export function entryTable(localName: string): typeof ENTRY_TABLE {

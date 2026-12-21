@@ -84,7 +84,7 @@ export interface ComparisonDocument extends PreparedDocument {
 }
 
 /** The evidence that the two documents plausibly encode the same piece. */
-export interface Comparability {
+interface Comparability {
   readonly lastDateA: number;
   readonly lastDateB: number;
   /** `min/max` of the two last dates, in `[0, 1]`; 1 when both are 0. */
@@ -119,7 +119,7 @@ export interface ComparisonPair {
  */
 export type MpmSource = string | MpmRead;
 
-export interface ReadComparisonPairOptions {
+interface ReadComparisonPairOptions {
   readonly a: MpmSource;
   /** Omit to compare two performances inside `a`. */
   readonly b?: MpmSource;

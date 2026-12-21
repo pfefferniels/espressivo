@@ -45,8 +45,7 @@ import {
 } from './walk.js';
 
 /** The imprecision dimensions, each planned by {@link planImprecision}. */
-export type ImprecisionDimension =
-  'imprecisionTiming' | 'imprecisionDynamics' | 'imprecisionDuration';
+type ImprecisionDimension = 'imprecisionTiming' | 'imprecisionDynamics' | 'imprecisionDuration';
 
 /** Plan one imprecision dimension over every distribution of its map. */
 export function planImprecision(context: PlanContext, dimension: ImprecisionDimension): Findings {

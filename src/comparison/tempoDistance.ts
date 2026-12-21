@@ -27,7 +27,7 @@ import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 /** `d_tempo` in JND·quarters, cell by cell; never capped. */
-export interface TempoDistance extends CurveDistance {
+interface TempoDistance extends CurveDistance {
   readonly jnd: number;
 }
 

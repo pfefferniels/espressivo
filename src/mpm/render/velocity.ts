@@ -273,7 +273,7 @@ export function readAccentuationInstructions(
 }
 
 /** The readable patterns of `instructions`, in order. O(entries). */
-export function accentuationPatternsOf(
+function accentuationPatternsOf(
   instructions: AccentuationInstructions,
 ): readonly MetricalAccentuation[] {
   return filterMap(instructions.patterns, (pattern) => pattern);

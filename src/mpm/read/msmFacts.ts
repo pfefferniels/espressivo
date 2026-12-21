@@ -38,7 +38,7 @@ import { msmPartIdentity, type PartIdentity } from './parts.js';
 const DEFAULT_PPQ = 720;
 
 /** One `<note>` of a `<score>`, in the two extents an MSM can carry. */
-export interface MsmNote {
+interface MsmNote {
   /** `@date` — symbolic ticks at {@link MsmFacts.ppq}. `NaN` for an unparseable date. */
   readonly date: number;
   /** `@duration` — symbolic ticks. `NaN` when absent or unparseable. */

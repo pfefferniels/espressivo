@@ -39,7 +39,7 @@ export interface ComparisonWindow {
  * window is a piece-level quantity and must not depend on which document happened to have the
  * finer tick grid.
  */
-export interface WindowInputs {
+interface WindowInputs {
   /** The MSM score end, when an MSM was supplied and could answer. */
   readonly msmEndQuarters?: number | null;
   /** `options.window`, already validated (`0 <= start < end`, both finite). */
@@ -101,7 +101,7 @@ export function computeWindow(inputs: WindowInputs): ComparisonWindow {
 }
 
 /** A curve's contribution to a refinement grid: its breakpoints, in common ticks. */
-export interface WithBreakpoints {
+interface WithBreakpoints {
   readonly breakpointsTicks: readonly number[];
 }
 
