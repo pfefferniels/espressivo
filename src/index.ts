@@ -347,6 +347,36 @@ export type { KeyValue } from './supplementary/KeyValue.js';
 export type { Result, AnyResult, Ok, Err, OkOf, ErrOf } from './prelude/result.js';
 export { ok, err, isOk, isErr, unwrapOr } from './prelude/result.js';
 
+// The sequence vocabulary: a consumer holding this package's arrays makes the same indexed reads
+// under `noUncheckedIndexedAccess`, and `elementAt` and `numberAt` name what was looked for when a
+// lookup comes back empty. Exported whole: the module admits a helper only by its call sites, so a
+// subset would invite a consumer to write a second copy of the rest.
+export type { NonEmptyArray } from './prelude/seq.js';
+export {
+  isNonEmpty,
+  head,
+  last,
+  elementAt,
+  elementAtOrNull,
+  optionAt,
+  numberAt,
+  find,
+  findLast,
+  removeAt,
+  filterMap,
+  partitionWith,
+  groupBy,
+  foldl,
+  scanl,
+  zipWith,
+  pairwise,
+  withNext,
+  partitionPoint,
+  lowerBoundBy,
+  upperBoundBy,
+  insertionIndexBy,
+} from './prelude/seq.js';
+
 export { RandomNumberProvider } from './supplementary/RandomNumberProvider.js';
 
 export { VERSION } from './version.js';
