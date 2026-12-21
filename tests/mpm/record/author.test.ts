@@ -1097,6 +1097,35 @@ describe('replaceDef', () => {
     ).toEqual({ kind: 'noPart', performance: 0, part: 1 });
   });
 
+  it('makes new a child that carries the ref of a child of another kind', () => {
+    const { record, layout } = read(
+      documentOf(
+        '<global><header><ornamentationStyles><styleDef name="s"><ornamentDef name="o">' +
+          '<temporalSpread frame.start="-10" frameLength="20" lang="de"/>' +
+          '<dynamicsGradient transition.from="-1" transition.to="1"/>' +
+          '</ornamentDef></styleDef></ornamentationStyles></header></global>',
+      ),
+    );
+    const defOf = (r: MpmRecord): OrnamentDefRecord =>
+      r.performances[0]!.global!.header!.styleCollections[0]!.styleDefs[0]!
+        .defs[0] as OrnamentDefRecord;
+    const old = defOf(record);
+    const [spread] = old.temporalSpreads;
+    const [gradient] = old.dynamicsGradients;
+    // The gradient is given the spread's ref and the spread is dropped: no element of a
+    // gradient was read with that ref.
+    const next: OrnamentDefRecord = {
+      ...old,
+      temporalSpreads: [],
+      dynamicsGradients: [{ ...gradient!, ref: spread!.ref, transitionTo: 0.5 }],
+    };
+    const replaced = okValue(replaceDef(record, GLOBAL, 'ornamentationStyles', 's', 'o', next));
+    expect(defOf(replaced).dynamicsGradients.map((g) => g.ref)).toEqual([null]);
+    const written = writeMpm(replaced, layout);
+    expect(written).not.toContain('lang="de"');
+    expect(refsCleared(read(written).record)).toEqual(refsCleared(replaced));
+  });
+
   it('refuses another kind and a name another definition of the kind has', () => {
     const { record } = read(text);
     expect(

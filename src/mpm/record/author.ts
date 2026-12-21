@@ -412,17 +412,29 @@ function fresh(node: NodeProperties): NodeProperties {
 
 /**
  * `next` as the node that replaces `replaced`: `replaced`'s ref on `next` itself, and under it,
- * each ref of a node under `replaced` on the first node of `next` that carries it, every other ref
- * null. O(subtree).
+ * each ref of a node under `replaced` on the first node of `next` that carries it and is of the
+ * same kind and element name, every other ref null. O(subtree).
  */
 function replacing(next: NodeProperties, replaced: NodeProperties): NodeProperties {
-  const own = new Set(filterMap(subtreeOf(replaced).slice(1), (node) => node.ref));
+  // [knowledge] `writeMpm` writes a node with a ref through the element read with that ref, so a
+  // ref kept on a node of another kind or name, a gradient carrying a spread's, would write its
+  // fields onto an element that reads back as the other kind.
+  const own = new Map(
+    filterMap(subtreeOf(replaced).slice(1), (node) =>
+      node.ref === null ? null : ([node.ref, elementKeyOf(node)] as const),
+    ),
+  );
   const rebuilt = withChildRefs(next, (child) => {
-    if (child.ref === null || !own.has(child.ref)) return null;
+    if (child.ref === null || own.get(child.ref) !== elementKeyOf(child)) return null;
     own.delete(child.ref);
     return child.ref;
   });
   return { ...rebuilt, ref: replaced.ref };
+}
+
+/** `node`'s kind and the local name of its element, as one key. O(1). */
+function elementKeyOf(node: NodeProperties): string {
+  return `${node.kind} ${elementNameOf(node)}`;
 }
 
 /**
@@ -1002,9 +1014,9 @@ export function removeInstruction(
  * The replacement keeps the replaced node's ref, whatever `next.ref` holds, so `writeMpm` writes
  * it through the element read: every attribute the record models from `next`, a null field as no
  * attribute, and the attributes and child elements the record does not model as read. A node
- * under `next` that carries the ref of a node under the replaced one keeps it, the first such, and
- * is written through that element; every other node under `next` is new. No attribute the record
- * does not model is dropped but with an element `next` leaves out.
+ * under `next` that carries the ref of a node of its kind and element name under the replaced one
+ * keeps it, the first such, and is written through that element; every other node under `next` is
+ * new. No attribute the record does not model is dropped but with an element `next` leaves out.
  *
  * With the same date, the replacement keeps its place. With another, it moves where meico's
  * re-sort puts an entry whose date changed (`GenericMap.updateInstructionAt`, then `sort`) in a
@@ -1288,9 +1300,9 @@ export function insertDef(
  * `styleName` of the collection named `collection` in the environment `place` addresses: the last
  * named definition called `defName` in the styleDef the renderer resolves. It keeps its place and
  * the replaced node's ref, so `writeMpm` writes it through the element read, what the record does
- * not model kept; a node under `next` keeps the ref of a node under the replaced one, the first
- * that carries it, and every other node under it is new, as {@link replaceInstruction} keeps
- * them. `next` may rename the definition.
+ * not model kept; a node under `next` keeps the ref of a node of its kind and element name under
+ * the replaced one, the first that carries it, and every other node under it is new, as
+ * {@link replaceInstruction} keeps them. `next` may rename the definition.
  *
  * Refuses an environment, header, collection, styleDef or definition the record does not have
  * (`noPerformance`, `noPart`, `noDef`: nothing is created), a `next` of another kind

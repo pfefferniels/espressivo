@@ -145,8 +145,8 @@ case: meico puts a switch dated after every entry first in its map ([PARITY.md](
 a null field as no attribute, and its date. The replacement keeps the ref of the node it
 replaces, so `writeMpm` writes it through the element read: the attributes and child elements the
 record does not model are written as they were read, and only those the record models change. A
-child of the replacement that carries the ref of a child of the node replaced is written through
-that child's element; every other child is new.
+child of the replacement that carries the ref of a child of the node replaced, of its kind and
+element name, is written through that child's element; every other child is new.
 
 ## The faults
 
