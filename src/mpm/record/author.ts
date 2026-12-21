@@ -45,19 +45,38 @@ import { parsedTextValue } from '../../xml/XomTypes.js';
 import { javaDoubleOrNull } from '../../supplementary/parseJavaDouble.js';
 import { isMapName, isStyleCollectionName } from '../names.js';
 import type {
+  AccentuationPatternDefRecord,
+  AccentuationPatternRecord,
+  AccentuationRecord,
+  ArticulationDefRecord,
+  ArticulationRecord,
+  AsynchronyRecord,
   DatedRecord,
   DefRecord,
+  DynamicsDefRecord,
+  DynamicsGradientRecord,
+  DynamicsRecord,
   EnvironmentRecord,
   GlobalRecord,
   HeaderRecord,
   InstructionRecord,
   MapRecord,
   MetadataRecord,
+  MovementRecord,
   MpmRecord,
+  OrnamentDefRecord,
+  OrnamentRecord,
   PartRecord,
   PerformanceRecord,
+  PoolNoteRecord,
+  RubatoDefRecord,
+  RubatoRecord,
   StyleCollectionRecord,
   StyleDefRecord,
+  StyleSwitchRecord,
+  TempoDefRecord,
+  TempoRecord,
+  TemporalSpreadRecord,
   UnmodelledRecord,
 } from './document.js';
 import { entryKindOf, schemaOf, slotNodes, type ErasedRow, type NodeProperties } from './schema.js';
@@ -173,6 +192,58 @@ export type InstructionKey = string | NodeRef;
 
 /** A definition a styleDef holds by name: every {@link DefRecord} but an unmodelled element. */
 export type NamedDefRecord = Exclude<DefRecord, UnmodelledRecord>;
+
+/**
+ * The record type of each kind {@link mpmNode} makes: the instructions, an ornament's pool note,
+ * the definitions and the children of a definition.
+ */
+export interface MpmNodeRecords {
+  readonly tempo: TempoRecord;
+  readonly dynamics: DynamicsRecord;
+  readonly articulation: ArticulationRecord;
+  readonly rubato: RubatoRecord;
+  readonly asynchrony: AsynchronyRecord;
+  readonly accentuationPattern: AccentuationPatternRecord;
+  readonly movement: MovementRecord;
+  readonly ornament: OrnamentRecord;
+  readonly style: StyleSwitchRecord;
+  readonly note: PoolNoteRecord;
+  readonly tempoDef: TempoDefRecord;
+  readonly dynamicsDef: DynamicsDefRecord;
+  readonly articulationDef: ArticulationDefRecord;
+  readonly rubatoDef: RubatoDefRecord;
+  readonly accentuationPatternDef: AccentuationPatternDefRecord;
+  readonly ornamentDef: OrnamentDefRecord;
+  readonly accentuation: AccentuationRecord;
+  readonly temporalSpread: TemporalSpreadRecord;
+  readonly dynamicsGradient: DynamicsGradientRecord;
+}
+
+/** A kind {@link mpmNode} makes. */
+export type MpmNodeKind = keyof MpmNodeRecords;
+
+/** What a caller gives {@link mpmNode} for a node of kind `K`: any of its fields and child lists. */
+export type MpmNodeFields<K extends MpmNodeKind> = Partial<Omit<MpmNodeRecords[K], 'kind' | 'ref'>>;
+
+/**
+ * A new node of `kind`: no ref, each field and child list `fields` gives as given, every other
+ * field null and every other child list empty. The node is what `readMpm` reads from an element
+ * of its kind with those attributes and children, refs aside, and what `insertInstruction`,
+ * `insertDef` and the replacements take. O(fields + child lists).
+ */
+export function mpmNode<K extends MpmNodeKind>(
+  kind: K,
+  fields: MpmNodeFields<K>,
+): MpmNodeRecords[K] {
+  const schema = schemaOf({ kind, ref: null });
+  const blank = Object.fromEntries([
+    ...Object.keys(schema.fields).map((key) => [key, null] as const),
+    ...schema.slots.map((slot) => [slot.key, slot.single ? null : []] as const),
+  ]);
+  // Sound: `schemaOf` gives the schema each record type of `MpmNodeRecords` is read with, whose
+  // fields and slots are the type's keys but kind and ref.
+  return { ...blank, ...fields, kind, ref: null } as unknown as MpmNodeRecords[K];
+}
 
 /** An instruction found by its id, and where it is. */
 export interface FoundInstruction {

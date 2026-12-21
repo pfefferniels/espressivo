@@ -10,21 +10,22 @@ style definitions, and replace its metadata. Each is pure: it takes a record and
 `writeMpm` writes the result, through the layout `readMpm` returned where the record was read, or
 as a new document where it was built.
 
-| Function             | What it does                                                                                  |
-| -------------------- | --------------------------------------------------------------------------------------------- |
-| `emptyMpm`           | A new document: one performance whose `<global>` holds an empty `<header>` and `<dated>`      |
-| `addPerformance`     | A further performance, last in the document                                                   |
-| `addPart`            | A part with its `@number`, `@name`, `@midi.channel` and `@midi.port`, last in its performance |
-| `updatePart`         | A part's attributes set, its header and its maps as they were                                 |
-| `insertInstruction`  | An instruction, a style switch or a distribution in a map, in date order                      |
-| `replaceInstruction` | An instruction replaced whole, by its `xml:id` or its ref                                     |
-| `removeInstruction`  | An instruction removed, by its `xml:id` or its ref                                            |
-| `findInstruction`    | An instruction, the place of its environment and the name of its map, by its `xml:id` or ref  |
-| `withoutMaps`        | Every map of the names given removed, in every environment                                    |
-| `insertDef`          | A definition, with its children, in a styleDef                                                |
-| `replaceDef`         | A definition replaced whole, by its name                                                      |
-| `removeDef`          | A definition removed, by its name                                                             |
-| `setMetadata`        | The `<metadata>` replaced whole, its children in the order given; null removes it             |
+| Function             | What it does                                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| `emptyMpm`           | A new document: one performance whose `<global>` holds an empty `<header>` and `<dated>`             |
+| `addPerformance`     | A further performance, last in the document                                                          |
+| `addPart`            | A part with its `@number`, `@name`, `@midi.channel` and `@midi.port`, last in its performance        |
+| `updatePart`         | A part's attributes set, its header and its maps as they were                                        |
+| `insertInstruction`  | An instruction, a style switch or a distribution in a map, in date order                             |
+| `replaceInstruction` | An instruction replaced whole, by its `xml:id` or its ref                                            |
+| `removeInstruction`  | An instruction removed, by its `xml:id` or its ref                                                   |
+| `findInstruction`    | An instruction, the place of its environment and the name of its map, by its `xml:id` or ref         |
+| `withoutMaps`        | Every map of the names given removed, in every environment                                           |
+| `insertDef`          | A definition, with its children, in a styleDef                                                       |
+| `replaceDef`         | A definition replaced whole, by its name                                                             |
+| `removeDef`          | A definition removed, by its name                                                                    |
+| `setMetadata`        | The `<metadata>` replaced whole, its children in the order given; null removes it                    |
+| `mpmNode`            | A new instruction, definition or child of one: the fields and children given, the rest null or empty |
 
 ## A worked example
 
@@ -33,6 +34,7 @@ import {
   emptyMpm,
   insertDef,
   insertInstruction,
+  mpmNode,
   readMpm,
   removeInstruction,
   replaceInstruction,
@@ -51,8 +53,7 @@ function must(result: Result<MpmRecord, AuthoringFault>): MpmRecord {
 }
 
 function tempo(id: string, date: number, bpm: number | string): TempoRecord {
-  const values = { date, bpm, transitionTo: null, meanTempoAt: null, beatLength: 0.25, id };
-  return { kind: 'tempo', ref: null, ...values };
+  return mpmNode('tempo', { date, bpm, beatLength: 0.25, id });
 }
 
 const global: Place = { performance: 0, environment: 'global' };
@@ -64,12 +65,13 @@ const soprano: Place = {
 
 let record = must(emptyMpm('rehearsal', 720));
 record = must(
-  insertDef(record, global, 'tempoStyles', 'basic', {
-    kind: 'tempoDef',
-    ref: null,
-    name: 'Allegro',
-    value: 132,
-  }),
+  insertDef(
+    record,
+    global,
+    'tempoStyles',
+    'basic',
+    mpmNode('tempoDef', { name: 'Allegro', value: 132 }),
+  ),
 );
 record = must(insertInstruction(record, global, 'tempoMap', tempo('t1', 0, 'Allegro')));
 record = must(insertInstruction(record, global, 'tempoMap', tempo('t2', 2880, 96)));

@@ -221,6 +221,7 @@ export {
   replaceDef,
   removeDef,
   setMetadata,
+  mpmNode,
 } from './mpm/record/author.js';
 export type {
   Place,
@@ -231,6 +232,9 @@ export type {
   NamedDefRecord,
   FoundInstruction,
   InstructionKey,
+  MpmNodeRecords,
+  MpmNodeKind,
+  MpmNodeFields,
 } from './mpm/record/author.js';
 export { perform } from './mpm/render/perform.js';
 export { performedLayout } from './mpm/render/msmTables.js';

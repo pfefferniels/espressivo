@@ -5,7 +5,7 @@
  * these functions alone and written as a new one.
  */
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   addPart,
   addPerformance,
@@ -14,6 +14,7 @@ import {
   globalEnvironmentOf,
   insertDef,
   insertInstruction,
+  mpmNode,
   orderedEntriesOf,
   partEnvironmentsOf,
   readMpm,
@@ -37,6 +38,7 @@ import {
   type MetadataChildRecord,
   type MetadataRecord,
   type MovementRecord,
+  type MpmNodeKind,
   type MpmRecord,
   type Normalized,
   type OrnamentDefRecord,
@@ -49,6 +51,7 @@ import {
   type TempoRecord,
   type UnmodelledRecord,
 } from '../../../src/index.js';
+import { nodesByRef } from '../../../src/mpm/record/schema.js';
 import { readMpmRecord } from '../../../src/mpm/record/xml.js';
 import type { TemporalText } from '../../../src/mpm/read/temporalValue.js';
 import type { Result } from '../../../src/prelude/index.js';
@@ -1507,12 +1510,13 @@ describe('the worked example of docs/authoring.md', () => {
     };
     let record = must(emptyMpm('rehearsal', 720));
     record = must(
-      insertDef(record, GLOBAL, 'tempoStyles', 'basic', {
-        kind: 'tempoDef',
-        ref: null,
-        name: 'Allegro',
-        value: 132,
-      }),
+      insertDef(
+        record,
+        GLOBAL,
+        'tempoStyles',
+        'basic',
+        mpmNode('tempoDef', { name: 'Allegro', value: 132 }),
+      ),
     );
     record = must(insertInstruction(record, GLOBAL, 'tempoMap', tempo('t1', 0, 'Allegro')));
     record = must(insertInstruction(record, GLOBAL, 'tempoMap', tempo('t2', 2880, 96)));
@@ -1626,5 +1630,95 @@ describe('a new ornamentDef', () => {
     const spread = text.indexOf('<temporalSpread');
     expect(gradient).toBeGreaterThan(-1);
     expect(spread).toBeGreaterThan(gradient);
+  });
+});
+
+describe('mpmNode', () => {
+  /** A document holding an element of every kind `mpmNode` makes, each bare, some in a parent. */
+  const BARE = documentOf(
+    '<global><header><ornamentationStyles><styleDef name="s">' +
+      '<tempoDef/><dynamicsDef/><articulationDef/><rubatoDef/>' +
+      '<accentuationPatternDef/><accentuationPatternDef><accentuation/></accentuationPatternDef>' +
+      '<ornamentDef/><ornamentDef><dynamicsGradient/><temporalSpread/></ornamentDef>' +
+      '</styleDef></ornamentationStyles></header><dated><tempoMap>' +
+      '<tempo/><dynamics/><articulation/><rubato/><asynchrony/><accentuationPattern/>' +
+      '<movement/><ornament/><ornament><note/></ornament><style/>' +
+      '</tempoMap></dated></global>',
+  );
+  const KINDS: readonly MpmNodeKind[] = [
+    'tempo',
+    'dynamics',
+    'articulation',
+    'rubato',
+    'asynchrony',
+    'accentuationPattern',
+    'movement',
+    'ornament',
+    'style',
+    'note',
+    'tempoDef',
+    'dynamicsDef',
+    'articulationDef',
+    'rubatoDef',
+    'accentuationPatternDef',
+    'ornamentDef',
+    'accentuation',
+    'temporalSpread',
+    'dynamicsGradient',
+  ];
+  const nodes = [...nodesByRef(read(BARE).record).values()];
+
+  it.each(KINDS)('makes a %s as readMpm reads a bare element of the kind, refs aside', (kind) => {
+    const bare = nodes.find(
+      (node) =>
+        node.kind === kind &&
+        Object.values(node).every((value) => !Array.isArray(value) || value.length === 0),
+    );
+    expect(bare).toBeDefined();
+    expect(mpmNode(kind, {})).toEqual({ ...bare, ref: null });
+  });
+
+  it('takes fields and child lists, each as given, and nulls every other field', () => {
+    expect(mpmNode('tempo', { date: 0, bpm: 120, beatLength: 0.25, id: 't' })).toEqual(
+      tempo('t', 0),
+    );
+    const notes = [mpmNode('note', { id: 'n1', midiPitch: 60 })];
+    expect(mpmNode('ornament', { date: 0, nameRef: 'trill', id: 'o', notes })).toEqual(
+      ornament('o', 0, ['n1']),
+    );
+    const made = ornamentDef('d', { value: 50, suffix: '' } as TemporalText);
+    expect(
+      mpmNode('ornamentDef', {
+        name: 'd',
+        temporalSpreads: [mpmNode('temporalSpread', { ...made.temporalSpreads[0]! })],
+        dynamicsGradients: [mpmNode('dynamicsGradient', { transitionFrom: -1, transitionTo: 0 })],
+      }),
+    ).toEqual(made);
+  });
+
+  it("types the node as its kind's record", () => {
+    expectTypeOf(mpmNode('tempo', {})).toEqualTypeOf<TempoRecord>();
+    expectTypeOf(mpmNode('ornamentDef', {})).toEqualTypeOf<OrnamentDefRecord>();
+  });
+
+  it('makes nodes the authoring functions take and writeMpm writes', () => {
+    const record = okValue(
+      insertInstruction(
+        empty(),
+        GLOBAL,
+        'ornamentationMap',
+        mpmNode('ornament', {
+          date: 0,
+          nameRef: 'trill',
+          id: 'o',
+          notes: [mpmNode('note', { id: 'n1', midiPitch: 60 })],
+        }),
+      ),
+    );
+    const back = writtenAndRead(record);
+    // A new ornament's null scale is written as meico writes it, 0.
+    expect(refsCleared(globalMap(back, 'ornamentationMap').entries)).toEqual([
+      { ...ornament('o', 0, ['n1']), scale: 0 },
+    ]);
   });
 });
