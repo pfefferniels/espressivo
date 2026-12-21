@@ -13,7 +13,7 @@ import { insertionIndexBy } from '../prelude/seq.js';
 /**
  * `GenericMap.applySequencingMap()` copies articulation elements without renumbering their
  * `noteid`, so the copies all point at the original note. This walks the mapping returned by
- * `Msm.resolveRepetitions()` and repoints them. The map mutates in place.
+ * meico's `Msm.resolveRepetitions()` and repoints them. The map mutates in place.
  *
  * `noteIdMappings` is a chain, not a lookup table: it maps each note id to the id its next
  * copy received. For each key in iteration order, the elements whose `noteid` is `#key` at that

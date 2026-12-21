@@ -124,6 +124,3 @@ export function assertSpanEndRule(mapLocalName: string, expected: SpanEndRule): 
         `the reader implements ${expected}`,
     );
 }
-
-/** Every map local name this module has a rule for, in declaration order. */
-export const MAPS_WITH_SPAN_RULES: readonly string[] = RULES.keys().toArray();

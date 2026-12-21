@@ -21,9 +21,7 @@ import importPlugin from 'eslint-plugin-import';
 
 /**
  * RULE M1's table, as data. Each entry says: files under `layer` may not import from any
- * of `forbidden`. `typeOk` marks the one direction RULE M1 permits as `import type` — the MSM
- * layer names `RenderOptions` in `Msm.exportExpressiveMidi`'s signature, and a type import is
- * erased before it can become a module edge.
+ * of `forbidden`, a type import included.
  *
  * Globs match the import *specifier*, which is always relative here, so `**` has to absorb
  * the leading `../`. `src/mei/**` is the top interior layer of the renderer, so everything
@@ -83,15 +81,14 @@ const LAYER_ZONES = [
     layer: 'msm',
     files: ['src/msm/**/*.ts'],
     forbidden: ['**/mpm/**', '**/mei/**', '**/musicxml/**', '**/expression/**', '**/comparison/**'],
-    typeOk: true,
-    why: 'src/msm/** is L3: MPM, MEI, the expression transform and the comparison module are above it, so only `import type` may cross (RULE M1).',
+    why: 'src/msm/** is L3: MPM, MEI, the expression transform and the comparison module are above it (RULE M1).',
   },
   {
     layer: 'msmRecord',
     files: ['src/msm/record/**/*.ts'],
     // The MSM record and its XML adapter sit on the leaves alone, by the `record` zone's
     // gitignore idiom: `../*` is the rest of `src/msm/`, `!../..` re-includes the source root.
-    // Verified by negative control: `../Msm.js`, `../../midi/Midi.js` and
+    // Verified by negative control: `../midi.js`, `../../midi/Midi.js` and
     // `../../mpm/names.js` error while `../../xml/XomTypes.js` and `../../fields/fields.js` pass.
     forbidden: [
       '../*',
@@ -484,19 +481,18 @@ export default tseslint.config(
        *
        * `no-cycle` ignores `import type` edges by construction (they are erased by tsc and
        * cannot deadlock module evaluation), which is exactly the notion of "cycle" that
-       * matters here — `Msm` naming `RenderOptions` is a type-only edge upward that RULE M1
-       * deliberately permits, and this rule correctly stays quiet about it.
+       * matters here.
        */
       'import/no-cycle': ['error', { maxDepth: Infinity, ignoreExternal: true }],
     },
   },
 
-  ...LAYER_ZONES.map(({ files, forbidden, typeOk, why }) => ({
+  ...LAYER_ZONES.map(({ files, forbidden, why }) => ({
     files,
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { patterns: [{ group: forbidden, allowTypeImports: typeOk ?? false, message: why }] },
+        { patterns: [{ group: forbidden, allowTypeImports: false, message: why }] },
       ],
     },
   })),

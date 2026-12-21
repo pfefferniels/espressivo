@@ -408,15 +408,6 @@ export function displacementTicksAt(curve: RubatoCurve, ticks: number): number {
   return warped - tau;
 }
 
-/** `δ(t)` in quarters, which is the unit the JND is stated in. */
-export function displacementQuartersAt(
-  curve: RubatoCurve,
-  ticks: number,
-  ticksPerQuarter: number,
-): number {
-  return displacementTicksAt(curve, ticks) / ticksPerQuarter;
-}
-
 /** The intervals where the renderer's warp is `NaN` — the `⊥`, in common ticks. */
 export function rubatoBottomSpans(
   curve: RubatoCurve,

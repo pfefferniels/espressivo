@@ -23,7 +23,7 @@
  * transition into a constant tempo at the other endpoint.
  */
 
-import { err, ok, type Err, type Ok, type Result } from '../prelude/result.js';
+import { err, ok, type Result } from '../prelude/result.js';
 import { head, isNonEmpty } from '../prelude/seq.js';
 
 /**
@@ -45,8 +45,6 @@ export type TransformRefusalReason =
  * the prelude's `Result`, so a refusal threads through `mapOk`, `andThen`, `traverse` and
  * `collect`; the failure field is spelled `error`.
  */
-export type Transformed<T> = Ok<T>;
-export type Refused = Err<TransformRefusalReason>;
 export type TransformResult<T = number> = Result<T, TransformRefusalReason>;
 
 /** Local names for the prelude's constructors — "refused" is the word used throughout here. */

@@ -68,9 +68,6 @@ export type TempoSegment =
       readonly exponent: number;
     };
 
-/** Why a span carries the 100-qbpm default rather than an authored tempo. */
-export type TempoGapCause = 'pre-first' | 'skip';
-
 /** One reportable event the curve reader met. */
 export interface TempoCurveNote {
   readonly kind: 'renderer-skip' | 'renderer-default-level' | 'inert-transition';
@@ -362,16 +359,6 @@ export function readTempoSegments(
     ),
     notes,
   };
-}
-
-/**
- * `g(t) = ln(qbpm(t))` at a position in common ticks, right-continuous.
- *
- * Past the last segment the curve holds its final value, which is what the renderer does:
- * the trailing instruction's span runs to `MAX_VALUE`.
- */
-export function tempoLogAt(curve: TempoCurve, ticks: number): number {
-  return Math.log(quarterBpmAt(curve, ticks));
 }
 
 /** `qbpm(t)` at a position in common ticks. Right-continuous; holds past the end. O(log n). */

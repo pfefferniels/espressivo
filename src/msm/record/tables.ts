@@ -11,12 +11,9 @@ import {
 } from '../../xml/attributeTable.js';
 import type { AttributeLookup } from '../../xml/attributeLookup.js';
 
-/**
- * A row read with `codec` from the attribute `name`, which no MSM element is required to carry,
- * found by `lookup`.
- */
+/** A row read with `codec` from the attribute `name`, found by `lookup`. */
 function row<V>(name: string, codec: AttributeCodec<V>, lookup: AttributeLookup) {
-  return { name, codec, required: false, lookup } as const;
+  return { name, codec, lookup } as const;
 }
 
 // [knowledge] Each row finds its attribute as meico's readers of it do (`attributeLookup.ts`):

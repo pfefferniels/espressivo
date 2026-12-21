@@ -394,7 +394,7 @@ export class Element extends XomNode {
   /**
    * Memoised node → position map for {@link indexOf}, built lazily and dropped on any
    * structural change (see {@link invalidateChildIndex}). It exists because the sibling
-   * walkers in `xml/tree.ts` and `msm/Msm.ts` ask for the current node's position on every
+   * walkers in `xml/tree.ts` ask for the current node's position on every
    * step, so a linear `Array.indexOf` made every full-score walk O(n²).
    *
    * Equivalence with `Array.prototype.indexOf`, which this must not drift from: the map is
@@ -989,7 +989,7 @@ export class Document {
   toXML(): string {
     // The trailing newline is Java's: XOM's `Serializer` ends the document with one, and all
     // 32 reference fixtures carry exactly one. This is the whole-document spelling, which is
-    // what `Mei.toXML`, `Msm.toXML` and the reference comparison use; the byte-compared public
+    // what `Mei.toXML` and the reference comparison use; the byte-compared public
     // API path serialises through `getRootElement().toXML()` (RULE F2a) and is unaffected.
     return `${this._declaration}\n${this._rootElement.toXML()}\n`;
   }

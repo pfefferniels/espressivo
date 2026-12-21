@@ -9,18 +9,7 @@
  */
 import { pairwise } from '../prelude/index.js';
 import { CompensatedSum, integrateAbsolute, integrateCappedAbsolute } from './quadrature.js';
-import type { TickSpan } from './segments.js';
-import type { ComparisonWindow, WithBreakpoints } from './window.js';
-
-/**
- * A curve given as segments over common ticks.
- *
- * Invariant: `segments` is ascending by `startTicks`, and no segment starts, and no discontinuity
- * of the curve falls, strictly between two consecutive entries of `breakpointsTicks`.
- */
-export interface PiecewiseCurve<S extends TickSpan> extends WithBreakpoints {
-  readonly segments: readonly S[];
-}
+import type { ComparisonWindow } from './window.js';
 
 /** What one cell of the grid contributes. */
 export interface CellPrice {

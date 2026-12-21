@@ -86,7 +86,7 @@ export { VERSION } from '../version.js';
 // Input parsing. Everything below this line is module-private.
 // ---------------------------------------------------------------------------
 
-/** Anything with a root element to check or serialize: `Mei`, `Msm`. */
+/** Anything with a root element to check or serialize, such as `Mei`. */
 interface Rooted {
   getRootElement(): Element;
 }
@@ -200,7 +200,7 @@ function checkPerformOptions(options: PerformOptions | undefined): Checked {
           `movementSampleMaxStep must be a positive finite number, got ${String(options.movementSampleMaxStep)}` +
             ' — the movement subdivision compares against it and never terminates at zero',
         ),
-    // Checked rather than coerced: the flag reaches `OrnamentationMap` through `??`, so a
+    // Checked rather than coerced: the flag reaches `perform` through `??`, so a
     // truthy non-boolean from an untyped caller ('false', 'no') expands what was meant to be
     // suppressed.
     checkOrnamentFlag(options.expandOrnaments),
@@ -284,12 +284,12 @@ function optionalNumber(name: string, field: Field<number>, localName: string): 
  * Every `ornament.*` field the ornamentation renderer can leave on a `<note>` — the complete
  * evidence behind {@link PerformedNote.ornamented}.
  *
- * - `ornament.dynamics` — `DynamicsGradient.apply`, the velocity offset.
- * - `ornament.date.offset` / `ornament.duration` — `TemporalSpread.apply` in the tick domain,
- *   folded into `date.perf` / `duration.perf` by `OrnamentationMap`'s second pass.
+ * - `ornament.dynamics` — `applyGradient`, the velocity offset.
+ * - `ornament.date.offset` / `ornament.duration` — `spreadChords` in the tick domain, folded
+ *   into `date.perf` / `duration.perf` by `ornamentNotes`.
  * - `ornament.milliseconds.date.offset` / `ornament.milliseconds.duration` — the same pair in
- *   the millisecond domain, folded by the third pass.
- * - `ornament.noteoff.shift` — `TemporalSpread.apply` and the v3 renderer, on the notes whose
+ *   the millisecond domain, folded by `ornamentMilliseconds`.
+ * - `ornament.noteoff.shift` — `spreadChords` and the v3 renderer, on the notes whose
  *   note-off travels with their onset.
  * - `ornament.milliseconds.fromend.offset` — the v3 renderer's end-anchored millisecond
  *   marker, the one branch MPM v3 adds to the third pass.
@@ -387,7 +387,7 @@ function readControlChangePoint(e: MsmEntryRecord): ControlChangePoint {
   };
 }
 
-/** `sustain` → 64, `soft` → 67, anything else → 0. Mirrors `Msm.parsePositionMap`. */
+/** `sustain` → 64, `soft` → 67, anything else → 0, as the MIDI export maps a position. */
 function ccNumberOf(controller: string | null): number {
   if (controller === 'sustain') return EventMaker.CC_Damper_Pedal;
   if (controller === 'soft') return EventMaker.CC_Soft_Pedal;
@@ -402,7 +402,7 @@ function ccNumberOf(controller: string | null): number {
  * stream carries exactly one, so entries are grouped by their `controller` value in
  * first-appearance order. And a map with no entries yields no stream at all rather than an
  * empty one. The entries are reported as the MSM holds them, in document order: the
- * `CONTROL_CHANGE_DENSITY` thinning that `Msm.parseChannelVolumeMap` applies belongs to MIDI
+ * `CONTROL_CHANGE_DENSITY` thinning the MIDI export applies to channel volumes belongs to MIDI
  * event generation, not to the data.
  */
 function readControlChanges(part: MsmPartRecord): ControlChangeStream[] {
@@ -630,7 +630,7 @@ export function renderMidi(
  * The score as performed: millisecond timing, dynamics, articulation, CC streams.
  *
  * With `mpm` omitted the MSM is rendered as it stands and must already carry the performance
- * attributes — mirroring `Msm.exportExpressiveMidi`'s own no-performance path. Nothing is
+ * attributes, as `exportExpressiveMidi` exports a record. Nothing is
  * performed on that path, so `PerformOptions` fields have nothing to act on and passing one
  * is an error rather than a silent no-op. `generateProgramChanges` is likewise inert there:
  * the interior hard-codes `true` when no performance is given (Java `Msm.java:667`), and

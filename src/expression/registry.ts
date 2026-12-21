@@ -874,14 +874,6 @@ export const IMPRECISION_DIMENSION_MAPS: Readonly<Partial<Record<ExpressionDimen
 export const TEMPO_BEAT_LENGTH_ATTRIBUTE = 'beatLength';
 
 /**
- * the degree-1 partner of the gradient endpoints, excluded so that one factor
- * cannot apply s². Read because every term of the rendered contribution carries it, so `@scale`
- * absent or 0 makes the whole gradient inert — which is reported rather than answered with a
- * silently generated identity document.
- */
-export const ORNAMENT_SCALE_ATTRIBUTE = 'scale';
-
-/**
  * sampling grain, not a magnitude. Read because an ABSENT one is derived
  * from exactly the attributes being scaled, which re-indexes the random sequence: the
  * distribution is still scaled and the report carries the flag.

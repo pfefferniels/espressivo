@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { Midi } from '../../src/midi/Midi.js';
 import {
   Sequence,

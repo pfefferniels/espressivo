@@ -21,7 +21,6 @@ import {
   escapeAttributeValue,
   escapeTextValue,
   parseDocument,
-  type Element,
 } from './XomTypes.js';
 
 export type { DomElement };
@@ -63,20 +62,6 @@ export function attributesOf(element: DomElement): ParsedAttribute[] {
     });
   }
   return parsed;
-}
-
-/**
- * The attributes of the tree element `element`, in order, as {@link attributesOf} reads those of
- * a parsed one: for a reader of a record node that holds a tree rather than a text.
- * O(attributes).
- */
-export function treeAttributesOf(element: Element): ParsedAttribute[] {
-  return element.getAttributeList().map((attribute) => ({
-    qualifiedName: attribute.getQualifiedName(),
-    localName: attribute.getLocalName(),
-    namespaceURI: attribute.getNamespaceURI(),
-    value: attribute.getValue(),
-  }));
 }
 
 /** True where `node` is an element. */

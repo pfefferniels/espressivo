@@ -33,7 +33,7 @@ export interface Malformed {
 export type Field<V> = (string extends V ? V : V | Malformed) | null;
 
 /** The value type of a table row. */
-type RowValue<R> = R extends AttributeField<infer V, boolean> ? V : never;
+type RowValue<R> = R extends AttributeField<infer V> ? V : never;
 
 /** What a record holds for each row of a table: a {@link Field} per attribute. */
 export type FieldsOf<A> = { readonly [K in keyof A]: Field<RowValue<A[K]>> };

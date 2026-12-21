@@ -185,6 +185,17 @@ describe('Element – children', () => {
     expect(parent.getChildCount()).toBe(2);
   });
 
+  it('should move an element appended under a new parent out of its old one', () => {
+    const before = new Element('measure');
+    const after = new Element('measure');
+    const note = new Element('note');
+    before.appendChild(note);
+    after.appendChild(note);
+    expect(before.getChildCount()).toBe(0);
+    expect(after.getChild(0)).toBe(note);
+    expect(note.getParent()).toBe(after);
+  });
+
   it('should append a text string as a child', () => {
     const el = new Element('title');
     el.appendChild('Test Piece');

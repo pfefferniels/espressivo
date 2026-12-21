@@ -14,11 +14,8 @@ import {
   getPreviousSiblingElement,
   parentElement,
   requireAttribute,
-  requireFirstChildElement,
   requireParentElement,
   firstChildElementOf,
-  immediateNextSiblingElement,
-  immediatePreviousSiblingElement,
 } from '../../src/xml/tree.js';
 import { MeicoError, MissingNodeError } from '../../src/xml/errors.js';
 import { Element, Attribute } from '../../src/xml/XomTypes.js';
@@ -294,18 +291,7 @@ describe('getAllDescendantsWithAttribute', () => {
 });
 
 describe('getNextSiblingElement', () => {
-  it('should return the immediately following sibling', () => {
-    const a = el('note', { n: '1' });
-    const b = el('rest');
-    const c = el('note', { n: '2' });
-    tree('layer', [a, b, c]);
-
-    expect(immediateNextSiblingElement(a)!.getLocalName()).toBe('rest');
-    expect(immediateNextSiblingElement(c)).toBeNull();
-  });
-
-  it('should return null for an element without a parent', () => {
-    expect(immediateNextSiblingElement(new Element('note'))).toBeNull();
+  it('should return null for an untyped caller passing null alone', () => {
     // @ts-expect-error the parameter is non-nullable; this is the untyped-caller path
     expect(getNextSiblingElement(null)).toBeNull();
   });
@@ -331,18 +317,7 @@ describe('getNextSiblingElement', () => {
 });
 
 describe('getPreviousSiblingElement', () => {
-  it('should return the immediately preceding sibling', () => {
-    const a = el('note', { n: '1' });
-    const b = el('rest');
-    const c = el('note', { n: '2' });
-    tree('layer', [a, b, c]);
-
-    expect(immediatePreviousSiblingElement(c)!.getLocalName()).toBe('rest');
-    expect(immediatePreviousSiblingElement(a)).toBeNull();
-  });
-
-  it('should return null for an element without a parent', () => {
-    expect(immediatePreviousSiblingElement(new Element('note'))).toBeNull();
+  it('should return null for an untyped caller passing null alone', () => {
     // @ts-expect-error the parameter is non-nullable; this is the untyped-caller path
     expect(getPreviousSiblingElement(null)).toBeNull();
   });
@@ -451,22 +426,6 @@ describe('getClosestByAttr', () => {
 
 // ARCHITECTURE.md RULE N2a
 describe('require* accessors', () => {
-  it('requireFirstChildElement returns what firstChildElement returns, in all three overloads', () => {
-    const note = el('note');
-    const layer = tree('layer', [note]);
-    expect(requireFirstChildElement(layer)).toBe(note);
-    expect(requireFirstChildElement(layer, 'note')).toBe(note);
-    expect(requireFirstChildElement(layer, 'note')).toBe(note);
-  });
-
-  it('requireFirstChildElement throws MissingNodeError where firstChildElement returns null', () => {
-    const layer = tree('layer', [el('rest')]);
-    expect(firstChildElementOf(layer, 'note')).toBeNull();
-    expect(() => requireFirstChildElement(layer, 'note')).toThrow(MissingNodeError);
-    expect(() => requireFirstChildElement(layer, 'note')).toThrow(MissingNodeError);
-    expect(() => requireFirstChildElement(new Element('layer'))).toThrow(MissingNodeError);
-  });
-
   it('requireAttribute returns the attribute and throws when it is absent', () => {
     const note = el('note', { pname: 'c' });
     expect(requireAttribute('pname', note).getValue()).toBe('c');
@@ -486,7 +445,7 @@ describe('require* accessors', () => {
   it('names the missing node in the message and sits under MeicoError', () => {
     const note = el('note');
     expect(() => requireAttribute('dur', note)).toThrow(/dur/);
-    expect(() => requireFirstChildElement(note, 'chord')).toThrow(/chord/);
+    expect(() => requireParentElement(note)).toThrow(/note/);
     expect(() => requireAttribute('dur', note)).toThrow(MeicoError);
   });
 });

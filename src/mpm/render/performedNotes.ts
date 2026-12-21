@@ -262,15 +262,10 @@ export function firstRowsById(notes: PerformedNotes): ReadonlyMap<string, Perfor
 }
 
 /**
- * `note` with `id` added to its `modified` list, as `addToListAttribute` adds it: nothing where
- * `id` is null or empty or the list holds it already, otherwise the list re-joined by single
- * spaces. O(list).
+ * `revision` with `id` added to its row's `modified` list, as meico's `addToListAttribute` adds
+ * it: no edit where `id` is null or empty or the list holds it already, otherwise the list
+ * re-joined by single spaces. Returns `revision`. O(list).
  */
-export function withModifiedBy(note: PerformedNote, id: string | null): PerformedNote {
-  return modifiedBy(revise(note), id).done();
-}
-
-/** {@link withModifiedBy} as an edit of `revision`, which it returns. O(list). */
 export function modifiedBy(revision: Revision, id: string | null): Revision {
   if (id === null || id === '') return revision;
   const ids = (revision.row.modified ?? '')

@@ -168,23 +168,22 @@ the comparison-only fix (`<=` without the guard) passes every other assertion an
 
 ### `Msm.getMinimalPPQ` — a port bug fixed _toward_ Java
 
-|            |                                                                                        |
-| ---------- | -------------------------------------------------------------------------------------- |
-| Item       | `T9b`                                                                                  |
-| Java       | `Msm.java:254-279` (integer division at `:262` and `:270`)                             |
-| TypeScript | `src/msm/record/time.ts`, `minimalPulsesPerQuarter`; `src/msm/Msm.ts`, `getMinimalPPQ` |
+|            |                                                            |
+| ---------- | ---------------------------------------------------------- |
+| Item       | `T9b`                                                      |
+| Java       | `Msm.java:254-279` (integer division at `:262` and `:270`) |
+| TypeScript | `src/msm/record/time.ts`, `minimalPulsesPerQuarter`        |
 
 A divergence discovered in the port and closed, not opened. Java declares both `ppq` and
 `subdivs` as `int` (`:255`, `:261`, `:269`), so `ppq / subdivs` truncates; the port used float
 division, which agrees with Java only while `subdivs` divides `ppq` evenly — exactly the region
 the five pre-existing unit tests lived in. With ppq 720 and duration 22, Java returns 32 and the
-port returned 1. Fixed with `Math.trunc` at both sites; every expected value in the seven added
-tests was produced by **running the Java arithmetic** (a standalone replica of `Msm.java:254-279`
-compiled and run with `javac`/`java`), not by observing the TypeScript. The record's port,
-`minimalPulsesPerQuarter`, truncates at the same sites, and its tests hold the same ppq 720,
-duration 22 case.
+port returned 1. `minimalPulsesPerQuarter` truncates with `Math.trunc` at both sites; every
+expected value in its tests (`tests/msm/record/time.test.ts`) was produced by **running the Java
+arithmetic** (a standalone replica of `Msm.java:254-279` compiled and run with `javac`/`java`),
+not by observing the TypeScript.
 
-Neither has a caller in `src/` — Java's only caller is `exportPitches`, which is out of scope and
+It has no caller in `src/` — Java's only caller is `exportPitches`, which is out of scope and
 was removed — so no fixture path could reach the change.
 
 ### The movement fixes, mirrored from the Java fork
@@ -598,9 +597,9 @@ The divergence is an artefact of parsing characters where Java parses bytes; it 
 decision either side made about BOMs.
 
 **Where the fix goes, and why not higher up.** In `Builder.build`, which is the one choke point
-every document passes through: the `Mei` and `Msm` constructors, and the raw parses in
-`src/mpm/record/xml.ts` and `src/msm/record/xml.ts`, which deliberately bypass those
-classes. The obvious alternative, `src/api/parse.ts`, cannot do it:
+every document passes through: the `Mei` constructor, and the raw parses in
+`src/mpm/record/xml.ts` and `src/msm/record/xml.ts`, which deliberately bypass that
+class. The obvious alternative, `src/api/parse.ts`, cannot do it:
 `parseOrThrow` receives an already-bound `() => parse(text)` closure and never sees the text, so
 normalising there would have meant changing its signature and would still have covered only the
 facade — leaving the expression engine, and any future module that follows its raw-`Builder`
@@ -659,7 +658,7 @@ behaviour the fix restores.
 | ---------- | ------------------------------------------------------------------- |
 | Item       | ground-truth regeneration approved 2026-08-21                       |
 | Java       | `pfefferniels/meico@db83c7c5`, "Fix key signature accidental count" |
-| TypeScript | `src/msm/Msm.ts`, `parseKeySignatureMap`                            |
+| TypeScript | `src/msm/midi.ts`, `keySignatures`                                  |
 
 `parseKeySignatureMap` reduces a `<keySignature>`'s `<accidental>` children to the signed count
 MIDI wants, and its thresholds were `value > 1.0` and `value < 1.0` (`Msm.java:1151,1155`).
@@ -717,19 +716,19 @@ moved none of the 120 reference files.
 
 ### `Goto`'s attribute constructor dropped the last character of `target.id`
 
-|            |                                                                                  |
-| ---------- | -------------------------------------------------------------------------------- |
-| Item       | GH issue #1, fixed 2026-08-21                                                    |
-| Java       | `pfefferniels/meico`, `Goto.java:40` (was `substring(1, targetId.length() - 1)`) |
-| TypeScript | `src/msm/Goto.ts`, `fromElement`; `src/mei/Mei2MsmConverter.ts`, `processEnding` |
+|            |                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------- |
+| Item       | GH issue #1, fixed 2026-08-21                                                                           |
+| Java       | `pfefferniels/meico`, `Goto.java:40` (was `substring(1, targetId.length() - 1)`)                        |
+| TypeScript | `src/msm/record/sequencing.ts`, `resolveSequencingMaps`; `src/mei/Mei2MsmConverter.ts`, `processEnding` |
 
 Java's parameter constructor stripped a leading `#` with `substring(1, length - 1)`, which drops
 the first character _and_ the last, so `#marker1` became `marker`, not `marker1`; its element
 constructor strips with `substring(1)` (`Goto.java:40` vs `:57`), so one class parsed one value
-two ways. The fork fixed the parameter constructor to `substring(1)`. The port has no parameter
-constructor: `Goto.fromElement` and the record's `resolveSequencingMaps` strip one leading `#`,
-as `Goto.java:57` does, and `processEnding` writes the `<goto>` element that meico's constructor
-and `toXml` write for its values.
+two ways. The fork fixed the parameter constructor to `substring(1)`. The port has no `Goto` class:
+`resolveSequencingMaps` strips one leading `#` from a `<goto>`'s `@target.id`, as `Goto.java:57`
+does, and `processEnding` writes the `<goto>` element that meico's constructor and `toXml` write
+for its values.
 
 No output moves. meico's only caller of the parameter constructor, `processEnding`
 (`Mei2MsmMpmConverter.java:1098`), passes an internally generated `endingMarker_…` id that never
@@ -913,7 +912,7 @@ rather than from a choice; the second is benign by construction.
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Item                      | `XB1` (`src/xml`)                                                                                                       |
 | Java                      | `XmlBase`'s string constructor: `try { data = builder.build(xml); } catch (ParsingException e) { print; data = null; }` |
-| TypeScript                | the `Mei` and `Msm` constructors, `readMpm`, and `Builder.build` in `src/xml/XomTypes.ts`                               |
+| TypeScript                | the `Mei` constructor, `readMpm`, and `Builder.build` in `src/xml/XomTypes.ts`                                          |
 | Guard tests               | `tests/mei/Mei.test.ts`, "construction"; `tests/mpm/record/xml.test.ts`, "refuses a text that is not well-formed XML"   |
 | Reachable from a fixture? | No fixture is malformed. Reachable from any caller who hands a document type text that is not well-formed XML           |
 
@@ -2050,8 +2049,7 @@ and `ornament.slot` (§6.4). No reference fixture holds a v3 ornament. _Pinned:_
 ## 13. The MIDI export reads the MSM record
 
 The MIDI export is a pair of functions over the MSM record (`exportMidi` and `exportExpressiveMidi`
-in `src/msm/midi.ts`), and `Msm.exportMidi` and `Msm.exportExpressiveMidi` read their tree as a
-record (`readMsmElement`) and call them. The record finds each attribute as meico's readers of it
+in `src/msm/midi.ts`). The record finds each attribute as meico's readers of it
 do (`src/xml/attributeLookup.ts`, the lookups of `src/msm/record/tables.ts`): by
 `Helper.getAttribute`'s three lookups (no namespace, the element's own, XML's), or in no namespace
 alone where one of them reads it with XOM's one-argument `getAttribute`. The element readers read
@@ -2071,9 +2069,9 @@ unchanged; each row is pinned by a test that fails on the element readers.
 _Pinned:_ `tests/msm/midi.test.ts` ("the readings PARITY.md §13 records"), and for the facade
 `tests/api/pipeline.test.ts` ("checks a score note's attributes as the record finds them").
 
-`Msm.exportExpressiveMidi` without a performance still fits the velocities of its own document
-into the MIDI range in place, as meico does; `exportExpressiveMidi` leaves the record it exports
-as it was and plays the fitted velocities (`fitVelocities`).
+meico's `Msm.exportExpressiveMidi` without a performance fits the velocities of its own document
+into the MIDI range in place; `exportExpressiveMidi` leaves the record it exports as it was and
+plays the fitted velocities (`fitVelocities`).
 
 ## 14. The renderer renders the MSM record
 
@@ -2129,7 +2127,7 @@ departs from the port alone, toward meico, and the last departs from meico's `ge
 `getMinimalPPQ`, toward its `convertPPQ`, as §13's second row does. The record holds no text
 between entries and no element outside its environments' maps: the other rows. On a document with
 neither, each pass writes what meico's writes, by value. No reference fixture holds an input below,
-and the gate is unchanged; each row is pinned by a test that fails on the `Msm` methods.
+and the gate is unchanged; each row is pinned by a test.
 
 | Input                                                                                                                | Reading before                                                                               | Reading now                                                                                                               |
 | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -2141,8 +2139,7 @@ and the gate is unchanged; each row is pinned by a test that fails on the `Msm` 
 | a `<note>` with `xml:date` or `xml:duration` and none in none, measured by `getEndDate` or `getMinimalPPQ`           | read, by `Helper.getAttribute`'s three lookups                                               | absent, as meico's `convertPPQ` finds it: an end at NaN, after no date                                                    |
 
 A repetition whose `xml:id` finds no chain to extend, as where an entry with an `xml:id` carries a
-`@repetitionCounter` above 0, is refused with a `MeicoError`, by the `Msm` port and the record
-alike; meico's `HashMap` answers null there and records the new id under a null key.
+`@repetitionCounter` above 0, is refused with a `MeicoError`; meico's `HashMap` answers null there and records the new id under a null key.
 
 _Pinned:_ `tests/msm/record/sequencing.test.ts` ("the readings PARITY.md §15 records", "writes the
 map and every copy as the entry it copies is written, under its own fields", "counts the

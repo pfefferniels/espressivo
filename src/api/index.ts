@@ -16,7 +16,7 @@
  * ```
  *
  * Everything here is plain data in and plain data out — see `types.ts` for what that means
- * and why. The records, their views and readings, and the classes (`Mei`, `Msm`, `Midi`) are
+ * and why. The records, their views and readings, and the classes (`Mei`, `Midi`) are
  * exported from `src/index.ts` instead.
  */
 export * from './comparison.js';

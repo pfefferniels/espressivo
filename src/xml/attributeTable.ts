@@ -130,19 +130,13 @@ export const NUMBER_OR_STRING_CODEC: AttributeCodec<number | string> = {
  * One row of an attribute table: the attribute a field is held in and how it is spelled.
  *
  * @typeParam V the field's type.
- * @typeParam R `true` where meico's element requires the attribute.
  */
-export interface AttributeField<V, R extends boolean = boolean> {
+export interface AttributeField<V> {
   /** The attribute's qualified name. `xml:id` is written in the XML namespace. */
   readonly name: string;
   readonly codec: AttributeCodec<V>;
   /** How a record reader finds the attribute (`attributeLookup.ts`); `priority` where absent. */
   readonly lookup?: AttributeLookup;
-  /**
-   * Whether meico requires the element to carry the attribute. No reader refuses an element on
-   * it: a record holds null for an attribute the element does not carry.
-   */
-  readonly required: R;
   /**
    * The value a new element is written with where its field is null, for an attribute meico
    * writes on every element of the kind. Reading does not apply it.

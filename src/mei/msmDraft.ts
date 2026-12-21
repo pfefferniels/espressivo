@@ -209,8 +209,7 @@ export function childNamed(draft: Draft, name: string): Draft | null {
 
 /**
  * {@link childNamed}, where its absence is a broken invariant of the conversion.
- * @throws {MissingNodeError} `draft` holds no such child, with `requireFirstChildElement`'s
- *   message
+ * @throws {MissingNodeError} `draft` holds no such child, naming `name`
  */
 export function requireChild(draft: Draft, name: string): Draft {
   const found = childNamed(draft, name);
@@ -313,7 +312,7 @@ export function newMsmDraft(title: string, id: string, ppq: number): MsmDraft {
 
 /**
  * The draft of a new part carrying `name`, `number`, `midi.channel` and `midi.port`, holding the
- * empty part maps in meico's order and a `miscMap` holding an empty `tupletSpanMap`, as
+ * empty part maps in meico's order and a `miscMap` holding an empty `tupletSpanMap`, as meico's
  * `Msm.makePartFromString` makes it. O(1).
  */
 export function newPartDraft(

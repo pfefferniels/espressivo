@@ -62,7 +62,6 @@ import {
   integrateDifference,
   type CellPrice,
   type CurveDistance,
-  type PricedCell,
 } from './piecewise.js';
 import type { TickSpan } from './segments.js';
 
@@ -182,8 +181,6 @@ export interface ImprecisionComponents {
   /** The `processParameters` component's density. */
   readonly processDensity: number;
 }
-
-export type ImprecisionCell = PricedCell<CellPrice & ImprecisionComponents>;
 
 export interface ImprecisionDecomposition {
   /** `√∫(ℓ_A − ℓ_B)² dμ` — the location term. */

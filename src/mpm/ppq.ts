@@ -9,7 +9,7 @@
  * what grid a document is on.
  *
  * {@link DEFAULT_PULSES_PER_QUARTER} is what to assume when a document declares nothing — MPM's
- * documented default, and what `Performance` falls back to when `@pulsesPerQuarter` is absent.
+ * documented default, and what meico's `Performance` falls back to when `@pulsesPerQuarter` is absent.
  * It is a **default and not a fact about the format**: a document may state any resolution it
  * likes and real ones do (480 is the other common value), so a caller that has read a document's
  * own `@pulsesPerQuarter` passes *that*, and only a caller with no document to ask reaches for

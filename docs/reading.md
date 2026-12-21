@@ -330,7 +330,7 @@ Exported from the package root:
   `LevelReading`, `partIdentityOf`, `isRenderablePart`, `midiPlacementOf`
 - **Readings** — `tempoReadingsOf`, `dynamicsReadingsOf`, `movementReadingsOf`,
   `rubatoReadingsOf`, `articulationReadingsOf`, `accentuationReadingsOf`
-- **Render and edit** — `perform`, `performedLayout`, `Performer`, `RenderOptions`, `Report`;
+- **Render and edit** — `perform`, `performedLayout`, `RenderOptions`, `Report`;
   `applyEdits`, `editTo`, `Edit`, `EditValue`, `EngineFault`
 - **Resolved instructions** — `Tempo`, `TempoLevel`, `Dynamics`, `Movement`, `Rubato`,
   `Articulation`, `MetricalAccentuation`, `Ornament`, `Distribution`; with `tempoAt`,

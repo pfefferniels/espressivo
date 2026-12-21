@@ -58,9 +58,9 @@ up. A module imports from its own directory and from the layers named for it, no
   view and style and level resolution (`view.ts`), fields by XML name (`schema.ts`) and the
   ornament readings (`ornament.ts`). Imports leaves, read and `src/mpm/names.ts`.
 - midi: `src/midi/`. Imports leaves.
-- msm: `src/msm/`. Imports leaves and midi, and may `import type` from the layers above. The MSM
-  record, `src/msm/record/` (the document as a value in `document.ts`, its attribute tables in
-  `tables.ts`, its XML adapter `readMsm` and `writeMsm` in `xml.ts`), imports leaves only.
+- msm: `src/msm/`. Imports leaves and midi. The MSM record, `src/msm/record/` (the document as a
+  value in `document.ts`, its attribute tables in `tables.ts`, its XML adapter `readMsm` and
+  `writeMsm` in `xml.ts`), imports leaves only.
 - mpm: `src/mpm/`, with the instruction data records in `src/mpm/data/`. Imports leaves, read,
   record, midi and msm.
 - mei: `src/mei/`. Imports leaves, midi, msm and mpm.
@@ -76,8 +76,8 @@ up. A module imports from its own directory and from the layers named for it, no
 - api: `src/api/`, the facade. It has no zone and may import any layer; no layer imports it, and
   the comparison zone forbids it by name.
 - barrel: `src/index.ts`. Re-exports the facade, the MPM record surface (the record, its XML
-  adapter, its views and readings, `perform` and `applyEdits`) and the classes `Mei`, `Msm` and
-  `Midi`.
+  adapter, its views and readings, `perform` and `applyEdits`), the MSM record surface (the record,
+  its XML adapter, its passes and its MIDI export) and the classes `Mei` and `Midi`.
 
 The renderer is midi, msm, mpm and mei. Expression and comparison sit beside it and read MPM
 records through the record layer; the facade in `src/api/` joins them.
@@ -112,7 +112,7 @@ RULE M2a (merging navigation code). Two implementations of a navigation primitiv
 after a per-method probe feeds both the same trees, namespaced children and same-named children in
 different namespaces included, and they agree. Where they differ, both stay under different names
 and a test pins the difference: `tests/xml/overloadArmDifferences.test.ts`,
-`tests/xml/navigationEquivalence.test.ts`, `tests/msm/navigationEquivalence.test.ts`.
+`tests/xml/navigationEquivalence.test.ts`.
 
 RULE M3 (MPM names are a leaf). `src/mpm/names.ts` holds the MPM vocabulary (namespace URI, style
 collection names, map names, element names) and imports nothing. The record, the readers, the
@@ -146,7 +146,7 @@ working public utility, and a Java-parity code path no fixture reaches, commente
 
 RULE F1 (plain data). Every facade input and output survives `structuredClone` unchanged: strings,
 numbers, booleans, `null`, `Uint8Array`, plain objects and arrays of those. No other class
-instance, no `Map` or `Set`, no function, and no XomTypes or interior class (`Mei`, `Msm`, `Midi`)
+instance, no `Map` or `Set`, no function, and no XomTypes or interior class (`Mei`, `Midi`)
 appears in a facade signature. `tests/api/plain-data.test.ts` checks it.
 
 RULE F2 (XML crosses as text). MEI, MSM and MPM enter and leave the facade as XML strings. The
@@ -175,10 +175,9 @@ draw of a render follows this, the per-chord shake of the imprecision pass inclu
 seed is spread with `deriveSeed(seed, ordinal, impIndex)` from `src/mpm/RenderOptions.ts`, and that
 argument order is normative: reordering it changes every seeded render.
 
-RULE F8 (render options). `RenderOptions` travels from the facade, directly or through
-`Msm.exportExpressiveMidi`, into `perform`, which builds one `RenderContext` per call and
-passes it down to the render passes. `src/msm/` only type-imports it (RULE M1), so every default is
-resolved inside `src/mpm/` at its point of use.
+RULE F8 (render options). `RenderOptions` travels from the facade into `perform`, which builds one
+`RenderContext` per call and passes it down to the render passes. `src/msm/` does not import it
+(RULE M1), so every default is resolved inside `src/mpm/` at its point of use.
 
 ### 3.3 Absence
 
@@ -378,16 +377,16 @@ and no inheritance or incidental data structures. In order:
    under `tests/` (the text written says what the text read says, value for value, and reads back
    as the same record) and the bytes written after an edit. An MPM document is authored as a
    record: built from literals and written with no layout, or read, amended (`applyEdits`) and
-   written through its layout (`tests/mpm/writingSurface.test.ts`). `Mei` and `Msm` hold their
-   document rather than inherit it. The comparison reads
-   records only: the facade reads each MPM text once with `readMpm` and the MSM text once with
-   `readMsmRecord`, into its facts (`readMsmFacts` in `src/mpm/read/msmFacts.ts`, over the record),
-   and `src/comparison/` imports no `src/xml/` module but its errors and no `src/msm/` module. So
-   does the expression transform: the facade reads the MPM text once with `readMpm` and the MSM text
-   once with `readMsmRecord`, the transform plans its edits as values (a node's `NodeRef`, an
-   attribute, a value) on the record, amends the record with them by path copy (`applyEdits` in
-   `src/expression/edits.ts`), and the facade writes the result once with `writeMpm`; an edit is due
-   only where the value changes. So does the renderer: the facade reads the MPM text once with
+   written through its layout (`tests/mpm/writingSurface.test.ts`). `Mei` holds its document rather
+   than inherit it. The comparison reads records only: the facade reads each MPM text once with
+   `readMpm` and the MSM text once with `readMsmRecord`, into its facts (`readMsmFacts` in
+   `src/mpm/read/msmFacts.ts`, over the record), and `src/comparison/` imports no `src/xml/` module
+   but its errors and no `src/msm/` module. So does the expression transform: the facade reads the
+   MPM text once with `readMpm` and the MSM text once with `readMsmRecord`, the transform plans its
+   edits as values (a node's `NodeRef`, an attribute, a value) on the record, amends the record with
+   them by path copy (`applyEdits` in `src/expression/edits.ts`), and the facade writes the result
+   once with `writeMpm`; an edit is due only where the value changes. So does the renderer: the
+   facade reads the MPM text once with
    `readMpmRecord`, and `perform` (`src/mpm/render/perform.ts`) renders a performance record, each
    scope reading the record of every map it renders under once and each style's definitions read
    once per render. A map nested in another map, or a style collection in another, which no
@@ -410,8 +409,7 @@ and no inheritance or incidental data structures. In order:
    read under; a map holds every element child as an entry, of one table for all kinds.
    `tests/msm/record/xml.test.ts` holds the value round trip over every MSM document under
    `tests/`, the performed ones included. The MIDI export is a pair of functions over the MSM
-   record (`exportMidi` and `exportExpressiveMidi` in `src/msm/midi.ts`), which `Msm`'s export
-   methods call on their tree read as a record (`readMsmElement`). `perform` renders an MSM
+   record (`exportMidi` and `exportExpressiveMidi` in `src/msm/midi.ts`). `perform` renders an MSM
    record into a new one: the facade reads an MSM text once, into the record and its layout
    (`readMsm`) where it writes the performed MSM back, and once into the record alone
    (`readMsmRecord`) where it exports MIDI or reads performance data, and writes once
@@ -421,8 +419,8 @@ and no inheritance or incidental data structures. In order:
    marks), and reaches no element outside a map (PARITY.md §14); so do meico's other passes over an
    MSM, the expansion of its repeats (`resolveSequencingMaps` in `sequencing.ts`) and the removal
    of its empty maps and rests (`prune.ts`), each a function from a record to a new one
-   (PARITY.md §15). Remaining: the `Msm` class, which holds its tree for the class API and its
-   MIDI export.
+   (PARITY.md §15). The package root exports the record, its adapter, its passes and its MIDI
+   export; there is no MSM class.
 2. One MPM reader for renderer, expression and comparison. All three read the record, through
    `src/mpm/record/`, and the comparison imports the expression layer for the forward
    scale-space maps alone. Each reading rule is stated once: an ornament's frame as performed

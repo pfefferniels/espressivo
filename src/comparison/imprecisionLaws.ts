@@ -88,11 +88,9 @@ import {
   type ImprecisionLaw,
 } from './distributions.js';
 import {
-  IMPRECISION_MAP,
   IMPRECISION_MAP_DYNAMICS,
   IMPRECISION_MAP_TIMING,
   IMPRECISION_MAP_TONEDURATION,
-  IMPRECISION_MAP_TUNING,
 } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import type { OrderedMapView } from './mapView.js';
@@ -650,12 +648,3 @@ function deriveTimingBasis(
 export function timingBasisIsInert(family: string | null): boolean {
   return family === null || !CORRELATED_FAMILIES.includes(family);
 }
-
-/** Every map name this reader knows, for the report's map-presence stamp. */
-export const IMPRECISION_MAP_NAMES: readonly string[] = [
-  IMPRECISION_MAP,
-  IMPRECISION_MAP_TIMING,
-  IMPRECISION_MAP_DYNAMICS,
-  IMPRECISION_MAP_TONEDURATION,
-  IMPRECISION_MAP_TUNING,
-];

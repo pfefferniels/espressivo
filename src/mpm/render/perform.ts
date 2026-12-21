@@ -1106,7 +1106,7 @@ function renderPartMilliseconds(
 /**
  * The indexes of the MSM parts a *global* map of `mapType` reaches: all of them, minus those
  * whose MPM part declares its own map of that type (a local map shadows the global one), each
- * looked up as `Msm.getPart` finds an MPM part's MSM part ({@link msmPartOf}).
+ * looked up as meico's `Msm.getPart` finds an MPM part's MSM part ({@link msmPartOf}).
  * O(MPM parts × MSM parts).
  */
 function affectedByGlobalMap(
@@ -1125,7 +1125,7 @@ function affectedByGlobalMap(
 }
 
 /**
- * The index of the MSM part `Msm.getPart` finds for an MPM part: the first whose `@number` is
+ * The index of the MSM part meico's `Msm.getPart` finds for an MPM part: the first whose `@number` is
  * `number`, else the first whose `@name` is `name`, else the first on MIDI port `midiPort` and
  * channel `midiChannel`, each by `parseInt`; null where none is. O(parts).
  */

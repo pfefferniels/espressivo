@@ -6,8 +6,8 @@
  * performed, so the compared object is the pair `(from·scale, to·scale)` — two encodings of one
  * performed ramp (`from="-20" scale="1"` against `from="-10" scale="2"`) must compare equal.
  *
- * Every fact below was measured through `Performance.perform` rather than read off the map
- * classes, and is pinned by a differential test that performs two documents and compares the
+ * Every fact below was measured through `perform` rather than read off the map
+ * readers, and is pinned by a differential test that performs two documents and compares the
  * notes (after a map-level probe produced a false no-op claim).
  *
  * ## `@scale` defaults to 0 and gates HALF the ornament

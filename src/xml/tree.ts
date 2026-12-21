@@ -9,11 +9,7 @@ import { MissingNodeError } from './errors.js';
  * the face of MEI's inconsistent namespace usage. Everything here matches on `localName` and
  * ignores the namespace, which is the single most load-bearing property of this module.
  *
- * One of the modules behind the `Helper` shim (ARCHITECTURE.md RULE M2). RULE M2a forbids
- * merging two navigation implementations without a per-method behavioural probe, so
- * `src/msm/Msm.ts` keeps its own `getFilenameWithoutExtension`: it disagrees with
- * `music/text.ts`'s on a dotless filename (`tests/msm/navigationEquivalence.test.ts` pins the
- * difference).
+ * One of the modules behind the `Helper` shim (ARCHITECTURE.md RULE M2).
  *
  * Port of the navigation half of `meico.mei.Helper`.
  * @author Axel Berndt
@@ -105,25 +101,6 @@ export function firstChildElementOf(ofThis: Element | null, localname?: string):
 }
 
 /**
- * The throwing sibling of {@link firstChildElementOf} (ARCHITECTURE.md RULE N2a): the same
- * lookup, but a missing child is a {@link MissingNodeError} rather than a `null` the caller
- * has to assert away with `!`. It delegates to that form, so an empty `localname` reaches the
- * error rather than searching.
- *
- * Use it only where the child's presence is guaranteed by the local code — an assignment
- * earlier in the same function, or the shape of a document this port itself built. Where
- * absence is possible, use {@link firstChildElementOf} and handle the null.
- *
- * @param localname restrict to the first child with this local name; omit for the first
- *   child element of any name
- */
-export function requireFirstChildElement(ofThis: Element, localname?: string): Element {
-  const found = firstChildElementOf(ofThis, localname);
-  if (found === null) throw new MissingNodeError(`no child element '${localname ?? '*'}' found`);
-  return found;
-}
-
-/**
  * this method is an alternative to XOM's getChildElements(String name) which sometimes
  * doesn't seem to work
  *
@@ -189,58 +166,6 @@ export function descendantElements(
 }
 
 /**
- * Exactly the elements {@link descendantElements} would return, in the opposite order,
- * produced one at a time.
- *
- * This exists for a caller that scans backwards and stops at the first hit, such as an
- * insertion by date that looks for the last entry not later than the new one: building the
- * whole array for that is a linear pass per insertion, so filling a map of n entries would be
- * Θ(n²). Here the walk is lazy: it descends the rightmost spine, yields, and only goes further
- * if the caller keeps asking, so for a map whose entries are childless and whose dates arrive in
- * order the caller stops after one element and the call is O(depth).
- *
- * Reverse document order is right-to-left post-order: for a node with children c1…ck it is
- * the reverse of ck's subtree, then of c(k-1)'s, …, then the node itself. `ofThis` is the
- * bottom frame and is popped without being yielded, which is what makes this `descendant::`
- * rather than `descendant-or-self::`.
- *
- * The tree must not be mutated while a caller is iterating: the frames hold live indices
- * into the child lists. Both call sites mutate only after they have stopped.
- */
-export function* reverseDescendantElements(
-  ofThis: Element,
-  matches: (element: Element) => boolean,
-): Generator<Element> {
-  /** `i` is the next child to descend into, counted downwards from the last. */
-  const stack: { readonly element: Element; i: number }[] = [
-    { element: ofThis, i: ofThis.getChildCount() - 1 },
-  ];
-
-  // The loop peeks at the top frame and only sometimes pops it, so it cannot be written as
-  // `while ((frame = stack.pop()) !== undefined)`. Taking the peek in the for-header is what
-  // lets the compiler see that the body runs only on a frame that exists; `continue` runs the
-  // update expression, so the re-peek happens on every path.
-  for (let frame = stack.at(-1); frame !== undefined; frame = stack.at(-1)) {
-    let child: Element | null = null;
-    while (frame.i >= 0) {
-      const candidate = frame.element.getChild(frame.i--);
-      if (candidate instanceof Element) {
-        child = candidate;
-        break;
-      }
-    }
-
-    if (child !== null) {
-      stack.push({ element: child, i: child.getChildCount() - 1 });
-      continue;
-    }
-
-    stack.pop();
-    if (stack.length > 0 && matches(frame.element)) yield frame.element;
-  }
-}
-
-/**
  * Create a flat list of all descendants of a certain name (beginning with ofThis)
  *
  * Pre-order: an element is pushed before its own descendants are searched, so the result
@@ -292,10 +217,7 @@ export function getAllDescendantsWithAttribute(
  * none — including when `ofThis` is not among its own parent's children at all, which is how
  * the text-node-adjacent cases resolve.
  *
- * Not {@link immediateNextSiblingElement} with a name filter applied: this one scans forward
- * over every node, stepping over text nodes and differently-named elements, where the
- * immediate form takes a single index step and stops at whatever it finds.
- * `tests/xml/overloadArmDifferences.test.ts` pins both differences.
+ * It scans forward over every node, stepping over text nodes and differently-named elements.
  *
  * @param name the local name to match
  * @param ofThis the element to start from
@@ -327,38 +249,8 @@ export function getNextSiblingElement(name: string, ofThis: Element | null): Ele
 }
 
 /**
- * The sibling element immediately after `ofThis`, irrespective of its name, or null.
- *
- * A plain index step: null when the immediately next node is a text node rather than skipping
- * over it, and whatever element is adjacent rather than one of a given name.
- * {@link getNextSiblingElement} is the named scan.
- *
- * @param ofThis the element to step from
- * @return the immediately following sibling if it is an element, else null
- */
-export function immediateNextSiblingElement(ofThis: Element | null): Element | null {
-  if (ofThis == null) return null;
-
-  const parent = ofThis.getParent();
-  if (parent == null) return null;
-
-  const index = parent.indexOf(ofThis);
-  if (index >= parent.getChildCount() - 1) return null;
-
-  const nextChild = parent.getChild(index + 1);
-  if (nextChild instanceof Element) {
-    return nextChild;
-  }
-  return null;
-}
-
-/**
  * The mirror image of {@link getNextSiblingElement}: the nearest *preceding* sibling element
- * of `ofThis` with that name, or null.
- *
- * Distinct from {@link immediatePreviousSiblingElement} in the same way
- * {@link getNextSiblingElement} is from its immediate form: only this one steps over text
- * nodes and differently-named elements.
+ * of `ofThis` with that name, or null, stepping over text nodes and differently-named elements.
  *
  * @param name the local name to match
  * @param ofThis the element to start from
@@ -384,32 +276,6 @@ export function getPreviousSiblingElement(name: string, ofThis: Element | null):
 }
 
 /**
- * The sibling element immediately before `ofThis`, irrespective of its name, or null.
- *
- * The mirror of {@link immediateNextSiblingElement}, and a plain index step in the same way:
- * null when the immediately preceding node is a text node, and whatever element is adjacent
- * otherwise.
- *
- * @param ofThis the element to step from
- * @return the immediately preceding sibling if it is an element, else null
- */
-export function immediatePreviousSiblingElement(ofThis: Element | null): Element | null {
-  if (ofThis == null) return null;
-
-  const parent = ofThis.getParent();
-  if (parent == null) return null;
-
-  const index = parent.indexOf(ofThis);
-  if (index === 0) return null;
-
-  const prevChild = parent.getChild(index - 1);
-  if (prevChild instanceof Element) {
-    return prevChild;
-  }
-  return null;
-}
-
-/**
  * Get all previous element Siblings up to ofThis parent of a specific name.
  * List is in order of distance to ofThis.
  */
@@ -431,7 +297,7 @@ export function getAllPreviousSiblingElements(name: string, ofThis: Element): El
  * namespaces: Java reconstructs each attribute as `new Attribute(localName, value)` and
  * so drops its namespace, whereas copying preserves it. Only visible on an element
  * carrying a namespaced attribute other than the element's own; nothing the converter
- * clones does. (The same divergence is documented at `Msm.cloneElement`.)
+ * clones does.
  *
  * The `null` in the return type comes only from the `null` in the argument type, and the two
  * overloads say so — `cloneElement(someElement)` is an `Element`. That is RULE N2b's

@@ -2,9 +2,10 @@
  * The per-method behavioural probe ARCHITECTURE.md RULE M2a demands before any navigation
  * implementation is merged into another.
  *
- * Four pairs of functions in `src/xml/tree.ts` read as one lookup with the arguments either
- * way round. That is the mistake this file exists to prevent: three of the four pairs are two
- * genuinely different implementations, and two of those disagree on inputs a caller can reach.
+ * `firstChildElement(name, ofThis)` and `firstChildElementOf(ofThis, localname?)` in
+ * `src/xml/tree.ts` read as one lookup with the arguments either way round. That is the mistake
+ * this file exists to prevent: they are two genuinely different implementations, and they
+ * disagree on an input a caller can reach.
  *
  * The arms therefore carry separate names rather than being merged — a rename changes no
  * behaviour by construction, where a merge would have to pick a winner on the byte-compared
@@ -20,10 +21,7 @@ import {
   firstChildElement,
   firstChildElementOf,
   getNextSiblingElement,
-  immediateNextSiblingElement,
   getPreviousSiblingElement,
-  immediatePreviousSiblingElement,
-  requireFirstChildElement,
 } from '../../src/xml/tree.js';
 
 const MEI = 'http://www.music-encoding.org/ns/mei';
@@ -103,25 +101,13 @@ describe('the two first-child implementations', () => {
 
     expect(firstChildElementOf(parent)).toBe(first);
   });
-
-  it('requireFirstChildElement throws where firstChildElementOf returns null', () => {
-    const parent = new Element('part');
-    expect(firstChildElementOf(parent, 'note')).toBeNull();
-    expect(() => requireFirstChildElement(parent, 'note')).toThrow(/no child element 'note'/);
-  });
 });
 
 // ---------------------------------------------------------------------------
-// the sibling walkers — the named arm skips non-elements, the immediate arm does not
+// the named sibling walkers
 // ---------------------------------------------------------------------------
-describe('the two sibling implementations', () => {
-  /**
-   * The difference that makes these two separate functions rather than one with a filter,
-   * and the reason the old `getNextSiblingElement(ofThis)` arm is now called
-   * `immediateNextSiblingElement`: a text node between two elements stops the immediate
-   * form dead and is stepped over by the named one.
-   */
-  it('DIFFER across a text node: the named arm skips it, the immediate arm stops', () => {
+describe('getNextSiblingElement and getPreviousSiblingElement', () => {
+  it('step over a text node between two siblings', () => {
     const parent = new Element('part');
     const first = new Element('note');
     const second = new Element('note');
@@ -130,63 +116,34 @@ describe('the two sibling implementations', () => {
     parent.appendChild(second);
 
     expect(getNextSiblingElement('note', first)).toBe(second);
-    expect(immediateNextSiblingElement(first)).toBeNull();
-
     expect(getPreviousSiblingElement('note', second)).toBe(first);
-    expect(immediatePreviousSiblingElement(second)).toBeNull();
   });
 
-  it('agree when the siblings are directly adjacent and share the name', () => {
-    const parent = new Element('part');
-    const first = new Element('note');
-    const second = new Element('note');
-    parent.appendChild(first);
-    parent.appendChild(second);
-
-    expect(getNextSiblingElement('note', first)).toBe(second);
-    expect(immediateNextSiblingElement(first)).toBe(second);
-
-    expect(getPreviousSiblingElement('note', second)).toBe(first);
-    expect(immediatePreviousSiblingElement(second)).toBe(first);
-  });
-
-  /**
-   * A second real difference, independent of text nodes: the immediate arm answers with
-   * whatever element comes next, the named arm keeps looking for the name.
-   */
-  it('DIFFER when the adjacent element has a different name', () => {
+  it('step over an element of another name', () => {
     const parent = new Element('part');
     const note = new Element('note');
-    const rest = new Element('rest');
-    const later = new Element('note');
     parent.appendChild(note);
-    parent.appendChild(rest);
+    parent.appendChild(new Element('rest'));
+    const later = new Element('note');
     parent.appendChild(later);
 
-    expect(immediateNextSiblingElement(note)).toBe(rest);
     expect(getNextSiblingElement('note', note)).toBe(later);
+    expect(getPreviousSiblingElement('note', later)).toBe(note);
   });
 
-  it('agree on a detached element — both say null', () => {
+  it('answer null for a detached element and at the ends of the child list', () => {
     const orphan = new Element('note');
     expect(getNextSiblingElement('note', orphan)).toBeNull();
-    expect(immediateNextSiblingElement(orphan)).toBeNull();
     expect(getPreviousSiblingElement('note', orphan)).toBeNull();
-    expect(immediatePreviousSiblingElement(orphan)).toBeNull();
-  });
 
-  it('agree at the ends of the child list', () => {
     const parent = new Element('part');
     const only = new Element('note');
     parent.appendChild(only);
-
     expect(getNextSiblingElement('note', only)).toBeNull();
-    expect(immediateNextSiblingElement(only)).toBeNull();
     expect(getPreviousSiblingElement('note', only)).toBeNull();
-    expect(immediatePreviousSiblingElement(only)).toBeNull();
   });
 
-  it('agree that siblings are matched on local name across namespaces', () => {
+  it('match siblings on local name across namespaces', () => {
     const parent = new Element('score', MEI);
     const first = new Element('note', MEI);
     const second = new Element('note', MPM);
@@ -194,6 +151,6 @@ describe('the two sibling implementations', () => {
     parent.appendChild(second);
 
     expect(getNextSiblingElement('note', first)).toBe(second);
-    expect(immediateNextSiblingElement(first)).toBe(second);
+    expect(getPreviousSiblingElement('note', second)).toBe(first);
   });
 });

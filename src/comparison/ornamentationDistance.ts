@@ -14,8 +14,8 @@
  *
  * An ornament whose def carries no `<dynamicsGradient>` performs exactly what one with
  * `transition.from="0" transition.to="0"` performs, and one with no `<temporalSpread>` exactly
- * what `frame.start="0" frameLength="0"` performs — both measured through `Performance.perform`,
- * the test. A neutral parameterization reproduces absence, so absence prices as a
+ * what `frame.start="0" frameLength="0"` performs — both measured through `perform`, the
+ * test. A neutral parameterization reproduces absence, so absence prices as a
  * deviation from that neutral rather than as `⊥`: `⊥` is reserved for the narrow incomparable
  * list, and a flat `⊥` per dropped ornament would cost the same constant whatever the ornament
  * performs.

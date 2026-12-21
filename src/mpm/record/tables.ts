@@ -23,23 +23,23 @@ import type { Normalized } from '../../units.js';
 import { parseTemporalText, type TemporalText } from '../read/temporalValue.js';
 
 /** A `date` row: the tick an instruction is keyed by, always written. */
-const DATE = { name: 'date', codec: NUMBER_CODEC, required: true } as const;
+const DATE = { name: 'date', codec: NUMBER_CODEC } as const;
 
 /** An `xml:id` row, written in the XML namespace where present. */
-const ID = { name: 'xml:id', codec: STRING_CODEC, required: false } as const;
+const ID = { name: 'xml:id', codec: STRING_CODEC } as const;
 
 /** A `name` row: the name a definition, a style or a performance is found by. */
-const NAME = { name: 'name', codec: STRING_CODEC, required: false } as const;
+const NAME = { name: 'name', codec: STRING_CODEC } as const;
 
 /** The `<tempo>` element, in the order `TempoMap.addTempo` writes it. */
 export const TEMPO_TABLE = {
   localName: 'tempo',
   attributes: {
     date: DATE,
-    bpm: { name: 'bpm', codec: NUMBER_OR_STRING_CODEC, required: true },
-    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC, required: false },
-    meanTempoAt: { name: 'meanTempoAt', codec: NUMBER_CODEC, required: false },
-    beatLength: { name: 'beatLength', codec: NUMBER_CODEC, required: true },
+    bpm: { name: 'bpm', codec: NUMBER_OR_STRING_CODEC },
+    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC },
+    meanTempoAt: { name: 'meanTempoAt', codec: NUMBER_CODEC },
+    beatLength: { name: 'beatLength', codec: NUMBER_CODEC },
     id: ID,
   },
 } as const;
@@ -85,12 +85,11 @@ export const DYNAMICS_TABLE = {
   localName: 'dynamics',
   attributes: {
     date: DATE,
-    volume: { name: 'volume', codec: NUMBER_OR_STRING_CODEC, required: true },
-    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC, required: false },
+    volume: { name: 'volume', codec: NUMBER_OR_STRING_CODEC },
+    transitionTo: { name: 'transition.to', codec: NUMBER_OR_STRING_CODEC },
     curvature: {
       name: 'curvature',
       codec: { ...NUMBER_CODEC, encode: (value: number) => String(clampCurvature(value, discard)) },
-      required: false,
     },
     protraction: {
       name: 'protraction',
@@ -98,9 +97,8 @@ export const DYNAMICS_TABLE = {
         ...NUMBER_CODEC,
         encode: (value: number) => String(clampProtraction(value, discard)),
       },
-      required: false,
     },
-    subNoteDynamics: { name: 'subNoteDynamics', codec: TRUE_OR_ABSENT_CODEC, required: false },
+    subNoteDynamics: { name: 'subNoteDynamics', codec: TRUE_OR_ABSENT_CODEC },
     id: ID,
   },
 } as const;
@@ -110,22 +108,21 @@ export const DYNAMICS_TABLE = {
  * `ArticulationMap.addArticulation` writes them.
  */
 const ARTICULATION_MODIFIERS = {
-  absoluteDuration: { name: 'absoluteDuration', codec: NUMBER_CODEC, required: false },
-  absoluteDurationChange: { name: 'absoluteDurationChange', codec: NUMBER_CODEC, required: false },
-  relativeDuration: { name: 'relativeDuration', codec: NUMBER_CODEC, required: false },
-  absoluteDurationMs: { name: 'absoluteDurationMs', codec: NUMBER_CODEC, required: false },
+  absoluteDuration: { name: 'absoluteDuration', codec: NUMBER_CODEC },
+  absoluteDurationChange: { name: 'absoluteDurationChange', codec: NUMBER_CODEC },
+  relativeDuration: { name: 'relativeDuration', codec: NUMBER_CODEC },
+  absoluteDurationMs: { name: 'absoluteDurationMs', codec: NUMBER_CODEC },
   absoluteDurationChangeMs: {
     name: 'absoluteDurationChangeMs',
     codec: NUMBER_CODEC,
-    required: false,
   },
-  absoluteDelay: { name: 'absoluteDelay', codec: NUMBER_CODEC, required: false },
-  absoluteDelayMs: { name: 'absoluteDelayMs', codec: NUMBER_CODEC, required: false },
-  absoluteVelocity: { name: 'absoluteVelocity', codec: NUMBER_CODEC, required: false },
-  absoluteVelocityChange: { name: 'absoluteVelocityChange', codec: NUMBER_CODEC, required: false },
-  relativeVelocity: { name: 'relativeVelocity', codec: NUMBER_CODEC, required: false },
-  detuneCents: { name: 'detuneCents', codec: NUMBER_CODEC, required: false },
-  detuneHz: { name: 'detuneHz', codec: NUMBER_CODEC, required: false },
+  absoluteDelay: { name: 'absoluteDelay', codec: NUMBER_CODEC },
+  absoluteDelayMs: { name: 'absoluteDelayMs', codec: NUMBER_CODEC },
+  absoluteVelocity: { name: 'absoluteVelocity', codec: NUMBER_CODEC },
+  absoluteVelocityChange: { name: 'absoluteVelocityChange', codec: NUMBER_CODEC },
+  relativeVelocity: { name: 'relativeVelocity', codec: NUMBER_CODEC },
+  detuneCents: { name: 'detuneCents', codec: NUMBER_CODEC },
+  detuneHz: { name: 'detuneHz', codec: NUMBER_CODEC },
 } as const;
 
 /** The `<articulation>` element, in the order `ArticulationMap.addArticulation` writes it. */
@@ -133,8 +130,8 @@ export const ARTICULATION_TABLE = {
   localName: 'articulation',
   attributes: {
     date: DATE,
-    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: true },
-    noteid: { name: 'noteid', codec: STRING_CODEC, required: false },
+    nameRef: { name: 'name.ref', codec: STRING_CODEC },
+    noteid: { name: 'noteid', codec: STRING_CODEC },
     ...ARTICULATION_MODIFIERS,
     id: ID,
   },
@@ -145,12 +142,12 @@ export const RUBATO_TABLE = {
   localName: 'rubato',
   attributes: {
     date: DATE,
-    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: false },
-    frameLength: { name: 'frameLength', codec: NUMBER_CODEC, required: false },
-    intensity: { name: 'intensity', codec: NUMBER_CODEC, required: false },
-    lateStart: { name: 'lateStart', codec: NUMBER_CODEC, required: false },
-    earlyEnd: { name: 'earlyEnd', codec: NUMBER_CODEC, required: false },
-    loop: { name: 'loop', codec: BOOLEAN_CODEC, required: false, writeDefault: false },
+    nameRef: { name: 'name.ref', codec: STRING_CODEC },
+    frameLength: { name: 'frameLength', codec: NUMBER_CODEC },
+    intensity: { name: 'intensity', codec: NUMBER_CODEC },
+    lateStart: { name: 'lateStart', codec: NUMBER_CODEC },
+    earlyEnd: { name: 'earlyEnd', codec: NUMBER_CODEC },
+    loop: { name: 'loop', codec: BOOLEAN_CODEC, writeDefault: false },
     id: ID,
   },
 } as const;
@@ -160,7 +157,7 @@ export const ASYNCHRONY_TABLE = {
   localName: 'asynchrony',
   attributes: {
     date: DATE,
-    millisecondsOffset: { name: 'milliseconds.offset', codec: NUMBER_CODEC, required: true },
+    millisecondsOffset: { name: 'milliseconds.offset', codec: NUMBER_CODEC },
     id: ID,
   },
 } as const;
@@ -173,10 +170,10 @@ export const ACCENTUATION_PATTERN_TABLE = {
   localName: 'accentuationPattern',
   attributes: {
     date: DATE,
-    accentuationPatternDefName: { name: 'name.ref', codec: STRING_CODEC, required: true },
-    scale: { name: 'scale', codec: NUMBER_CODEC, required: true },
-    loop: { name: 'loop', codec: BOOLEAN_CODEC, required: false },
-    stickToMeasures: { name: 'stickToMeasures', codec: BOOLEAN_CODEC, required: false },
+    accentuationPatternDefName: { name: 'name.ref', codec: STRING_CODEC },
+    scale: { name: 'scale', codec: NUMBER_CODEC },
+    loop: { name: 'loop', codec: BOOLEAN_CODEC },
+    stickToMeasures: { name: 'stickToMeasures', codec: BOOLEAN_CODEC },
     id: ID,
   },
 } as const;
@@ -203,14 +200,13 @@ export const MOVEMENT_TABLE = {
   localName: 'movement',
   attributes: {
     date: DATE,
-    position: { name: 'position', codec: NORMALIZED_CODEC, required: false },
-    transitionTo: { name: 'transition.to', codec: NORMALIZED_CODEC, required: false },
-    curvature: { name: 'curvature', codec: NUMBER_CODEC, required: false },
-    protraction: { name: 'protraction', codec: NUMBER_CODEC, required: false },
+    position: { name: 'position', codec: NORMALIZED_CODEC },
+    transitionTo: { name: 'transition.to', codec: NORMALIZED_CODEC },
+    curvature: { name: 'curvature', codec: NUMBER_CODEC },
+    protraction: { name: 'protraction', codec: NUMBER_CODEC },
     controller: {
       name: 'controller',
       codec: STRING_CODEC,
-      required: false,
       writeDefault: DEFAULT_CONTROLLER,
     },
     id: ID,
@@ -272,12 +268,11 @@ export const ORNAMENT_TABLE = {
   localName: 'ornament',
   attributes: {
     date: DATE,
-    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: true },
-    noteid: { name: 'noteid', codec: NON_EMPTY_STRING_CODEC, required: false },
+    nameRef: { name: 'name.ref', codec: STRING_CODEC },
+    noteid: { name: 'noteid', codec: NON_EMPTY_STRING_CODEC },
     scale: {
       name: 'scale',
       codec: NUMBER_CODEC,
-      required: false,
       writeDefault: DEFAULT_ORNAMENT_SCALE,
     },
     // [knowledge] Found in any namespace, by local or qualified name, as this port's renderer
@@ -286,11 +281,10 @@ export const ORNAMENT_TABLE = {
     noteOrder: {
       name: 'note.order',
       codec: NOTE_ORDER_CODEC,
-      required: false,
       lookup: 'anyNamespace',
     },
-    repetitions: { name: 'repetitions', codec: absentAt(0, NUMBER_CODEC), required: false },
-    id: { name: 'xml:id', codec: NON_EMPTY_STRING_CODEC, required: false },
+    repetitions: { name: 'repetitions', codec: absentAt(0, NUMBER_CODEC) },
+    id: { name: 'xml:id', codec: NON_EMPTY_STRING_CODEC },
   },
 } as const;
 
@@ -302,9 +296,9 @@ export const POOL_NOTE_TABLE = {
   localName: 'note',
   attributes: {
     id: ID,
-    midiPitch: { name: 'midi.pitch', codec: NUMBER_CODEC, required: false },
-    intervalChromatic: { name: 'interval.chromatic', codec: NUMBER_CODEC, required: false },
-    intervalDiatonic: { name: 'interval.diatonic', codec: NUMBER_CODEC, required: false },
+    midiPitch: { name: 'midi.pitch', codec: NUMBER_CODEC },
+    intervalChromatic: { name: 'interval.chromatic', codec: NUMBER_CODEC },
+    intervalDiatonic: { name: 'interval.diatonic', codec: NUMBER_CODEC },
   },
 } as const;
 
@@ -342,23 +336,21 @@ export const DISTRIBUTION_LOCAL_NAME: Readonly<Record<DistributionKind, string>>
   list: DISTRIBUTION_LIST,
 };
 
-const LOWER_LIMIT = { name: 'limit.lower', codec: NUMBER_CODEC, required: true } as const;
-const UPPER_LIMIT = { name: 'limit.upper', codec: NUMBER_CODEC, required: true } as const;
-const LOWER_CLIP = { name: 'clip.lower', codec: NUMBER_CODEC, required: true } as const;
-const UPPER_CLIP = { name: 'clip.upper', codec: NUMBER_CODEC, required: true } as const;
+const LOWER_LIMIT = { name: 'limit.lower', codec: NUMBER_CODEC } as const;
+const UPPER_LIMIT = { name: 'limit.upper', codec: NUMBER_CODEC } as const;
+const LOWER_CLIP = { name: 'clip.lower', codec: NUMBER_CODEC } as const;
+const UPPER_CLIP = { name: 'clip.upper', codec: NUMBER_CODEC } as const;
 const TIMING_BASIS = {
   name: 'milliseconds.timingBasis',
   codec: NUMBER_CODEC,
-  required: true,
 } as const;
-const SEED = { name: 'seed', codec: NUMBER_CODEC, required: false } as const;
+const SEED = { name: 'seed', codec: NUMBER_CODEC } as const;
 const STANDARD_DEVIATION = {
   name: 'deviation.standard',
   codec: NUMBER_CODEC,
-  required: true,
 } as const;
-const MODE = { name: 'mode', codec: NUMBER_CODEC, required: true } as const;
-const MAX_STEP_WIDTH = { name: 'stepWidth.max', codec: NUMBER_CODEC, required: true } as const;
+const MODE = { name: 'mode', codec: NUMBER_CODEC } as const;
+const MAX_STEP_WIDTH = { name: 'stepWidth.max', codec: NUMBER_CODEC } as const;
 
 /**
  * A degree of correlation, written clamped at 0 as meico's
@@ -371,7 +363,6 @@ const CORRELATION_CODEC: AttributeCodec<number> = {
 const DEGREE_OF_CORRELATION = {
   name: 'degreeOfCorrelation',
   codec: CORRELATION_CODEC,
-  required: true,
 } as const;
 
 /**
@@ -456,14 +447,14 @@ export const DISTRIBUTION_FIELDS = {
   upperClip: UPPER_CLIP,
   millisecondsTimingBasis: TIMING_BASIS,
   seed: SEED,
-  millisecondsDate: { name: 'milliseconds.date', codec: NUMBER_CODEC, required: false },
+  millisecondsDate: { name: 'milliseconds.date', codec: NUMBER_CODEC },
   id: ID,
 } as const;
 
 /** One `<measurement>` of a distribution list. */
 export const MEASUREMENT_TABLE = {
   localName: 'measurement',
-  attributes: { value: { name: 'value', codec: NUMBER_CODEC, required: true } },
+  attributes: { value: { name: 'value', codec: NUMBER_CODEC } },
 } as const;
 
 /**
@@ -475,8 +466,8 @@ export const STYLE_SWITCH_TABLE = {
   localName: 'style',
   attributes: {
     date: DATE,
-    nameRef: { name: 'name.ref', codec: STRING_CODEC, required: false },
-    defaultArticulation: { name: 'defaultArticulation', codec: STRING_CODEC, required: false },
+    nameRef: { name: 'name.ref', codec: STRING_CODEC },
+    defaultArticulation: { name: 'defaultArticulation', codec: STRING_CODEC },
     id: ID,
   },
 } as const;
@@ -484,13 +475,13 @@ export const STYLE_SWITCH_TABLE = {
 /** A `<tempoDef>`: a tempo name and the bpm it stands for. */
 export const TEMPO_DEF_TABLE = {
   localName: 'tempoDef',
-  attributes: { name: NAME, value: { name: 'value', codec: NUMBER_CODEC, required: false } },
+  attributes: { name: NAME, value: { name: 'value', codec: NUMBER_CODEC } },
 } as const;
 
 /** A `<dynamicsDef>`: a dynamics name and the volume it stands for. */
 export const DYNAMICS_DEF_TABLE = {
   localName: 'dynamicsDef',
-  attributes: { name: NAME, value: { name: 'value', codec: NUMBER_CODEC, required: false } },
+  attributes: { name: NAME, value: { name: 'value', codec: NUMBER_CODEC } },
 } as const;
 
 /** An `<articulationDef>`: an articulation name and the modifiers it stands for. */
@@ -514,23 +505,23 @@ export const RUBATO_DEF_TABLE = {
 /** An `<accentuationPatternDef>`: a pattern name and its length in beats. */
 export const ACCENTUATION_PATTERN_DEF_TABLE = {
   localName: 'accentuationPatternDef',
-  attributes: { name: NAME, length: { name: 'length', codec: NUMBER_CODEC, required: false } },
+  attributes: { name: NAME, length: { name: 'length', codec: NUMBER_CODEC } },
 } as const;
 
 /** One `<accentuation>` of a pattern: the beat it falls on and its value or transition. */
 export const ACCENTUATION_TABLE = {
   localName: 'accentuation',
   attributes: {
-    beat: { name: 'beat', codec: NUMBER_CODEC, required: false },
-    value: { name: 'value', codec: NUMBER_CODEC, required: false },
-    transitionFrom: { name: 'transition.from', codec: NUMBER_CODEC, required: false },
-    transitionTo: { name: 'transition.to', codec: NUMBER_CODEC, required: false },
+    beat: { name: 'beat', codec: NUMBER_CODEC },
+    value: { name: 'value', codec: NUMBER_CODEC },
+    transitionFrom: { name: 'transition.from', codec: NUMBER_CODEC },
+    transitionTo: { name: 'transition.to', codec: NUMBER_CODEC },
     id: ID,
   },
 } as const;
 
 /** An `@alignment`: where an ornament's frame is anchored, `at start` or `at end` (MPM v3). */
-const ALIGNMENT = { name: 'alignment', codec: STRING_CODEC, required: false } as const;
+const ALIGNMENT = { name: 'alignment', codec: STRING_CODEC } as const;
 
 /**
  * An `<ornamentDef>`: an ornament name and the alignment it states; its transformers are its
@@ -561,12 +552,12 @@ const TEMPORAL_CODEC: AttributeCodec<TemporalText> = {
 export const TEMPORAL_SPREAD_TABLE = {
   localName: 'temporalSpread',
   attributes: {
-    frameStart: { name: 'frame.start', codec: TEMPORAL_CODEC, required: false },
-    frameOffset: { name: 'frame.offset', codec: TEMPORAL_CODEC, required: false },
-    frameLength: { name: 'frameLength', codec: TEMPORAL_CODEC, required: false },
-    timeUnit: { name: 'time.unit', codec: STRING_CODEC, required: false },
-    intensity: { name: 'intensity', codec: NUMBER_CODEC, required: false },
-    noteoffShift: { name: 'noteoff.shift', codec: STRING_CODEC, required: false },
+    frameStart: { name: 'frame.start', codec: TEMPORAL_CODEC },
+    frameOffset: { name: 'frame.offset', codec: TEMPORAL_CODEC },
+    frameLength: { name: 'frameLength', codec: TEMPORAL_CODEC },
+    timeUnit: { name: 'time.unit', codec: STRING_CODEC },
+    intensity: { name: 'intensity', codec: NUMBER_CODEC },
+    noteoffShift: { name: 'noteoff.shift', codec: STRING_CODEC },
     alignment: ALIGNMENT,
     id: ID,
   },
@@ -576,8 +567,8 @@ export const TEMPORAL_SPREAD_TABLE = {
 export const DYNAMICS_GRADIENT_TABLE = {
   localName: 'dynamicsGradient',
   attributes: {
-    transitionFrom: { name: 'transition.from', codec: NUMBER_CODEC, required: false },
-    transitionTo: { name: 'transition.to', codec: NUMBER_CODEC, required: false },
+    transitionFrom: { name: 'transition.from', codec: NUMBER_CODEC },
+    transitionTo: { name: 'transition.to', codec: NUMBER_CODEC },
     id: ID,
   },
 } as const;
@@ -590,7 +581,7 @@ export const PERFORMANCE_TABLE = {
   localName: 'performance',
   attributes: {
     name: NAME,
-    pulsesPerQuarter: { name: 'pulsesPerQuarter', codec: INTEGER_CODEC, required: false },
+    pulsesPerQuarter: { name: 'pulsesPerQuarter', codec: INTEGER_CODEC },
     id: ID,
   },
 } as const;
@@ -600,9 +591,9 @@ export const PART_TABLE = {
   localName: 'part',
   attributes: {
     name: NAME,
-    number: { name: 'number', codec: INTEGER_CODEC, required: false },
-    midiChannel: { name: 'midi.channel', codec: INTEGER_CODEC, required: false },
-    midiPort: { name: 'midi.port', codec: INTEGER_CODEC, required: false },
+    number: { name: 'number', codec: INTEGER_CODEC },
+    midiChannel: { name: 'midi.channel', codec: INTEGER_CODEC },
+    midiPort: { name: 'midi.port', codec: INTEGER_CODEC },
     id: ID,
   },
 } as const;

@@ -3,7 +3,7 @@
  * map's entries in the order the renderer walks them, the `<style>` in scope at each, and the
  * style definitions and levels a name resolves to.
  *
- * Each function is a rule the renderer's classes apply (`Performance`, `GenericMap`, the style
+ * Each function is a rule meico's renderer classes apply (`Performance`, `GenericMap`, the style
  * and def classes) over record nodes: it finds what the renderer finds, in the same order, and
  * reads each attribute by the rule the renderer applies to its text (`read.ts`).
  */
@@ -30,7 +30,7 @@ import type {
 
 /**
  * The resolution of a performance that declares none, as MPM documents it: what the renderer,
- * the comparison, the expression estimates and `Performance` assume.
+ * the comparison, the expression estimates and meico's `Performance` assume.
  */
 export const DEFAULT_PULSES_PER_QUARTER = 720;
 
@@ -361,7 +361,7 @@ export function partIdentityOf(part: PartRecord): PartIdentity {
   };
 }
 
-/** Where an MSM part is looked for by `part`'s MIDI placement (`Msm.getPart`). */
+/** Where an MSM part is looked for by `part`'s MIDI placement (meico's `Msm.getPart`). */
 export interface MidiPlacement {
   readonly midiChannel: number;
   readonly midiPort: number;

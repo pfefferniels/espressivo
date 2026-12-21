@@ -14,7 +14,7 @@
  * `buildTrackChunk` below are a reimplementation of the JDK's
  * `StandardMidiFileWriter`/`Reader`, so there is no `.java` file to compare them against.
  * `tests/integration/midi-byte-equivalence.test.ts` pins the reader — it reaches this file
- * only through `Msm.exportMidi`, which never calls the writer — and
+ * only through `exportMidi` (`src/msm/midi.ts`), which never calls the writer — and
  * `midi-writer-equivalence.test.ts` pins the writer, by reading each Java reference and
  * writing it back.
  *

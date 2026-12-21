@@ -138,10 +138,6 @@ export { convertMei, DEFAULT_MEI_CONVERSION } from './mei/Mei2MsmConverter.js';
 export type { ConvertedMovement, MeiConversionSettings } from './mei/Mei2MsmConverter.js';
 
 // MSM
-export { Msm } from './msm/Msm.js';
-export { Goto } from './msm/Goto.js';
-// Option types of `Msm.makePart`, `Msm.makeNote` and `Msm.makeTimeSignature`.
-export type { AddNoteOptions, AddPartOptions, AddTimeSignatureOptions } from './msm/write.js';
 // The MSM record: an MSM document as an immutable value. `readMsm` reads a text into the record
 // and its layout, `writeMsm` writes a record back through the layout.
 export { readMsm, writeMsm } from './msm/record/xml.js';
@@ -210,7 +206,6 @@ export { applyEdits, editTo } from './expression/edits.js';
 export type { Edit, EditValue, EngineFault } from './expression/edits.js';
 export { perform } from './mpm/render/perform.js';
 export { performedLayout } from './mpm/render/msmTables.js';
-export type { Performer } from './msm/Msm.js';
 export type { RenderOptions } from './mpm/RenderOptions.js';
 export type { Report } from './prelude/report.js';
 

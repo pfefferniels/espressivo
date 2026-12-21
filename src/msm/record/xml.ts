@@ -17,8 +17,7 @@
  * it. An attribute no row finds is the layout's.
  */
 import type { AttributeCodec } from '../../xml/attributeTable.js';
-import { Element, escapeTextValue } from '../../xml/XomTypes.js';
-import { newAttribute } from '../../xml/attributes.js';
+import { escapeTextValue } from '../../xml/XomTypes.js';
 import {
   attributeNameOf,
   rowAttributeName,
@@ -45,7 +44,6 @@ import {
   parseLaidOut,
   reserve,
   startTag,
-  treeAttributesOf,
   type DomElement,
   type LaidOutElement,
   type ParsedAttribute,
@@ -508,37 +506,6 @@ export function readMsmRecord(text: string): Result<MsmRecord, MsmReadError> {
   return ok(readRoot(parsed.value, UNPLACED));
 }
 
-/** The root of `element`'s text, which a tree's serialization is: it parses. */
-function rootOfTree(element: Element): DomElement {
-  const parsed = parseLaidOut(element.toXML());
-  if (!parsed.ok) throw new Error(`a tree's text does not parse: ${parsed.error.message}`);
-  return parsed.value;
-}
-
-/**
- * The record the document under `root` reads as, every ref null: what {@link readMsmRecord}
- * reads for the text of `root`, for a reader that holds a tree rather than a text. `root` is left
- * as it is. O(subtree).
- */
-export function readMsmElement(root: Element): MsmRecord {
-  return readRoot(rootOfTree(root), UNPLACED);
-}
-
-/**
- * The record the MSM entry `element` reads as, every ref null, its element children read as
- * entries: what {@link readMsmElement} reads for an element in a map. `element` is left as it is.
- * O(subtree).
- */
-export function readMsmEntry(element: Element): MsmEntryRecord {
-  const localName = element.getLocalName();
-  const read = entryRead(localName);
-  const { node } = readNode(treeAttributesOf(element), element.getNamespaceURI(), read, false);
-  node['localName'] = localName;
-  node['children'] = element.getChildElements().toArray().map(readMsmEntry);
-  // Sound: the entry template holds a field per row of the entry table, as `MsmEntryRecord` does.
-  return node as unknown as MsmEntryRecord;
-}
-
 /**
  * A new entry named `localName`, holding `fields` and null in every other field, with no
  * children and no ref: an entry `writeMsm` writes as a new element. O(fields of the table).
@@ -548,31 +515,6 @@ export function msmEntry(
   fields: Partial<FieldsOf<typeof ENTRY_TABLE>>,
 ): MsmEntryRecord {
   return { ...(entryRead(localName).template as MsmEntryRecord), localName, ...fields };
-}
-
-/**
- * A new element for `entry` alone, in no namespace: its fields in table order, each in its
- * codec's spelling or as it was read where malformed (`writtenText`), and its children, each such
- * an element. O(subtree).
- */
-export function entryElement(entry: MsmEntryRecord): Element {
-  const element = new Element(entry.localName);
-  for (const [key, row] of entryRead(entry.localName).fields) {
-    const text = writtenText(row.codec, fieldOf(entry, key));
-    if (text !== undefined) element.addAttribute(newAttribute(row.name, text));
-  }
-  for (const child of entry.children) element.appendChild(entryElement(child));
-  return element;
-}
-
-/**
- * A new element for `map` alone, in no namespace, holding an {@link entryElement} per entry, in
- * order. O(subtree).
- */
-export function mapElement(map: MsmMapRecord): Element {
-  const element = new Element(map.localName);
-  for (const entry of map.entries) element.appendChild(entryElement(entry));
-  return element;
 }
 
 /** The table read `node`'s fields are written with; null for a node that holds none. */

@@ -570,9 +570,9 @@ export function createInstrumentName(date: number, name: string): MidiEvent {
 /**
  * create a plain text event
  *
- * `Msm.exportMidi` writes one of these before every noteOn, carrying the note's
- * `xml:id`. That is what makes a rendered MIDI file traceable back to the MEI, and
- * it is why text events appear in the reference files at the same ticks as notes —
+ * The MIDI export of an MSM (`src/msm/midi.ts`) writes one of these before every noteOn,
+ * carrying the note's `xml:id`. That is what makes a rendered MIDI file traceable back to the
+ * MEI, and it is why text events appear in the reference files at the same ticks as notes —
  * their relative order comes from `Track.add`'s stable sort.
  */
 export function createTextEvent(date: number, plainText: string): MidiEvent {
@@ -601,7 +601,7 @@ export function createChannelPrefix(date: number, channel: number): MidiEvent {
 /**
  * this creates a midi port event
  *
- * A track's port plus its channel prefix is how `Msm.exportMidi` addresses more
+ * A track's port plus its channel prefix is how the MIDI export of an MSM addresses more
  * than 16 parts: parts beyond channel 15 continue on the next port.
  */
 export function createMidiPortEvent(date: number, port: number): MidiEvent {

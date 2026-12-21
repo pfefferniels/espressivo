@@ -63,14 +63,6 @@ export interface Ornament {
   readonly noteid: string | null;
 }
 
-/** Every field of {@link Ornament} that a v2 ornament leaves at its default. */
-export const NO_V3_ORNAMENT_FIELDS = {
-  noteOrderText: null,
-  notes: [],
-  repetitions: 0,
-  noteid: null,
-} as const satisfies Pick<Ornament, 'noteOrderText' | 'notes' | 'repetitions' | 'noteid'>;
-
 /**
  * {@link Ornament.noteid} with a leading `#` removed — the form that matches an MSM `xml:id`.
  * Null when the ornament names no principal note, which sends the renderer down the rest of

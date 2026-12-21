@@ -1,13 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  readMsm,
-  readMsmElement,
-  withMapsOrdered,
-  writeMsm,
-  type MsmRead,
-} from '../../../src/msm/record/xml.js';
+import { readMsm, withMapsOrdered, writeMsm, type MsmRead } from '../../../src/msm/record/xml.js';
 import type { MsmEntryRecord, MsmMapRecord, MsmRecord } from '../../../src/msm/record/document.js';
 import { Builder, DOMParser, Element } from '../../../src/xml/XomTypes.js';
 import { xmlValueDifference } from '../../support/xmlValues.js';
@@ -189,18 +183,6 @@ describe('readMsm', () => {
     ];
     expect(new Set(refs).size).toBe(refs.length);
     expect(refs).not.toContain(null);
-  });
-});
-
-describe('readMsmElement', () => {
-  it('reads a tree as readMsm reads its text, every ref null, the tree left as it is', () => {
-    const root = new Builder().build(PRETTY).getRootElement();
-    const before = root.toXML();
-    const record = readMsmElement(root);
-    expect(root.toXML()).toBe(before);
-    expect(JSON.stringify(record)).toBe(
-      JSON.stringify(read(PRETTY).record, (key, value: unknown) => (key === 'ref' ? null : value)),
-    );
   });
 });
 
