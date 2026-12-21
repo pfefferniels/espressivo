@@ -341,3 +341,27 @@ describe('writeMsm', () => {
     expect(scoreOf(again).entries[0]).toMatchObject({ velocity: 90, xmlId: 'n1' });
   });
 });
+
+describe('the root xml:id', () => {
+  it('is read as xmlId, and is null where the root carries none', () => {
+    expect(read(PRETTY).record.xmlId).toBe('m');
+    expect(read('<msm title="t"/>').record.xmlId).toBeNull();
+  });
+
+  it('is written from the record, with a layout or without one', () => {
+    const { record, layout } = read(PRETTY);
+    expect(read(writeMsm({ ...record, xmlId: 'aligned' }, layout)).record.xmlId).toBe('aligned');
+    const made: MsmRecord = {
+      kind: 'msm',
+      ref: null,
+      localName: 'msm',
+      title: 't',
+      xmlId: 'aligned',
+      pulsesPerQuarter: 720,
+      global: null,
+      parts: [],
+    };
+    expect(read(writeMsm(made)).record.xmlId).toBe('aligned');
+    expect(writeMsm({ ...made, xmlId: null })).not.toContain('xml:id');
+  });
+});

@@ -35,6 +35,7 @@ const STRING = (name: string, lookup: AttributeLookup = 'priority') =>
 
 /** The root `<msm>`. */
 export const MSM_TABLE = {
+  xmlId: STRING('xml:id', 'exact'),
   title: STRING('title'),
   pulsesPerQuarter: INTEGER('pulsesPerQuarter'),
 } as const;
