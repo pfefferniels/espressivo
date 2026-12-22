@@ -78,14 +78,24 @@ describe('rubatoNotes', () => {
     expect(out.dateEndPerf).toEqual(1800);
   });
 
-  it('holds back an end queued behind one past the span, as the reference drains a prefix', () => {
+  it('warps an end queued behind one past the span, which the reference holds back', () => {
     const first = rubato({ endDate: 1440 });
     const [long, short] = rubatoNotes(
       [seeded(0, { 'date.end': '2000' }), seeded(100, { 'date.end': '500' })],
       [first],
     );
     expect(long?.dateEndPerf).toEqual(2000);
-    expect(short?.dateEndPerf).toEqual(500);
+    expect(short?.dateEndPerf).toEqual(rubatoAt(first, 500));
+  });
+
+  it('ends a note after it starts under a strong rubato, whatever ends before it', () => {
+    // intensity 0.25 delays the onset at 400 to 621.6, past the end at 600 left unwarped
+    const strong = rubato({ endDate: 1440, intensity: 0.25 });
+    const [, short] = rubatoNotes(
+      [seeded(0, { 'date.end': '2000' }), seeded(400, { 'date.end': '600' })],
+      [strong],
+    );
+    expect(Number(short?.dateEndPerf)).toBeGreaterThan(Number(short?.datePerf));
   });
 
   it('writes nothing to the rows it was given', () => {

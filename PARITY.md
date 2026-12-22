@@ -977,6 +977,31 @@ lasts 22.3 ms. In the cases that also run imprecision, other notes move as well,
 draws are keyed by millisecond position; there `all-part`'s `c` still ends before it starts,
 by imprecision's own offsets.
 
+### Rubato warps every end its span holds
+
+|                           |                                                                                                                                                                                                    |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | fixed 2026-12-22, reported from welte225.org                                                                                                                                                       |
+| Java                      | `RubatoMap.renderRubatoToMap`: the pending ends are drained as a prefix, stopping at the first that falls past the instruction                                                                     |
+| TypeScript                | `src/mpm/render/rubato.ts`, `rubatoNotes`                                                                                                                                                          |
+| Guard tests               | `tests/mpm/render/rubato.test.ts`, "warps an end queued behind one past the span, which the reference holds back" and "ends a note after it starts under a strong rubato, whatever ends before it" |
+| Reachable from a fixture? | Not from a reference or comparison fixture; six of the facade's synthetic cases move                                                                                                               |
+
+meico warps a note's end by the first instruction whose span holds it, but drains the ends
+waiting for an instruction as a prefix: a short note's end queued behind a long note's that
+falls past the span is skipped, and at the next instruction it lies before its start and is
+dropped unwarped. The onset is warped, so the note is shortened or lengthened by the warp it
+missed, and under a strong rubato it ends before it starts: `ntj2e8n-rend2` in welte225.org's
+Träumerei at `weightedFactors(3, {})`.
+
+**Fixed.** Every waiting end is examined, and those past the span keep their order.
+
+**Evidence.** The gate passes unchanged, and the comparison fixtures' output does not move. In
+the facade's synthetic cases 24 values move, in `rubato`, `rubato-tempo`, `async-rubato`,
+`artic-tempo-async`, `global-maps` and `ppq-convert`: the ends of notes queued behind a longer
+one, by up to 94 ticks (`synthetic/rubato`: `c2` and `c3`, dated 720, end at 995.6 rather than
+the unwarped 1080).
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can

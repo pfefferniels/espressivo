@@ -81,9 +81,9 @@ export function renderRubato(
  * Rubato over a table of performed notes: the performed dates of every entry under a rubato
  * instruction, warped. Pure: rows in, rows out.
  *
- * RENDERING MATH. The walk is meico's `RubatoMap.renderRubatoToMap`, cursor for cursor: which
- * rows the cursor passes, where it stops, and which instruction a pending end date is warped by
- * decide every date, so the loops keep the reference's shape.
+ * RENDERING MATH. The onset walk is meico's `RubatoMap.renderRubatoToMap`, cursor for cursor:
+ * which rows the cursor passes and where it stops decide every onset, so the loop keeps the
+ * reference's shape. The ends are not drained as meico drains them (see `rubatoNotes`).
  */
 
 /** An end date waiting for the instruction that warps it: the row's index and the date. */
@@ -98,14 +98,17 @@ interface PendingEnd {
  * `rubatos` are a `rubatoMap`'s readable instructions in its order. One cursor walks the rows
  * across all of them and never rewinds, stopping at a row dated at or past the instruction's end,
  * or past its one frame where it does not loop. A row's onset is warped by the instruction it
- * starts under; its end is warped by the first instruction, from that one on, whose span holds it,
- * and is left as it is once an end falls past a span, since the pending ends are drained as a
- * prefix. A row with a `duration.perf` but no `date.end.perf` gets one from its symbolic date and
- * that duration.
+ * starts under; its end is warped by the first instruction, from that one on, whose span holds it.
+ * A row with a `duration.perf` but no `date.end.perf` gets one from its symbolic date and that
+ * duration.
  *
  * Postcondition: the rows of `notes`, in order, with only `datePerf` and `dateEndPerf` changed.
- * O(rows + rubatos).
+ * O(rows + rubatos × ends pending at once).
  */
+// [knowledge] meico drains the pending ends as a prefix, stopping at the first that falls past the
+// instruction, so a short note's end queued behind a long note's goes unwarped while its onset is
+// warped, and under a strong rubato the note ends before it starts. Every pending end is examined
+// instead (PARITY.md §1).
 export function rubatoNotes(notes: PerformedNotes, rubatos: readonly Rubato[]): PerformedNotes {
   // One revision a row: a row's onset and end may be warped by different instructions.
   const out = notes.map(revise);
@@ -130,16 +133,19 @@ export function rubatoNotes(notes: PerformedNotes, rubatos: readonly Rubato[]): 
       }
     }
 
-    // A prefix drain: the entries are date-ordered, so the run that this rubato warps ends at the
-    // first one it does not, and the whole run is spliced off in one step.
-    let drained = 0;
-    for (const { row: end, endDate } of pending) {
-      if (endDate >= rd.endDate || (!rd.loop && endDate >= rd.startDate + rd.frameLength)) break;
+    // Every entry is examined, keeping those past this rubato in their old order: an end past its
+    // span may sit in front of one inside it.
+    let kept = 0;
+    for (const pd of pending) {
+      const { row: end, endDate } = pd;
+      if (endDate >= rd.endDate || (!rd.loop && endDate >= rd.startDate + rd.frameLength)) {
+        pending[kept++] = pd;
+        continue;
+      }
       if (endDate >= rd.startDate)
         elementAt(out, end, 'performed note').set('dateEndPerf', rubatoAt(rd, endDate));
-      ++drained;
     }
-    if (drained > 0) pending.splice(0, drained);
+    pending.length = kept;
   }
   return doneAll(out);
 }
