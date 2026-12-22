@@ -133,13 +133,31 @@ describe('renderTempo, a performed date moved out of its instruction', () => {
     expect(back?.millisecondsDate).toBe(unmoved?.millisecondsDate);
   });
 
-  it('carries a curve on to an onset moved past its end, as meico does', () => {
-    // 1440 belongs to the curve's span, which starts 1000 ms in, and rubato's lateStart delays
-    // such notes in ordinary scores: the curve carried on, not the 120 bpm after it
+  it('times an onset moved past the end of a curve under the instruction that holds it', () => {
+    // 1440 belongs to the curve's span; at 1500 the 120 bpm after it holds, not the curve
+    // carried on, which meico times it along
     const [past, unmoved] = timed([moved(seeded(1440), 1500), seeded(1500)]);
     const along = 1000 + computeDiffTiming(1500, PPQ, tempoOf(CURVE_TEMPI, 1));
-    expect(past?.millisecondsDate).toBe(along);
-    expect(past?.millisecondsDate).not.toBe(unmoved?.millisecondsDate);
+    expect(past?.millisecondsDate).toBe(unmoved?.millisecondsDate);
+    expect(past?.millisecondsDate).not.toBe(along);
+  });
+
+  it('ends a note moved past the end of a steep ritardando after it starts', () => {
+    // a curve from 60 down to 2 bpm over 720 ticks, then 60 again; carried on past its end, the
+    // curve would put the onset at 1500 after the end at 1700
+    const ritardando = readTempoInstructions(
+      mapReadingOf(
+        '<tempoMap><tempo date="0" bpm="60" beatLength="0.25"/>' +
+          '<tempo date="720" bpm="60" transition.to="2" meanTempoAt="0.5" beatLength="0.25"/>' +
+          '<tempo date="1440" bpm="60" beatLength="0.25"/></tempoMap>',
+      ).map,
+      scope,
+    );
+    const [note] = renderTempo([moved(seeded(1400, { duration: '200' }), 1500)], PPQ, ritardando);
+    expect(Number(note?.millisecondsDateEnd) - Number(note?.millisecondsDate)).toBeCloseTo(
+      (1000 * 200) / 720,
+      9,
+    );
   });
 
   it('carries a constant tempo on to an onset moved out of its span, as meico does', () => {

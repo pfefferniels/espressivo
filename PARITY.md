@@ -896,7 +896,7 @@ a unison partner of that note goes on sounding under the figure, as before.
 The first restores Java's behaviour; the other two fix Java bugs under the carve-out. The gate
 passes unchanged.
 
-### An onset rolled back before a tempo curve is timed under the tempo in force there
+### An onset moved out of a tempo curve is timed under the tempo in force there
 
 |                           |                                                                                                                                                                                                                                                           |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -904,48 +904,50 @@ passes unchanged.
 | Java                      | `TempoMap.renderTempoToMap`: an onset is `computeDiffTiming(date.perf, ppq, td) + td.startDateMilliseconds` for the `td` whose span holds its `@date`; an end under the first `td` from there on whose span reaches it, at 100 bpm at or before its start |
 | TypeScript                | `src/mpm/render/tempo.ts`, `renderTempo` and `millisecondsAt`                                                                                                                                                                                             |
 | Guard tests               | `tests/mpm/render/tempo.test.ts`, "renderTempo, a performed date moved out of its instruction"                                                                                                                                                            |
-| Reachable from a fixture? | No — no fixture moves an onset before the start of a transition, or an end before its onset's instruction where an earlier one holds it                                                                                                                   |
+| Reachable from a fixture? | Not from a reference fixture: the gate passes unchanged. `bach-bwv1007-minuet2` in `tests/comparison/fixtures` moves, below                                                                                                                               |
 
 meico picks the tempo instruction a note is timed under by its symbolic date and evaluates it at
 its performed onset, which rubato and a tick-domain ornament have moved. A transition is a curve
-over its span's fraction, and before its start that fraction is negative: `pow` of it is NaN
-unless the curve's exponent is a whole number, as it is for `@meanTempoAt` 0.5. An end, which
-meico times under the first instruction from its onset's on whose span reaches it, is timed at 100
-bpm from tick 0 where it lies at or before that instruction's start. Consumers saw a note of a
-chord rolled back across the start of a tempo curve with a NaN onset; welte225.org reads it as
-the onset's tick, seconds off its chord and, under a fast tempo, after the note's end.
+over its span's fraction. Before its start that fraction is negative, and `pow` of it is NaN
+unless the curve's exponent is a whole number, as it is for `@meanTempoAt` 0.5. Past its end the
+curve keeps falling or rising, while the next instruction already holds. An end, which meico
+times under the first instruction from its onset's on whose span reaches it, is timed at 100 bpm
+from tick 0 where it lies at or before that instruction's start. Under strong exaggeration a
+chord rolled back across the start of a curve got a NaN onset, which welte225.org reads as the
+onset's tick, and a chord rolled past the end of a ritardando came apart, its notes starting
+after they end.
 
     welte225.org/mpm/, exaggerated by weightedFactors(s, {}), every tempo as written or doubled
       s = 2    ny3j1yd, rolled by ornament_50040 and rubato to 49676, before tempo_49680:
                milliseconds.date NaN
-      s = 2.5  np0a80i (ornament_50040) and nnvjq93 (to before tempo_53640) as well
+      s = 2.5  np0a80i (ornament_50040) and nnvjq93 (to before tempo_53640) as well; n1ennzqw
+               and n1wgljx2, rolled past the end of tempo_86400, start after they end
       s = 3    n1dddcnp (ornament_50040) as well, every tempo doubled
 
-**Fixed.** An onset moved before the start of a transition, and every end, is timed under the
-first instruction read whose span ends at or after it (`millisecondsAt`), as meico chooses for an
-end, but looked up over every instruction read so far. The fix changes nothing else: on the
-Träumerei, at s = 1 and s = 2, every tempo as written and doubled, only `ny3j1yd` moves, from NaN.
+**Fixed.** An onset moved out of a transition's span, before its start or past its end, and
+every end, are timed under the first instruction read whose span ends at or after them
+(`millisecondsAt`), as meico chooses for an end, but looked up over every instruction read.
 
 Everything else stays meico's. An onset dated at or before its instruction's start, before the
 first instruction or past one that does not read, is timed at 100 bpm from tick 0 wherever it
 moved: the Java reference times `all-maps-reference/ornamentation`'s `n3`, dated 0 and rolled to
 22 under a 120 bpm tempo, at 18.33 ms, and a build that times it under the 120 turns
 `all-maps-equivalence` and `midi-byte-equivalence` red on that attribute. A constant tempo is
-carried on to an onset moved out of its span either way, and a transition past its end: a note on
-a tempo change that rubato's `lateStart` delays takes the old tempo over the delay in ordinary
-scores, `bach-bwv1007-minuet2` and `vulpius-die-helle-sonn` in `tests/comparison/fixtures`, and
-the instruction holding it would move both their milliseconds and the minuet's MIDI bytes. A
-ritardando carried past its end keeps falling, so under strong exaggeration a chord rolled past it
-still comes apart: in the Träumerei, from s = 2.5 on, `n1ennzqw` and `n1wgljx2`, rolled past the
-end of `tempo_86400`, start after they end.
+carried on to an onset moved out of its span either way, since it is the tempo in force until the
+next one; a note on a tempo change that rubato's `lateStart` delays takes it over the delay in
+ordinary scores, and timing those under the next instruction would move `vulpius-die-helle-sonn`
+and `bach-bwv1007-minuet2` further.
 
-**Evidence — zero moved bytes.** An instrumented build recorded every date the pass times over
-the 24 reference MSM + MPM pairs. No onset left its instruction for a date before a transition's
-start, and those dated at or before it, `n3` the one an ornament moved, keep meico's 100 bpm.
-The three ends at or before an instruction's start, in `tempo_dynamics_spans`, lie past a
-`<tempo>` without `@beatLength`, where no earlier instruction holds them and the lookup keeps
-meico's 100 bpm. The gate passes unchanged, the rendered output of the comparison fixtures does
-not move, and the Java fork is not patched: no reference fixture reaches the case.
+**Evidence.** The gate passes unchanged. Over the facade's fixtures and synthetic cases, three
+onsets move, all in `bach-bwv1007-minuet2`, each a note on the end of a curve that rubato delays
+past it, with the minuet's MIDI bytes:
+
+    note @5760    milliseconds.date  6678.5565 -> 6677.6994   (-0.857 ms)
+    note @8640    milliseconds.date  9977.5904 -> 9977.5906   (+0.0002 ms)
+    note @20160   milliseconds.date 23303.5190 -> 23303.4915  (-0.027 ms)
+
+On the Träumerei, at s = 2 to 3, no onset is NaN or far from its chord, and no note of a chord rolled past a curve
+starts after it ends.
 
 ## 2. Frozen divergences
 
