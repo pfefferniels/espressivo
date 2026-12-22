@@ -1,11 +1,11 @@
 /**
- * The public facade (ARCHITECTURE.md §2): behaviour, field mapping and error policy.
+ * The public facade (ARCHITECTURE.md RULE F1): behaviour, field mapping and error policy.
  *
  * Plain-data guarantees (RULE F1/I3) live in `plain-data.test.ts`, the seed and sampling
  * knobs (RULE F7/I5) in `determinism.test.ts`, and byte equivalence with the classic class
  * API in `facade-equivalence.test.ts`.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -21,6 +21,7 @@ import {
 } from '../../src/api/index.js';
 import type { MovementDocuments, PerformanceData, PerformOptions } from '../../src/api/index.js';
 import { elementAt } from '../../src/prelude/index.js';
+import { DOMParser, Element } from '../../src/xml/XomTypes.js';
 import {
   EmptyDocumentError,
   InvalidOptionError,
@@ -86,6 +87,11 @@ function msmWith(notes: string, maps = ''): string {
     `<score>${notes}</score>${maps}</dated></part></msm>`
   );
 }
+
+/** An MPM with one performance and no instruction. */
+const MPM_EMPTY =
+  '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+  '<global><header /><dated /></global></performance></mpm>';
 
 /** One performed note, enough to get past RULE E3's "was this MSM performed at all" test. */
 const ONE_NOTE =
@@ -199,7 +205,7 @@ describe('facade: performMsm', () => {
     expect(result).not.toContain('<?xml');
   });
 
-  it('does not mutate its input — the input is text (RULE I3a)', () => {
+  it('does not mutate its input — the input is text (RULE I3(a))', () => {
     const input = movement();
     const before = input.msm;
     performMsm(input);
@@ -242,7 +248,7 @@ describe('facade: performMsm', () => {
   });
 });
 
-describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)', () => {
+describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)', () => {
   /**
    * Reads the fixture's `<note>` attributes independently of the facade's own reader.
    *
@@ -294,6 +300,17 @@ describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)',
     expect(part.notes).toEqual(expected);
   });
 
+  it("reads a note's id from @id before @xml:id, as the renderer's own lookups do", () => {
+    const note = (ids: string) =>
+      `<note ${ids} date="0" duration="720" midi.pitch="60" milliseconds.date="0"/>`;
+    const data = extractPerformanceData(
+      '<msm title="t" pulsesPerQuarter="720"><global><dated/></global><part name="p" number="1" ' +
+        `midi.channel="0" midi.port="0"><dated><score>${note('xml:id="x" id="plain"')}` +
+        `${note('xml:id="x2"')}${note('')}</score></dated></part></msm>`,
+    );
+    expect(partAt(data).notes.map((n) => n.id)).toEqual(['plain', 'x2', null]);
+  });
+
   it('reads sub-note dynamics as a channelVolume stream on controller 7', () => {
     const data = extractPerformanceData(augmented('dynamics'));
     const volume = partAt(data).controlChanges.find((s) => s.kind === 'channelVolume');
@@ -322,7 +339,7 @@ describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)',
     expect(streams.length).toBeGreaterThan(0);
     for (const stream of streams) {
       expect(stream.controller).toBe('sustain');
-      expect(stream.ccNumber).toBe(64); // sustain → CC 64, as Msm.parsePositionMap maps it
+      expect(stream.ccNumber).toBe(64); // sustain → CC 64, as meico's Msm.parsePositionMap maps it
       expect(stream.points.length).toBeGreaterThan(1);
     }
 
@@ -336,7 +353,7 @@ describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)',
   it('splits a mixed positionMap into one stream per controller, with the right CC numbers', () => {
     // No fixture mixes controllers — they are all `sustain` — so this is where the two readings
     // the design leaves open get pinned: one stream per distinct `controller` in first-appearance order,
-    // and `sustain` → 64, `soft` → 67, anything else → 0, as `Msm.parsePositionMap` maps them.
+    // and `sustain` → 64, `soft` → 67, anything else → 0, as meico's `Msm.parsePositionMap` maps them.
     const mixed = msmWith(
       ONE_NOTE,
       '<positionMap>' +
@@ -401,7 +418,8 @@ describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)',
       '<note xml:id="n1" midi.pitch="60.0" duration="720.0" ' +
         'milliseconds.date="0.0" milliseconds.date.end="720.0" velocity="64.0" />',
     );
-    expect(() => extractPerformanceData(noDate)).toThrow(MissingNodeError);
+    expect(() => extractPerformanceData(noDate)).toThrow(ParseError);
+    expect(() => extractPerformanceData(noDate)).toThrow(/lacks the attribute 'date'/);
 
     const badDate = msmWith(
       '<note xml:id="n1" date="abc" midi.pitch="60.0" duration="720.0" ' +
@@ -410,10 +428,43 @@ describe('facade: extractPerformanceData (ARCHITECTURE.md §2.3 field mapping)',
     expect(() => extractPerformanceData(badDate)).toThrow(ParseError);
   });
 
+  it('reports a present but malformed optional attribute rather than defaulting it', () => {
+    const loud = msmWith(
+      '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" ' +
+        'milliseconds.date="0.0" milliseconds.date.end="720.0" velocity="loud" />',
+    );
+    expect(() => extractPerformanceData(loud)).toThrow(/attribute 'velocity'.*'loud'/);
+
+    const oops = msmWith(
+      '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" ' +
+        'milliseconds.date="oops" milliseconds.date.end="720.0" velocity="64.0" />',
+    );
+    expect(() => extractPerformanceData(oops)).toThrow(ParseError);
+  });
+
+  it('rejects a score note without a pitch at every MSM entry point', () => {
+    const noPitch = msmWith('<note xml:id="n1" date="0.0" duration="720.0" />');
+    expect(() => renderMidi({ msm: noPitch })).toThrow(/lacks the attribute 'midi.pitch'/);
+    expect(() => performMsm({ msm: noPitch, mpm: MPM_EMPTY })).toThrow(ParseError);
+  });
+
+  it("checks a score note's attributes as the record finds them (PARITY.md §13)", () => {
+    const xmlDate = msmWith('<note xml:id="n1" xml:date="0" duration="720" midi.pitch="60" />');
+    expect(() => renderMidi({ msm: xmlDate })).toThrow(/lacks the attribute 'date'/);
+    const xmlPitch = msmWith('<note xml:id="n1" date="0" duration="720" xml:midi.pitch="60" />');
+    expect(renderMidi({ msm: xmlPitch }).length).toBeGreaterThan(0);
+  });
+
+  it('reads an MSM without notes as an empty performance, not an unperformed one', () => {
+    const data = performMsmToData({ msm: msmWith(''), mpm: MPM_EMPTY });
+    expect(partAt(data).notes).toEqual([]);
+    expect(partAt(extractPerformanceData(msmWith(''))).notes).toEqual([]);
+  });
+
   it('falls back exactly as the interior does for a partially performed note', () => {
     // RULE E3: report what the interior produced, do not repair it. `milliseconds.date`
     // falls back to `date`, its end to date + duration, and velocity to 100 —
-    // `Msm.readMillisecondsDateFromElement` and `Msm.processScore` do the same.
+    // meico's `Msm.readMillisecondsDateFromElement` and `Msm.processScore` do the same.
     const partial = msmWith(
       '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" ' +
         'milliseconds.date="0.0" milliseconds.date.end="500.0" velocity="64.0" />' +
@@ -793,7 +844,7 @@ describe('facade: renderMidi / renderExpressiveMidi', () => {
     expect(String.fromCharCode(...bytes.subarray(0, 4))).toBe('MThd');
   });
 
-  it('refuses to render an unperformed MSM as expressive MIDI (§8.4, RULE E3)', () => {
+  it('refuses to render an unperformed MSM as expressive MIDI (RULE E3)', () => {
     expect(() => renderExpressiveMidi({ msm: allMaps('movement', 'msm') })).toThrow(
       EmptyDocumentError,
     );
@@ -808,6 +859,48 @@ describe('facade: renderMidi / renderExpressiveMidi', () => {
     );
     // …but MidiOptions alone are fine, and so is no options object at all.
     expect(() => renderExpressiveMidi({ msm }, { generateProgramChanges: false })).not.toThrow();
+  });
+});
+
+describe('facade: one read of the MSM text', () => {
+  const NOTES =
+    '<note xml:id="n1" date="0.0" midi.pitch="60.0" duration="720.0" />' +
+    '<note xml:id="n2" date="720.0" midi.pitch="62.0" duration="720.0" />';
+  const MPM_DYNAMICS =
+    '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+    '<global><header /><dated><dynamicsMap><dynamics date="0.0" volume="80" />' +
+    '</dynamicsMap></dated></global></performance></mpm>';
+
+  /**
+   * How `run` reads the MSM: how many times it parses an MSM text, and how many times it reads
+   * the attributes of a `<note>` element of a tree.
+   */
+  function msmReads(run: () => unknown): { readonly parses: number; readonly treeReads: number } {
+    const parses = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    const reads = vi.spyOn(Element.prototype, 'getAttributeList');
+    try {
+      run();
+      return {
+        parses: parses.mock.calls.filter(([text]) => text.includes('<msm')).length,
+        treeReads: (reads.mock.contexts as Element[]).filter((e) => e.getLocalName() === 'note')
+          .length,
+      };
+    } finally {
+      parses.mockRestore();
+      reads.mockRestore();
+    }
+  }
+
+  const ONCE = { parses: 1, treeReads: 0 };
+
+  it('reads each score note once to perform it and write the MSM back', () => {
+    expect(msmReads(() => performMsm({ msm: msmWith(NOTES), mpm: MPM_DYNAMICS }))).toEqual(ONCE);
+  });
+
+  it('reads each score note once to perform it into expressive MIDI or data', () => {
+    const input = { msm: msmWith(NOTES), mpm: MPM_DYNAMICS };
+    expect(msmReads(() => renderExpressiveMidi(input))).toEqual(ONCE);
+    expect(msmReads(() => performMsmToData(input))).toEqual(ONCE);
   });
 });
 

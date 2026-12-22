@@ -70,8 +70,8 @@ describe('pipe and flow', () => {
   });
 
   /**
-   * The long arities exist for the render pipeline in `Performance.renderPart`, whose seven
-   * stages each change the state's type. This pins them the way that pipeline needs them: the
+   * The long arities exist for the render pipeline in `renderPart` (`src/mpm/render/perform.ts`),
+   * whose seven stages each change the state's type. This pins them the way that pipeline needs them: the
    * chain is heterogeneous at every step, so a wrong overload would be a compile error here
    * rather than a surprise there.
    */

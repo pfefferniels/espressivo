@@ -15,9 +15,3 @@ tests/integration/fixtures/
 # and single-quoted attributes are the point — a reformat would destroy what they pin. See
 # tests/comparison/fixtures/PROVENANCE.md.
 tests/comparison/fixtures/
-
-# The target-architecture ruling. Its RULEs are cited by line anchor from PARITY.md and from
-# `src/`, so a reflow would silently invalidate every one of them while leaving the build green.
-# Verified: without this entry `prettier --check ARCHITECTURE.md` reports the file as needing
-# reformatting.
-/ARCHITECTURE.md

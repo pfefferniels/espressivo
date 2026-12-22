@@ -15,20 +15,19 @@
  *
  * ## The renderer's fabricated 100.0
  *
- * `styleScope.readLevel` answers `def | literal | unresolvable` and refuses to invent a value
- * for the third (`styleScope.ts:26-30`). That refusal is right for the *write* transform it
- * was built for: exaggerating around a level the author never wrote would move every other
- * level. It is wrong here.
+ * `readLevel` answers `def | literal | unresolvable` and refuses to invent a value
+ * for the third (`LevelReading`'s `unresolvable`). That refusal is right for the *write*
+ * transform it was built for: exaggerating around a level the author never wrote would move
+ * every other level. It is wrong here.
  *
- * The renderer does not refuse: `TempoStyle.getNumericBpmValueStatic:49-58` and
- * `DynamicsStyle.getNumericValueStatic:49-57` return 100.0 and log, so `volume="?"` and
+ * The renderer does not refuse: a level that names no definition and spells no number reports
+ * and reads as 100.0 (`levelValue`, `src/mpm/render/mapReading.ts`), so `volume="?"` and
  * `volume="100"` are performed identically while `volume="?"` against `volume="40"` is a
  * difference an audience hears. A comparison of what is *performed* must therefore resolve to
  * 100.0 and say so through the `renderer-default-level` note channel, with no span excluded.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { resolveLevel, type LevelDomain } from '../expression/styleScope.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import type { DynamicsDefRecord, TempoDefRecord } from '../mpm/record/document.js';
+import { resolveLevel, type EnvironmentView, type LevelDomain } from '../mpm/record/view.js';
 
 /**
  * Why a side has no comparable value.
@@ -36,10 +35,10 @@ import type { MpmEnvironment } from '../expression/mpmTree.js';
  * One member today; a union rather than a bare string because the report's note channel keys on
  * the cause; accentuation and asynchrony add further `renderer-error` variants.
  */
-export type BottomCause = 'renderer-error';
+type BottomCause = 'renderer-error';
 
 /** the `⊥`: priced at `δ_row` from everything, 0 from itself. */
-export interface Bottom {
+interface Bottom {
   readonly kind: 'bottom';
   readonly cause: BottomCause;
 }
@@ -85,24 +84,24 @@ export const RENDERER_DEFAULT_LEVEL = 100.0;
  * `renderer-default` is not a failure state: it is a faithful reading of what the renderer
  * performs, and it exists as its own kind only so the note channel can report the span.
  */
-export type LevelSource = 'def' | 'literal' | 'renderer-default';
+type LevelSource = 'def' | 'literal' | 'renderer-default';
 
-export interface ResolvedComparisonLevel {
+interface ResolvedComparisonLevel {
   readonly value: number;
   readonly source: LevelSource;
   /** The attribute text as written, for the report's note. */
   readonly raw: string;
   /** The `<*Def>` the value came from, when `source === 'def'`; else null. */
-  readonly def: Element | null;
+  readonly def: TempoDefRecord | DynamicsDefRecord | null;
 }
 
 /**
  * Resolve a `@bpm` / `@volume` / `@transition.to` level the way the renderer resolves it.
  *
- * Style lookup must be delegated to `styleScope` (the second shadowing rule): a part header
- * declaring `styleDef name="A"` hides the global `"A"` entirely while leaving `"B"` visible, and
- * a direct header scan gets that wrong in a way that changes a rendered velocity rather than
- * merely a lookup path (`styleScope.ts:8-15`, `levels.ts:38-46`).
+ * Style lookup must be delegated to the record view's `resolveLevel` (the second shadowing rule):
+ * a part header declaring `styleDef name="A"` hides the global `"A"` entirely while leaving `"B"`
+ * visible, and a direct header scan gets that wrong in a way that changes a rendered velocity
+ * rather than merely a lookup path.
  *
  * A `def` whose own `@value` is non-finite is left as it is rather than promoted to the default:
  * the renderer found a def and used its number, and `NaN` is what it used. Inventing 100.0 here
@@ -113,8 +112,8 @@ export function resolveComparisonLevel(
   levelString: string,
   domain: LevelDomain,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): ResolvedComparisonLevel {
   const reading = resolveLevel(levelString, domain, styleName, environment, globalEnvironment);
   // A `switch` on `kind`, not `matchKind`: the three arms build three differently-shaped

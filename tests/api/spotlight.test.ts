@@ -269,8 +269,8 @@ describe('spotlightMpm: the spotlit instruction does not move while the backgrou
         dimensions: ['ornamentSpread', 'ornamentSpacing', 'ornamentDynamics'],
       },
     ]);
-    expect(mpm).toContain('frame.start="-22.0" frameLength="44.0"');
-    expect(mpm).toContain('transition.from="-1.0" transition.to="1.0"');
+    expect(mpm).toContain('frame.start="-22" frameLength="44"');
+    expect(mpm).toContain('transition.from="-1" transition.to="1"');
   });
 
   it('…and spotlighting its <tempo> instead damps all three, an element away', () => {
@@ -291,7 +291,7 @@ describe('spotlightMpm: the spotlit instruction does not move while the backgrou
     expect(startTagAt(mpm, 'pickImprecisionDuration')).toBe(
       startTagAt(canonicalMpm(TONEDURATION), 'pickImprecisionDuration'),
     );
-    expect(mpm).toContain('limit.lower="-8.0" limit.upper="8.0"');
+    expect(mpm).toContain('limit.lower="-8" limit.upper="8"');
     expect(mpm).toContain('limit.lower="-2.5" limit.upper="2.5"');
   });
 });
@@ -476,6 +476,41 @@ describe('spotlightMpm: the option surface', () => {
     ).toHaveLength(1);
     expect(() =>
       spotlightMpm(ALL_MAPS, { ids: ['pickTempo'], attenuation: 0.5, performance: 'nope' }),
+    ).toThrow(PerformanceNotFoundError);
+  });
+
+  it('resolves ids only inside the selected performance', () => {
+    // Two performances, each with one tempo transition; the id `t-B` names B's. Narrowed to A,
+    // the run must not let an element it never reads decide what it spares: the id is an
+    // offender, and nothing is written.
+    const performanceNamed = (name: string) =>
+      `<performance name="${name}" pulsesPerQuarter="720"><global><header/><dated>` +
+      '<tempoMap>' +
+      `<tempo xml:id="t-${name}" date="0.0" bpm="120.0" transition.to="80.0" beatLength="0.25"/>` +
+      '<tempo date="2880.0" bpm="100.0" beatLength="0.25"/>' +
+      '</tempoMap>' +
+      '<rubatoMap><rubato date="0.0" frameLength="720.0" lateStart="0.25" earlyEnd="0.75"/></rubatoMap>' +
+      '</dated></global></performance>';
+    const TWO =
+      `<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0">${performanceNamed('A')}${performanceNamed('B')}</mpm>` as XmlText;
+
+    const call = () => spotlightMpm(TWO, { ids: ['t-B'], attenuation: 0.5, performance: 'A' });
+    expect(call).toThrow(SelectionNotFoundError);
+    expect(call).toThrow(/no element in the selected performance carries xml:id "t-B"/);
+
+    // The same id inside its own performance resolves, and without a selector the whole
+    // document is searched.
+    const own = spotlightMpm(TWO, { ids: ['t-B'], attenuation: 0.5, performance: 'B' });
+    expect(own.spared).toEqual(['tempo', 'tempoShape']);
+    expect(spotlightMpm(TWO, { ids: ['t-B'], attenuation: 0.5 }).spared).toEqual([
+      'tempo',
+      'tempoShape',
+    ]);
+  });
+
+  it('reports a performance selector that matches nothing before resolving any id', () => {
+    expect(() =>
+      spotlightMpm(ALL_MAPS, { ids: ['ghost'], attenuation: 0.5, performance: 'nope' }),
     ).toThrow(PerformanceNotFoundError);
   });
 

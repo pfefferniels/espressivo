@@ -1,8 +1,9 @@
-import { foldl } from '../prelude/index.js';
+import { discard, foldl, type Report } from '../prelude/index.js';
 import type { Normalized } from '../units.js';
+import { StyleDefinitions } from './render/scope.js';
 
 /**
- * Caller-supplied knobs for one performance render (ARCHITECTURE.md §2.4).
+ * Caller-supplied knobs for one performance render (ARCHITECTURE.md RULE F8).
  *
  * Every field is optional and every default reproduces the historic behaviour exactly, so
  * `perform(msm)` and `perform(msm, {})` are bit-identical to a render with no options at all.
@@ -21,7 +22,7 @@ export interface RenderOptions {
 
   /**
    * Largest value step tolerated between two consecutive sampled `<position>` events, in
-   * the **normalized 0..1** domain `movementSegment` (`mpm/elements/maps/data/movement.ts`) subdivides
+   * the **normalized 0..1** domain `movementSegment` (`mpm/data/movement.ts`) subdivides
    * against — not the 0..127 domain it scales into. Raising it subdivides less and emits
    * fewer events for a long ramp; lowering it emits more. Defaults to
    * {@link DEFAULT_MOVEMENT_SAMPLE_MAX_STEP}.
@@ -32,10 +33,9 @@ export interface RenderOptions {
    * Whether MPM v3 ornaments generate their notes. Defaults to
    * {@link DEFAULT_EXPAND_ORNAMENTS}.
    *
-   * Set to `false` and every ornament that generates notes (`generatesNotes`'s gate: a note
+   * Set to `false` and every ornament that generates notes (`generatesNotesOf`'s gate: a note
    * pool, `repetitions`, or the grouping syntax in `note.order`) is skipped whole: no note is
-   * created, no `ornament.*` provenance attribute is written, and not even the
-   * `note.order.perf` echo lands on the `<ornament>` element.
+   * created and no `ornament.*` provenance attribute is written.
    *
    * It does not reach ornaments over score notes, v2 or v3, which generate nothing to begin
    * with: they write modifier markers onto notes that already exist. An ornament suppressed by
@@ -43,6 +43,12 @@ export interface RenderOptions {
    * never claimed.
    */
   readonly expandOrnaments?: boolean;
+
+  /**
+   * Receives a note for each element the render repairs or skips (an unresolvable reference,
+   * an unknown def, a clamped value). Defaults to {@link discard}: the library never prints.
+   */
+  readonly onDiagnostic?: Report;
 }
 
 /**
@@ -65,7 +71,7 @@ export const DEFAULT_MOVEMENT_SAMPLE_MAX_STEP = 0.1 as Normalized;
 export const DEFAULT_EXPAND_ORNAMENTS = true;
 
 /**
- * Per-render, per-call state. Created in {@link Performance.perform} and passed by
+ * Per-render, per-call state. Created in `perform` (`src/mpm/render/perform.ts`) and passed by
  * reference down the render chain; never stored on a class, a module or `globalThis`.
  *
  * {@link streamOrdinal} is mutable by design and is the one exception the immutability
@@ -74,8 +80,22 @@ export const DEFAULT_EXPAND_ORNAMENTS = true;
  */
 export interface RenderContext {
   readonly options: RenderOptions;
+  /** {@link RenderOptions.onDiagnostic}, or {@link discard}. */
+  readonly report: Report;
   /** Monotonic ordinal of imprecision streams within this render. Mutable by design. */
   streamOrdinal: number;
+  /** The style definitions this render has read, each style's once. */
+  readonly definitions: StyleDefinitions;
+}
+
+/** A fresh context for one render. */
+export function renderContext(options: RenderOptions = {}): RenderContext {
+  return {
+    options,
+    report: options.onDiagnostic ?? discard,
+    streamOrdinal: 0,
+    definitions: new StyleDefinitions(),
+  };
 }
 
 /**

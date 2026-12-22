@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { innerControlPointsXPositions } from '../../src/mpm/elements/maps/data/bezier.js';
+import { innerControlPointsXPositions } from '../../src/mpm/read/bezier.js';
 import {
   fitTransitionCurve,
   transitionValueAt,

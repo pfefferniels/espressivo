@@ -73,7 +73,7 @@ describe('comparison fixtures', () => {
       expect(canonical).not.toContain(BOM);
       expect(canonical.length).toBeGreaterThan(0);
       // Idempotent after one application — the baseline the expression engine's identity
-      // claims are made against (`expression/mpmDocument.ts`).
+      // claims are made against (`writeMpm(readMpm(t))`).
       expect(canonicalMpm(canonical as XmlText)).toBe(canonical);
     });
 

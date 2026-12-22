@@ -16,23 +16,21 @@
  *   mode as working and leave asynchrony's trap unseen.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   quarterBpmAt,
   readTempoSegments,
   type TempoCurve,
 } from '../../src/comparison/tempoCurve.js';
-import { refinementGridTicks, tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import {
   offsetAt,
   readAsynchronySegments,
   type AsynchronyCurve,
 } from '../../src/comparison/asynchronyCurve.js';
-import {
-  asynchronyDistance,
-  asynchronyGridTicks,
-} from '../../src/comparison/asynchronyDistance.js';
+import { asynchronyDistance } from '../../src/comparison/asynchronyDistance.js';
 import {
   applyInvariance,
   canonicalizationFor,
@@ -58,7 +56,7 @@ const pairOf = (mapName: string, a: string, b: string): ComparisonPair =>
 const scopeOf = (document: ComparisonDocument, mapName: string) => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
-  return readScopeMapViews(scope).get(mapName) ?? null;
+  return scope.views.get(mapName) ?? null;
 };
 
 /**
@@ -180,7 +178,7 @@ describe('asynchrony, a LINEAR space: “level” removes an offset only (the tr
       readAsynchronySegments(scopeOf(pair[side], 'asynchronyMap'), pair[side].scaleFactor);
     const curveA = read('a');
     const curveB = read('b');
-    const grid = asynchronyGridTicks(curveA, curveB, pair.window, pair.ppq.lcm);
+    const grid = refinementGridTicks(curveA, curveB, pair.window, pair.ppq.lcm);
     const sampler =
       (curve: AsynchronyCurve): SampledCurve =>
       (ticks) => {

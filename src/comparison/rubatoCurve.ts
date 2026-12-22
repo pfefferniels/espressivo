@@ -7,7 +7,7 @@
  * edges.
  *
  * Within one frame of length `L` starting at the instruction's date `t₀`, with
- * `τ = (t − t₀) mod L` (`RubatoMap.computeRubatoTransformation:166-173`):
+ * `τ = (t − t₀) mod L` (`rubatoAt`, `data/rubato.ts`):
  *
  *     δ = L·((τ/L)^intensity·(earlyEnd − lateStart) + lateStart) − τ
  *
@@ -16,17 +16,17 @@
  * 1. `@loop` gates the cycle. `@loop` defaults to false
  *    (`resolveRubato`, `data/rubato.ts`) and `renderRubatoToMap` breaks out of the span at the
  *    first frame
- *    boundary when it is off (`RubatoMap.ts:199-203`). The `mod` in the formula *is* the
+ *    boundary when it is off. The `mod` in the formula *is* the
  *    repetition `@loop` controls, so with the flag off the warp applies on `[t₀, t₀ + L)` and
  *    `δ ≡ 0` across the rest of the span. The repo's own fixtures carry
  *    `<rubato frameLength="720.0" lateStart="0.25" earlyEnd="0.75"/>` with no `@loop`, which a
  *    cyclic reading would warp across its whole span.
  * 2. A skipped instruction leaves a neutral gap that still has a breakpoint.
  *    `getRubatoDataOf` returns null when neither the element nor a referenced `rubatoDef`
- *    supplies `@frameLength` — "without a frame there is nothing to warp" — but `getEndDate`
+ *    supplies `@frameLength` — "without a frame there is nothing to warp" — but `nextDateOfType`
  *    scans for the next `<rubato>` regardless of validity, so the skipped element still ends
  *    the preceding span and opens an unwarped gap.
- * 3. Clamps run before evaluation (`RubatoMap.ts:136-141`): `lateStart` floored at 0,
+ * 3. Clamps run before evaluation (`resolveRubato`): `lateStart` floored at 0,
  *    `earlyEnd` capped at 1, and an inverted or empty window reset to the full frame `(0, 1)`.
  *    Applying them afterwards would compare inverted warps the renderer never performs.
  * 4. The neutral parametrization is special-cased. When
@@ -43,38 +43,40 @@
  */
 import { filterMap, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
 import { RUBATO_MAP, RUBATO_STYLE } from '../mpm/names.js';
-import { readAttributeValue } from '../expression/attributes.js';
-import { findStyleDef } from '../expression/styleScope.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import type { DefRecord, RubatoDefRecord, RubatoRecord } from '../mpm/record/document.js';
+import type { Field } from '../fields/fields.js';
+import { parsedNumber } from '../fields/read.js';
+import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 import { coveringSegmentAt } from './segments.js';
 
 /**
  * The `<rubatoDef name="…">` a `<rubato name.ref="…">` inherits from, or null.
  *
- * Style resolution goes through `styleScope.findStyleDef`, which the design requires: a part header
+ * Style resolution goes through `findStyleDef`, which the design requires: a part header
  * declaring `styleDef name="A"` hides the global `"A"` entirely, defs and all, and a direct
- * header scan gets that wrong in a way that changes a rendered warp. The def element is then
- * read RAW — constructing `RubatoDef` would add `intensity`/`lateStart`/`earlyEnd` to the
- * document and respell present values (`"1.0"` → `"1"`, `RubatoDef.ts:41-73`), which the design forbids.
+ * header scan gets that wrong in a way that changes a rendered warp. The def is then read from
+ * its record — constructing `RubatoDef` would add `intensity`/`lateStart`/`earlyEnd` to the
+ * document and respell present values (`"1.0"` → `"1"`, the `RubatoDef` constructor), which
+ * the design forbids.
  */
 function findRubatoDef(
   nameRef: string | null,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
-): Element | null {
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
+): RubatoDefRecord | null {
   if (nameRef === null || nameRef === '') return null;
   const style = findStyleDef(RUBATO_STYLE, styleName, environment, globalEnvironment);
   if (style === null) return null;
-  let found: Element | null = null;
-  for (const candidate of style.styleDef.getChildElements('rubatoDef'))
-    if (attribute('name', candidate)?.getValue() === nameRef) found = candidate;
-  return found;
+  return (
+    style.styleDef.defs.findLast(
+      (candidate: DefRecord): candidate is RubatoDefRecord =>
+        candidate.kind === 'rubatoDef' && candidate.name === nameRef,
+    ) ?? null
+  );
 }
 
 /**
@@ -115,13 +117,17 @@ export interface RubatoSegment {
   readonly poisonedEndTicks: number | null;
 }
 
-export interface RubatoCurveNote {
+interface RubatoCurveNote {
   readonly kind: 'renderer-skip' | 'grid-truncated' | 'renderer-error';
   readonly dateTicks: number;
   readonly detail: string;
 }
 
 export interface RubatoCurve {
+  /**
+   * Ascending by `startTicks` and non-overlapping: each runs from its instruction's date to the
+   * next instruction's.
+   */
   readonly segments: readonly RubatoSegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly RubatoCurveNote[];
@@ -133,7 +139,7 @@ export function neutralRubatoCurve(): RubatoCurve {
 }
 
 /**
- * `RubatoMap.ts:136-141`'s boundary handling, applied before the curve is evaluated.
+ * `resolveRubato`'s boundary handling, applied before the curve is evaluated.
  *
  * The last rule matters most: an inverted or empty window is reset to the full frame, not to
  * something near it, so `earlyEnd < lateStart` performs as no warp at all rather than as a
@@ -143,7 +149,7 @@ function clampWindow(lateStart: number, earlyEnd: number): { lateStart: number; 
   let low = lateStart;
   let high = earlyEnd;
   // `NaN` fails all three comparisons and SURVIVES, exactly as in the renderer
-  // (`RubatoMap.ts:136-141`), which carries it into `computeRubatoTransformation`, writes
+  // (`resolveRubato`), which carries it into `rubatoAt`, writes
   // `date.perf="NaN"` and drops the note from the MIDI export. Repairing it to
   // 0/1 here would be a divergence.
   if (low < 0) low = 0;
@@ -173,38 +179,35 @@ type RawRubato =
  * null exactly where `getRubatoDataOf` does — no `@frameLength` from either source.
  */
 function readRawRubato(
-  element: Element,
+  rubato: RubatoRecord,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): RawRubato | null {
-  const def = findRubatoDef(
-    readAttributeValue(element, 'name.ref'),
-    styleName,
-    environment,
-    globalEnvironment,
-  );
+  const def = findRubatoDef(rubato.nameRef, styleName, environment, globalEnvironment);
 
   // `getRubatoDataOf` tests the attribute's PRESENCE, not its usability:
   // `if (att !== null) rd.x = parseFloat(att.getValue()); else if (def) rd.x = def.getX();`
   // So a present-but-unusable value keeps its `NaN` and the def is NEVER consulted for it
   // (MINOR-4, confirmed at source and through `performMsm`). An "unusable, so inherit" reading
   // would silently perform the def's warp where the renderer performs none at all.
-  const resolved = (name: string): { present: boolean; value: number } => {
-    const own = readAttributeValue(element, name);
-    if (own !== null) return { present: true, value: parseFloat(own) };
+  const resolved = (
+    field: (site: RubatoRecord | RubatoDefRecord) => Field<number>,
+  ): { present: boolean; value: number } => {
+    const own = parsedNumber(field(rubato));
+    if (own !== null) return { present: true, value: own };
     if (def !== null) {
-      const inherited = readAttributeValue(def, name);
-      if (inherited !== null) return { present: true, value: parseFloat(inherited) };
+      const inherited = parsedNumber(field(def));
+      if (inherited !== null) return { present: true, value: inherited };
     }
     return { present: false, value: NaN };
   };
 
-  const frame = resolved('frameLength');
+  const frame = resolved((site) => site.frameLength);
   // `else return null` — no `@frameLength` from either source is the one skip the renderer makes.
   if (!frame.present) return null;
 
-  const loop = readAttributeValue(element, 'loop') === 'true';
+  const loop = rubato.loop === true;
 
   // An UNUSABLE frame length poisons the whole span even without `@loop`: the render loop's
   // guard is `!loop && date >= startDate + frameLength`, and `NaN` fails it, so every note in
@@ -217,9 +220,9 @@ function readRawRubato(
   // existing skip-to-a-neutral-gap reading.
   if (frame.value <= 0) return frame.value === 0 && loop ? { poisoned: 'span', loop } : null;
 
-  const intensityRaw = resolved('intensity');
-  const lateStartRaw = resolved('lateStart');
-  const earlyEndRaw = resolved('earlyEnd');
+  const intensityRaw = resolved((site) => site.intensity);
+  const lateStartRaw = resolved((site) => site.lateStart);
+  const earlyEndRaw = resolved((site) => site.earlyEnd);
 
   const { lateStart, earlyEnd } = clampWindow(
     lateStartRaw.present ? lateStartRaw.value : 0,
@@ -244,8 +247,8 @@ function readRawRubato(
 export function readRubatoSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): RubatoCurve {
   assertSpanEndRule(RUBATO_MAP, 'same-local-name');
 
@@ -253,12 +256,12 @@ export function readRubatoSegments(
 
   // Read each entry, skipping what is not a dated `<rubato>`.
   const raws = filterMap(view.entries, (entry, index) => {
-    if (entry.element.getLocalName() !== 'rubato') return null;
+    if (entry.instruction.kind !== 'rubato') return null;
     if (!Number.isFinite(entry.date)) return null;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     return {
       dateTicks: entry.date * resolution.scaleFactor,
-      element: entry.element,
+      rubato: entry.instruction,
       styleName: optionAt(view.styleNames, index, 'a map view style-name list'),
       environment: resolution.environment,
       globalEnvironment: resolution.globalEnvironment,
@@ -272,17 +275,12 @@ export function readRubatoSegments(
   const notes: RubatoCurveNote[] = [];
   const breakpoints = new Set<number>([0]);
 
-  // getEndDate scans for the next <rubato> regardless of whether it parses, so a skipped
+  // nextDateOfType scans for the next <rubato> regardless of whether it parses, so a skipped
   // instruction still ends this span. `withNext` pairs each entry with its successor, or `null`
   // for the last, whose span then runs to `Infinity` at the point of use.
   for (const [raw, next] of withNext(raws)) {
     const endTicks = next?.dateTicks ?? Number.POSITIVE_INFINITY;
-    const parsed = readRawRubato(
-      raw.element,
-      raw.styleName,
-      raw.environment,
-      raw.globalEnvironment,
-    );
+    const parsed = readRawRubato(raw.rubato, raw.styleName, raw.environment, raw.globalEnvironment);
     breakpoints.add(raw.dateTicks);
 
     if (parsed === null) {
@@ -382,13 +380,7 @@ export function readRubatoSegments(
   };
 }
 
-/**
- * The segment governing `ticks`, right-continuous, or null where nothing warps.
- *
- * Called once per Gauss-Legendre node, where a linear scan would make one dimension's integral
- * quadratic in the size of the map it integrates. {@link coveringSegmentAt} carries the proof
- * that the bound answers identically here — including at `NaN` and `Infinity`.
- */
+/** The segment governing `ticks`, right-continuous, or null where nothing warps. O(log n). */
 export function rubatoSegmentAt(curve: RubatoCurve, ticks: number): RubatoSegment | null {
   return coveringSegmentAt(curve.segments, ticks);
 }
@@ -414,15 +406,6 @@ export function displacementTicksAt(curve: RubatoCurve, ticks: number): number {
     (Math.pow(fraction, segment.intensity) * (segment.earlyEnd - segment.lateStart) +
       segment.lateStart);
   return warped - tau;
-}
-
-/** `δ(t)` in quarters, which is the unit the JND is stated in. */
-export function displacementQuartersAt(
-  curve: RubatoCurve,
-  ticks: number,
-  ticksPerQuarter: number,
-): number {
-  return displacementTicksAt(curve, ticks) / ticksPerQuarter;
 }
 
 /** The intervals where the renderer's warp is `NaN` — the `⊥`, in common ticks. */

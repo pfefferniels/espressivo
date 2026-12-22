@@ -3,10 +3,10 @@
  * TRANSFORMED document.
  *
  * `report.ts` declares the four fields and ships them null; this fills them in when a caller
- * supplies `options.msm`. Nothing here decides a transform — the applier has already run and
- * these walks read the tree it wrote. Reading the OUTPUT means the estimates are about the
- * values a caller will render, and that this module holds no copy of the transform arithmetic
- * that could drift from the engine's.
+ * supplies `options.msm`. Nothing here decides a transform: these walks read the record as the
+ * planned edits leave it. Reading the output means the
+ * estimates are about the values a caller will render, and that this module holds no copy of
+ * the transform arithmetic that could drift from the engine's.
  *
  * ## `null` is a third answer
  *
@@ -34,14 +34,33 @@
  * and flags cliff risk rather than a bound".
  */
 import { filterMap, head, isNonEmpty, last } from '../prelude/index.js';
-import { readAttributeValue } from './attributes.js';
+import { FRAME_LENGTH_ATTRIBUTE, usedFrameBounds, type FrameBound } from '../mpm/read/frame.js';
+import { correspondingPart } from '../mpm/read/parts.js';
+import type {
+  ArticulationDefRecord,
+  ArticulationRecord,
+  DistributionRecord,
+  InstructionRecord,
+  MapRecord,
+  RecordNode,
+  StyleDefRecord,
+  TemporalSpreadRecord,
+} from '../mpm/record/document.js';
+import { NEUTRAL_ARTICULATION_MODIFIERS } from '../mpm/record/definitions.js';
+import { frameOf, performedSpreadOf } from '../mpm/record/ornament.js';
 import {
-  FRAME_LENGTH_ATTRIBUTE,
-  FRAME_START_ATTRIBUTE,
+  DEFAULT_PULSES_PER_QUARTER,
+  environmentsOf,
+  isRenderablePart,
+  localNameOf,
+  orderedEntriesOf,
+  partIdentityOf,
+  type EnvironmentView,
+  type PerformanceView,
+} from '../mpm/record/view.js';
+import {
   NOTEOFF_SHIFT_ATTRIBUTE,
-  ORNAMENT_DEF_ELEMENT,
   ORNAMENT_STYLE_COLLECTION,
-  TEMPORAL_SPREAD_ELEMENT,
   TRANSITION_TO_ATTRIBUTE,
   DISTRIBUTION_ELEMENTS,
   DISTRIBUTION_LIST_ELEMENT,
@@ -49,28 +68,16 @@ import {
   IMPRECISION_DIMENSION_MAPS,
   imprecisionGroupAttributes,
 } from './registry.js';
-import { orderedEntries } from './datedView.js';
-import { environmentsOf, type MpmEnvironment, type PerformanceView } from './mpmTree.js';
+import { isPresent, numberAt } from './walk.js';
 import {
   shortestNoteInMilliseconds,
   shortestNoteInTicks,
   type MsmFacts,
   type MsmPart,
-} from './msmFacts.js';
+} from '../mpm/read/msmFacts.js';
 import type { MsmDependentEstimates } from './report.js';
-import {
-  detectFrameFormat,
-  parseTemporalText,
-  resolveTemporalDomain,
-  v3FrameOffsetAttribute,
-  type TemporalDomain,
-} from './temporalValue.js';
+import type { TemporalDomain } from '../mpm/read/temporalValue.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE, DYNAMICS_MAP } from '../mpm/names.js';
-import type { Element } from '../xml/XomTypes.js';
-
-/** `<articulationDef>` and inline `<articulation>` carry the same twelve modifiers. */
-const ARTICULATION_DEF_ELEMENT = 'articulationDef';
-const ARTICULATION_ELEMENT = 'articulation';
 
 /** the two millisecond levers — the pair the pass-two commit guard compares. */
 const ARTICULATION_DELAY_MS = 'absoluteDelayMs';
@@ -82,47 +89,33 @@ const ARTICULATION_DURATION_CHANGE_MS = 'absoluteDurationChangeMs';
  */
 const RELATIVE_NOTE_LENGTH = 100;
 
-/** The MPM's own tick grid, used when a `<performance>` declares none (`Performance`'s default). */
-const DEFAULT_PERFORMANCE_PPQ = 720;
+/**
+ * One site's verdict: at risk, clear, or not decidable from this MSM. A site with nothing to
+ * measure has no verdict at all.
+ */
+type Risk = 'at-risk' | 'clear' | 'undecidable';
 
 /**
- * A count that knows whether it is complete: `at` sites are at risk, and `undecided` records
- * that some site's risk could not be read off this MSM at all. A document can hold one site
- * that is provably at risk and another whose domain this MSM cannot answer, and the report must
- * say `null` for that family rather than `1`, which would read as "one, and that is all".
+ * The count of `at-risk` verdicts, or null when any verdict is `undecidable`. A document can
+ * hold one site that is provably at risk and another whose domain this MSM cannot answer, and
+ * the family must then read null rather than 1, which would read as "one, and that is all".
  */
-class RiskTally {
-  private at = 0;
-  private undecided = false;
+function riskCount(verdicts: readonly (Risk | null)[]): number | null {
+  if (verdicts.includes('undecidable')) return null;
+  return verdicts.filter((verdict) => verdict === 'at-risk').length;
+}
 
-  /** One site whose magnitude was comparable. */
-  count(atRisk: boolean): void {
-    if (atRisk) this.at += 1;
-  }
-
-  /** One site whose magnitude had no length to compare against in this MSM. */
-  undecidable(): void {
-    this.undecided = true;
-  }
-
-  /**
-   * Compare one magnitude against a length that may be unavailable, recording either the
-   * verdict or the fact that there was none.
-   */
-  against(magnitude: number, length: number | null): void {
-    if (length === null) this.undecidable();
-    else this.count(magnitude >= length);
-  }
-
-  get total(): number | null {
-    return this.undecided ? null : this.at;
-  }
+/** One magnitude against a length that may be unavailable. */
+function riskAgainst(magnitude: number, length: number | null): Risk {
+  if (length === null) return 'undecidable';
+  return magnitude >= length ? 'at-risk' : 'clear';
 }
 
 /**
- * the estimates for one performance, given the score.
+ * The estimates for one performance, given the score.
  *
- * @param performance the transformed performance, as the applier left it.
+ * @param performance the performance as the run leaves it: read from the record the planned
+ *   edits amend.
  * @param accentuationRan whether the `accentuation` dimension was walked, which is what
  *   {@link MsmDependentEstimates.beatsUnverifiable} reports on.
  */
@@ -138,7 +131,7 @@ export function estimatesFromMsm(
     ornamentSpreadCliffs: ornamentSpreadCliffs(performance, facts, milliseconds),
     imprecisionDurationCliffs: imprecisionDurationCliffs(performance, milliseconds),
     // Unchanged by the MSM, deliberately: the flag reports how `velocityCoefficients` was
-    // computed, and that number is the applier's — computed over the def's own `@beat`
+    // computed, and that number is the planner's — computed over the def's own `@beat`
     // anchors, without an MSM to name the beats the score reaches. Flipping the flag here
     // while leaving the coefficient alone would make the report describe a computation that
     // never happened.
@@ -155,84 +148,75 @@ export function estimatesFromMsm(
  *
  * Two shapes, both from `DynamicsMap.renderDynamicsToMap`:
  *
- * - Before the first instruction: the render loop writes a flat `velocity="100.0"` onto every
- *   note earlier than the first instruction's date (DynamicsMap.ts:251-253), so those notes
- *   carry a constant the document never wrote and no exaggeration of it can move.
- * - Under an unterminated transition: `getEndDate` answers `Number.MAX_VALUE` for the last
- *   instruction in a map (DynamicsMap.ts:190-196), so a final `<dynamics>` carrying
- *   `@transition.to` ramps across an unbounded span and never arrives — its target is scaled
- *   by the transform and still never rendered.
+ * - Before the first instruction: `DynamicsMap.renderDynamicsToMap` writes a flat
+ *   `velocity="100.0"` onto every note earlier than the first instruction's date, so those
+ *   notes carry a constant the document never wrote and no exaggeration of it can move.
+ * - Under an unterminated transition: `GenericMap.nextDateOfType` answers `Number.MAX_VALUE`
+ *   for the last instruction in a map, so a final `<dynamics>` carrying `@transition.to`
+ *   ramps across an unbounded span and never arrives — its target is scaled by the transform
+ *   and still never rendered.
  *
  * A part with no dynamics map at all — neither its own nor a global one — is the first case
  * taken to the whole part: `DynamicsMap.renderDynamicsToMap`'s static form writes 100.0 onto
- * every note (DynamicsMap.ts:286-289). Always a number, never null: both facts are symbolic,
+ * every note. Always a number, never null: both facts are symbolic,
  * and every MSM has them.
  */
 function unreachableLevels(performance: PerformanceView, facts: MsmFacts): number {
-  let count = 0;
-  for (const part of facts.parts) {
-    const dated = part.notes.filter((note) => Number.isFinite(note.date));
-    const map = governingDynamicsMap(performance, part);
-    const instructions =
-      map === null
-        ? []
-        : orderedEntries(map).filter(
-            (entry) =>
-              entry.element.getLocalName() === 'dynamics' &&
-              readAttributeValue(entry.element, 'volume') !== null,
-          );
+  return facts.parts
+    .map((part) => {
+      const dated = part.notes.filter((note) => Number.isFinite(note.date));
+      const map = governingDynamicsMap(performance, part);
+      const instructions =
+        map === null
+          ? []
+          : orderedEntriesOf(map).filter(
+              (entry) =>
+                entry.instruction.kind === 'dynamics' && isPresent(entry.instruction, 'volume'),
+            );
+      if (!isNonEmpty(instructions)) return dated.length;
 
-    // `isNonEmpty` rather than `length === 0`: the type guard is what lets `head`/`last` below
-    // read without a bound check.
-    if (!isNonEmpty(instructions)) {
-      count += dated.length;
-      continue;
-    }
-
-    const firstDate = head(instructions).date;
-    const lastEntry = last(instructions);
-    const unterminated = readAttributeValue(lastEntry.element, TRANSITION_TO_ATTRIBUTE) !== null;
-    for (const note of dated) {
-      if (note.date < firstDate) count += 1;
-      else if (unterminated && note.date >= lastEntry.date) count += 1;
-    }
-  }
-  return count;
+      const firstDate = head(instructions).date;
+      const lastEntry = last(instructions);
+      const unterminated = isPresent(lastEntry.instruction, TRANSITION_TO_ATTRIBUTE);
+      return dated.filter(
+        (note) => note.date < firstDate || (unterminated && note.date >= lastEntry.date),
+      ).length;
+    })
+    .reduce((sum, count) => sum + count, 0);
 }
 
 /**
  * The dynamics map that governs one MSM part: its own MPM part's, or the global one.
  *
  * A part with a local map of a type does not additionally receive the global map of that type
- * — `Performance.getGlobalMapRecipients` (Performance.ts:792-808) hands the global map only to
+ * — `Performance.resolvePartMaps` hands the global map only to
  * the parts that have none.
  */
-function governingDynamicsMap(performance: PerformanceView, part: MsmPart): Element | null {
+function governingDynamicsMap(performance: PerformanceView, part: MsmPart): MapRecord | null {
   const local = correspondingEnvironment(performance, part)?.maps.get(DYNAMICS_MAP);
   return local ?? performance.global.maps.get(DYNAMICS_MAP) ?? null;
 }
 
 /**
- * The MPM part corresponding to an MSM part: by `@number` first, then by `@name` —
- * `Performance.getCorrespondingPart` (Performance.ts:313-319), in that order.
+ * The MPM part corresponding to an MSM part: `Performance.getCorrespondingPart`'s rule
+ * (`correspondingPart`) over the parts the renderer parses. The identities are read from the
+ * parsed tree: the transform never writes `@number` or `@name`.
  */
 function correspondingEnvironment(
   performance: PerformanceView,
   part: MsmPart,
-): MpmEnvironment | null {
-  if (part.number !== null) {
-    const byNumber = performance.parts.find(
-      (environment) => numberOrNull(environment.element, 'number') === part.number,
-    );
-    if (byNumber !== undefined) return byNumber;
-  }
-  if (part.name !== null) {
-    const byName = performance.parts.find(
-      (environment) => readAttributeValue(environment.element, 'name') === part.name,
-    );
-    if (byName !== undefined) return byName;
-  }
-  return null;
+): EnvironmentView | null {
+  return (
+    correspondingPart(
+      part.identity,
+      filterMap(performance.parts, (environment) =>
+        environment.part !== null && isRenderablePart(environment.part)
+          ? { environment, part: environment.part }
+          : null,
+      ),
+      ({ part: candidate }) => partIdentityOf(candidate),
+    )?.environment ?? null
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -252,26 +236,36 @@ function articulationCommitCliffs(
   performance: PerformanceView,
   millisecondNoteLength: number | null,
 ): number | null {
-  const tally = new RiskTally();
-  for (const site of articulationSites(performance)) {
-    const delay = numberOrNull(site, ARTICULATION_DELAY_MS);
-    const change = numberOrNull(site, ARTICULATION_DURATION_CHANGE_MS);
-    if (delay === null && change === null) continue;
-    tally.against((delay ?? 0) - (change ?? 0), millisecondNoteLength);
-  }
-  return tally.total;
+  return riskCount(
+    articulationSites(performance).map((site) => {
+      const delay = finiteNumberAt(site, ARTICULATION_DELAY_MS);
+      const change = finiteNumberAt(site, ARTICULATION_DURATION_CHANGE_MS);
+      if (delay === null && change === null) return null;
+      const { absoluteDelayMs, absoluteDurationChangeMs } = NEUTRAL_ARTICULATION_MODIFIERS;
+      return riskAgainst(
+        (delay ?? absoluteDelayMs) - (change ?? absoluteDurationChangeMs),
+        millisecondNoteLength,
+      );
+    }),
+  );
 }
 
-function articulationSites(performance: PerformanceView): readonly Element[] {
-  const sites: Element[] = [];
-  for (const environment of environmentsOf(performance)) {
-    for (const styleDef of styleDefsOf(environment, ARTICULATION_STYLE)) {
-      sites.push(...styleDef.getChildElements(ARTICULATION_DEF_ELEMENT).toArray());
-    }
+function articulationSites(
+  performance: PerformanceView,
+): readonly (ArticulationDefRecord | ArticulationRecord)[] {
+  return environmentsOf(performance).flatMap((environment) => {
     const map = environment.maps.get(ARTICULATION_MAP);
-    if (map !== undefined) sites.push(...map.getChildElements(ARTICULATION_ELEMENT).toArray());
-  }
-  return sites;
+    return [
+      ...styleDefsOf(environment, ARTICULATION_STYLE).flatMap((styleDef) =>
+        styleDef.defs.filter((def) => def.kind === 'articulationDef'),
+      ),
+      ...(map === undefined
+        ? []
+        : map.entries.filter(
+            (entry): entry is ArticulationRecord => entry.kind === 'articulation',
+          )),
+    ];
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -287,9 +281,12 @@ function articulationSites(performance: PerformanceView): readonly Element[] {
  * the absent case is a shortening cliff, so only it is counted.
  *
  * Each bound of the frame is compared in its OWN domain, which in MPM v3 may differ
- * between the two (`frame.offset="-22.0ms" frameLength="80%"` is legal). A note's
+ * between the two (`frame.offset="360ticks" frameLength="80%"`). A note's
  * offset is drawn from within `[offset, offset + length]`, so either bound's own magnitude
- * reaching a note's length is enough for the guard to have a note to fire on.
+ * reaching a note's length is enough for the guard to have a note to fire on. Only the spread
+ * each `<ornamentDef>` performs is counted (`performedSpreadOf`), and of it only the bounds
+ * the renderer uses (`usedFrameBounds`): `frame.offset="-22.0ms" frameLength="80%"` is legal, and
+ * its offset is dropped.
  */
 function ornamentSpreadCliffs(
   performance: PerformanceView,
@@ -305,79 +302,65 @@ function ornamentSpreadCliffs(
     milliseconds: millisecondNoteLength,
     relative: RELATIVE_NOTE_LENGTH,
   };
-
-  const tally = new RiskTally();
-  for (const spread of temporalSpreads(performance)) {
-    if (readAttributeValue(spread, NOTEOFF_SHIFT_ATTRIBUTE) !== null) continue;
-    const bounds = frameBounds(spread);
-    if (bounds.length === 0) continue;
-
-    const measured: number[] = [];
-    for (const bound of bounds) {
-      const length = lengths[bound.domain];
-      if (length === null) break;
-      measured.push(bound.magnitude - length);
-    }
-    // One unanswerable bound makes the whole site unanswerable: the note could be drawn to
-    // either end of the frame, so a verdict from the other bound alone would be a guess.
-    if (measured.length < bounds.length) tally.undecidable();
-    else tally.count(measured.some((slack) => slack >= 0));
-  }
-  return tally.total;
-}
-
-/** One frame bound: how far it can displace a note, and on which clock it counts. */
-interface FrameBound {
-  readonly magnitude: number;
-  readonly domain: TemporalDomain;
+  return riskCount(
+    temporalSpreads(performance).map((spread) =>
+      isPresent(spread, NOTEOFF_SHIFT_ATTRIBUTE) ? null : spreadRisk(spread, lengths),
+    ),
+  );
 }
 
 /**
- * The frame's two bounds as magnitudes, in whichever generation the element is written in.
+ * One frame's verdict, or null when it carries no bound.
  *
- * A bound the element does not carry is not a bound: in v2 an absent one is the neutral 0,
- * and in v3 an absent `@frameLength` is `100%` — which the applier refuses to scale
- * at all, so there is no transformed value here to judge either.
+ * A frame the shared reader refuses is undecidable: the renderer ignores a malformed v3 value
+ * and applies its default, which this estimate has no transformed value for. So is a bound that
+ * reads as no finite number, and a bound whose domain this MSM has no note length in. One
+ * undecidable bound makes the whole frame undecidable: a note's offset is drawn from within
+ * `[offset, offset + length]`, so a verdict from the other bound alone would be a guess.
  */
-function frameBounds(spread: Element): readonly FrameBound[] {
-  if (detectFrameFormat(spread) === 'v2') {
-    const domain = resolveTemporalDomain('', spread);
-    return filterMap([FRAME_START_ATTRIBUTE, FRAME_LENGTH_ATTRIBUTE], (name) => {
-      const value = numberOrNull(spread, name);
-      return value === null ? null : { magnitude: Math.abs(value), domain };
-    });
-  }
-
-  const offsetAttribute = v3FrameOffsetAttribute(spread);
-  const names =
-    offsetAttribute === null ? [FRAME_LENGTH_ATTRIBUTE] : [offsetAttribute, FRAME_LENGTH_ATTRIBUTE];
-  return filterMap(names, (name) => {
-    const text = readAttributeValue(spread, name);
-    const temporal = text === null ? null : parseTemporalText(text);
-    return temporal === null
-      ? null
-      : {
-          magnitude: Math.abs(temporal.value),
-          domain: resolveTemporalDomain(temporal.suffix, spread),
-        };
+function spreadRisk(
+  spread: TemporalSpreadRecord,
+  lengths: Readonly<Record<TemporalDomain, number | null>>,
+): Risk | null {
+  const frame = frameOf(spread);
+  if (!frame.ok) return 'undecidable';
+  const bounds = usedFrameBounds(frame.value);
+  if (bounds.length === 0) return null;
+  const verdicts = bounds.map((bound) => {
+    const magnitude = performedMagnitude(bound);
+    return Number.isFinite(magnitude)
+      ? riskAgainst(magnitude, lengths[bound.domain])
+      : 'undecidable';
   });
+  if (verdicts.includes('undecidable')) return 'undecidable';
+  return verdicts.includes('at-risk') ? 'at-risk' : 'clear';
 }
 
-function temporalSpreads(performance: PerformanceView): readonly Element[] {
-  const spreads: Element[] = [];
-  for (const environment of environmentsOf(performance)) {
-    for (const styleDef of styleDefsOf(environment, ORNAMENT_STYLE_COLLECTION)) {
-      for (const ornamentDef of styleDef.getChildElements(ORNAMENT_DEF_ELEMENT)) {
-        spreads.push(...ornamentDef.getChildElements(TEMPORAL_SPREAD_ELEMENT).toArray());
-      }
-    }
-  }
-  return spreads;
+/**
+ * How far one bound reaches from the principal note's date, as the renderer performs it: an
+ * offset reaches its magnitude either way, a length is clamped at 0 first, so a negative length
+ * reaches nowhere (`-Infinity` included).
+ */
+function performedMagnitude(bound: FrameBound): number {
+  return bound.attribute === FRAME_LENGTH_ATTRIBUTE
+    ? Math.max(0, bound.value)
+    : Math.abs(bound.value);
+}
+
+/** The `<temporalSpread>` each `<ornamentDef>` of the performance performs, in walk order. */
+function temporalSpreads(performance: PerformanceView): readonly TemporalSpreadRecord[] {
+  return environmentsOf(performance).flatMap((environment) =>
+    styleDefsOf(environment, ORNAMENT_STYLE_COLLECTION).flatMap((styleDef) =>
+      filterMap(styleDef.defs, (def) =>
+        def.kind === 'ornamentDef' ? performedSpreadOf(def) : null,
+      ),
+    ),
+  );
 }
 
 function performancePpq(performance: PerformanceView): number {
-  const declared = numberOrNull(performance.element, 'pulsesPerQuarter');
-  return declared !== null && declared > 0 ? declared : DEFAULT_PERFORMANCE_PPQ;
+  const declared = finiteNumberAt(performance.performance, 'pulsesPerQuarter');
+  return declared !== null && declared > 0 ? declared : DEFAULT_PULSES_PER_QUARTER;
 }
 
 function scaleOrNull(value: number | null, factor: number): number | null {
@@ -393,9 +376,9 @@ function scaleOrNull(value: number | null, factor: number): number | null {
 /**
  * Toneduration distributions whose offsets can put a note's end before its start.
  *
- * The domain applies its offset to `@milliseconds.date.end` and to nothing else
- * (ImprecisionMap.ts:587-597), so the guard is reached when the widest value a distribution
- * can draw reaches a note's rendered length — and the same code path skips any note carrying
+ * `ImprecisionMap.renderImprecision` applies the domain's offset to
+ * `@milliseconds.date.end` and to nothing else, so the guard is reached when the widest value
+ * a distribution can draw reaches a note's rendered length — and the same code path skips any note carrying
  * no `@milliseconds.date.end`, which is the second reason a raw score cannot answer this.
  *
  * The magnitude is the largest of the distribution's atomic group, which is exactly the
@@ -406,43 +389,43 @@ function imprecisionDurationCliffs(
   millisecondNoteLength: number | null,
 ): number | null {
   const mapName = IMPRECISION_DIMENSION_MAPS.imprecisionDuration;
-  const tally = new RiskTally();
-  if (mapName === undefined) return tally.total;
-
-  for (const environment of environmentsOf(performance)) {
-    const map = environment.maps.get(mapName);
-    if (map === undefined) continue;
-    for (const distribution of map.getChildElements()) {
-      if (!DISTRIBUTION_ELEMENTS.includes(distribution.getLocalName())) continue;
-      const widest = widestDrawableValue(distribution);
-      if (widest === null) continue;
-      tally.against(widest, millisecondNoteLength);
-    }
-  }
-  return tally.total;
+  if (mapName === undefined) return 0;
+  return riskCount(
+    environmentsOf(performance).flatMap((environment) => {
+      const map = environment.maps.get(mapName);
+      if (map === undefined) return [];
+      return map.entries
+        .filter(
+          (entry: InstructionRecord): entry is DistributionRecord =>
+            entry.kind === 'distribution' && DISTRIBUTION_ELEMENTS.includes(localNameOf(entry)),
+        )
+        .map((distribution) => {
+          const widest = widestDrawableValue(distribution);
+          return widest === null ? null : riskAgainst(widest, millisecondNoteLength);
+        });
+    }),
+  );
 }
 
 /**
  * The largest magnitude one distribution can contribute — the maximum over its atomic group,
  * plus the `<measurement>` values of a `distribution.list`, whose whole list is the group.
  */
-function widestDrawableValue(distribution: Element): number | null {
-  const localName = distribution.getLocalName();
-  const magnitudes: number[] = [];
-
-  for (const name of imprecisionGroupAttributes('imprecisionDuration', localName)) {
-    const value = numberOrNull(distribution, name);
-    if (value !== null) magnitudes.push(Math.abs(value));
-  }
-  if (localName === DISTRIBUTION_LIST_ELEMENT) {
-    for (const measurement of distribution.getChildElements(MEASUREMENT_ELEMENT)) {
-      for (const name of imprecisionGroupAttributes('imprecisionDuration', MEASUREMENT_ELEMENT)) {
-        const value = numberOrNull(measurement, name);
-        if (value !== null) magnitudes.push(Math.abs(value));
-      }
-    }
-  }
-
+function widestDrawableValue(distribution: DistributionRecord): number | null {
+  const localName = distribution.localName;
+  const magnitudesOf = (node: RecordNode, groupElement: string): readonly number[] =>
+    imprecisionGroupAttributes('imprecisionDuration', groupElement).flatMap((name) => {
+      const value = finiteNumberAt(node, name);
+      return value === null ? [] : [Math.abs(value)];
+    });
+  const magnitudes = [
+    ...magnitudesOf(distribution, localName),
+    ...(localName === DISTRIBUTION_LIST_ELEMENT
+      ? distribution.measurements.flatMap((measurement) =>
+          magnitudesOf(measurement, MEASUREMENT_ELEMENT),
+        )
+      : []),
+  ];
   return magnitudes.length === 0 ? null : Math.max(...magnitudes);
 }
 
@@ -450,9 +433,12 @@ function widestDrawableValue(distribution: Element): number | null {
 // Shared readers
 // ---------------------------------------------------------------------------
 
-function styleDefsOf(environment: MpmEnvironment, collectionName: string): readonly Element[] {
+function styleDefsOf(
+  environment: EnvironmentView,
+  collectionName: string,
+): readonly StyleDefRecord[] {
   const collection = environment.styleCollections.get(collectionName);
-  return collection === undefined ? [] : collection.getChildElements('styleDef').toArray();
+  return collection === undefined ? [] : collection.styleDefs;
 }
 
 /**
@@ -462,9 +448,7 @@ function styleDefsOf(environment: MpmEnvironment, collectionName: string): reado
  * "is there a magnitude to compare", and a `@limit.upper="wide"` supplies one no more than a
  * missing attribute does.
  */
-function numberOrNull(element: Element, name: string): number | null {
-  const text = readAttributeValue(element, name);
-  if (text === null) return null;
-  const value = parseFloat(text);
-  return Number.isFinite(value) ? value : null;
+function finiteNumberAt(node: RecordNode, attribute: string): number | null {
+  const value = numberAt(node, attribute);
+  return value !== null && Number.isFinite(value) ? value : null;
 }

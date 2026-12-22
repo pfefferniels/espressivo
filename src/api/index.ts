@@ -1,5 +1,5 @@
 /**
- * The public facade (ARCHITECTURE.md §2), in one import.
+ * The public facade (ARCHITECTURE.md RULE F1), in one import.
  *
  * ```ts
  * import { convertMeiToMsm, exaggerateMpm, performMsmToData, renderExpressiveMidi } from 'espressivo';
@@ -16,8 +16,8 @@
  * ```
  *
  * Everything here is plain data in and plain data out — see `types.ts` for what that means
- * and why. The class surface (`Mei`, `Msm`, `Mpm`, `Midi`, `Performance`) is exported from
- * `src/index.ts` instead.
+ * and why. The records, their views and readings, and the classes (`Mei`, `Midi`) are
+ * exported from `src/index.ts` instead.
  */
 export * from './comparison.js';
 export * from './errors.js';

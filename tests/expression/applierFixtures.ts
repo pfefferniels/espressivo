@@ -1,11 +1,11 @@
 /**
- * Helpers for the applier's tests: run one exaggeration, then read exact attribute values
- * back out of the tree.
+ * Helpers for the applier's tests: run one exaggeration, write it, then read exact attribute
+ * values back out of the tree the written text parses to.
  *
- * Assertions read attributes rather than matching serialized XML because `Element.toXML`
- * re-emits `xmlns` on every namespaced element (`mpmDocument.ts`'s round-trip note), which
- * would bury every expectation in 40 characters of namespace. The one place bytes ARE
- * compared is the identity and determinism suite, where bytes are the claim.
+ * Assertions read attribute values rather than matching written XML because a value is the
+ * claim: a match on the text would also pin the spelling and order of every attribute around
+ * it. The one place whole texts ARE compared is the identity and determinism suite, where they
+ * are the claim.
  *
  * Every fixture in these tests is hand-built. The design records why: the integration corpus
  * is a blind spot for exactly these paths — every `<articulation>` in it carries only
@@ -13,7 +13,7 @@
  * `<style>` switch at the same date as the instruction it would govern.
  */
 import { applyExaggeration } from '../../src/expression/applier.js';
-import { parseMpmRoot, serializeMpmRoot } from '../../src/expression/mpmDocument.js';
+import { readMpm, writeMpm, type MpmRead } from '../../src/mpm/record/xml.js';
 import type { ExaggerateOptions } from '../../src/expression/options.js';
 import type { ExaggerationFactors } from '../../src/expression/registry.js';
 import type {
@@ -21,7 +21,7 @@ import type {
   PerformanceReport,
   ReportNoteKind,
 } from '../../src/expression/report.js';
-import type { Element } from '../../src/xml/XomTypes.js';
+import { Builder, type Element } from '../../src/xml/XomTypes.js';
 import { attribute } from '../../src/xml/tree.js';
 import { MPM_NAMESPACE } from '../../src/mpm/names.js';
 import { elementAt } from '../../src/prelude/index.js';
@@ -36,6 +36,7 @@ export function globalDocument(header: string, dated: string, name = 'P'): strin
 }
 
 export interface Run {
+  /** The root of the tree the written text parses to. */
   readonly root: Element;
   readonly report: ExaggerationReport;
   /**
@@ -51,21 +52,35 @@ export interface Run {
   readonly xml: string;
 }
 
-/** Parse, exaggerate, and hand back the tree, the report and the serialized result. */
+/** `text` read into its record and layout. Precondition: it is well-formed XML. */
+export function readDocument(text: string): MpmRead {
+  const read = readMpm(text);
+  if (!read.ok) throw new Error(read.error.message);
+  return read.value;
+}
+
+/** `text` as `writeMpm` writes it untouched: what an identity run returns. */
+export function canonicalText(text: string): string {
+  const { record, layout } = readDocument(text);
+  return writeMpm(record, layout);
+}
+
+/** Read, exaggerate, write, and hand back the written tree, the report and the written text. */
 export function exaggerate(
   text: string,
   factors: ExaggerationFactors,
   options?: ExaggerateOptions,
 ): Run {
-  const root = parseMpmRoot(text);
-  const report = applyExaggeration(root, factors, options);
+  const read = readDocument(text);
+  const { record, report } = applyExaggeration(read, factors, options);
+  const xml = writeMpm(record, read.layout);
   return {
-    root,
+    root: new Builder().build(xml).getRootElement(),
     report,
     get performance() {
       return elementAt(report.performances, 0, 'the report’s performances');
     },
-    xml: serializeMpmRoot(root),
+    xml,
   };
 }
 
@@ -85,7 +100,7 @@ function findById(parent: Element, id: string): Element | null {
   return null;
 }
 
-/** The raw text of one attribute — what the engine actually wrote, spelling included. */
+/** The text of one attribute as written: the value the engine left, in its codec's spelling. */
 export function textAt(root: Element, id: string, attributeName: string): string | null {
   return attribute(attributeName, byId(root, id))?.getValue() ?? null;
 }

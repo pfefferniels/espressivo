@@ -10,9 +10,9 @@
  * discontinuity at each one — it climbs across the frame and drops back at the wrap — so a cell
  * straddling a boundary would have GL-10 integrating across a jump.
  */
-import { pairwise } from '../prelude/index.js';
 import { comparisonRowFor, localDistance } from './registry.js';
-import { CompensatedSum, integrateCappedAbsolute, powerCriticalPoint } from './quadrature.js';
+import { powerCriticalPoint } from './quadrature.js';
+import { cappedCell, constantCell, integrateDifference, type CurveDistance } from './piecewise.js';
 import {
   displacementTicksAt,
   isRubatoBottomAt,
@@ -21,7 +21,7 @@ import {
   type RubatoSegment,
 } from './rubatoCurve.js';
 import { bottom, valued } from './values.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 /**
@@ -99,48 +99,9 @@ export function rubatoCriticalPointTicks(
   return points;
 }
 
-export interface RubatoCell {
-  readonly startTicks: number;
-  readonly endTicks: number;
-  readonly startQuarters: number;
-  readonly endQuarters: number;
-  readonly mass: number;
-  /** True where the cap bound this cell — a `⊥` interval, or a difference past `2·δ_row`. */
-  readonly capped: boolean;
-  /**
-   * `p_rubato(t)` in JND per quarter, at a position in QUARTERS. Exposed rather than
-   * recomputed because the design refines segment boundaries to the ROOTS of `p_D − τ_D` and a
-   * cell-quantized edge can sit many bars from the crossing. `mass` stays the authority: the
-   * aggregation rescales the sampler's shape onto it.
-   */
-  readonly densityAt: (quarters: number) => number;
-}
-
-export interface RubatoDistance {
-  readonly distance: number;
-  readonly mean: number | null;
-  readonly cells: readonly RubatoCell[];
+/** `d_rubato` in JND·quarters, cell by cell, capped at `2·δ_row`. */
+interface RubatoDistance extends CurveDistance {
   readonly jnd: number;
-  /** True when any cell was capped, i.e. a `⊥` interval or a difference past `2·δ_row`. */
-  readonly capped: boolean;
-}
-
-/** The sorted, deduplicated union of both curves' breakpoints, clipped to the window. */
-export function rubatoGridTicks(
-  a: RubatoCurve,
-  b: RubatoCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
 }
 
 /**
@@ -161,15 +122,9 @@ export function rubatoDistance(
   const row = comparisonRowFor('rubato/rubato@frameLength');
   const jnd = jndOverride ?? row.jnd;
   const cap = 2 * row.delta;
-  const grid = rubatoGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
-  const cells: RubatoCell[] = [];
-  const total = new CompensatedSum();
-  let anyCapped = false;
-
-  for (const [cellStart, cellEnd] of pairwise(grid)) {
-    const lengthQuarters = (cellEnd - cellStart) / ticksPerQuarter;
-
+  const distance = integrateDifference(grid, window, ticksPerQuarter, (cellStart, cellEnd) => {
     // MINOR-4 gave this dimension a `⊥` route, so the capped integrator is forced here as
     // for accentuation and pedal: an uncapped value-value integral alongside a `δ`-priced `⊥`
     // breaks the triangle inequality the moment a `⊥` document is the middle term. The `⊥`-ness
@@ -187,19 +142,7 @@ export function rubatoDistance(
           ? bottom('renderer-error')
           : valued(displacementTicksAt(b, cellStart) / ticksPerQuarter),
       );
-      const mass = local.distance * lengthQuarters;
-      if (local.capped) anyCapped = true;
-      total.add(mass);
-      cells.push({
-        startTicks: cellStart,
-        endTicks: cellEnd,
-        startQuarters: cellStart / ticksPerQuarter,
-        endQuarters: cellEnd / ticksPerQuarter,
-        mass,
-        capped: local.capped,
-        densityAt: () => local.distance,
-      });
-      continue;
+      return constantCell(local, cellStart, cellEnd, ticksPerQuarter);
     }
 
     const difference = (ticks: number) =>
@@ -222,34 +165,7 @@ export function rubatoDistance(
         splitPoints.push(cellStart + ((cellEnd - cellStart) * k) / RUBATO_FALLBACK_SUBDIVISIONS);
     }
 
-    const integral = integrateCappedAbsolute(
-      (ticks) => difference(ticks) / jnd,
-      cap,
-      cellStart,
-      cellEnd,
-      splitPoints,
-    );
-    const mass = integral.mass / ticksPerQuarter;
-    if (integral.capped) anyCapped = true;
-    total.add(mass);
-    cells.push({
-      startTicks: cellStart,
-      endTicks: cellEnd,
-      startQuarters: cellStart / ticksPerQuarter,
-      endQuarters: cellEnd / ticksPerQuarter,
-      mass,
-      capped: integral.capped,
-      densityAt: (quarters) =>
-        Math.min(Math.abs(difference(quarters * ticksPerQuarter)) / jnd, cap),
-    });
-  }
-
-  const length = window.endQuarters - window.startQuarters;
-  return {
-    distance: total.total,
-    mean: length > 0 ? total.total / length : null,
-    cells,
-    jnd,
-    capped: anyCapped,
-  };
+    return cappedCell(difference, jnd, cap, cellStart, cellEnd, ticksPerQuarter, splitPoints);
+  });
+  return { ...distance, jnd };
 }

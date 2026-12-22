@@ -14,8 +14,8 @@
  *
  * An ornament whose def carries no `<dynamicsGradient>` performs exactly what one with
  * `transition.from="0" transition.to="0"` performs, and one with no `<temporalSpread>` exactly
- * what `frame.start="0" frameLength="0"` performs — both measured through `Performance.perform`,
- * the test. A neutral parameterization reproduces absence, so absence prices as a
+ * what `frame.start="0" frameLength="0"` performs — both measured through `perform`, the
+ * test. A neutral parameterization reproduces absence, so absence prices as a
  * deviation from that neutral rather than as `⊥`: `⊥` is reserved for the narrow incomparable
  * list, and a flat `⊥` per dropped ornament would cost the same constant whatever the ornament
  * performs.
@@ -60,14 +60,14 @@ import { bottom, valued, isBottom, type Valued } from './values.js';
 import type { ComparisonWindow } from './window.js';
 
 /** A structural difference the design reports rather than prices. */
-export interface OrnamentFinding {
+interface OrnamentFinding {
   readonly kind: 'note-order-ids' | 'time-unit' | 'v3-spelling' | 'shape' | 'def-name';
   readonly dateTicks: number;
   readonly a: string;
   readonly b: string;
 }
 
-export interface OrnamentationDistance {
+interface OrnamentationDistance {
   readonly distance: number;
   readonly matched: number;
   readonly unmatchedA: number;
@@ -116,6 +116,23 @@ function spreadOf(atom: OrnamentAtom): Valued<PerformedSpread> {
   return atom.spread ?? valued(NEUTRAL_SPREAD);
 }
 
+/**
+ * The domain two frame starts are priced in, or null when they are in two domains. A zero start
+ * is the same instant in every domain, so it takes the other side's.
+ */
+function sharedStartDomain(
+  a: PerformedSpread,
+  b: PerformedSpread,
+): PerformedSpread['startDomain'] | null {
+  if (a.startDomain === b.startDomain || b.frameStart === 0) return a.startDomain;
+  return a.frameStart === 0 ? b.startDomain : null;
+}
+
+/** What one quantity in `domain` is in its row's unit: ticks are stated in quarters. */
+function rowScale(domain: PerformedSpread['domain'], ticksPerQuarter: number): number {
+  return domain === 'ticks' ? 1 / ticksPerQuarter : 1;
+}
+
 /** 0 = "ascending pitch" (also the absent default), 1 = "descending pitch". */
 function noteOrderValue(atom: OrnamentAtom): number | null {
   switch (atom.noteOrderKind) {
@@ -138,7 +155,8 @@ function noteOrderValue(atom: OrnamentAtom): number | null {
  *
  * Tick-valued frame quantities are divided by `ticksPerQuarter` because their rows are stated in
  * quarters; a millisecond frame is not, and a `relative` one is a percentage, which is why the
- * domains must agree before any of them is compared.
+ * domains must agree before any of them is compared: the lengths' domains, and the starts'
+ * unless one start is 0.
  */
 export function ornamentDistance(
   a: OrnamentAtom,
@@ -174,13 +192,15 @@ export function ornamentDistance(
       ? 'ornamentation/temporalSpread@frame.offset'
       : 'ornamentation/temporalSpread@frame.start';
 
+  const startDomain =
+    isBottom(spreadA) || isBottom(spreadB) ? null : sharedStartDomain(spreadA.value, spreadB.value);
   if (isBottom(spreadA) || isBottom(spreadB)) {
     const known = isBottom(spreadA) ? spreadB : spreadA;
     const value = isBottom(known) ? 0 : known.value.frameStart;
     total.add(incomparable(startKey, value));
     total.add(incomparable('ornamentation/temporalSpread@frameLength', value));
     total.add(incomparable('ornamentation/temporalSpread@intensity', 1));
-  } else if (spreadA.value.domain !== spreadB.value.domain) {
+  } else if (spreadA.value.domain !== spreadB.value.domain || startDomain === null) {
     // Genuinely incomparable, and the design keeps this at ⊥ regardless of the neutral rule: a
     // frame in milliseconds and one in ticks are not a big difference, they are not commensurable.
     total.add(incomparable(startKey, spreadB.value.frameStart));
@@ -194,19 +214,20 @@ export function ornamentDistance(
     );
   } else {
     // Ticks are stated in quarters by their rows; milliseconds and percent are already absolute.
-    const scale = spreadA.value.domain === 'ticks' ? 1 / ticksPerQuarter : 1;
+    const startScale = rowScale(startDomain, ticksPerQuarter);
+    const lengthScale = rowScale(spreadA.value.domain, ticksPerQuarter);
     total.add(
       price(
         startKey,
-        valued(spreadA.value.frameStart * scale),
-        valued(spreadB.value.frameStart * scale),
+        valued(spreadA.value.frameStart * startScale),
+        valued(spreadB.value.frameStart * startScale),
       ),
     );
     total.add(
       price(
         'ornamentation/temporalSpread@frameLength',
-        valued(spreadA.value.frameLength * scale),
-        valued(spreadB.value.frameLength * scale),
+        valued(spreadA.value.frameLength * lengthScale),
+        valued(spreadB.value.frameLength * lengthScale),
       ),
     );
     total.add(
@@ -246,14 +267,13 @@ export function ornamentDistance(
  * ordering whose whole effect is inside the composite.
  */
 function neutralCounterpart(atom: OrnamentAtom): OrnamentAtom {
-  const domain =
-    atom.spread !== null && !isBottom(atom.spread) ? atom.spread.value.domain : 'ticks';
-  const source = atom.spread !== null && !isBottom(atom.spread) ? atom.spread.value.source : 'v2';
+  const frame = atom.spread !== null && !isBottom(atom.spread) ? atom.spread.value : NEUTRAL_SPREAD;
+  const { domain, startDomain, source } = frame;
   return {
     ...atom,
     repetitions: 0,
     gradient: valued(NEUTRAL_GRADIENT),
-    spread: valued({ ...NEUTRAL_SPREAD, domain, source }),
+    spread: valued({ ...NEUTRAL_SPREAD, domain, startDomain, source }),
   };
 }
 
@@ -272,13 +292,13 @@ export function deviationFromNeutral(
  *
  * The pitch-ordered forms and an absent `@note.order` all take "every note at this date", so they
  * share a pool whatever their direction; an explicit id list names its own notes and shares a
- * pool only with the identical list. A v3-shaped ornament generates its own notes and never
+ * pool only with a list the renderer reads as the same ids in the same order. A v3-shaped ornament generates its own notes and never
  * shares, so it is keyed uniquely.
  */
 function poolKey(atom: OrnamentAtom, index: number): string {
   if (atom.shape === 'v3') return `v3:${String(index)}`;
-  if (atom.noteOrderKind === 'id-list')
-    return `ids:${String(atom.dateTicks)}:${(atom.noteOrder ?? '').trim().split(/\s+/).join(' ')}`;
+  if (atom.noteOrderIds !== null)
+    return `ids:${String(atom.dateTicks)}:${JSON.stringify(atom.noteOrderIds)}`;
   return `date:${String(atom.dateTicks)}`;
 }
 
@@ -306,7 +326,10 @@ function composedSpread(
   if (!isNonEmpty(frames)) return null;
   const first = head(frames);
   const uniform = frames.every(
-    (frame) => frame.intensity === first.intensity && frame.domain === first.domain,
+    (frame) =>
+      frame.intensity === first.intensity &&
+      frame.domain === first.domain &&
+      frame.startDomain === first.startDomain,
   );
   if (!uniform) return null;
   return valued({
@@ -390,8 +413,11 @@ const ATOMS_B = 'the b-side ornament atoms';
 function findingsFor(x: OrnamentAtom, y: OrnamentAtom): OrnamentFinding[] {
   const found: OrnamentFinding[] = [];
   const at = x.dateTicks;
+  // Two id lists differ when they name different pools, not when they spell one differently.
+  const poolOf = (atom: OrnamentAtom): string =>
+    atom.noteOrderIds === null ? `text:${atom.noteOrder ?? ''}` : JSON.stringify(atom.noteOrderIds);
   if (noteOrderValue(x) === null || noteOrderValue(y) === null) {
-    if ((x.noteOrder ?? '') !== (y.noteOrder ?? ''))
+    if (poolOf(x) !== poolOf(y))
       found.push({
         kind: 'note-order-ids',
         dateTicks: at,
@@ -399,8 +425,12 @@ function findingsFor(x: OrnamentAtom, y: OrnamentAtom): OrnamentFinding[] {
         b: y.noteOrder ?? '',
       });
   }
-  const domainOf = (atom: OrnamentAtom): string =>
-    atom.spread === null || isBottom(atom.spread) ? 'none' : atom.spread.value.domain;
+  // A start in its own domain is named before the length's, as `ticks+relative`.
+  const domainOf = (atom: OrnamentAtom): string => {
+    if (atom.spread === null || isBottom(atom.spread)) return 'none';
+    const { domain, startDomain, frameStart } = atom.spread.value;
+    return startDomain === domain || frameStart === 0 ? domain : `${startDomain}+${domain}`;
+  };
   if (domainOf(x) !== domainOf(y))
     found.push({ kind: 'time-unit', dateTicks: at, a: domainOf(x), b: domainOf(y) });
   const spellingOf = (atom: OrnamentAtom): string =>

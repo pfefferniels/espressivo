@@ -7,27 +7,42 @@
  * in `src/expression/` is exactly what a facade adds anywhere in this package:
  *
  * - **the typed-error boundary** (RULE E2). The engine has no error vocabulary of its own —
- *   `src/expression/**` may import `src/xml/**` and the MPM name constants and nothing else,
- *   so the hierarchy cannot live down there — and it throws plain `Error`s for the two
- *   things a caller can get wrong and the one thing the engine can. All three become typed
- *   here, and no function in this module returns `null`;
- * - **the document boundary** (RULE F2). XML crosses as text and the XOM tree stays interior;
- *   serialization is `getRootElement().toXML()` (RULE F2a), which is the byte sequence
- *   `canonicalBaseline` compares against and therefore the one P1's identity predicate is
- *   asserted on;
+ *   `src/expression/**` may import the leaves, the MPM name constants, the MPM record and the
+ *   value rules of a few raw readers, and nothing else, so the hierarchy cannot live down there
+ *   — and it answers with values: a refusal sentence for an option a caller got wrong, an
+ *   `EngineFault` for an invariant the engine broke. Both become typed here, and no function in
+ *   this module returns `null`;
+ * - **the document boundary** (RULE F2). XML crosses as text and the record stays interior:
+ *   `readMpm` reads the text and `writeMpm` writes the edited record through the layout read
+ *   with it, which is the text {@link canonicalMpm} returns for an untouched document and
+ *   therefore the one P1's identity predicate is asserted on;
  * - **the carve-out, made mechanical.** `options.msm` is read for the report's estimates and
  *   for nothing else. The guarantee is not a promise in a comment: {@link toEngineOptions}
  *   builds the interior's option object field by field, so there is no path by which an MSM
  *   could reach a written byte.
  *
- * Everything returned is plain data (RULE F1) — the report is already plain in the engine,
- * and `tests/api/expression-facade.test.ts` pins the JSON round trip at this level too.
+ * Everything returned is plain data (RULE F1) — the report is already plain in the engine, and
+ * `-0` is normalized to `+0` at this boundary, as the comparison's is;
+ * `tests/api/expression-facade.test.ts` pins the JSON round trip at this level too.
  */
-import { applyResolvedExaggeration } from '../expression/applier.js';
-import { estimatesFromMsm } from '../expression/estimates.js';
-import { parseMpmRoot, serializeMpmRoot } from '../expression/mpmDocument.js';
-import { readPerformances } from '../expression/mpmTree.js';
-import { parseMsmRoot, readMsmFacts, type MsmFacts } from '../expression/msmFacts.js';
+import {
+  expressionDocument,
+  planExaggeration,
+  selectPerformances,
+  type ExaggerationPlan,
+} from '../expression/applier.js';
+import { applyEdits, type EngineFault } from '../expression/edits.js';
+import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
+import type { MpmRecord } from '../mpm/record/document.js';
+import type { PerformanceView } from '../mpm/record/view.js';
+import { holdsNewNode } from '../mpm/record/schema.js';
+import {
+  documentElements,
+  readMpm,
+  writeMpm,
+  type MpmLayout,
+  type MpmRead,
+} from '../mpm/record/xml.js';
 import {
   IDENTITY_FACTOR,
   resolveRun,
@@ -43,16 +58,15 @@ import type { ExaggerationReport } from '../expression/report.js';
 import { resolveSelection, type Selection } from '../expression/selection.js';
 import { weightedFactors as computeWeightedFactors } from '../expression/weights.js';
 import type { ExaggerationWeights } from '../expression/weights.js';
-import { andThen, collect, err, mapOk, type Result } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
+import { andThen, collect, err, filterMap, mapOk, type Result } from '../prelude/index.js';
+import { normalizeZeros } from './plainData.js';
 import {
   EngineInvariantError,
   InvalidOptionError,
-  ParseError,
   PerformanceNotFoundError,
   SelectionNotFoundError,
 } from './errors.js';
-import { parseOrThrow, requireXmlText, type DocumentKind } from './parse.js';
+import { readMpmText, readMsmText } from './parse.js';
 import {
   accepted,
   allOf,
@@ -63,7 +77,11 @@ import {
 } from './validate.js';
 import type {
   ExaggerateOptions,
+  ExaggerateOptionsBase,
+  ExaggerateRecordOptions,
   ExaggerationResult,
+  RecordExaggerationResult,
+  RecordSpotlightResult,
   SpotlightOptions,
   SpotlightResult,
   XmlText,
@@ -80,48 +98,25 @@ export { EXPRESSION_DIMENSIONS } from '../expression/registry.js';
 // ---------------------------------------------------------------------------
 
 /**
- * Parse to a raw XOM tree and check the root, the expression engine's way.
- *
- * The raw-tree discipline forbids `new Mpm(text)` here: the `Mpm` constructor runs the def parsers eagerly, so
- * merely *parsing* a document rewrites it — `rubatoDef` gains three attributes and has present
- * values respelled, `GenericMap.parseData` re-sorts every map's children and hoists them in
- * front of the whitespace, duplicate maps are deleted. A transform that inherited those edits
- * could not tell a caller which bytes it changed. So this path never touches the `Mpm` class,
- * and `checkParsed`'s `isEmpty()` test next door has no equivalent here: `Builder` either
- * yields a tree or throws.
- */
-function parseRoot(kind: DocumentKind, text: XmlText, parse: (text: string) => Element): Element {
-  requireXmlText(kind, text);
-  const root = parseOrThrow(kind, () => parse(text));
-  const rootName = kind.toLowerCase();
-  if (root.getLocalName() !== rootName)
-    throw new ParseError(
-      `${kind}: expected a <${rootName}> root element, found <${root.getLocalName()}>`,
-    );
-  return root;
-}
-
-/**
- * The canonical form of an MPM: what an untouched document serializes to once it has been
- * through this package's parser.
+ * The canonical form of an MPM: what an untouched document is written as once it has been read
+ * into its record — every modelled value in its codec's spelling, after the element's other
+ * attributes, and the `xmlns` declarations normalized.
  *
  * It exists because it is the only thing an identity claim can be *tested* against:
- * `exaggerateMpm(mpm, {factors: {}}).mpm === mpm` is false for every MPM whatever the engine
- * does, since parsing and re-serializing normalizes the `xmlns` declarations. the P1 is
- * contracted against this instead.
+ * `exaggerateMpm(mpm, {factors: {}}).mpm === mpm` is false for most MPM whatever the engine
+ * does. P1 is contracted against this instead. It says what `mpm` says, value for value.
  *
- * It is a function here rather than a re-export of the interior `canonicalBaseline` because a
- * caller compares it against `exaggerateMpm`'s output on the SAME text, so the two must agree
- * on the failure path as exactly as on the success path. The interior parses with a bare
- * `Builder`, which throws `@xmldom/xmldom`'s own `ParseError` — a foreign class that is not a
- * `MeicoError`, and precisely the trap `parse.ts` exists to close.
+ * It is a function of the facade, with the facade's checks, because a caller compares it against
+ * `exaggerateMpm`'s output on the SAME text, so the two must agree on the failure path as
+ * exactly as on the success path.
  *
  * @throws {ParseError} the input is not XML text, is not well-formed, or has a root element
  *   other than `<mpm>` — the same three rejections, with the same messages, as
  *   {@link exaggerateMpm}
  */
 export function canonicalMpm(mpm: XmlText): XmlText {
-  return serializeMpmRoot(parseRoot('MPM', mpm, parseMpmRoot));
+  const { record, layout } = readMpmText('MPM', mpm);
+  return writeMpm(record, layout);
 }
 
 // ---------------------------------------------------------------------------
@@ -131,12 +126,12 @@ export function canonicalMpm(mpm: XmlText): XmlText {
 /**
  * The interior's option object, built field by field.
  *
- * The enumeration is the point: `factors` is a separate parameter of `applyExaggeration` and
- * `msm` is not an engine concept at all, so listing the five the engine does take is what
+ * The enumeration is the point: `factors` is a separate parameter of `resolveRun` and `msm`
+ * is not an option of the planner at all, so listing the five the engine does take is what
  * makes the carve-out structural rather than documentary. A spread of `options` would pass
  * the MSM into the engine and rely on it to ignore it.
  */
-function toEngineOptions(options: ExaggerateOptions): EngineOptions {
+function toEngineOptions(options: ExaggerateOptionsBase): EngineOptions {
   return {
     performance: options.performance,
     scope: options.scope,
@@ -156,10 +151,10 @@ function toEngineOptions(options: ExaggerateOptions): EngineOptions {
  *
  * The engine's own resolvers are the checkers — there is exactly one definition of "a legal
  * factor record", and it is `options.ts`'s. This returns what they resolved rather than
- * discarding it: {@link resolveRun}'s value goes straight to
- * {@link applyResolvedExaggeration}, so the engine resolves nothing a second time.
+ * discarding it: {@link resolveRun}'s value goes straight to {@link planExaggeration}, so the
+ * engine resolves nothing a second time.
  */
-function resolveExaggerateOptions(options: ExaggerateOptions): Result<ResolvedRun, string> {
+function resolveExaggerateOptions(options: ExaggerateOptionsBase): Result<ResolvedRun, string> {
   // Two bags, so two readability rows before any domain row (RULE E4): `resolveRun` walks
   // `factors` key by key, and `Object.keys` faults rather than reporting.
   return andThen(
@@ -242,129 +237,142 @@ function checkPerformanceIndex(selector: string | number | undefined): Checked {
  * @throws {InvalidOptionError} an `options` value that is not an object, a `factors` that is
  *   not a record, an unknown dimension key, a non-finite factor, a factor outside its
  *   dimension's admissible domain, an unknown `scope`, an inverted or non-positive
- *   `velocityRange`, a `minRubatoWindow` outside (0,1), a `center` that is not a positive
- *   finite number, or a `performance` index that is not a non-negative integer
+ *   `velocityRange`, a `minRubatoWindow` outside `[2⁻⁵⁰, 1)`, a `center` that is not a
+ *   positive finite number, or a `performance` index that is not a non-negative integer
  * @throws {ParseError} the MPM — or the optional MSM — is not XML text, is not well-formed, or
  *   has the wrong root element
  * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
- * @throws {EngineInvariantError} the engine broke one of its own invariants; see the class for
- *   the one option value that can provoke it
+ * @throws {EngineInvariantError} the engine broke one of its own invariants, which no document
+ *   and no validated option can provoke
  */
 export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): ExaggerationResult {
   const run = orInvalidOption(resolveExaggerateOptions(options));
 
-  const root = parseRoot('MPM', mpm, parseMpmRoot);
+  const read = readMpmText('MPM', mpm);
   // `== null`, not `=== undefined`: the interior's `resolveOptions` normalises every one of
   // its five options with `??`, so `null` means "absent" for the rest of this option bag, and
   // the facade's own two guards have to spell absence the same way or one bag would carry two
   // meanings for one value (ARCHITECTURE RULE N5; `eqeqeq` blesses the idiom for null).
-  const facts = options.msm == null ? null : readMsm(options.msm);
-
-  const report = transform(root, run, options.performance);
-
+  const facts = options.msm == null ? null : readMsmFactsText(options.msm);
+  const exaggeration = exaggerated(read, run, facts);
   return {
-    mpm: serializeMpmRoot(root),
-    report: facts === null ? report : withEstimates(root, report, facts),
+    mpm: writeMpm(exaggeration.record, exaggeration.read.layout),
+    report: exaggeration.report,
   };
 }
 
 /**
- * Run the engine over an already-parsed tree and settle the performance selector.
+ * {@link exaggerateMpm} for a caller that holds the record: `mpm` is a record with the layout it
+ * is written through, such as `readMpm` returns, nodes the record added since included, and the
+ * result is the transformed record with its layout: `mpm.layout`, which the transform leaves valid
+ * because it changes attribute values only, or, where the record holds a node it added, the
+ * layout of the text it writes, read again so that the node has a ref the engine can address.
  *
- * Shared by {@link exaggerateMpm} and {@link spotlightMpm} because spotlight resolves its
- * selection against the same tree the engine then writes into: routing it back through
- * `exaggerateMpm` would parse the document a second time to reach a tree it already holds, and
- * the two parses could only ever agree.
+ * Precondition: `mpm.record` and `mpm.layout` meet `writeMpm`'s preconditions with a layout.
+ * Postcondition: `writeMpm` of the result is `exaggerateMpm` of `writeMpm(mpm.record,
+ * mpm.layout)` with the same options, the score given as its text, and the report is the same.
+ * The result is not plain data (RULE F2b). O(text + elements × dimensions), without the text.
+ *
+ * @throws {InvalidOptionError} as {@link exaggerateMpm}
+ * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
+ * @throws {EngineInvariantError} as {@link exaggerateMpm}
  */
-function transform(
-  root: Element,
+export function exaggerateMpmRecord(
+  mpm: MpmRead,
+  options: ExaggerateRecordOptions,
+): RecordExaggerationResult {
+  const run = orInvalidOption(resolveExaggerateOptions(options));
+  const facts = options.msm == null ? null : readMsmFacts(options.msm);
+  const { read, record, report } = exaggerated(mpm, run, facts);
+  return { mpm: { record, layout: read.layout }, report };
+}
+
+/**
+ * The record `read` holds, exaggerated under `run`, and the report, its zeros normalized; `facts`
+ * fill in the report's estimates where given.
+ */
+function exaggerated(
+  given: MpmRead,
   run: ResolvedRun,
-  selector: string | number | undefined,
-): ExaggerationReport {
-  const report = runEngine(root, run);
-  requireSelectedPerformance(root, selector, report);
-  return report;
-}
-
-function readMsm(msm: XmlText): MsmFacts {
-  return readMsmFacts(parseRoot('MSM', msm, parseMsmRoot));
+  facts: MsmFacts | null,
+): { readonly read: MpmRead; readonly record: MpmRecord; readonly report: ExaggerationReport } {
+  const read = placed(given);
+  const performances = requireSelectedPerformances(read.record, run.options.performance);
+  const document = expressionDocument(read.record, documentElements(read.record, read.layout));
+  const { record, report } = commit(
+    read.record,
+    planExaggeration(document, performances, run, facts),
+  );
+  return { read, record, report: normalizeZeros(report) };
 }
 
 /**
- * Run the engine, turning an interior invariant failure into a typed one.
- *
- * Options have already been validated, so nothing `applyExaggeration` re-validates can throw
- * here; what remains is the `lateStart < earlyEnd` assertion, which is the engine reporting
- * on itself rather than on the caller.
+ * `read` with a ref on every node: as it is where every node has one, and otherwise as the text it
+ * writes reads, which gives a node the record added a ref of the new layout, as the text forms
+ * read it. The engine addresses every edit and every selected element by ref. O(nodes), and
+ * O(text) where a node is new.
  */
-function runEngine(root: Element, run: ResolvedRun): ExaggerationReport {
-  try {
-    return applyResolvedExaggeration(root, run);
-  } catch (cause) {
+function placed(read: MpmRead): MpmRead {
+  if (!holdsNewNode(read.record)) return read;
+  const again = readMpm(writeMpm(read.record, read.layout));
+  if (!again.ok)
     throw new EngineInvariantError(
-      `MPM: the exaggeration engine failed an internal invariant — ${
-        cause instanceof Error ? cause.message : String(cause)
-      }`,
-      { cause },
+      `MPM: a record written through its layout does not read back — ${again.error.message}`,
     );
-  }
+  return again.value;
 }
 
 /**
- * A `performance` selector that matched nothing is an error here, not an empty run.
- *
- * The engine reports `performances: []` and leaves the document alone, which is already the
- * "this sample is a no-op" — but a caller who *named* a performance asked a question, and
- * answering it with an unchanged document would hide a typo behind a valid-looking result.
- * The messages are `selectPerformance`'s, so the two facades read alike.
- *
- * `== null` for the same reason as the MSM guard above: the engine's `selectPerformances` reads
- * a null selector as "no selector, transform all", so reading it here as a *name* would report
- * `no performance named 'null'` — a name the caller never wrote — for a bag the engine had
- * already accepted.
+ * The MSM `msm` as the facts the transform describes its edits by, read once into its record.
+ * The MPM is read into its record too (`readMpmText`).
  */
-function requireSelectedPerformance(
-  root: Element,
-  selector: string | number | undefined,
-  report: ExaggerationReport,
-): void {
-  if (selector == null || report.performances.length > 0) return;
+function readMsmFactsText(msm: XmlText): MsmFacts {
+  return readMsmFacts(readMsmText(msm));
+}
+
+/**
+ * Apply a plan to the record it was planned over, and hand back the edited record and the
+ * report.
+ *
+ * An engine fault, from the planner or from `applyEdits`' own checks, becomes an
+ * {@link EngineInvariantError}; options have already been validated, so nothing here is the
+ * caller's fault.
+ */
+function commit(
+  record: MpmRecord,
+  planned: Result<ExaggerationPlan, EngineFault>,
+): { readonly record: MpmRecord; readonly report: ExaggerationReport } {
+  const applied = andThen(planned, (plan) =>
+    mapOk(applyEdits(record, plan.edits), (edited) => ({ record: edited, report: plan.report })),
+  );
+  if (!applied.ok)
+    throw new EngineInvariantError(
+      `MPM: the exaggeration engine failed an internal invariant — ${applied.error}`,
+    );
+  return applied.value;
+}
+
+/**
+ * The performances the selector names, or a {@link PerformanceNotFoundError} when it names
+ * none.
+ *
+ * The planner reads a selector matching nothing as an empty run, which is already the exact
+ * "this sample is a no-op" — but a caller who named a performance asked a question, and
+ * answering it with an unchanged document would hide a typo behind a valid-looking result.
+ * The messages are `selectPerformance`'s, so the two facades read alike. A null selector means
+ * all performances, and is never an error.
+ */
+function requireSelectedPerformances(
+  record: MpmRecord,
+  selector: string | number | null,
+): readonly PerformanceView[] {
+  const performances = selectPerformances(record, selector);
+  if (selector === null || performances.length > 0) return performances;
   throw new PerformanceNotFoundError(
     typeof selector === 'number'
-      ? `MPM: no performance at index ${selector}; the document has ${readPerformances(root).length}`
+      ? `MPM: no performance at index ${selector}; the document has ${record.performances.length}`
       : `MPM: no performance named '${selector}'`,
   );
-}
-
-/**
- * Fill in each performance's MSM-dependent estimates.
- *
- * The walk reads the **transformed** tree, which is what makes the estimates about the values
- * the caller is going to render rather than about the ones they passed in — and it is why
- * this runs after the engine rather than beside it. `beatsUnverifiable` carries the one fact
- * the estimator cannot see from the document, whether the `accentuation` dimension was walked
- * at all, which the engine has already put in the field it is read back out of.
- */
-function withEstimates(
-  root: Element,
-  report: ExaggerationReport,
-  facts: MsmFacts,
-): ExaggerationReport {
-  // Keyed by the document index the report carries rather than by array position: the two
-  // agree today, and a `Map` is what makes the lookup answer "no such performance" instead of
-  // handing back a neighbour if a narrowing selector ever changed that.
-  const views = new Map(readPerformances(root).map((view) => [view.index, view]));
-  return {
-    ...report,
-    performances: report.performances.map((performance) => {
-      const view = views.get(performance.performance.index);
-      if (view === undefined) return performance;
-      return {
-        ...performance,
-        estimates: estimatesFromMsm(view, facts, performance.estimates.beatsUnverifiable),
-      };
-    }),
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -391,7 +399,8 @@ function withEstimates(
  *
  * **The selection is all-or-nothing.** Any id that resolves to nothing, or to an element type
  * governing no dimension, aborts the run with a {@link SelectionNotFoundError} naming every
- * offender. `ids: []` is the way to say "no selection": it returns {@link canonicalMpm} with
+ * offender. With `performance` given, ids are resolved only inside the selected performance:
+ * an id naming an element the run never reads cannot decide which dimensions it spares. `ids: []` is the way to say "no selection": it returns {@link canonicalMpm} with
  * `report.totalWrites === 0` and an all-ones `report.appliedFactors`, because an empty spare
  * set means the identity and never total suppression.
  *
@@ -404,15 +413,60 @@ function withEstimates(
  * @throws {InvalidOptionError} `ids` is not an array of strings, `attenuation` is missing,
  *   non-finite, `<= 0` or `> 1`, or `performance` is not a name or a non-negative integer
  * @throws {ParseError} the MPM is not XML text, is not well-formed, or has the wrong root
- * @throws {SelectionNotFoundError} an id resolves to nothing, or to an unmappable element type
- * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
+ * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing; checked
+ *   before the selection, which is resolved inside the selected performance
+ * @throws {SelectionNotFoundError} an id resolves to nothing in the searched performances, or to
+ *   an unmappable element type
  * @throws {EngineInvariantError} the engine broke one of its own invariants
  */
 export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): SpotlightResult {
   const attenuation = orInvalidOption(checkSpotlightOptions(options));
+  const read = readMpmText('MPM', mpm);
+  const { record, layout, ...rest } = spotlit(read, options, attenuation);
+  return { mpm: writeMpm(record, layout), ...rest };
+}
 
-  const root = parseRoot('MPM', mpm, parseMpmRoot);
-  const selection = resolveSelection(root, options.ids);
+/**
+ * {@link spotlightMpm} for a caller that holds the record, as {@link exaggerateMpmRecord} is for
+ * {@link exaggerateMpm}: `mpm` is a record with its layout, and the result holds the spotlit
+ * record with its layout, as {@link exaggerateMpmRecord} returns it.
+ *
+ * Precondition: `mpm.record` and `mpm.layout` meet `writeMpm`'s preconditions with a layout.
+ * Postcondition: `writeMpm` of the result is `spotlightMpm` of `writeMpm(mpm.record,
+ * mpm.layout)` with the same options, and the report, `spared` and `resolvedIds` are the same.
+ * The result is not plain data (RULE F2b). O(text + elements × dimensions), without the text.
+ *
+ * @throws {InvalidOptionError} as {@link spotlightMpm}
+ * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
+ * @throws {SelectionNotFoundError} as {@link spotlightMpm}
+ * @throws {EngineInvariantError} as {@link spotlightMpm}
+ */
+export function spotlightMpmRecord(mpm: MpmRead, options: SpotlightOptions): RecordSpotlightResult {
+  const attenuation = orInvalidOption(checkSpotlightOptions(options));
+  const { record, layout, ...rest } = spotlit(mpm, options, attenuation);
+  return { mpm: { record, layout }, ...rest };
+}
+
+/**
+ * The record `read` holds with everything `options.ids` does not select damped by
+ * `attenuation`, the report, its zeros normalized, and what the selection resolved to.
+ */
+function spotlit(
+  given: MpmRead,
+  options: SpotlightOptions,
+  attenuation: number,
+): Omit<SpotlightResult, 'mpm'> & { readonly record: MpmRecord; readonly layout: MpmLayout } {
+  const read = placed(given);
+  const selector = options.performance ?? null;
+  const performances = requireSelectedPerformances(read.record, selector);
+  const elements = documentElements(read.record, read.layout);
+  const selection = resolveSelection(
+    elements,
+    options.ids,
+    selector === null
+      ? null
+      : filterMap(performances, (performance) => performance.performance.ref),
+  );
   requireResolvedSelection(selection);
 
   // Cannot refuse — `spotlightFactors` builds a full record out of 1 and an attenuation the
@@ -425,11 +479,15 @@ export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): Spotlight
       scope: 'gesture',
     }),
   );
-  const report = transform(root, run, options.performance);
+  const { record, report } = commit(
+    read.record,
+    planExaggeration(expressionDocument(read.record, elements), performances, run, null),
+  );
 
   return {
-    mpm: serializeMpmRoot(root),
-    report,
+    record,
+    layout: read.layout,
+    report: normalizeZeros(report),
     spared: selection.spared,
     // Copied out of the interior's own array — a facade output is freshly created, never a
     // view onto interior state. The entries are already plain data; the arrays are not.

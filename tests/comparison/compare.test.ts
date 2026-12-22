@@ -15,13 +15,17 @@ import { fileURLToPath } from 'url';
 import { performMsm } from '../../src/api/pipeline.js';
 import {
   compareInterior,
+  scopeSides,
   SUSPECT_LENGTH_RATIO,
   type InteriorCompareOptions,
 } from '../../src/comparison/compare.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
+import { PART_CASES, partCaseMpm, partCaseMsm } from '../support/partCorrespondence.js';
 import { defaultWeights } from '../../src/comparison/aggregate.js';
 import { COMPARISON_DIMENSIONS, type ComparisonDimension } from '../../src/comparison/registry.js';
 import { DEFAULT_LAMBDA_DATE } from '../../src/comparison/eventAlignment.js';
-import { parseMsmRoot } from '../../src/comparison/msm.js';
+import { readComparisonMsm } from '../../src/comparison/msm.js';
+import { msmFactsOf } from '../support/documents.js';
 import type { InvarianceMode } from '../../src/comparison/decomposition.js';
 import { elementAt, numberAt, pairwise } from '../../src/prelude/index.js';
 
@@ -59,7 +63,7 @@ describe('the Telemann Grave, all eleven dimensions', () => {
       a: TELEMANN,
       performanceA: a,
       performanceB: b,
-      msm: parseMsmRoot(TELEMANN_MSM),
+      msm: msmFactsOf(TELEMANN_MSM),
     });
 
   const baroqueFast = anchor('Baroque', 'Fast');
@@ -188,7 +192,7 @@ describe('Vulpius — the amateur reading is the romantic one, made imprecise', 
       a: VULPIUS,
       performanceA: a,
       performanceB: b,
-      msm: parseMsmRoot(VULPIUS_MSM),
+      msm: msmFactsOf(VULPIUS_MSM),
     });
 
   const baroqueRomantic = anchor('Baroque', 'Romantic');
@@ -373,14 +377,14 @@ describe('scopes: what a part with no counterpart is compared against', () => {
             a: withEmptyParts(60, k),
             b: withEmptyParts(90, k),
             window,
-            msm: parseMsmRoot(score),
+            msm: msmFactsOf(score),
           }).dimensions.tempo.distance,
       );
       const reference = numberAt(distances, 0, 'the per-encoding tempo distances');
       for (const distance of distances) expect(distance).toBeCloseTo(reference, 12);
       expect(reference).toBeCloseTo(
-        compare({ a: globalOnly(60), b: globalOnly(90), window, msm: parseMsmRoot(score) })
-          .dimensions.tempo.distance,
+        compare({ a: globalOnly(60), b: globalOnly(90), window, msm: msmFactsOf(score) }).dimensions
+          .tempo.distance,
         12,
       );
       expect(distances[0]).toBeGreaterThan(0);
@@ -391,13 +395,13 @@ describe('scopes: what a part with no counterpart is compared against', () => {
         a: globalOnly(60),
         b: globalOnly(90),
         window,
-        msm: parseMsmRoot(scoreOf(1)),
+        msm: msmFactsOf(scoreOf(1)),
       });
       const three = compare({
         a: globalOnly(60),
         b: globalOnly(90),
         window,
-        msm: parseMsmRoot(scoreOf(3)),
+        msm: msmFactsOf(scoreOf(3)),
       });
       // Three score parts all inheriting the one global map: the renderer performs the same
       // deviation in each of them, so the sum counts it three times, and the 3 is the score's
@@ -430,7 +434,7 @@ describe('scopes: what a part with no counterpart is compared against', () => {
         a: named,
         b: doc(tempoMap(60)),
         window,
-        msm: parseMsmRoot(scoreOf(1)),
+        msm: msmFactsOf(scoreOf(1)),
       });
       expect(report.scopes).toEqual({ rule: 'msm', count: 1 });
       expect(report.dimensions.tempo.distance).toBeCloseTo(
@@ -438,6 +442,16 @@ describe('scopes: what a part with no counterpart is compared against', () => {
         6,
       );
     });
+  });
+});
+
+describe('a score part is compared in the MPM part the renderer performs it with', () => {
+  it.each(PART_CASES)('$name', (c) => {
+    const pair = readComparisonPair({ a: partCaseMpm(c), b: partCaseMpm(c) });
+    const { rule, sides } = scopeSides(pair, readComparisonMsm(msmFactsOf(partCaseMsm(c))));
+    expect(rule).toBe('msm');
+    const scope = elementAt(sides, 0, 'the scored parts')[0].scope;
+    expect(scope.scope === 'global' ? null : scope.partIndex).toBe(c.renderer);
   });
 });
 
@@ -554,7 +568,7 @@ describe('the report’s own rules', () => {
       a: TELEMANN,
       performanceA: 'Baroque',
       performanceB: 'Fast',
-      msm: parseMsmRoot(VULPIUS_MSM),
+      msm: msmFactsOf(VULPIUS_MSM),
     });
     expect(mismatched.window.rule).toBe('msm');
     expect(mismatched.window.endQuarters).toBeCloseTo(54, 6);
@@ -571,7 +585,7 @@ describe('the report’s own rules', () => {
       a: TELEMANN,
       performanceA: 'Baroque',
       performanceB: 'Fast',
-      msm: parseMsmRoot(TELEMANN_MSM),
+      msm: msmFactsOf(TELEMANN_MSM),
     });
     expect(matched.comparability.suspectPair).toBe(false);
     expect(matched.notes.some((candidate) => candidate.kind === 'length-mismatch')).toBe(false);
@@ -596,7 +610,7 @@ describe('the report’s own rules', () => {
         a: TELEMANN,
         performanceA: a,
         performanceB: b,
-        msm: parseMsmRoot(TELEMANN_MSM),
+        msm: msmFactsOf(TELEMANN_MSM),
       });
       expect(report.remainder.mass).toBeGreaterThanOrEqual(0);
       expect(report.remainder.quadratureUnderflow).toBeGreaterThanOrEqual(0);
@@ -710,7 +724,7 @@ describe('the report’s own rules', () => {
       a: TELEMANN,
       performanceA: 'Baroque',
       performanceB: 'Romantic',
-      msm: parseMsmRoot(TELEMANN_MSM),
+      msm: msmFactsOf(TELEMANN_MSM),
     });
     expect(report.cellQuantizedDimensions).toEqual([]);
     expect(Object.keys(report)).toContain('cellQuantizedDimensions');

@@ -49,24 +49,28 @@
  */
 import { head, isNonEmpty } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE } from '../mpm/names.js';
-import { readAttributeValue } from '../expression/attributes.js';
-import { INLINE_DURATION_PRECEDENCE } from '../expression/registry.js';
-import { findStyleDef } from '../expression/styleScope.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import { INLINE_DURATION_PRECEDENCE } from '../mpm/read/articulation.js';
+import type {
+  ArticulationDefRecord,
+  ArticulationRecord,
+  DefRecord,
+} from '../mpm/record/document.js';
+import type { Field } from '../fields/fields.js';
+import { parsedNumber } from '../fields/read.js';
+import { attributeField } from '../mpm/record/schema.js';
+import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /**
  * The attribute whose presence takes the whole tick-domain duration branch out of play
  * (`articulateNote`'s `if (articulation.absoluteDurationMs !== null)`).
  */
-export const DURATION_SHORT_CIRCUIT = 'absoluteDurationMs';
+const DURATION_SHORT_CIRCUIT = 'absoluteDurationMs';
 
 /** Which element an attribute sits on — the key the duration rule is stated over. */
-export type ArticulationSite = 'instruction' | 'def';
+type ArticulationSite = 'instruction' | 'def';
 
 /**
  * The tick-domain duration levers in the order the renderer lets them win, highest first.
@@ -77,7 +81,7 @@ export type ArticulationSite = 'instruction' | 'def';
 export const DURATION_PRECEDENCE: readonly string[] = INLINE_DURATION_PRECEDENCE;
 
 /** Every attribute an {@link Articulation} carries, in the order `articulateNote` applies them. */
-export const ARTICULATION_ATTRIBUTES: readonly string[] = [
+const ARTICULATION_ATTRIBUTES: readonly string[] = [
   'absoluteDelay',
   'absoluteDelayMs',
   'absoluteDurationMs',
@@ -117,7 +121,7 @@ export const ARTICULATION_NEUTRALS: Readonly<Record<string, number | null>> = {
 };
 
 /** One attribute of one atom, as written and as the renderer disposes of it. */
-export interface AtomAttribute {
+interface AtomAttribute {
   readonly attribute: string;
   /** The number the renderer parses, or `NaN` where the text is unparseable. */
   readonly value: number;
@@ -138,7 +142,7 @@ export interface ArticulationAtom {
   /** `@name.ref`, whether or not it resolved. */
   readonly nameRef: string | null;
   /** The `<articulationDef>` in scope, or null where the name did not resolve. */
-  readonly def: Element | null;
+  readonly def: ArticulationDefRecord | null;
   /**
    * `@noteid` with its first character stripped, as the renderer strips it — unconditionally,
    * on the assumption that it reads `#id`. `noteid="n0"` therefore addresses `"0"`.
@@ -153,7 +157,7 @@ export interface ArticulationAtom {
   readonly attributes: readonly AtomAttribute[];
 }
 
-export interface ArticulationAtomNote {
+interface ArticulationAtomNote {
   readonly kind: 'unresolved-def' | 'shadowed-lever' | 'noteid-targeted' | 'renderer-skip';
   readonly dateTicks: number;
   readonly detail: string;
@@ -185,9 +189,21 @@ export function resolveDurationLever(
 }
 
 /** The renderer's parse of one attribute: a number, or NaN where it cannot read one. */
-function numberOf(element: Element, name: string): number | null {
-  const text = readAttributeValue(element, name);
-  return text === null ? null : parseFloat(text);
+function numberOf(site: ArticulationRecord | ArticulationDefRecord, name: string): number | null {
+  return parsedNumber(modifierField(site, name));
+}
+
+/**
+ * The field `site` holds for the articulation modifier `name`, one of
+ * {@link ARTICULATION_ATTRIBUTES}, each a row of both tables.
+ */
+function modifierField(
+  site: ArticulationRecord | ArticulationDefRecord,
+  name: string,
+): Field<number> {
+  // Sound: every name of ARTICULATION_ATTRIBUTES is a numeric row of the articulation and
+  // articulationDef tables (`tables.ts`' ARTICULATION_MODIFIERS).
+  return attributeField(site, name) as Field<number>;
 }
 
 /**
@@ -210,12 +226,12 @@ function isNeutral(name: string, value: number): boolean {
  * note) — so only the duration family has a liveness question to answer.
  */
 function readAttributes(
-  element: Element,
+  element: ArticulationRecord | ArticulationDefRecord,
   site: ArticulationSite,
   notes: ArticulationAtomNote[],
   dateTicks: number,
 ): AtomAttribute[] {
-  const present = (name: string) => readAttributeValue(element, name) !== null;
+  const present = (name: string) => modifierField(element, name) !== null;
   const liveLevers = resolveDurationLever(present, site);
 
   const attributes: AtomAttribute[] = [];
@@ -251,8 +267,8 @@ function readAttributes(
 export function readArticulationAtoms(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): ArticulationAtoms {
   assertSpanEndRule(ARTICULATION_MAP, 'event');
   if (view === null) return { atoms: [], notes: [] };
@@ -261,8 +277,8 @@ export function readArticulationAtoms(
   const notes: ArticulationAtomNote[] = [];
 
   for (const [index, entry] of view.entries.entries()) {
-    const element = entry.element;
-    if (element.getLocalName() !== 'articulation') continue;
+    const element = entry.instruction;
+    if (element.kind !== 'articulation') continue;
 
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     const dateTicks = entry.date * resolution.scaleFactor;
@@ -276,8 +292,8 @@ export function readArticulationAtoms(
       });
     }
 
-    const nameRef = readAttributeValue(element, 'name.ref');
-    let def: Element | null = null;
+    const nameRef = element.nameRef;
+    let def: ArticulationDefRecord | null = null;
     if (nameRef !== null) {
       const style = findStyleDef(
         ARTICULATION_STYLE,
@@ -286,8 +302,11 @@ export function readArticulationAtoms(
         resolution.globalEnvironment,
       );
       if (style !== null)
-        for (const candidate of style.styleDef.getChildElements('articulationDef'))
-          if (attribute('name', candidate)?.getValue() === nameRef) def = candidate;
+        def =
+          style.styleDef.defs.findLast(
+            (candidate: DefRecord): candidate is ArticulationDefRecord =>
+              candidate.kind === 'articulationDef' && candidate.name === nameRef,
+          ) ?? null;
 
       if (def === null)
         notes.push({
@@ -300,7 +319,7 @@ export function readArticulationAtoms(
         });
     }
 
-    const rawNoteid = readAttributeValue(element, 'noteid');
+    const rawNoteid = element.noteid;
     if (rawNoteid !== null)
       notes.push({
         kind: 'noteid-targeted',
@@ -316,7 +335,7 @@ export function readArticulationAtoms(
     atoms.push({
       dateTicks,
       entryIndex: index,
-      xmlId: attribute('id', element)?.getValue() ?? null,
+      xmlId: element.id,
       nameRef,
       def,
       noteid: rawNoteid === null ? null : rawNoteid.slice(1),
@@ -343,12 +362,15 @@ export function readArticulationAtoms(
  * `readAttributes`' note channel is discarded: at site `'def'` `resolveDurationLever` returns
  * every present lever, so the only note it can raise — `shadowed-lever` — cannot fire.
  */
-export function articulationDefAtom(def: Element, dateTicks: number): ArticulationAtom {
+export function articulationDefAtom(
+  def: ArticulationDefRecord,
+  dateTicks: number,
+): ArticulationAtom {
   return {
     dateTicks,
     entryIndex: -1,
-    xmlId: attribute('id', def)?.getValue() ?? null,
-    nameRef: attribute('name', def)?.getValue() ?? null,
+    xmlId: def.id,
+    nameRef: def.name,
     def,
     noteid: null,
     datePositionKnown: true,

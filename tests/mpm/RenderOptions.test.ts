@@ -1,109 +1,91 @@
 import { describe, it, expect } from 'vitest';
-import { okValue } from '../support/result.js';
-import { Msm } from '../../src/msm/Msm.js';
-import { Performance } from '../../src/mpm/elements/Performance.js';
-import { Part } from '../../src/mpm/elements/Part.js';
-import { ImprecisionMap } from '../../src/mpm/elements/maps/ImprecisionMap.js';
-import { MovementMap } from '../../src/mpm/elements/maps/MovementMap.js';
-import { TempoMap } from '../../src/mpm/elements/maps/TempoMap.js';
-import { GenericMap } from '../../src/mpm/elements/maps/GenericMap.js';
-import { Element, Attribute } from '../../src/xml/XomTypes.js';
+import { performMsm, renderExpressiveMidi } from '../../src/api/index.js';
 import {
   DEFAULT_MOVEMENT_SAMPLE_MAX_STEP,
   deriveSeed,
+  renderContext,
   type RenderContext,
   type RenderOptions,
 } from '../../src/mpm/RenderOptions.js';
-import type { Normalized } from '../../src/units.js';
+import {
+  readImprecisionInstructions,
+  renderImprecision,
+} from '../../src/mpm/render/imprecision.js';
+import { performedNoteOf, seedPerformance } from '../../src/mpm/render/performedNotes.js';
+import { mapRecordOf } from '../support/documents.js';
+import { msmEntryOf } from '../support/msmMaps.js';
 
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+const MPM_NS = 'http://www.cemfi.de/mpm/ns/1.0';
 
 /**
- * An MSM with one part and eight notes for imprecision to move around.
- *
- * The half-length durations are load-bearing. A seeded render is only reproducible while no
- * two offsets share a `milliseconds.date`: where two do, `ImprecisionMap.shakeTimingOffsets`
- * picks the one that keeps its value with a bare `Math.random()` and re-rolls the rest
- * through an unseeded `RandomNumberProvider` — inherited from the reference
- * (`ImprecisionMap.java:845,894`) and unaffected by any seed. With `duration = ppq` every
- * note's end lands exactly on the next note's start and the seed stops determining the
- * output; at half that, every date is distinct.
+ * An MSM with one part and eight notes for imprecision to move around. `chords` adds a second
+ * note under each, so that offsets share a `milliseconds.date` and the chord shake runs.
  */
-function makeMsm(ppq = 720): Msm {
-  const msm = Msm.createMsm('Options Test', 'msm-id', ppq);
-  const part = Msm.makePart('Piano', 1, 0, 0);
-  const score = part.getFirstChildElement('dated')!.getFirstChildElement('score')!;
-  for (let i = 0; i < 8; ++i) {
-    const n = new Element('note');
-    n.addAttribute(new Attribute('xml:id', XML_NS, `n${i + 1}`));
-    n.addAttribute(new Attribute('date', String(i * ppq)));
-    n.addAttribute(new Attribute('duration', String(ppq / 2)));
-    n.addAttribute(new Attribute('midi.pitch', String(60 + i)));
-    score.appendChild(n);
-  }
-  msm.addPart(part);
-  return msm;
+function msmText(chords = false): string {
+  const ppq = 720;
+  const notes = Array.from({ length: 8 }, (_, i) =>
+    (chords ? [0, 4] : [0]).map(
+      (interval) =>
+        `<note xml:id="n${String(i + 1)}_${String(interval)}" date="${String(i * ppq)}" ` +
+        `duration="${String(chords ? ppq : ppq / 2)}" midi.pitch="${String(60 + i + interval)}"/>`,
+    ),
+  ).flat();
+  return (
+    `<msm title="Options Test" xml:id="msm-id" pulsesPerQuarter="${String(ppq)}"><global><header/>` +
+    '<dated/></global><part name="Piano" number="1" midi.channel="0" midi.port="0"><header/>' +
+    `<dated><score>${notes.join('')}</score></dated></part></msm>`
+  );
 }
+
+/** A performance at 120 bpm whose global `<dated>` also holds `maps`. */
+function mpmText(maps: string): string {
+  return (
+    `<mpm xmlns="${MPM_NS}"><performance name="perf" pulsesPerQuarter="720"><global><header/>` +
+    '<dated><tempoMap><tempo date="0" bpm="120" beatLength="0.25"/></tempoMap>' +
+    `${maps}</dated></global><part name="Piano" number="1" midi.channel="0" midi.port="0">` +
+    '<header/><dated/></part></performance></mpm>'
+  );
+}
+
+/** A global timing imprecision map holding `distribution`. */
+const timing = (distribution: string): string =>
+  `<imprecisionMap.timing>${distribution}</imprecisionMap.timing>`;
 
 /**
  * A performance whose global timing imprecision perturbs every note. `mpmSeed` writes a
  * `seed` attribute into the MPM itself, which RULE F7 says must beat `options.seed`.
  */
-function makePerformance(mpmSeed?: number): Performance {
-  const perf = okValue(Performance.fromName('perf', 720));
-  const tempoMap = TempoMap.createTempoMap();
-  tempoMap.addTempo({ date: 0, bpm: '120', beatLength: 0.25 });
-  perf.getGlobal()!.getDated()!.addMap(tempoMap);
-
-  const imp = ImprecisionMap.createImprecisionMap('timing');
-  imp.addDistributionUniform(0, -30, 30, mpmSeed);
-  perf.getGlobal()!.getDated()!.addMap(imp);
-
-  perf.addPart(okValue(Part.fromValues('Piano', 1, 0, 0)));
-  return perf;
+function imprecisePerformance(mpmSeed?: number): string {
+  const seed = mpmSeed === undefined ? '' : ` seed="${String(mpmSeed)}"`;
+  return mpmText(
+    timing(`<distribution.uniform date="0" limit.lower="-30" limit.upper="30"${seed}/>`),
+  );
 }
 
-/** A performance that renders a `positionMap`, for the sampling-step half of the item. */
-function makeMovementPerformance(): Performance {
-  const perf = okValue(Performance.fromName('perf', 720));
-  const tempoMap = TempoMap.createTempoMap();
-  tempoMap.addTempo({ date: 0, bpm: '120', beatLength: 0.25 });
-  perf.getGlobal()!.getDated()!.addMap(tempoMap);
+/**
+ * A performance that renders a `positionMap`, for the sampling-step half of the item. The last
+ * entry of a movementMap is never rendered; it marks where the transition aims.
+ */
+const MOVEMENT_PERFORMANCE = mpmText(
+  '<movementMap><movement date="0" position="0" transition.to="1" controller="sustain"/>' +
+    '<movement date="5760" position="1" transition.to="1" controller="sustain"/></movementMap>',
+);
 
-  const movMap = MovementMap.createMovementMap();
-  movMap.addMovement({ date: 0, position: 0.0 as Normalized, transitionTo: 1.0 as Normalized });
-  // The last entry of a movementMap is never rendered; it marks where the transition aims.
-  movMap.addMovement({
-    date: 5760,
-    position: 1.0 as Normalized,
-    transitionTo: 1.0 as Normalized,
-  });
-  perf.getGlobal()!.getDated()!.addMap(movMap);
-
-  perf.addPart(okValue(Part.fromValues('Piano', 1, 0, 0)));
-  return perf;
+/** Rendered MIDI as bytes, through the facade and the whole chain of ARCHITECTURE.md RULE F8. */
+function midiBytes(options?: RenderOptions, chords = false, mpm = imprecisePerformance()): string {
+  const midi = renderExpressiveMidi({ msm: msmText(chords), mpm }, options);
+  return Buffer.from(midi).toString('hex');
 }
 
-/** Rendered MIDI as bytes, through the full four-hop chain of ARCHITECTURE.md §2.4. */
-function midiBytes(options?: RenderOptions): string {
-  const midi = makeMsm().exportExpressiveMidi(makePerformance(), true, options)!;
-  return Buffer.from(midi.exportMidi()).toString('hex');
-}
-
-/** How many `<position>` events the performance sampled into the augmented MSM. */
+/** How many `<position>` events the performance sampled into the performed MSM. */
 function positionEventCount(options?: RenderOptions): number {
-  const augmented = makeMovementPerformance().perform(makeMsm(), options);
-  const parts = augmented.getRootElement()!.getChildElements('part');
-  let n = 0;
-  for (let p = 0; p < parts.size(); ++p) {
-    const posMap = parts.get(p).getFirstChildElement('dated')!.getFirstChildElement('positionMap');
-    if (posMap !== null) n += posMap.getChildElements('position').size();
-  }
-  return n;
+  return (
+    performMsm({ msm: msmText(), mpm: MOVEMENT_PERFORMANCE }, options).match(/<position /g) ?? []
+  ).length;
 }
 
 describe('RenderOptions', () => {
-  // The normative sub-seed derivation of ARCHITECTURE.md §2.4.
+  // The normative sub-seed derivation of ARCHITECTURE.md RULE F7.
   describe('deriveSeed', () => {
     it('is deterministic', () => {
       expect(deriveSeed(12345, 0, 0)).toBe(deriveSeed(12345, 0, 0));
@@ -162,10 +144,20 @@ describe('RenderOptions', () => {
     });
   });
 
-  // Seed plumbing: RULE F7, all four hops of §2.4.
+  // Seed plumbing: RULE F7, through the whole chain of RULE F8.
   describe('seed', () => {
     it('renders byte-identical MIDI for the same seed', () => {
       expect(midiBytes({ seed: 1234 })).toBe(midiBytes({ seed: 1234 }));
+    });
+
+    it('renders byte-identical MIDI for the same seed when offsets coincide', () => {
+      // Chords, and every note ending where the next begins: the chord shake runs on every date.
+      expect(midiBytes({ seed: 7 }, true)).toBe(midiBytes({ seed: 7 }, true));
+      expect(midiBytes({ seed: 7 }, true)).not.toBe(midiBytes({ seed: 8 }, true));
+    });
+
+    it('leaves the chord shake nondeterministic without a seed', () => {
+      expect(midiBytes(undefined, true)).not.toBe(midiBytes(undefined, true));
     });
 
     it('renders different MIDI for a different seed', () => {
@@ -179,9 +171,7 @@ describe('RenderOptions', () => {
 
     it('lets a seed in the MPM win over options.seed (RULE F7)', () => {
       const withMpmSeed = (options: RenderOptions) =>
-        Buffer.from(
-          makeMsm().exportExpressiveMidi(makePerformance(4242), true, options)!.exportMidi(),
-        ).toString('hex');
+        midiBytes(options, false, imprecisePerformance(4242));
 
       // Two different option seeds, one MPM seed: the MPM wins, so all three renders agree.
       expect(withMpmSeed({ seed: 1 })).toBe(withMpmSeed({ seed: 2 }));
@@ -191,10 +181,10 @@ describe('RenderOptions', () => {
     /**
      * `options.seed` must not destroy the document it is pinning.
      *
-     * `setSeed` clears the provider's series, and for the two correlated families that series
-     * is the walk's current value, while for a list it is the list. Applied after
-     * construction — which is where `options.seed` used to be applied — it left nothing to
-     * draw from and every note rendered `milliseconds.date="NaN"`.
+     * Reseeding a provider clears its series, and for the two correlated families that series
+     * is the walk's current value, while for a list it is the list. A seed applied after the
+     * provider is built leaves nothing to draw from, and every note renders
+     * `milliseconds.date="NaN"`.
      *
      * `@seed` in the MPM still does exactly that, deliberately: PARITY.md IMP1 freezes it
      * against the reference, and `tests/comparison/imprecisionLaws.test.ts` pins it as a ⊥
@@ -202,92 +192,82 @@ describe('RenderOptions', () => {
      */
     describe('reaches every distribution family without poisoning it', () => {
       const families = {
-        uniform: (imp: ImprecisionMap) => imp.addDistributionUniform(0, -30, 30),
-        gaussian: (imp: ImprecisionMap) => imp.addDistributionGaussian(0, 10, -30, 30),
-        triangular: (imp: ImprecisionMap) => imp.addDistributionTriangular(0, -30, 30, 0, -30, 30),
-        brownianNoise: (imp: ImprecisionMap) =>
-          imp.addDistributionBrownianNoise(0, 5, -30, 30, 100),
-        compensatingTriangle: (imp: ImprecisionMap) =>
-          imp.addDistributionCompensatingTriangle(0, 3, -30, 30, -30, 30, 100),
-        list: (imp: ImprecisionMap) => {
-          const list = new Element('distribution.list');
-          for (const v of [-10, 0, 10, 20]) {
-            const measurement = new Element('measurement');
-            measurement.addAttribute(new Attribute('value', String(v)));
-            list.appendChild(measurement);
-          }
-          imp.addDistributionList(0, list, 100);
-        },
+        uniform: '<distribution.uniform date="0" limit.lower="-30" limit.upper="30"/>',
+        gaussian:
+          '<distribution.gaussian date="0" deviation.standard="10" limit.lower="-30" limit.upper="30"/>',
+        triangular:
+          '<distribution.triangular date="0" limit.lower="-30" limit.upper="30" mode="0" ' +
+          'clip.lower="-30" clip.upper="30"/>',
+        brownianNoise:
+          '<distribution.correlated.brownianNoise date="0" stepWidth.max="5" limit.lower="-30" ' +
+          'limit.upper="30" milliseconds.timingBasis="100"/>',
+        compensatingTriangle:
+          '<distribution.correlated.compensatingTriangle date="0" degreeOfCorrelation="3" ' +
+          'limit.lower="-30" limit.upper="30" clip.lower="-30" clip.upper="30" ' +
+          'milliseconds.timingBasis="100"/>',
+        list:
+          '<distribution.list date="0" milliseconds.timingBasis="100"><measurement value="-10"/>' +
+          '<measurement value="0"/><measurement value="10"/><measurement value="20"/>' +
+          '</distribution.list>',
       };
 
-      const performanceOf = (add: (imp: ImprecisionMap) => void): Performance => {
-        const perf = okValue(Performance.fromName('perf', 720));
-        const tempoMap = TempoMap.createTempoMap();
-        tempoMap.addTempo({ date: 0, bpm: '120', beatLength: 0.25 });
-        perf.getGlobal()!.getDated()!.addMap(tempoMap);
-        const imp = ImprecisionMap.createImprecisionMap('timing');
-        add(imp);
-        perf.getGlobal()!.getDated()!.addMap(imp);
-        perf.addPart(okValue(Part.fromValues('Piano', 1, 0, 0)));
-        return perf;
-      };
-
-      // The augmented MSM rather than the MIDI: a NaN date is rounded away into a tick by the
+      // The performed MSM rather than the MIDI: a NaN date is rounded away into a tick by the
       // MIDI export, so the bytes cannot show what went wrong.
-      const performed = (add: (imp: ImprecisionMap) => void, options?: RenderOptions) =>
-        performanceOf(add).perform(makeMsm(), options).getRootElement()!.toXML();
+      const performed = (distribution: string, options?: RenderOptions) =>
+        performMsm({ msm: msmText(), mpm: mpmText(timing(distribution)) }, options);
 
-      for (const [name, add] of Object.entries(families)) {
+      for (const [name, distribution] of Object.entries(families)) {
         it(`renders ${name} to finite numbers, reproducibly`, () => {
-          const seeded = performed(add, { seed: 1234 });
+          const seeded = performed(distribution, { seed: 1234 });
           expect(seeded).not.toContain('NaN');
-          expect(seeded).toBe(performed(add, { seed: 1234 }));
+          expect(seeded).toBe(performed(distribution, { seed: 1234 }));
         });
       }
 
       it('lets the seed decide the output of every family that draws one', () => {
         // A list is not one of them: it indexes its measurements and draws nothing, so a seed
         // is inert rather than destructive.
-        for (const [name, add] of Object.entries(families)) {
-          const differs = performed(add, { seed: 1234 }) !== performed(add, { seed: 5678 });
+        for (const [name, distribution] of Object.entries(families)) {
+          const differs =
+            performed(distribution, { seed: 1234 }) !== performed(distribution, { seed: 5678 });
           expect([name, differs]).toEqual([name, name !== 'list']);
         }
       });
 
       it('leaves the unseeded path nondeterministic, correlated families included', () => {
-        for (const [name, add] of Object.entries(families)) {
+        for (const [name, distribution] of Object.entries(families)) {
           if (name === 'list') continue;
-          expect(performed(add)).not.toBe(performed(add));
+          expect(performed(distribution)).not.toBe(performed(distribution));
         }
       });
     });
 
     it('advances the stream ordinal per call, so two maps in one render differ', () => {
-      const ctx: RenderContext = { options: { seed: 7 }, streamOrdinal: 0 };
-      const render = (c: RenderContext) => {
-        const map = okValue(GenericMap.createGenericMap('score'));
-        for (let i = 0; i < 6; ++i) {
-          const n = new Element('note');
-          n.addAttribute(new Attribute('date', String(i * 720)));
-          n.addAttribute(new Attribute('milliseconds.date', String(i * 500)));
-          map.addElement(n);
-        }
-        const imp = ImprecisionMap.createImprecisionMap('timing');
-        imp.addDistributionUniform(0, -30, 30);
-        imp.renderImprecisionToMap(map, true, c);
-        return map.getXml()!.toXML();
-      };
+      const ctx = renderContext({ seed: 7 });
+      const instructions = readImprecisionInstructions(
+        mapRecordOf(timing('<distribution.uniform date="0" limit.lower="-30" limit.upper="30"/>')),
+      );
+      const notes = seedPerformance(
+        Array.from({ length: 6 }, (_, i) =>
+          performedNoteOf(
+            msmEntryOf(`<note date="${String(i * 720)}" milliseconds.date="${String(i * 500)}"/>`),
+            i * 720,
+          ),
+        ),
+      );
+      const render = (c: RenderContext) =>
+        renderImprecision(notes, instructions, true, c).map((note) => note.millisecondsDate);
 
       const first = render(ctx);
       const second = render(ctx);
       expect(ctx.streamOrdinal).toBe(2);
-      expect(second).not.toBe(first);
+      expect(second).not.toEqual(first);
 
-      expect(render({ options: { seed: 7 }, streamOrdinal: 0 })).toBe(first);
+      expect(render(renderContext({ seed: 7 }))).toEqual(first);
     });
   });
 
-  // RULE I5, through all four hops.
+  // RULE I5, from the facade into the movement pass.
   describe('movementSampleMaxStep', () => {
     it('defaults to the historic 0.1 every fixture is generated with', () => {
       expect(DEFAULT_MOVEMENT_SAMPLE_MAX_STEP).toBe(0.1);
@@ -302,12 +282,8 @@ describe('RenderOptions', () => {
       expect(positionEventCount({ movementSampleMaxStep: 0.02 })).toBeGreaterThan(atDefault);
     });
 
-    it('survives the whole chain from Msm.exportExpressiveMidi (hop 1)', () => {
-      const msm = makeMsm();
-      const bytes = (options?: RenderOptions) =>
-        Buffer.from(
-          msm.exportExpressiveMidi(makeMovementPerformance(), true, options)!.exportMidi(),
-        ).toString('hex');
+    it('survives the whole chain into the MIDI bytes', () => {
+      const bytes = (options?: RenderOptions) => midiBytes(options, false, MOVEMENT_PERFORMANCE);
 
       expect(bytes()).toBe(bytes({}));
       expect(bytes({ movementSampleMaxStep: 0.5 })).not.toBe(bytes());

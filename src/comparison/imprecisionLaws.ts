@@ -53,7 +53,7 @@
  *
  * ## Spans end on ANY entry — and the entry list is already filtered
  *
- * the rule is in `spanEnds.ts` and is asserted at entry. `GenericMap.parseData:143-146`
+ * the rule is in `spanEnds.ts` and is asserted at entry. `GenericMap.indexElements`
  * skips a child with no `@date`, and skips a `<style>` with no `@name.ref`, BEFORE any index is
  * taken, so "any entry" means any entry the parser kept. Measured: a
  * `<style name.ref="…">` at 720 leaves every later note exactly unperturbed — the δ₀ gap the model
@@ -74,8 +74,9 @@
  * 3. The two correlated families have no single marginal — see {@link CORRELATED_MARGINAL_NOTE}.
  */
 import { filterMap, withNext } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import { readAttributeValue } from '../expression/attributes.js';
+import type { DistributionRecord } from '../mpm/record/document.js';
+import { isMalformed, type Field } from '../fields/fields.js';
+import { parsedNumber } from '../fields/read.js';
 import { bottom, valued, type Valued } from './values.js';
 import {
   DELTA_ZERO,
@@ -87,14 +88,13 @@ import {
   type ImprecisionLaw,
 } from './distributions.js';
 import {
-  IMPRECISION_MAP,
   IMPRECISION_MAP_DYNAMICS,
   IMPRECISION_MAP_TIMING,
   IMPRECISION_MAP_TONEDURATION,
-  IMPRECISION_MAP_TUNING,
 } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import type { OrderedMapView } from './document.js';
+import type { OrderedMapView } from './mapView.js';
+import { coveringSegmentAt } from './segments.js';
 
 /** The three imprecision dimensions, plus the map name each reads. */
 export const IMPRECISION_DOMAINS = Object.freeze({
@@ -126,7 +126,7 @@ const SEED_POISONED_FAMILIES: readonly string[] = [BROWNIAN, COMPENSATING, LIST]
 
 /**
  * The renderer's fallback timing basis, and the value every non-timing domain uses
- * (`ImprecisionMap.ts:235`, `resolveTimingBasis`).
+ * (`resolveTimingBasis`, `src/mpm/render/imprecision.ts`).
  */
 export const DEFAULT_TIMING_BASIS_MS = 100.0;
 
@@ -136,7 +136,7 @@ export const DEFAULT_TIMING_BASIS_MS = 100.0;
  * Every member is a measured route to `milliseconds.date="NaN"` or to a thrown render, i.e.
  * to the condition — notes that vanish from the MIDI export.
  */
-export type ImprecisionBottomCause =
+type ImprecisionBottomCause =
   | 'unusable-parameter'
   | 'empty-list'
   | 'degenerate-correlation'
@@ -202,7 +202,7 @@ export interface ProcessParameter {
   readonly value: number;
 }
 
-export interface ImprecisionNote {
+interface ImprecisionNote {
   readonly kind: 'renderer-error' | 'inert' | 'structural' | 'declared-law';
   readonly dateTicks: number;
   readonly detail: string;
@@ -210,7 +210,9 @@ export interface ImprecisionNote {
 
 export interface ImprecisionReading {
   readonly domain: ImprecisionDomain;
+  /** Ascending by `startTicks`, non-empty and non-overlapping. */
   readonly spans: readonly ImprecisionSpan[];
+  /** 0 and every entry's date, ascending: so every span's start, and its end where finite. */
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly ImprecisionNote[];
 }
@@ -220,21 +222,20 @@ export function neutralImprecisionReading(domain: ImprecisionDomain): Imprecisio
   return { domain, spans: [], breakpointsTicks: [0], notes: [] };
 }
 
-/** The law in force at `ticks` — `δ₀` outside every span, which is what a gap performs. */
+/**
+ * The law in force at `ticks` — `δ₀` outside every span, which is what a gap performs.
+ * O(log n).
+ */
 export function lawAt(reading: ImprecisionReading, ticks: number): Valued<ImprecisionLaw> {
-  for (const span of reading.spans)
-    if (ticks >= span.startTicks && ticks < span.endTicks) return span.law;
-  return valued(DELTA_ZERO);
+  return coveringSegmentAt(reading.spans, ticks)?.law ?? valued(DELTA_ZERO);
 }
 
-/** The process parameters in force at `ticks`; empty outside every correlated span. */
+/** The process parameters in force at `ticks`; empty outside every correlated span. O(log n). */
 export function processParametersAt(
   reading: ImprecisionReading,
   ticks: number,
 ): readonly ProcessParameter[] {
-  for (const span of reading.spans)
-    if (ticks >= span.startTicks && ticks < span.endTicks) return span.processParameters;
-  return [];
+  return coveringSegmentAt(reading.spans, ticks)?.processParameters ?? [];
 }
 
 /**
@@ -260,7 +261,7 @@ export function readImprecisionSpans(
   // each of the three sites the any-entry span walk reads a date.
   const entries = view.entries
     .map((entry, index) => ({
-      element: entry.element,
+      instruction: entry.instruction,
       ticks: entry.date * (view.entryResolutions?.[index]?.scaleFactor ?? scaleFactor),
       date: entry.date,
     }))
@@ -276,13 +277,13 @@ export function readImprecisionSpans(
   // last entry has no successor and its span runs to `+Infinity`, i.e. to the end of time.
   for (const [entry, next] of withNext(entries)) {
     const endTicks = next?.ticks ?? Number.POSITIVE_INFINITY;
-    const element: Element = entry.element;
+    const distribution = entry.instruction;
     const startTicks = entry.ticks;
 
     breakpoints.add(startTicks);
 
-    const family = element.getLocalName();
-    if (!family.startsWith('distribution.')) continue;
+    if (distribution.kind !== 'distribution') continue;
+    const family = distribution.localName;
 
     // A zero-width span performs nothing at all: the renderer's note loop breaks on the very
     // first entry because `key >= endDate` already holds. Measured with two distributions at
@@ -296,7 +297,7 @@ export function readImprecisionSpans(
       continue;
     }
 
-    const read = readDistribution(element, family, domain);
+    const read = readDistribution(distribution, domain);
     if (read.note !== null) notes.push({ ...read.note, dateTicks: startTicks });
     spans.push({
       startTicks,
@@ -337,11 +338,14 @@ type NumericReading =
   | { readonly kind: 'absent' }
   | { readonly kind: 'unusable'; readonly raw: string };
 
-function readNumeric(element: Element, name: string): NumericReading {
-  const raw = readAttributeValue(element, name);
-  if (raw === null) return { kind: 'absent' };
-  const value = parseFloat(raw);
-  return Number.isFinite(value) ? { kind: 'present', value } : { kind: 'unusable', raw };
+/** A numeric field's reading; a well-formed number is finite (`NUMBER_CODEC`). */
+function readNumeric(field: Field<number>): NumericReading {
+  if (field === null) return { kind: 'absent' };
+  if (!isMalformed(field)) return { kind: 'present', value: field };
+  const value = parseFloat(field.malformed);
+  return Number.isFinite(value)
+    ? { kind: 'present', value }
+    : { kind: 'unusable', raw: field.malformed };
 }
 
 /** The renderer's coercion: absent means the number 0. */
@@ -353,12 +357,13 @@ function coerced(reading: NumericReading): number {
  * `@seed` destroys the span for THREE of the six families, which the exclusion list does not
  * say for any of them.
  *
- * One mechanism, two consequences. `RandomNumberProvider.setSeed:186-190` pins the sequence and
+ * One mechanism, two consequences. `RandomNumberProvider.setSeed` pins the sequence and
  * CLEARS `series` — and `series` is not a cache:
  *
  * - For the two CORRELATED families it holds the walk's current value.
- *   `ImprecisionMap.ts:123-145` calls `applyHandover` (which seeds it) and only THEN calls
- *   `setSeed`, so the next draw reads `series[series.length − 1]` on an empty array.
+ *   `ImprecisionMap.renderImprecision` calls `providerFor`, whose `applyHandover` seeds it,
+ *   and only THEN calls `setSeed`, so the next draw reads `series[series.length − 1]` on an
+ *   empty array.
  * - For `distribution.list` it holds the LIST ITSELF
  *   (`createRandomNumberProvider_distributionList` assigns `series = [...list]`), so clearing
  *   it leaves `series[i % 0]` = `series[NaN]` = `undefined`.
@@ -377,19 +382,19 @@ export function seedPoisonsSpan(family: string, hasSeed: boolean): boolean {
 }
 
 function readDistribution(
-  element: Element,
-  family: string,
+  distribution: DistributionRecord,
   domain: ImprecisionDomain,
 ): DistributionReading {
-  const lowerLimit = readNumeric(element, 'limit.lower');
-  const upperLimit = readNumeric(element, 'limit.upper');
-  const lowerClip = readNumeric(element, 'clip.lower');
-  const upperClip = readNumeric(element, 'clip.upper');
-  const mode = readNumeric(element, 'mode');
-  const deviation = readNumeric(element, 'deviation.standard');
-  const stepWidth = readNumeric(element, 'stepWidth.max');
-  const correlation = readNumeric(element, 'degreeOfCorrelation');
-  const basis = readNumeric(element, 'milliseconds.timingBasis');
+  const family = distribution.localName;
+  const lowerLimit = readNumeric(distribution.lowerLimit);
+  const upperLimit = readNumeric(distribution.upperLimit);
+  const lowerClip = readNumeric(distribution.lowerClip);
+  const upperClip = readNumeric(distribution.upperClip);
+  const mode = readNumeric(distribution.mode);
+  const deviation = readNumeric(distribution.standardDeviation);
+  const stepWidth = readNumeric(distribution.maxStepWidth);
+  const correlation = readNumeric(distribution.degreeOfCorrelation);
+  const basis = readNumeric(distribution.millisecondsTimingBasis);
 
   const unusable = [
     ['limit.lower', lowerLimit],
@@ -402,7 +407,7 @@ function readDistribution(
     ['degreeOfCorrelation', correlation],
   ] as const;
 
-  const values = listValues(element);
+  const values = listValues(distribution);
 
   // 1. An unusable numeric attribute is `NaN` all the way to `milliseconds.date="NaN"`.
   for (const [name, reading] of unusable)
@@ -432,7 +437,7 @@ function readDistribution(
     );
 
   // 3. `@seed` on a correlated family — the divergence.
-  const hasSeed = readAttributeValue(element, 'seed') !== null;
+  const hasSeed = distribution.seed !== null;
   if (seedPoisonsSpan(family, hasSeed))
     return bottomReading(
       'seeded',
@@ -573,17 +578,15 @@ function bottomReading(cause: ImprecisionBottomCause, detail: string): Distribut
 }
 
 /** The `<measurement value="…">` children, in document order — `DistributionData`'s own read. */
-function listValues(element: Element): readonly number[] {
-  return filterMap(element.getChildElements('measurement'), (child) => {
-    const raw = readAttributeValue(child, 'value');
-    if (raw === null) return null;
-    const value = parseFloat(raw);
-    return Number.isFinite(value) ? value : null;
+function listValues(distribution: DistributionRecord): readonly number[] {
+  return filterMap(distribution.measurements, (measurement) => {
+    const value = parsedNumber(measurement.value);
+    return value !== null && Number.isFinite(value) ? value : null;
   });
 }
 
 /**
- * the timing-basis derivation — `ImprecisionMap.ts:218-236` (`resolveTimingBasis`) verbatim.
+ * the timing-basis derivation — `resolveTimingBasis` in `src/mpm/render/imprecision.ts` — verbatim.
  *
  * Derived ONLY in the timing domain and only when the attribute is absent: `upper − lower` for
  * uniform / gaussian / brownian, `upperClip − lowerClip` for both triangles, the list's range.
@@ -645,12 +648,3 @@ function deriveTimingBasis(
 export function timingBasisIsInert(family: string | null): boolean {
   return family === null || !CORRELATED_FAMILIES.includes(family);
 }
-
-/** Every map name this reader knows, for the report's map-presence stamp. */
-export const IMPRECISION_MAP_NAMES: readonly string[] = [
-  IMPRECISION_MAP,
-  IMPRECISION_MAP_TIMING,
-  IMPRECISION_MAP_DYNAMICS,
-  IMPRECISION_MAP_TONEDURATION,
-  IMPRECISION_MAP_TUNING,
-];

@@ -1,12 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
   convertMeiToMsm,
-  OrnamentNote,
   performMsmToData,
+  writeMpm,
   type GraceGroup,
+  type OrnamentRecord,
+  type PoolNoteRecord,
 } from '../../src/index.js';
 import { Mei } from '../../src/mei/Mei.js';
-import { Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
+import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
 
 /**
  * The grace notes a conversion leaves out, and the record of them it now keeps.
@@ -40,6 +42,22 @@ const graces = (mei: string): readonly GraceGroup[] => convertMeiToMsm(mei)[0]?.
 /** The MSM with generated ids masked: they are fresh per run whatever the input. */
 const msmOf = (mei: string): string =>
   (convertMeiToMsm(mei)[0]?.msm ?? '').replace(/meico_[0-9a-f-]{36}/g, 'meico_X');
+
+/**
+ * The `date`, `midi.pitch` and `duration` of the `<note>` with `xml:id` `id` in `msm`, in any
+ * attribute order; null where none has that id.
+ */
+const noteOf = (msm: string, id: string): Record<string, string | undefined> | null => {
+  const tag = msm.match(new RegExp(`<note [^>]*xml:id="${id}"[^>]*>`))?.[0];
+  if (tag === undefined) return null;
+  const attribute = (name: string) =>
+    tag.match(new RegExp(` ${name.replace('.', '\\.')}="([^"]*)"`))?.[1];
+  return {
+    date: attribute('date'),
+    pitch: attribute('midi.pitch'),
+    duration: attribute('duration'),
+  };
+};
 
 /** The same score with every grace group and grace chord taken out. */
 const withoutGraces = (mei: string): string =>
@@ -83,10 +101,8 @@ describe('a graceGrp before a note', () => {
     expect(msmOf(mei)).not.toContain('g1');
   });
 
-  it('is reported through the class API as well, one list per movement', () => {
-    const converter = new Mei2MsmConverter(720);
-    converter.convert(Mei.fromXml(mei));
-    expect(converter.getGraceGroups().map((movement) => movement.map((g) => g.id))).toEqual([
+  it('is reported with the movement it belongs to', () => {
+    expect(convertMei(Mei.fromXml(mei)).map(({ graces }) => graces.map((g) => g.id))).toEqual([
       ['gg'],
     ]);
   });
@@ -119,7 +135,7 @@ describe('a grace note tied into the note it leads to', () => {
 
   it('still converts the principal on its own date, once', () => {
     expect(msmOf(mei)).toBe(msmOf(withoutGraces(mei)));
-    expect(msmOf(mei)).toMatch(/xml:id="p" date="720" midi\.pitch="53"/);
+    expect(noteOf(msmOf(mei), 'p')).toMatchObject({ date: '720', pitch: '53' });
   });
 });
 
@@ -143,7 +159,7 @@ describe('the pitch is the converter’s', () => {
       </layer></staff></measure>`);
     expect(pitches(graces(mei)[0])).toEqual([66]);
     // The reference never sees the grace note's sharp, so the F later in the bar stays natural.
-    expect(msmOf(mei)).toMatch(/xml:id="b" date="720" midi\.pitch="65"/);
+    expect(noteOf(msmOf(mei), 'b')).toMatchObject({ date: '720', pitch: '65' });
     expect(msmOf(mei)).toBe(msmOf(withoutGraces(mei)));
   });
 });
@@ -289,7 +305,7 @@ describe('what is not reported', () => {
         <note xml:id="p" dur="1" pname="c" oct="4"/>
       </layer></staff></measure>`);
     expect(graces(mei)).toEqual([]);
-    expect(msmOf(mei)).toMatch(/xml:id="g" date="0" midi\.pitch="62"[^>]*duration="0"/);
+    expect(noteOf(msmOf(mei), 'g')).toEqual({ date: '0', pitch: '62', duration: '0' });
   });
 
   it('nothing, for a score that writes no grace notes', () => {
@@ -391,7 +407,7 @@ describe('played back as MPM v3 ornaments', () => {
 });
 
 describe('the pool is writable through the public API', () => {
-  it('exports the OrnamentNote that AddOrnamentOptions.notes is typed in', () => {
+  it('writes a group as the pool of an <ornament> authored from the root import', () => {
     const [group] = graces(
       score(`
       <measure n="1"><staff n="1"><layer n="1">
@@ -399,11 +415,61 @@ describe('the pool is writable through the public API', () => {
         <note xml:id="p" dur="1" pname="c" oct="4"/>
       </layer></staff></measure>`),
     );
-    const pool = (group?.notes ?? []).map(
-      (note) => new OrnamentNote(note.id ?? '', { kind: 'midi', value: note.pitch }),
-    );
-    expect(pool.map((note) => note.generateXML().toXML())).toEqual([
-      '<note xmlns="http://www.cemfi.de/mpm/ns/1.0" xml:id="g" midi.pitch="58" />',
-    ]);
+    if (group === undefined) throw new Error('the score has a grace group');
+    const notes = group.notes.map((note): PoolNoteRecord => ({
+      kind: 'note',
+      ref: null,
+      id: note.id,
+      midiPitch: note.pitch,
+      intervalChromatic: null,
+      intervalDiatonic: null,
+    }));
+    const ornament: OrnamentRecord = {
+      kind: 'ornament',
+      ref: null,
+      date: group.date,
+      nameRef: 'grace',
+      noteid: group.principal === null ? null : `#${group.principal}`,
+      scale: null,
+      noteOrder: null,
+      repetitions: null,
+      id: null,
+      notes,
+    };
+    const text = writeMpm({
+      kind: 'mpm',
+      ref: null,
+      localName: 'mpm',
+      metadata: null,
+      performances: [
+        {
+          kind: 'performance',
+          ref: null,
+          name: 'graces',
+          pulsesPerQuarter: 720,
+          id: null,
+          global: {
+            kind: 'global',
+            ref: null,
+            header: null,
+            dated: {
+              kind: 'dated',
+              ref: null,
+              maps: [
+                {
+                  kind: 'map',
+                  ref: null,
+                  localName: 'ornamentationMap',
+                  entries: [ornament],
+                  maps: [],
+                },
+              ],
+            },
+          },
+          parts: [],
+        },
+      ],
+    });
+    expect(text).toContain('<note xml:id="g" midi.pitch="58" /></ornament>');
   });
 });

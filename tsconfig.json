@@ -42,6 +42,7 @@
     //                                                written out, so accidental ones are catchable
     //   noImplicitOverride               15 errors — an override must say so, which is what stops a
     //                                                base-class rename from silently orphaning one
+    //   noUnusedLocals                    0 errors — a local nothing reads is deleted, not kept
     //
     // Deliberately still off, with reasons:
     //   exactOptionalPropertyTypes  15 errors (was 26), all of them still the same shape: option
@@ -56,11 +57,6 @@
     //                               assignment for each — strictly more code, to buy the ability
     //                               to run `src/` through a type-stripper. This package ships
     //                               compiled `dist`, so it would buy nothing and cost 45 sites.
-    //   noUnusedLocals              1 error, and it is load-bearing:
-    //                               `Msm.computeSemicircleCompression` is unused HERE because it
-    //                               is unused in `Msm.java:846` too, and it is retained with that
-    //                               note so the two trees stay comparable. A flag that forces its
-    //                               deletion is a flag that costs parity evidence.
     //   isolatedDeclarations        385 errors. Every exported signature would need writing out;
     //                               `declaration` already emits them correctly today.
     "useUnknownInCatchVariables": true,
@@ -71,6 +67,7 @@
     "noUncheckedSideEffectImports": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
+    "noUnusedLocals": true,
     // `noUncheckedIndexedAccess` began at 885 errors in `src/` and was cleared directory by
     // directory over the functional-core campaign, against a one-way ratchet that refused to
     // let any directory get worse. What matters is that it was cleared by REMOVING THE INDEXING

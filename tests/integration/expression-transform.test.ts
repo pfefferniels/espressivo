@@ -84,6 +84,14 @@ interface Pair {
   readonly mpm: XmlText;
   /** Dimensions this pair is NOT symbolically invariant under; see the pin below. */
   readonly symbolicallyMoving: readonly ExpressionDimension[];
+  /**
+   * Whether every dimension at s = 0 leaves this pair's values as they are.
+   *
+   * [knowledge] At s = 0 a pair whose level transitions collapse writes nothing: the engine
+   * refuses the collapse, and every other value it carries is already its own neutral. The
+   * anti-vacuity check cannot apply to that record, so it is waived there and nowhere else.
+   */
+  readonly vacuousAtZero: boolean;
 }
 
 function pair(folder: string, name: string, mpm?: XmlText): Pair {
@@ -92,6 +100,7 @@ function pair(folder: string, name: string, mpm?: XmlText): Pair {
     msm: read(folder, `${name}.msm`),
     mpm: mpm ?? read(folder, `${name}.mpm`),
     symbolicallyMoving: [],
+    vacuousAtZero: false,
   };
 }
 
@@ -130,7 +139,7 @@ function generatingV3(name: string): Pair {
 const PAIRS: readonly Pair[] = [
   // Level pairs on both sides: tempo defs (Andante/Adagio) and dynamics defs (p/ff/pp), with
   // transitions — the shape the `global` scope exists for.
-  pair('fixtures/reference', 'tempo_dynamics_spans'),
+  { ...pair('fixtures/reference', 'tempo_dynamics_spans'), vacuousAtZero: true },
   // Eight articulation defs, including the lopsided `stacc`.
   pair('fixtures/reference', 'articulations'),
   // Three maps over two parts — the multi-part path through the same code.
@@ -206,6 +215,12 @@ const FACTOR_RECORDS = [
     everyDimension: true,
   },
 ] as const;
+
+/** Whether a run of `record` on `p` must write something for its assertions to have content. */
+function mustWrite(p: Pair, record: (typeof FACTOR_RECORDS)[number]): boolean {
+  const atZero = Object.values(record.factors).every((s) => s === 0);
+  return record.everyDimension && !(atZero && p.vacuousAtZero);
+}
 
 // ---------------------------------------------------------------------------
 // Readings taken off a document and off a rendered performance
@@ -293,11 +308,12 @@ describe('the transform changes attribute values and nothing else', () => {
     const canonicalSkeleton = skeletonOf(canonical);
     expect(canonicalDates.length).toBeGreaterThan(0);
 
-    for (const { label, factors, everyDimension } of FACTOR_RECORDS) {
+    for (const record of FACTOR_RECORDS) {
+      const { label, factors } = record;
       const { mpm, report } = exaggerate(p.mpm, factors);
       // Anti-vacuity: an all-fifteen record that wrote nothing would make the two assertions
       // below a comparison of the baseline with itself.
-      if (everyDimension) expect(report.totalWrites, label).toBeGreaterThan(0);
+      if (mustWrite(p, record)) expect(report.totalWrites, label).toBeGreaterThan(0);
       expect(datesIn(mpm), label).toEqual(canonicalDates);
       expect(skeletonOf(mpm), label).toBe(canonicalSkeleton);
     }
@@ -314,10 +330,10 @@ describe('exaggeration is symbolically invariant end to end', () => {
 
     it.each(FACTOR_RECORDS)(
       'keeps every note id, symbolic date, duration and pitch at $label',
-      ({ factors, everyDimension }) => {
-        const reduced = without(factors, p.symbolicallyMoving);
+      (record) => {
+        const reduced = without(record.factors, p.symbolicallyMoving);
         const { mpm, report } = exaggerate(p.mpm, reduced);
-        if (everyDimension)
+        if (mustWrite(p, record))
           expect(
             report.totalWrites,
             'the invariance case must have moved something',

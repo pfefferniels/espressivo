@@ -14,7 +14,7 @@
  * otherwise:                       beat = 1 + ((t − tsDate) mod patternLength)  / ticksPerBeat
  * ```
  *
- * Both branches of `MetricalAccentuationMap.ts:162-165` subtract `tsDate`, the date of the
+ * Both branches of `accentuate`'s beat (`render/velocity.ts`) subtract `tsDate`, the date of the
  * time-signature entry in force, never `md.startDate`. Executed with no `timeSignatureMap`,
  * moving the instruction from date 0 to date 360 leaves the velocities identical — two
  * documents whose patterns agree but whose instructions sit at different dates perform
@@ -24,7 +24,7 @@
  *
  * With no time-signature information the initialisers give `tsDate = 0`, 4/4,
  * `ticksPerBeat = ppq`, `measureTicks = 4·ppq` and
- * `patternLengthTicks = length·4·ppq/denominator` (`MetricalAccentuationMap.ts:124-134`), so
+ * `patternLengthTicks = length·4·ppq/denominator` (`accentuate`), so
  * the contribution is an exact piecewise-linear function of score time, reported as
  * `timeSignatureSource: 'renderer-default'`. With an MSM the real map is walked with the same
  * forward-only rule and reported as `'msm'`.
@@ -33,33 +33,37 @@
  *
  * `getMetricalAccentuationDataOf` returns a non-null datum with
  * `accentuationPatternDef = null` when the style resolves but the def name does not, and the
- * render then dereferences it unguarded: `TypeError: Cannot read properties of null (reading
- * 'getLength')` — the whole performance render throws. There is no performed function to
- * compare, so the span reads `⊥`. Contrast tempo and dynamics, whose unresolvable levels do
- * have a performed value (the fabricated 100.0).
+ * render refuses it: `accentuate`, which `renderMetricalAccentuationToMap` runs, throws a
+ * `MissingNodeError` ("the style in scope has no `<accentuationPatternDef name=…>`"), as Java's
+ * dereference of the null def dies, and the whole performance render fails. There is no
+ * performed function to compare, so the span reads `⊥`. Contrast tempo and dynamics, whose
+ * unresolvable levels do have a performed value (the fabricated 100.0).
  *
  * An `<accentuationPattern>` before the map's first `<style>` switch is silently skipped even
- * with a valid `@name.ref` (`:88-90` returns null when no style is in scope) — a renderer
+ * with a valid `@name.ref` (`getMetricalAccentuationDataOf` returns null when no style is in
+ * scope) — a renderer
  * skip, reported as one, not a `⊥`.
  *
  * ## Reading discipline
  *
  * The `accentuationPatternDef` is read raw. Constructing `AccentuationPatternDef` would add
  * `length="4"` to the document and reorder its `<accentuation>` children by beat
- * (`AccentuationPatternDef.ts:36-40`, `:67` → `:192-199`), which the design forbids.
+ * (`AccentuationPatternDef.parseData`), which the design forbids.
  */
 import { filterMap, head, isNonEmpty, last, withNext } from '../prelude/index.js';
 import { elementAt, optionAt } from '../prelude/seq.js';
 import { coveringSegmentAt } from './segments.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
 import { METRICAL_ACCENTUATION_MAP, METRICAL_ACCENTUATION_STYLE } from '../mpm/names.js';
-import { readAttributeValue, readNumericAttributeValue } from '../expression/attributes.js';
-import { findStyleDef } from '../expression/styleScope.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import type {
+  AccentuationPatternDefRecord,
+  AccentuationPatternRecord,
+  DefRecord,
+} from '../mpm/record/document.js';
+import { numberOrNaN } from '../fields/read.js';
+import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { bottom, valued, type Valued } from './values.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
 
 /** `AccentuationPatternDef`'s own default, which it also writes onto the element at parse. */
 export const DEFAULT_PATTERN_LENGTH = 4;
@@ -74,7 +78,7 @@ export type TimeSignatureSource = 'msm' | 'renderer-default';
  * `@transition.to` falls back to `@transition.from` — so a bare `<accentuation beat value>`
  * is a flat segment at `value` rather than a ramp to zero.
  */
-export interface PatternPoint {
+interface PatternPoint {
   readonly beat: number;
   readonly value: number;
   readonly transitionFrom: number;
@@ -89,7 +93,7 @@ export interface AccentuationPattern {
 }
 
 /** One `<accentuationPattern>` instruction's governed span. */
-export interface AccentuationSegment {
+interface AccentuationSegment {
   readonly startTicks: number;
   readonly endTicks: number;
   readonly scale: number;
@@ -99,7 +103,7 @@ export interface AccentuationSegment {
   readonly pattern: Valued<AccentuationPattern>;
 }
 
-export interface AccentuationCurveNote {
+interface AccentuationCurveNote {
   readonly kind: 'renderer-error' | 'renderer-skip';
   readonly dateTicks: number;
   readonly detail: string;
@@ -113,12 +117,16 @@ export interface BeatGrid {
   readonly source: TimeSignatureSource;
 }
 
-/** `MetricalAccentuationMap.ts:124-129`'s initialisers — 4/4 anchored at 0. */
+/** `accentuate`'s initialisers — 4/4 anchored at 0. */
 export function rendererDefaultBeatGrid(): BeatGrid {
   return { tsDate: 0, numerator: 4, denominator: 4, source: 'renderer-default' };
 }
 
 export interface AccentuationCurve {
+  /**
+   * Ascending by `startTicks` and non-overlapping: each runs from its instruction's date to the
+   * next instruction's.
+   */
   readonly segments: readonly AccentuationSegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly AccentuationCurveNote[];
@@ -143,29 +151,26 @@ export function neutralAccentuationCurve(): AccentuationCurve {
  * document order — what the parser's backwards insertion scan produces, and the order the
  * renderer applies tied accentuations in.
  */
-export function readAccentuationPattern(def: Element): AccentuationPattern {
-  const rawLength = readNumericAttributeValue(def, 'length');
+export function readAccentuationPattern(def: AccentuationPatternDefRecord): AccentuationPattern {
+  const rawLength = numberOrNaN(def.length);
 
   // The sort is on `@beat` alone, so the tie order is one document's own and no a/b orientation
   // can reach the result.
-  const points: readonly PatternPoint[] = filterMap(
-    def.getChildElements('accentuation'),
-    (child) => {
-      const beat = readNumericAttributeValue(child, 'beat');
-      if (Number.isNaN(beat)) return null;
-      const value = readNumericAttributeValue(child, 'value');
-      const resolvedValue = Number.isNaN(value) ? 0 : value;
-      const from = readNumericAttributeValue(child, 'transition.from');
-      const resolvedFrom = Number.isNaN(from) ? resolvedValue : from;
-      const to = readNumericAttributeValue(child, 'transition.to');
-      return {
-        beat,
-        value: resolvedValue,
-        transitionFrom: resolvedFrom,
-        transitionTo: Number.isNaN(to) ? resolvedFrom : to,
-      };
-    },
-  ).toSorted((a, b) => a.beat - b.beat);
+  const points: readonly PatternPoint[] = filterMap(def.accentuations, (child) => {
+    const beat = numberOrNaN(child.beat);
+    if (Number.isNaN(beat)) return null;
+    const value = numberOrNaN(child.value);
+    const resolvedValue = Number.isNaN(value) ? 0 : value;
+    const from = numberOrNaN(child.transitionFrom);
+    const resolvedFrom = Number.isNaN(from) ? resolvedValue : from;
+    const to = numberOrNaN(child.transitionTo);
+    return {
+      beat,
+      value: resolvedValue,
+      transitionFrom: resolvedFrom,
+      transitionTo: Number.isNaN(to) ? resolvedFrom : to,
+    };
+  }).toSorted((a, b) => a.beat - b.beat);
 
   return {
     length: Number.isFinite(rawLength) ? rawLength : DEFAULT_PATTERN_LENGTH,
@@ -267,31 +272,40 @@ export function beatAt(
   return 1 + (offset % cycle) / ticksPerBeat;
 }
 
+/** `@stickToMeasures`, whose absent default is true: only a written `false` turns it off. */
+function stickToMeasures(instruction: AccentuationPatternRecord): boolean {
+  return instruction.stickToMeasures !== false;
+}
+
 /**
  * Build the performed accentuation curve of one scope.
  *
- * Span ends follow the same-local-name rule (`getEndDate:91-99` scans for the next
+ * Span ends follow the same-local-name rule (`nextDateOfType` scans for the next
  * `<accentuationPattern>`), so a `<style>` between two instructions is transparent to the
  * span — though a `<style>` *before* the first instruction is what makes that instruction
  * resolvable at all.
+ *
+ * The curve is a function of the view, the resolution and `timeSignatureSource` alone; the beat
+ * grid's phase and meter enter only where the curve is sampled (`accentuationSampler`), which is
+ * what lets a prepared reading serve every pair whose grid has the same source.
  */
 export function readAccentuationSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
-  grid: BeatGrid = rendererDefaultBeatGrid(),
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
+  timeSignatureSource: TimeSignatureSource = 'renderer-default',
 ): AccentuationCurve {
   assertSpanEndRule(METRICAL_ACCENTUATION_MAP, 'same-local-name');
   if (view === null) return neutralAccentuationCurve();
 
   const raws = filterMap(view.entries, (entry, index) => {
-    if (entry.element.getLocalName() !== 'accentuationPattern') return null;
+    if (entry.instruction.kind !== 'accentuationPattern') return null;
     if (!Number.isFinite(entry.date)) return null;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     return {
       dateTicks: entry.date * resolution.scaleFactor,
-      element: entry.element,
+      instruction: entry.instruction,
       styleName: optionAt(view.styleNames, index, 'a map view style-name list'),
       environment: resolution.environment,
       globalEnvironment: resolution.globalEnvironment,
@@ -308,8 +322,8 @@ export function readAccentuationSegments(
     const endTicks = next?.dateTicks ?? Number.POSITIVE_INFINITY;
     breakpoints.add(raw.dateTicks);
 
-    const nameRef = readAttributeValue(raw.element, 'name.ref');
-    const scale = readNumericAttributeValue(raw.element, 'scale');
+    const nameRef = raw.instruction.accentuationPatternDefName;
+    const scale = numberOrNaN(raw.instruction.scale);
 
     if (nameRef === null || Number.isNaN(scale)) {
       notes.push({
@@ -336,31 +350,33 @@ export function readAccentuationSegments(
         dateTicks: raw.dateTicks,
         detail:
           'no metricalAccentuationStyle in scope: the instruction is silently skipped even ' +
-          'with a valid @name.ref (MetricalAccentuationMap.ts:88-90)',
+          'with a valid @name.ref (MetricalAccentuationMap.getMetricalAccentuationDataOf)',
       });
       continue;
     }
 
-    let def: Element | null = null;
-    for (const candidate of style.styleDef.getChildElements('accentuationPatternDef'))
-      if (attribute('name', candidate)?.getValue() === nameRef) def = candidate;
+    const def =
+      style.styleDef.defs.findLast(
+        (candidate: DefRecord): candidate is AccentuationPatternDefRecord =>
+          candidate.kind === 'accentuationPatternDef' && candidate.name === nameRef,
+      ) ?? null;
 
     if (def === null) {
       segments.push({
         startTicks: raw.dateTicks,
         endTicks,
         scale,
-        stickToMeasures: readAttributeValue(raw.element, 'stickToMeasures') !== 'false',
-        loop: readAttributeValue(raw.element, 'loop') === 'true',
+        stickToMeasures: stickToMeasures(raw.instruction),
+        loop: raw.instruction.loop === true,
         pattern: bottom('renderer-error'),
       });
       notes.push({
         kind: 'renderer-error',
         dateTicks: raw.dateTicks,
         detail:
-          `no <accentuationPatternDef name="${nameRef}"> in the style in scope: the datum is ` +
-          'non-null with a null def and the render dereferences it — TypeError, the whole ' +
-          'performance render throws, so the span is ⊥',
+          `no <accentuationPatternDef name="${nameRef}"> in the style in scope: the render ` +
+          'throws a MissingNodeError and the whole performance fails to render, so the span ' +
+          'is ⊥',
       });
       continue;
     }
@@ -370,8 +386,8 @@ export function readAccentuationSegments(
       endTicks,
       scale,
       // Default TRUE — the one boolean here whose absent-default is not false.
-      stickToMeasures: readAttributeValue(raw.element, 'stickToMeasures') !== 'false',
-      loop: readAttributeValue(raw.element, 'loop') === 'true',
+      stickToMeasures: stickToMeasures(raw.instruction),
+      loop: raw.instruction.loop === true,
       pattern: valued(readAccentuationPattern(def)),
     });
   }
@@ -380,17 +396,11 @@ export function readAccentuationSegments(
     segments,
     breakpointsTicks: [...breakpoints].sort((a, b) => a - b),
     notes,
-    timeSignatureSource: grid.source,
+    timeSignatureSource,
   };
 }
 
-/**
- * The segment governing `ticks`, right-continuous, or null where none does.
- *
- * Called once per Gauss-Legendre node, where a linear scan would make one dimension's integral
- * quadratic in the size of the map it integrates. {@link coveringSegmentAt} carries the proof
- * that the bound answers identically here, including at `NaN` and `Infinity`.
- */
+/** The segment governing `ticks`, right-continuous, or null where none does. O(log n). */
 export function accentuationSegmentAt(
   curve: AccentuationCurve,
   ticks: number,
@@ -402,7 +412,7 @@ export function accentuationSegmentAt(
  * The velocity contribution at `ticks` — `scale · getAccentuationAt(beat)`, or `⊥`.
  *
  * Zero outside every segment, and zero past the first pattern when `@loop` is off: the
- * renderer breaks out of the span at `startDate + patternLengthTicks` (`:157-161`), the same
+ * renderer breaks out of the span at `startDate + patternLengthTicks`, the same
  * one-frame-then-identity shape as rubato's `@loop`.
  */
 export function accentuationContributionAt(

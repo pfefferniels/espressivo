@@ -7,7 +7,7 @@
  * asserts that the two really do differ.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   NEUTRAL_VELOCITY,
@@ -18,10 +18,12 @@ import {
   volumeAt,
   type DynamicsCurve,
 } from '../../src/comparison/dynamicsCurve.js';
-import { dynamicsDistance, dynamicsGridTicks } from '../../src/comparison/dynamicsDistance.js';
+import { dynamicsDistance } from '../../src/comparison/dynamicsDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import { DYNAMICS_JND_NEPERS } from '../../src/comparison/registry.js';
-import { innerControlPointsXPositions, tForDate } from '../../src/mpm/elements/maps/data/bezier.js';
+import { innerControlPointsXPositions, tForDate } from '../../src/mpm/read/bezier.js';
 import { integrateAbsolute } from '../../src/comparison/quadrature.js';
+import { compareMpm } from '../../src/api/index.js';
 
 const dynamicsDoc = (map: string, header = '') =>
   '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
@@ -33,7 +35,7 @@ const curveOf = (pair: ComparisonPair, side: 'a' | 'b'): DynamicsCurve => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readDynamicsSegments(
-    readScopeMapViews(scope).get('dynamicsMap') ?? null,
+    scope.views.get('dynamicsMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -79,9 +81,9 @@ describe('dynamics curve: constants, neutrals and levels', () => {
   });
 
   it('treats a <dynamics> with no @volume as a SKIP performing velocity 100', () => {
-    // getEndDate scans for the next element named dynamics regardless of whether it parses, so
-    // the volume-less element ends the previous span; the render then pins every note in the
-    // gap to velocity 100 (DynamicsMap.ts:251-253). Reading it instead as "the previous span
+    // GenericMap.nextDateOfType scans for the next element named dynamics regardless of whether it
+    // parses, so the volume-less element ends the previous span; the render then pins every note in
+    // the gap to velocity 100 (defaultVelocities). Reading it instead as "the previous span
     // continues" is wrong by |ln 60 − ln 100| = 0.511 nepers across the gap.
     const curve = curveFor(
       '<dynamics date="0.0" volume="40"/><dynamics date="720.0"/><dynamics date="1440.0" volume="90"/>',
@@ -341,7 +343,7 @@ describe('dynamics distance', () => {
 
   it('builds the grid as a sorted union, symmetric under swapping', () => {
     const forward = readComparisonPair({ a: dynamicsDoc(FLAT_40), b: dynamicsDoc(FLAT_80) });
-    const grid = dynamicsGridTicks(
+    const grid = refinementGridTicks(
       curveOf(forward, 'a'),
       curveOf(forward, 'b'),
       forward.window,
@@ -454,5 +456,45 @@ describe('dynamics log axis', () => {
   it('reports g in nepers', () => {
     const curve = curveFor('<dynamics date="0.0" volume="50"/>');
     expect(dynamicsLogAt(curve, 0)).toBeCloseTo(Math.log(50), 12);
+  });
+});
+
+describe('a volume outside the logarithm’s domain is ⊥', () => {
+  const window = { start: 0, end: 4 };
+  const flat = (volume: string) => dynamicsDoc(`<dynamics date="0.0" volume="${volume}"/>`);
+  const dynamicsOf = (a: string, b: string) =>
+    compareMpm({ a, b, window }).report.dimensions.dynamics;
+  // `δ_row` for the volume row, in JND per quarter.
+  const DELTA = 10;
+
+  it('prices 0 and a negative volume at δ_row against any value, never NaN', () => {
+    for (const volume of ['0', '-5', '0.0']) {
+      const result = compareMpm({ a: flat(volume), b: flat('60'), window }).report;
+      expect(result.dimensions.dynamics.distance).toBe(DELTA * 4);
+      expect(result.dimensions.dynamics.bottomLengthQuarters).toBe(4);
+      expect(result.dimensions.dynamics.cappedCells).toBeGreaterThan(0);
+      expect(Number.isFinite(result.aggregate.distance)).toBe(true);
+    }
+  });
+
+  it('is 0 from itself', () => {
+    expect(dynamicsOf(flat('0'), flat('-5')).distance).toBe(0);
+  });
+
+  it('takes a transition into or through 0 as ⊥ for the whole span', () => {
+    const toZero = dynamicsDoc(
+      '<dynamics date="0.0" volume="60" transition.to="0"/><dynamics date="1440.0" volume="60"/>',
+    );
+    const result = dynamicsOf(toZero, flat('60'));
+    expect(result.bottomLengthQuarters).toBe(2);
+    expect(result.distance).toBe(DELTA * 2);
+  });
+
+  it('keeps the triangle inequality with a ⊥ document as the middle term', () => {
+    // 10 against 120 is |ln 12| / ln 1.1 ≈ 26 JND, past the 2·δ_row = 20 an uncapped integral
+    // would need to stay under for the inequality to survive a ⊥ in the middle.
+    const [a, b, c] = [flat('10'), flat('0'), flat('120')];
+    const d = (x: string, y: string) => dynamicsOf(x, y).distance;
+    expect(d(a, c)).toBeLessThanOrEqual((d(a, b) + d(b, c)) * (1 + 1e-9));
   });
 });

@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { performMsm } from '../../src/index.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import {
   CORRELATED_MARGINAL_NOTE,
   DEFAULT_TIMING_BASIS_MS,
@@ -102,7 +102,7 @@ const readFor = (body: string, domain: ReaderDomainName = 'timing'): Imprecision
   const scope = pair.a.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readImprecisionSpans(
-    readScopeMapViews(scope).get(`imprecisionMap.${domain}`) ?? null,
+    scope.views.get(`imprecisionMap.${domain}`) ?? null,
     READER_DOMAINS[domain],
     pair.a.scaleFactor,
   );

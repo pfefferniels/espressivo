@@ -35,7 +35,7 @@ import {
 import { InvalidOptionError } from './errors.js';
 
 /** A rejected option, as the sentence {@link InvalidOptionError} will carry. */
-export type OptionProblem = string;
+type OptionProblem = string;
 
 /** A check that either found nothing wrong or has one sentence to say about why it did. */
 export type Checked = Result<void, OptionProblem>;

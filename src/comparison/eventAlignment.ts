@@ -47,6 +47,7 @@
  */
 
 import { elementAt } from '../prelude/seq.js';
+import { leastCostMonotonePath, type AlignmentMove } from './monotonePath.js';
 
 /** The minimum an event must expose to be alignable. */
 export interface AlignableEvent {
@@ -90,7 +91,7 @@ export interface AlignmentCost<T> {
 export const DEFAULT_LAMBDA_DATE = 16;
 
 /** One matched pair, by index into the two input lists. */
-export interface AlignedPair {
+interface AlignedPair {
   readonly a: number;
   readonly b: number;
 }
@@ -103,7 +104,7 @@ export interface AlignedPair {
  * optimum taken apart this way: an event's mass has to land in the column of the segment it
  * falls in, which a scalar total cannot say.
  */
-export interface EventCharge {
+interface EventCharge {
   readonly kind: 'matched' | 'unmatched-a' | 'unmatched-b';
   /** Index into the `a` list, or null for a drop from `b`. */
   readonly a: number | null;
@@ -320,7 +321,15 @@ export function chargeAtoms<T extends AlignableEvent>(
   });
 }
 
-type Move = 'match' | 'dropA' | 'dropB' | 'none';
+/** The aligner's three moves, as indices into {@link MOVES}. */
+const MATCH = 0;
+const DROP_A = 1;
+const DROP_B = 2;
+const MOVES: readonly AlignmentMove[] = [
+  { a: 1, b: 1 },
+  { a: 1, b: 0 },
+  { a: 0, b: 1 },
+];
 
 /**
  * Which of two equal-cost drops to take — a key of the two EVENTS, never of their sides.
@@ -354,98 +363,53 @@ function solve<T extends AlignableEvent>(
   ticksPerQuarter: number,
   pins: { readonly aToB: ReadonlyMap<number, number>; readonly bToA: ReadonlyMap<number, number> },
 ): Omit<EventAlignment, 'pinsHonoured' | 'charges'> {
-  const n = a.length;
-  const m = b.length;
-
-  // The two tables are FLAT, `(n+1) × (m+1)` in row-major order: a jagged `number[][]` costs two
-  // indexed reads per cell and two chances to be out of range instead of one. `costAt` and
-  // `moveAt` are the only readers, so the stride arithmetic is written once.
-  const stride = m + 1;
-  const dp = new Array<number>((n + 1) * stride).fill(Number.POSITIVE_INFINITY);
-  const from = new Array<Move>((n + 1) * stride).fill('none');
-  const costAt = (row: number, column: number): number =>
-    elementAt(dp, row * stride + column, "the alignment's cost table");
-  const moveAt = (row: number, column: number): Move =>
-    elementAt(from, row * stride + column, "the alignment's traceback table");
-
-  dp[0] = 0;
-  for (let i = 1; i <= n; ++i) {
-    // A pinned event may not be dropped: its partner exists, so an alignment that drops it is
-    // not the identity match the pin asserts.
-    if (pins.aToB.has(i - 1)) break;
-    dp[i * stride] = costAt(i - 1, 0) + cost.unmatched(elementAt(a, i - 1, A_SIDE));
-    from[i * stride] = 'dropA';
-  }
-  for (let j = 1; j <= m; ++j) {
-    if (pins.bToA.has(j - 1)) break;
-    dp[j] = costAt(0, j - 1) + cost.unmatched(elementAt(b, j - 1, B_SIDE));
-    from[j] = 'dropB';
-  }
-
-  for (let i = 1; i <= n; ++i) {
-    const eventA = elementAt(a, i - 1, A_SIDE);
-    for (let j = 1; j <= m; ++j) {
-      const eventB = elementAt(b, j - 1, B_SIDE);
+  // A pinned event may match only its partner and may not be dropped: its partner exists, so an
+  // alignment that drops it is not the identity match the pin asserts.
+  const extend = (source: number, i: number, j: number, move: number): number => {
+    if (!Number.isFinite(source)) return Number.POSITIVE_INFINITY;
+    if (move === MATCH) {
       const pinA = pins.aToB.get(i - 1);
       const pinB = pins.bToA.get(j - 1);
-      const matchAllowed =
-        (pinA === undefined || pinA === j - 1) && (pinB === undefined || pinB === i - 1);
-
-      let matchCost = Number.POSITIVE_INFINITY;
-      if (matchAllowed && Number.isFinite(costAt(i - 1, j - 1))) {
-        const displacement = Math.abs(eventA.dateTicks - eventB.dateTicks) / ticksPerQuarter;
-        matchCost =
-          costAt(i - 1, j - 1) + cost.matched(eventA, eventB) + cost.lambdaDate * displacement;
-      }
-      const dropACost =
-        pinA === undefined && Number.isFinite(costAt(i - 1, j))
-          ? costAt(i - 1, j) + cost.unmatched(eventA)
-          : Number.POSITIVE_INFINITY;
-      const dropBCost =
-        pinB === undefined && Number.isFinite(costAt(i, j - 1))
-          ? costAt(i, j - 1) + cost.unmatched(eventB)
-          : Number.POSITIVE_INFINITY;
-
-      const best = Math.min(matchCost, dropACost, dropBCost);
-      let move: Move = 'none';
-      if (Number.isFinite(best)) {
-        if (best === matchCost) move = 'match';
-        else if (best === dropACost && best === dropBCost) move = preferredDrop(eventA, eventB);
-        else move = best === dropACost ? 'dropA' : 'dropB';
-      }
-
-      dp[i * stride + j] = best;
-      from[i * stride + j] = move;
+      if ((pinA !== undefined && pinA !== j - 1) || (pinB !== undefined && pinB !== i - 1))
+        return Number.POSITIVE_INFINITY;
+      const eventA = elementAt(a, i - 1, A_SIDE);
+      const eventB = elementAt(b, j - 1, B_SIDE);
+      const displacement = Math.abs(eventA.dateTicks - eventB.dateTicks) / ticksPerQuarter;
+      return source + cost.matched(eventA, eventB) + cost.lambdaDate * displacement;
     }
-  }
+    if (move === DROP_A)
+      return pins.aToB.has(i - 1)
+        ? Number.POSITIVE_INFINITY
+        : source + cost.unmatched(elementAt(a, i - 1, A_SIDE));
+    return pins.bToA.has(j - 1)
+      ? Number.POSITIVE_INFINITY
+      : source + cost.unmatched(elementAt(b, j - 1, B_SIDE));
+  };
 
+  // Least cost; at a tie a match, then the drop {@link preferredDrop} names.
+  const choose = (costs: readonly (number | undefined)[], i: number, j: number): number => {
+    const match = costs[MATCH] ?? Number.POSITIVE_INFINITY;
+    const dropA = costs[DROP_A] ?? Number.POSITIVE_INFINITY;
+    const dropB = costs[DROP_B] ?? Number.POSITIVE_INFINITY;
+    const best = Math.min(match, dropA, dropB);
+    if (!Number.isFinite(best)) return -1;
+    if (best === match) return MATCH;
+    if (best === dropA && best === dropB)
+      return preferredDrop(elementAt(a, i - 1, A_SIDE), elementAt(b, j - 1, B_SIDE)) === 'dropA'
+        ? DROP_A
+        : DROP_B;
+    return best === dropA ? DROP_A : DROP_B;
+  };
+
+  const path = leastCostMonotonePath(a.length, b.length, MOVES, extend, choose);
   const pairs: AlignedPair[] = [];
   const unmatchedA: number[] = [];
   const unmatchedB: number[] = [];
-  let i = n;
-  let j = m;
-  while (i > 0 || j > 0) {
-    const move = moveAt(i, j);
-    if (move === 'match') {
-      pairs.push({ a: i - 1, b: j - 1 });
-      i -= 1;
-      j -= 1;
-    } else if (move === 'dropA') {
-      unmatchedA.push(i - 1);
-      i -= 1;
-    } else if (move === 'dropB') {
-      unmatchedB.push(j - 1);
-      j -= 1;
-    } else {
-      // Unreachable on a finite optimum; on an infeasible one the caller retries unpinned.
-      break;
-    }
+  // On an infeasible optimum the path is cut short; the caller retries unpinned.
+  for (const step of path.steps) {
+    if (step.move === MATCH) pairs.push({ a: step.i - 1, b: step.j - 1 });
+    else if (step.move === DROP_A) unmatchedA.push(step.i - 1);
+    else unmatchedB.push(step.j - 1);
   }
-
-  return {
-    pairs: pairs.reverse(),
-    unmatchedA: unmatchedA.reverse(),
-    unmatchedB: unmatchedB.reverse(),
-    cost: costAt(n, m),
-  };
+  return { pairs, unmatchedA, unmatchedB, cost: path.cost };
 }

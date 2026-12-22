@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { readdirSync, readFileSync } from 'fs';
+import { dirname, join, relative } from 'path';
+import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
-import { Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
-import { elementAt } from '../../src/prelude/index.js';
-import type { Element } from '../../src/xml/XomTypes.js';
+import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
+import { collectInto, elementAt } from '../../src/prelude/index.js';
+import { writeMsm, type MsmRead } from '../../src/msm/record/xml.js';
+import { Builder, type Element } from '../../src/xml/XomTypes.js';
 
 /**
  * Converter behaviour the byte-equivalence corpus cannot see.
@@ -15,8 +19,8 @@ import type { Element } from '../../src/xml/XomTypes.js';
  * The corpus is blind to these three for structural reasons, not by oversight:
  * - `tests/integration/fixtures/mei/**` contains no `section` or `phrase` carrying `@label`
  *   or `@n`, so the label the MSM section/phrase maps get is never compared;
- * - `layer` is a *working* attribute — `msmCleanup` strips it, along with `currentDate`,
- *   `tie`, `endid` and `tstamp2`, before the MSM is written — so the Java reference MSMs
+ * - `layer` is a *working* attribute — `msmCleanup` strips it, along with `tie`, before the
+ *   MSM is written — so the Java reference MSMs
  *   contain no `layer` at all and a fixture can only catch it through a downstream effect.
  *   The converter's `cleanup` flag is the seam: with it off, the working attributes survive
  *   and the voice tracking becomes directly observable;
@@ -25,11 +29,9 @@ import type { Element } from '../../src/xml/XomTypes.js';
  *
  * The fourth blind spot has its own section further down, and is the largest of them: every
  * one of the sixteen MEI fixtures holds exactly one `mdiv`, so nothing in the corpus ever
- * crosses a movement boundary and `reset()` — which decides the lifetime of eleven fields —
- * runs once per conversion with nothing before it to clear. That is the hazard
- * ARCHITECTURE.md §8.5 named when it ruled the converter's cursor out of scope: a change to a
- * field's lifetime is invisible to a byte-equivalence suite. See "per-movement lifetimes"
- * below.
+ * crosses a movement boundary, and whether the walk's state is the movement's or the
+ * conversion's is invisible to a byte-equivalence suite. See "nothing of one movement reaches
+ * the next" below.
  *
  * The fifth is the plainest: no MEI fixture contains a `<choice>` element, so the whole
  * editorial-variant selector `processChoice` is never executed by the byte gate. See
@@ -48,13 +50,16 @@ function score(sections: string): string {
 </mei>`;
 }
 
+/** the root element of the text `writeMsm` writes for a converted MSM */
+function rootOf(msm: MsmRead): Element {
+  return new Builder().build(writeMsm(msm.record, msm.layout)).getRootElement();
+}
+
 /** convert `xml`, returning the single MSM's root element */
 function convertToMsm(xml: string, cleanup = true): Element {
-  const msms = new Mei2MsmConverter(720, true, false, cleanup).convert(Mei.fromXml(xml));
+  const msms = convertMei(Mei.fromXml(xml), { cleanup }).map(({ msm }) => msm);
   expect(msms.length).toBe(1);
-  const root = msms[0]?.getRootElement();
-  expect(root).not.toBeNull();
-  return root as Element;
+  return rootOf(elementAt(msms, 0, 'the converted movements'));
 }
 
 /** every descendant element of `root` with the given local name, in document order */
@@ -225,18 +230,12 @@ describe('Mei2MsmConverter – an <accid> element carries to later notes in the 
 });
 
 /**
- * What `reset()` clears, what survives it, and what a cursor is worth once the walk leaves
- * the element that set it.
+ * What belongs to a movement, what to the whole conversion, and what a cursor is worth once the
+ * walk leaves the element that set it.
  *
  * Nothing in `tests/integration/fixtures/**` reaches this. All sixteen MEI fixtures hold
- * exactly one `mdiv`, so `reset()` runs once per conversion with an empty converter in front
- * of it and every "is this cleared between movements?" question answers itself trivially.
- * A field's lifetime is therefore invisible to the byte suites — which is the reason
- * ARCHITECTURE.md §8.5 ruled the cursor out of scope.
- *
- * Every test below is a control that came back green: removing the corresponding line from
- * `reset()` (or `processLayer`'s `this.currentLayer = parentLayer`) changed nothing anywhere
- * else.
+ * exactly one `mdiv`, so every "does this carry into the next movement?" question answers itself
+ * trivially, and the byte suites cannot tell a movement's state from the conversion's.
  */
 
 /** two movements in one document — the shape no fixture has */
@@ -257,24 +256,16 @@ function twoMovements(first: string, second: string): string {
 </mei>`;
 }
 
-/**
- * The root element of a converted document.
- *
- * `Msm` and `Mpm` both answer `getRootElement(): Element | null`, and the null is the
- * "nothing was built" case `Msm.isEmpty` reports — never reached here, but stated rather
- * than asserted away, since `src/mei` carries no non-null assertions and neither should
- * its tests.
- */
-function rootOf(document: { getRootElement(): Element | null }): Element {
-  const root = document.getRootElement();
-  if (root === null) throw new Error('the converted document has no root element');
-  return root;
-}
-
 /** convert a multi-movement document; `cleanup` defaults to *off* so working state is visible */
-function convertMovements(xml: string, cleanup = false, ppq = 720): { msm: Element[] } {
+function convertMovements(
+  xml: string,
+  cleanup = false,
+  ppq = 720,
+): { msm: Element[]; graces: (string | null)[][] } {
+  const movements = convertMei(Mei.fromXml(xml), { ppq, cleanup });
   return {
-    msm: new Mei2MsmConverter(ppq, true, false, cleanup).convert(Mei.fromXml(xml)).map(rootOf),
+    msm: movements.map(({ msm }) => rootOf(msm)),
+    graces: movements.map(({ graces }) => graces.map((group) => group.id)),
   };
 }
 
@@ -285,7 +276,7 @@ function measure(n: number, noteId: string, pname: string, extra = ''): string {
   </layer></staff>${extra}</measure>`;
 }
 
-describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
+describe('Mei2MsmConverter – nothing of one movement reaches the next', () => {
   it('gives each mdiv its own MSM, in document order', () => {
     const { msm } = convertMovements(
       twoMovements(measure(1, 'm1n1', 'c'), measure(1, 'm2n1', 'e')),
@@ -312,7 +303,7 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     ).toEqual(['m2n1']);
   });
 
-  // control: drop `this.endingCounter = 0` from reset()
+  // control: count the endings per conversion rather than per movement
   it('restarts the ending counter, so the second movement numbers its endings from zero', () => {
     // an `ending` with `@label` and no `@n` is the one shape whose marker message is the
     // *counter* rather than the label — which is what makes the counter observable at all
@@ -335,7 +326,24 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     expect(messages(elementAt(msm, 1, 'the converted movements'))).toEqual(['ending0']);
   });
 
-  // control: drop `this.endids = []` from reset()
+  // control: collect the grace groups per conversion rather than per movement
+  it('reports each grace group with the movement it is in', () => {
+    const graceGroup = `<graceGrp xml:id="gg" grace="unacc">
+        <note xml:id="g1" dur="16" pname="d" oct="4"/>
+      </graceGrp>`;
+    const { graces } = convertMovements(
+      twoMovements(
+        `<measure n="1"><staff n="1"><layer n="1">
+           ${graceGroup}<note xml:id="m1n1" pname="c" oct="4" dur="4"/>
+         </layer></staff></measure>`,
+        measure(1, 'm2n1', 'e'),
+      ),
+    );
+
+    expect(graces).toEqual([['gg'], []]);
+  });
+
+  // control: share one pendingElementEnds table between movements
   it('drops unresolved endids, so a span cannot be closed by the next movement', () => {
     const { msm } = convertMovements(
       twoMovements(
@@ -344,11 +352,10 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
       ),
     );
 
-    // the parked MSM entry stays in movement 1's global pedalMap, still naming its endid…
+    // the parked MSM entry stays in movement 1's global pedalMap…
     const pedals = descendants(elementAt(msm, 0, 'the converted movements'), 'pedal');
     expect(pedals.length).toBe(1);
     const slur = elementAt(pedals, 0, "movement 1's pedals");
-    expect(slur.getAttributeValue('endid')).toBe('#m2n1');
     // …and never gains a `date.end`, which is what `checkEndid` would write had the parked
     // entry survived into the walk that meets `m2n1`
     expect(slur.getAttributeValue('date.end')).toBeNull();
@@ -371,8 +378,37 @@ describe('Mei2MsmConverter – what reset() clears between two mdivs', () => {
     );
 
     // both movements are on the raised grid — `ppq` belongs to the conversion, not to a
-    // movement, which is why `reset()` deliberately leaves it alone
+    // movement
     for (const root of msm) expect(root.getAttributeValue('pulsesPerQuarter')).toBe('8');
+  });
+
+  // control: share one pendingGraces list between movements
+  it('keeps an enclosing movement whole across an mdiv nested in it', () => {
+    const { msm, graces } = convertMovements(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body>
+    <mdiv n="1"><score>
+      <scoreDef><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+      <section><measure n="1"><staff n="1"><layer n="1">
+        <graceGrp xml:id="gg" grace="unacc"><note xml:id="g1" dur="16" pname="d" oct="4"/></graceGrp>
+        <note xml:id="m1n1" pname="c" oct="4" dur="4"/>
+      </layer></staff></measure></section>
+      </score>
+      <mdiv n="2"><score>
+        <scoreDef><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+        <section>${measure(1, 'm2n1', 'e')}</section>
+      </score></mdiv>
+    </mdiv>
+  </body></music>
+</mei>`);
+
+    // the enclosing movement is listed first, and the nested one does not take its grace group
+    expect(msm.map((root) => root.getAttributeValue('title'))).toEqual([
+      'Oracle - 1',
+      'Oracle - 2',
+    ]);
+    expect(graces).toEqual([['gg'], []]);
   });
 });
 
@@ -392,7 +428,7 @@ describe('Mei2MsmConverter – the meiHead work a movement claims', () => {
   it('supplies the time signature when neither the part nor the score states one', () => {
     /** the MSM date of the one `<pedal>` entry, for a document whose work carries `meter` */
     const pedalDate = (meter: string): string | null => {
-      const msms = new Mei2MsmConverter(720, true, false, false).convert(
+      const msms = convertMei(
         Mei.fromXml(`<?xml version="1.0" encoding="UTF-8"?>
 <mei xmlns="http://www.music-encoding.org/ns/mei">
   <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc>
@@ -408,7 +444,8 @@ describe('Mei2MsmConverter – the meiHead work a movement claims', () => {
     </section>
   </score></mdiv></body></music>
 </mei>`),
-      );
+        { cleanup: false },
+      ).map(({ msm }) => msm);
       const msm = rootOf(elementAt(msms, 0, 'the converted movements'));
       const pedals = descendants(msm, 'pedal');
       expect(pedals.length).toBe(1);
@@ -559,5 +596,217 @@ describe('Mei2MsmConverter – processChoice picks one editorial reading', () =>
   it('converts nothing for an empty choice, and does not disturb what follows it', () => {
     const msm = convertToMsm(inLayer(`<choice/><note xml:id="AFTER" pname="g" oct="4" dur="4"/>`));
     expect(noteIds(msm)).toEqual(['AFTER']);
+  });
+});
+
+describe('Mei2MsmConverter – an expansion plays a repeated section twice', () => {
+  it('converts `#A #B #A` as A, B, A', () => {
+    const msm = convertToMsm(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef meter.count="1" meter.unit="4"><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+    <section>
+      <expansion plist="#A #B #A"/>
+      <section xml:id="A"><measure n="1"><staff n="1"><layer n="1"><note xml:id="a" pname="c" oct="4" dur="4"/></layer></staff></measure></section>
+      <section xml:id="B"><measure n="2"><staff n="1"><layer n="1"><note xml:id="b" pname="d" oct="4" dur="4"/></layer></staff></measure></section>
+    </section>
+  </score></mdiv></body></music>
+</mei>`);
+
+    const notes = descendants(msm, 'note');
+    expect(notes.map((n) => n.getAttributeValue('pitchname'))).toEqual(['c', 'd', 'c']);
+    expect(notes.map((n) => n.getAttributeValue('date'))).toEqual(['0', '720', '1440']);
+    // the repeat's note carries the copy's id, so every MSM note stays addressable
+    expect(notes[2]?.getAttributeValue('xml:id')).toMatch(/^meico_expansion_of_a_/);
+  });
+});
+
+describe('Mei2MsmConverter – the MEI it converts is left as it was', () => {
+  /** every MEI file under `tests/`, the documents the byte gate converts */
+  const fixtures = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return fixtures(path);
+      return entry.name.endsWith('.mei') ? [path] : [];
+    });
+  const testsDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+  /**
+   * Everything the conversion writes onto MEI elements, in one score: `copyof` and `rend`
+   * (preprocessing), a repeated `expansion` entry, an mdiv without an id, a staffDef without
+   * `n`, a note without `oct`, a chord with articulations, an `accid`, a `dot`, a `tie`, a
+   * pedal placed by `startid`, and a `restore`d `del`.
+   */
+  const everyWrite = `<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle <rend>bold</rend></title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef meter.count="4" meter.unit="4" octave.default="4"><staffGrp><staffDef lines="5"/></staffGrp></scoreDef>
+    <section>
+      <expansion plist="#A #A"/>
+      <section xml:id="A"><measure n="1"><staff n="-0"><layer n="1">
+        <note xml:id="n1" pname="c" dur="4"><accid accid="s"/></note>
+        <note xml:id="n2" pname="c" dur="4"><dot/></note>
+        <chord xml:id="ch" dur="8"><note pname="e" oct="4"/><note pname="g" oct="4"/><artic artic="stacc"/></chord>
+        <note copyof="#n1"/>
+        <restore><del><note pname="a" oct="4" dur="8"/></del></restore>
+      </layer></staff>
+      <tie startid="#n1" endid="#n2"/>
+      <pedal startid="#n2" dir="down"/>
+      <dir><rend>dolce</rend></dir>
+      </measure></section>
+    </section>
+  </score></mdiv></body></music>
+</mei>`;
+
+  const sources = [
+    ...fixtures(testsDir).map((path) => ({
+      name: relative(testsDir, path),
+      xml: readFileSync(path, 'utf-8'),
+    })),
+    { name: 'every write', xml: everyWrite },
+  ];
+
+  for (const { name, xml } of sources)
+    for (const cleanup of [true, false])
+      it(`${name}, cleanup ${String(cleanup)}`, () => {
+        const mei = Mei.fromXml(xml);
+        const before = mei.toXML();
+
+        const msms = convertMei(mei, { cleanup }).map(({ msm }) => msm);
+
+        expect(msms.length).toBeGreaterThan(0);
+        expect(mei.toXML()).toBe(before);
+      });
+});
+
+describe('Mei2MsmConverter – a note without @oct takes the octave.default in force', () => {
+  const pitches = (scoreDef: string, staffDef: string, layer: string): (string | null)[] =>
+    descendants(
+      convertToMsm(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef ${scoreDef}><staffGrp><staffDef n="1" lines="5" ${staffDef}/></staffGrp></scoreDef>
+    <section><measure n="1"><staff n="1"><layer n="1">${layer}</layer></staff></measure></section>
+  </score></mdiv></body></music>
+</mei>`),
+      'note',
+    ).map((n) => n.getAttributeValue('midi.pitch'));
+
+  const twoCs = '<note pname="c" dur="4"/><note pname="c" dur="4"/>';
+
+  it("reads the score's default", () => {
+    expect(pitches('octave.default="3"', '', twoCs)).toEqual(['48', '48']);
+  });
+
+  it("prefers the part's default over the score's", () => {
+    expect(pitches('octave.default="3"', 'octave.default="5"', twoCs)).toEqual(['72', '72']);
+  });
+});
+
+describe('Mei2MsmConverter – the part clocks', () => {
+  it("dates a part's opening signatures at 0", () => {
+    const msm = convertToMsm(
+      score(`<section><measure n="1"><staff n="1"><layer n="1">
+        <note pname="c" oct="4" dur="4"/></layer></staff></measure></section>`).replace(
+        '<staffDef n="1" lines="5"/>',
+        '<staffDef n="1" lines="5" meter.count="3" meter.unit="4" key.sig="1s"/>',
+      ),
+    );
+    const part = elementAt(descendants(msm, 'part'), 0, 'the MSM parts');
+    const dates = (name: string) =>
+      descendants(part, name).map((e) => parseFloat(e.getAttributeValue('date') ?? 'NaN'));
+    expect(dates('timeSignature')).toEqual([0]);
+    expect(dates('keySignature')).toEqual([0]);
+  });
+
+  it('starts every layer where its staff starts, and what follows after the longest', () => {
+    const msm = convertToMsm(
+      score(`<section>
+      <measure n="1" metcon="false"><staff n="1">
+        <layer n="1"><note xml:id="a" pname="c" oct="4" dur="4"/></layer>
+        <layer n="2"><note xml:id="b" pname="e" oct="4" dur="4"/><note xml:id="c" pname="f" oct="4" dur="4"/></layer>
+        <layer n="3"><note xml:id="d" pname="g" oct="4" dur="4"/></layer>
+      </staff></measure>
+      <measure n="2" metcon="false"><staff n="1"><layer n="1"><note xml:id="e" pname="c" oct="5" dur="4"/></layer></staff></measure>
+    </section>`),
+    );
+    const dates = new Map(
+      descendants(msm, 'note').map((n) => [
+        n.getAttributeValue('xml:id'),
+        n.getAttributeValue('date'),
+      ]),
+    );
+    expect(Object.fromEntries(dates)).toEqual({ a: '0', b: '0', c: '720', d: '0', e: '1440' });
+  });
+});
+
+describe('Mei2MsmConverter – where a control event span ends', () => {
+  /** the `[date, date.end]` of each MSM pedal, for pedals placed in measure 1 of three */
+  const pedalSpans = (pedals: string): [string | null, string | null][] =>
+    descendants(
+      convertToMsm(
+        score(`<section>
+      <measure n="1"><staff n="1"><layer n="1"><note xml:id="n1" pname="c" oct="4" dur="1"/></layer></staff>${pedals}</measure>
+      <measure n="2"><staff n="1"><layer n="1"><note xml:id="n2" pname="d" oct="4" dur="1"/></layer></staff></measure>
+      <measure n="3"><staff n="1"><layer n="1"><note xml:id="n3" pname="e" oct="4" dur="1"/></layer></staff></measure>
+    </section>`).replace('<scoreDef>', '<scoreDef meter.count="4" meter.unit="4">'),
+      ),
+      'pedal',
+    ).map((p) => [p.getAttributeValue('date'), p.getAttributeValue('date.end')]);
+
+  it('at a beat of the same measure', () => {
+    expect(pedalSpans('<pedal tstamp="2" tstamp2="0m+4" dir="down"/>')).toEqual([['720', '2160']]);
+  });
+
+  it('at a beat of a later measure, counted down measure by measure', () => {
+    expect(pedalSpans('<pedal tstamp="1" tstamp2="2m+3" dir="down"/>')).toEqual([['0', '7200']]);
+  });
+
+  it('after the element its endid names, for every span waiting for it', () => {
+    expect(
+      pedalSpans(
+        '<pedal tstamp="1" endid="#n2" dir="down"/><pedal tstamp="2" endid="#n2" dir="up"/>',
+      ),
+    ).toEqual([
+      ['0', '5760'],
+      ['720', '5760'],
+    ]);
+  });
+
+  it('nowhere, when it names neither', () => {
+    expect(pedalSpans('<pedal tstamp="1" dir="down"/>')).toEqual([['0', null]]);
+  });
+});
+
+describe('convertMei – what it skips goes to the report, not the console', () => {
+  const withPedal = (pedal: string): Mei =>
+    Mei.fromXml(`<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei">
+  <meiHead><fileDesc><titleStmt><title>Oracle</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef><staffGrp><staffDef n="1" lines="5"/></staffGrp></scoreDef>
+    <section><measure n="1">
+      <staff n="1"><layer n="1"><note xml:id="n1" pname="c" oct="4" dur="4"/></layer></staff>
+      ${pedal}
+    </measure></section>
+  </score></mdiv></body></music>
+</mei>`);
+
+  it('reports a pedal without @dir, and converts the rest', () => {
+    const reports: string[] = [];
+    const movements = convertMei(withPedal('<pedal startid="#n1"/>'), {}, collectInto(reports));
+
+    expect(reports).toEqual([expect.stringMatching(/Missing attribute 'dir'/)]);
+    expect(movements).toHaveLength(1);
+  });
+
+  it('reports nothing for a pedal it can read', () => {
+    const reports: string[] = [];
+    convertMei(withPedal('<pedal startid="#n1" dir="down"/>'), {}, collectInto(reports));
+
+    expect(reports).toEqual([]);
   });
 });

@@ -1,33 +1,15 @@
 /**
- * The validation gate and the write discipline, as the two primitives every
- * dimension handler shares.
+ * The validation gate every scalar site passes through, and the velocity clamp.
  *
- *     read → validate(input domain) → transform → validate(output domain) → write
+ *     read → validate(input domain) → transform → validate(output domain)
  *
  * The gate lives here rather than inside `transforms.ts` because half of it is registry
  * knowledge: a row may narrow its space's own domain (`meanTempoAt` is open `(0,1)` inside a
  * logit that accepts the closed interval), and only the registry knows that. `transforms.ts`
- * refuses what the arithmetic cannot do; this module refuses what the *renderer* cannot
- * survive.
- *
- * Three rules the write primitive enforces:
- *
- * - Never write a non-finite value — the global invariant, pinned by an adversarial-XML
- *   property test. `transforms.ts` already refuses to produce one; this is the second lock,
- *   because the applier also computes values the transforms never see (a denormalized tempo,
- *   a clamped velocity, a moved end-marker duplicate).
- * - Never create an attribute. {@link writeAttributeValue} refuses an absent site and says so.
- *   Materializing an absent `@transition.to` would invent a gesture the author never wrote;
- * an absent `@scale` would seed a dead lever.
- * - Do not write a value whose spelling is unchanged, which would break the contract that a
- *   no-op sample has `totalWrites === 0`. A *spelling* test, not a numeric one: an attribute
- *   reading `"1.0"` whose transformed value is 1 has a changed spelling and IS written, which
- *   is why P1's identity guarantee rests on the dimension-level `s === 1` short-circuit and
- *   not on this rule.
+ * refuses what the arithmetic cannot do; this module refuses what the renderer cannot survive.
+ * What becomes of an admitted value — the edit, and the rules an edit obeys — is `edits.ts`.
  */
 import { andThen, err, mapErr, ok, type Result } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import { numberToString, readAttributeValue, writeAttributeValue } from './attributes.js';
 import type { RegistryRow } from './registry.js';
 import type { ReportNoteKind } from './report.js';
 import { transformInSpace, type ScaleSpace, type TransformRefusalReason } from './transforms.js';
@@ -42,7 +24,7 @@ export interface GateRefusal {
   readonly detail: string;
 }
 
-export type GateResult = Result<number, GateRefusal>;
+type GateResult = Result<number, GateRefusal>;
 
 /** the refusal reasons, mapped onto the report's closed note vocabulary. */
 export function refusalNoteKind(reason: TransformRefusalReason): ReportNoteKind {
@@ -100,50 +82,6 @@ export function gateAndTransform(
       detail: `@${row.attribute}: transforming ${value} by s = ${factor} left the finite range`,
     })),
   );
-}
-
-/** What {@link writeNumber} did. Only `written` counts toward the `totalWrites`. */
-export type WriteOutcome =
-  /** The attribute existed, its spelling changed, and the document now holds the new value. */
-  | 'written'
-  /** The attribute existed and already read exactly this. Nothing was touched. */
-  | 'unchanged'
-  /** The attribute does not exist. Nothing is ever created. */
-  | 'absent'
-  /** The value was not finite. The last line of the global invariant. */
-  | 'non-finite';
-
-/** Set an existing attribute to `value`, under all three rules in this module's doc. */
-export function writeNumber(element: Element, attribute: string, value: number): WriteOutcome {
-  return writeSuffixedNumber(element, attribute, value, '');
-}
-
-/**
- * {@link writeNumber} for a value whose text is a number followed by a unit — MPM v3's
- * `frameLength="80%"`.
- *
- * The suffix is passed through verbatim rather than derived: a v3 document that spells its
- * frame suffix-less (which the format's own sample encodings do) must come back suffix-less,
- * and one that spells it `%` must come back `%`. Deriving it from a resolved domain would
- * canonicalize the attribute, an edit no caller asked for.
- *
- * All three rules of this module hold unchanged, and the "spelling unchanged" test applies to
- * the WHOLE text: `frameLength="80%"` at `s = 1` compares `"80%"` against `"80%"`, not `80`
- * against `80`.
- */
-export function writeSuffixedNumber(
-  element: Element,
-  attribute: string,
-  value: number,
-  suffix: string,
-): WriteOutcome {
-  if (!Number.isFinite(value)) return 'non-finite';
-  const existing = readAttributeValue(element, attribute);
-  if (existing === null) return 'absent';
-  const text = `${numberToString(value)}${suffix}`;
-  if (existing === text) return 'unchanged';
-  writeAttributeValue(element, attribute, text);
-  return 'written';
 }
 
 /** A dynamics level clamped into the caller's musical range, and whether it bit. */

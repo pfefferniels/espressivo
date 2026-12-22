@@ -1,19 +1,27 @@
 # Parity ledger
 
 espressivo is a TypeScript port of [meico](https://github.com/cemfi/meico) whose acceptance
-criterion is not "works correctly" but **"produces the same bytes the Java reference produces"**.
+criterion is not "works correctly" but **"produces what the Java reference produces"**: the same
+XML by value and the same MIDI bytes. XML by value is the same element tree, names, namespaces,
+child order and text, with the same attributes on each element, in any order, each value equal as
+text or, where both sides read as numbers, as the same number (`tests/support/xmlByValue.ts`).
 Where correctness and equivalence disagree, equivalence wins — a port that silently improves on
 its reference cannot be verified against it.
 
 That rule has one carve-out, added on the maintainer's instruction in August 2026: an **obvious
-bug** gets fixed rather than reproduced, provided the fix is proven not to move the bytes of any
+bug** gets fixed rather than reproduced, provided the fix is proven not to move the output of any
 reference fixture — or, where it does, provided the Java fork is patched and the affected ground
 truth regenerated in the same step, so the port is never silently ahead of its reference.
 Everything below is therefore one of five things — a bug fixed under that carve-out (§1), a
 difference deliberately left in place (§2, §3), a behaviour that reads as a bug and is not
 (§5), a feature measured against a Java baseline the reference fork predates (§8), or a piece
 of the reference deliberately **not** ported (§9). §10 is a record the converter now keeps of
-what it skips — grace notes — and moves no byte of what it converts. Nothing is undocumented, and this file is
+what it skips — grace notes — and moves no byte of what it converts. §11 lists where the
+expression and comparison layers read a document differently from the renderer and now read it
+as the renderer does; no renderer byte moves there either. §12 lists where the renderer's own
+reading changed when it came to read the MPM record, §13 where the MIDI export's did when it
+came to read the MSM record, §14 where the renderer's did, §15 where the passes over an MSM
+did, and §16 what meico's MPM authoring API does that a record does not. Nothing is undocumented, and this file is
 the audit trail for [README.md](README.md#equivalence-with-java-meico)'s equivalence claim.
 
 **One divergence is large enough to change what the claim covers.** §9 removes the MEI → MPM
@@ -63,6 +71,66 @@ what that measurement returned, and the standing hash from `TD3` onwards is
 
 ---
 
+## Numbers and attribute order are written as JavaScript writes them
+
+|            |                                                                                                                                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Java       | `Double.toString` writes every number (`720.0`, `1.0E-4`); attributes stand in the order added; `toXml` writes `<?xml version="1.0"?>` before the root and a newline after it                                                    |
+| TypeScript | `String` writes every number (`720`, `0.0001`); attribute order is not reproduced; `writeMsm` and `writeMpm` write the root element alone (RULE F2a)                                                                             |
+| Guard test | `tests/support/xmlByValue.test.ts`; `tests/mpm/render/performedNotes.test.ts`, "writes the seeded attributes, each number as String writes it"; `tests/api/pipeline.test.ts`, "serializes without an XML declaration (RULE F2a)" |
+
+**A deliberate, permanent divergence, decided by the repository owner.** A number's spelling and
+the order of an element's attributes are artifacts of Java and XOM, not of MSM or MPM: a reader of
+either format reads a number's value and an attribute by its name. This port writes every number
+as `String` writes it, the shortest text that reads back to the same double, and writes attributes
+in an order of its own, such as `writeMsm`'s: the attributes the record does not model first, and
+then its fields, in table order. Its output is the same XML by value as meico's and the same
+MIDI bytes (`docs/equivalence.md`): the same element tree, the same attributes on each element in
+any order, each value equal as text or, where both read as numbers, as the same number.
+
+A frame bound of the MPM v3 temporal grammar (`@frame.offset`, `@frame.start`, `@frameLength`)
+is the one number not written as `String` writes it where that is an exponent form, below 1e-6
+or from 1e21: the grammar has no exponent, so `positionalNumber` writes the same digits in
+positional notation (`-0.0000008ticks`), which reads back to the same value. Java's
+`Double.toString` writes `-8.0E-7ticks` there, which meico's own grammar does not read. Guard
+tests: `tests/mpm/read/temporalGrammar.test.ts`, "positionalNumber", and
+`tests/mpm/record/xml.test.ts`, "a temporal value of an exponent magnitude".
+
+The XML declaration is of the same kind: `<?xml version="1.0"?>` states XML's defaults, so a
+document reads alike with it or without it. A caller writing a file that must match one meico
+wrote prepends it and a final newline.
+
+What that covers:
+
+- Every number the converter writes into MSM. A whole number differs from meico's by its
+  trailing `.0`, most often in `@date`, `@midi.pitch`, `@duration`, `@octave` and `@accidentals`;
+  a part's opening `timeSignature` and `keySignature` are dated `0`, and a key signature's
+  accidentals are `midi.pitch="5"` and `value="1"`.
+- Every number of a performed MSM the record holds (§14): those the render writes on a performed
+  note (`date.perf`, `duration.perf`, `date.end.perf`, `velocity`, `milliseconds.date`,
+  `milliseconds.date.end`, `tuning.offset`, the parked articulation values and the detuning) and
+  on a channel volume entry, and those the score brought, such as `@date`: a note at the default
+  velocity carries `velocity="100"`, and a note the score dated `1440.0` is dated `1440`.
+- The order of a performed element's attributes. meico's passes add each attribute when they
+  first write it, so its order records which pass came first; here `writeMsm` writes the
+  attributes the record does not model first, as the score has them, and then each field the
+  record holds, in table order.
+- The order of the attributes of each element the converter writes into MSM. meico's converter
+  adds them in the order its code sets them; here the converter's MSM is a record, and
+  `writeMsm` writes each element's attributes the record does not model first, in the order the
+  converter set them, and then each field, in table order: a note's `xml:id`, which meico writes
+  first, is written last, after its `pitchname`, `accidentals` and `octave` and its other fields.
+- Java's scientific notation (`1.2345678E7`, `1.0E-4`, from `>= 1e7` and below `1e-3`) and the
+  sign of zero: `1.2345678E7` and `12345678` are the same number, and `-0.0` equals `0` (the note
+  in `tests/support/xmlByValue.ts` says why).
+
+The MIDI is unchanged and is compared byte for byte: the export reads every value as a number,
+and no spelling or attribute order reaches a MIDI event. Readers accept both spellings, so a
+document meico wrote reads as before: `parseFloat` and `parseJavaDouble` read `720.0` and `720`,
+`1.0E-4` and `0.0001` as the same double.
+
+---
+
 ## 1. Fixed bugs
 
 Each of these was a defect in the Java reference or in the port. Each is fixed, guarded by tests
@@ -70,13 +138,13 @@ that fail if the fix is reverted, and proven not to touch fixture bytes.
 
 ### `articulateNote` no longer hangs
 
-|                           |                                                          |
-| ------------------------- | -------------------------------------------------------- |
-| Item                      | `TD1`, approved 2026-08-08 (ARCHITECTURE.md §6.3 row P3) |
-| Java                      | `ArticulationData.java:197`                              |
-| TypeScript                | `src/mpm/elements/maps/data/articulation.ts:170-178`     |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`             |
-| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`         |
+|                           |                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------- |
+| Item                      | `TD1`, approved 2026-08-08                                                                |
+| Java                      | `ArticulationData.java:197`                                                               |
+| TypeScript                | `src/mpm/render/articulation.ts`, `articulatedBy`                                         |
+| Guard tests               | `tests/mpm/render/articulation.test.ts`, "absoluteDurationChange, the halving TD1 guards" |
+| Reachable from a fixture? | No — no fixture carries `absoluteDurationChange`                                          |
 
 Java writes the `absoluteDurationChange` loop as
 `for (double reduce = 2.0; durNew >= 0.0; reduce *= 2.0)` with no guard, **and that loop never
@@ -86,7 +154,7 @@ the duration change causes the duration to become 0.0 or negative" — describes
 test, so the code contradicts its author's stated intent.
 
 The port instead uses the spelling Java's own `ArticulationDef.java:420-423` gives the same
-computation (mirrored in `src/mpm/elements/styles/defs/ArticulationDef.ts:355-363`): **both**
+computation (mirrored in `articulatedByDef`, `src/mpm/render/articulation.ts`): **both**
 the `duration > 0.0` guard **and** `durNew <= 0.0`. Both are needed. With `<=` alone and no
 guard, a note whose `duration.perf` is zero or negative plus a negative change still spins
 forever — and a zero `duration.perf` is not hypothetical, the reference output
@@ -116,26 +184,27 @@ the comparison-only fix (`<=` without the guard) passes every other assertion an
 | ---------- | ---------------------------------------------------------- |
 | Item       | `T9b`                                                      |
 | Java       | `Msm.java:254-279` (integer division at `:262` and `:270`) |
-| TypeScript | `src/msm/Msm.ts`                                           |
+| TypeScript | `src/msm/record/time.ts`, `minimalPulsesPerQuarter`        |
 
 A divergence discovered in the port and closed, not opened. Java declares both `ppq` and
 `subdivs` as `int` (`:255`, `:261`, `:269`), so `ppq / subdivs` truncates; the port used float
 division, which agrees with Java only while `subdivs` divides `ppq` evenly — exactly the region
 the five pre-existing unit tests lived in. With ppq 720 and duration 22, Java returns 32 and the
-port returned 1. Fixed with `Math.trunc` at both sites; every expected value in the seven added
-tests was produced by **running the Java arithmetic** (a standalone replica of `Msm.java:254-279`
-compiled and run with `javac`/`java`), not by observing the TypeScript.
+port returned 1. `minimalPulsesPerQuarter` truncates with `Math.trunc` at both sites; every
+expected value in its tests (`tests/msm/record/time.test.ts`) was produced by **running the Java
+arithmetic** (a standalone replica of `Msm.java:254-279` compiled and run with `javac`/`java`),
+not by observing the TypeScript.
 
-The method has **zero callers in `src/`** — Java's only caller is `exportPitches`, which is out
-of scope and was removed — so no fixture path could reach the change.
+It has no caller in `src/` — Java's only caller is `exportPitches`, which is out of scope and
+was removed — so no fixture path could reach the change.
 
 ### The movement fixes, mirrored from the Java fork
 
-|            |                                                                                        |
-| ---------- | -------------------------------------------------------------------------------------- |
-| Item       | `T20b`, ground-truth regeneration approved 2026-08-08                                  |
-| Java       | `pfefferniels/meico@1b3711f0`, "Fix movementMap XML round-trip and rendering fidelity" |
-| TypeScript | `src/mpm/elements/maps/MovementMap.ts`, `src/mpm/elements/maps/data/movement.ts`       |
+|            |                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Item       | `T20b`, ground-truth regeneration approved 2026-08-08                                                                                |
+| Java       | `pfefferniels/meico@1b3711f0`, "Fix movementMap XML round-trip and rendering fidelity"                                               |
+| TypeScript | `src/mpm/render/movement.ts`, `readMovementInstructions`; `MOVEMENT_TABLE` in `src/mpm/record/tables.ts`; `src/mpm/data/movement.ts` |
 
 This is a divergence from **upstream cemfi/meico**, not from the reference the port is verified
 against: the fork fixed five things about `movementMap`, the port mirrors all five, and the
@@ -147,7 +216,7 @@ equivalence suite tests the corrected behaviour.
 3. `getMovementDataOf` parses `curvature`, `protraction` and `controller`.
 4. The movement sampling step became a knob instead of a literal (see D1 below).
 5. The reference generator's movement cases use normalized 0..1 positions — see
-   ARCHITECTURE.md §7 for the double-scaling bug this uncovered (fixtures had stored
+   ARCHITECTURE.md RULE U3 for the double-scaling bug this uncovered (fixtures had stored
    16129 = 127 × 127).
 
 **Ground-truth provenance.** Every `tests/integration/fixtures/**` file involving movement
@@ -166,12 +235,12 @@ Java static at its default**, or the references stop matching.
 
 ### The two Java typos in `Mpm.isInNamespace` are now accepted in both spellings
 
-|             |                                                    |
-| ----------- | -------------------------------------------------- |
-| Item        | `TD2`                                              |
-| Java        | `Mpm.java:214` and `Mpm.java:218`                  |
-| TypeScript  | `src/mpm/Mpm.ts`, the `isInNamespace` switch       |
-| Guard tests | `tests/mpm/Mpm.test.ts`, the `isInNamespace` block |
+|             |                                               |
+| ----------- | --------------------------------------------- |
+| Item        | `TD2`                                         |
+| Java        | `Mpm.java:214` and `Mpm.java:218`             |
+| TypeScript  | `src/mpm/names.ts`, `isMpmElementName`        |
+| Guard tests | `tests/mpm/names.test.ts`, `isMpmElementName` |
 
 `Mpm.java:214` has `'accentuation '` **with a trailing space** and `Mpm.java:218` misspells
 `dynamicsGradient` as `'dynamcisGradient'`, so the reference rejects both correct spellings.
@@ -184,7 +253,7 @@ the reference's, so no name the reference accepts is rejected here; the only beh
 is that two names the reference wrongly rejected are now recognized. Deleting either typo would
 be a regression, and a comment at each case label says so.
 
-**Why the byte-probe is not the interesting evidence here.** `isInNamespace` has **zero callers
+**Why the byte-probe is not the interesting evidence here.** `isMpmElementName` has **zero callers
 in `src/`** — it is a public utility for consumers of the library, and nothing in the MEI/MSM ⇒
 MIDI pipeline consults it. The probe hash is unchanged, necessarily. Two tests carry the weight
 instead: one asserts all four spellings are accepted, the other that near-misses
@@ -194,12 +263,12 @@ the corrections as _rejected_ — that inversion is the deliberate half of this 
 
 ### P1 — malformed numeric attributes skip the def instead of producing a `NaN`-valued one
 
-|             |                                                                                                                                                                |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Item        | `TD2` (ARCHITECTURE.md §6.3 row P1)                                                                                                                            |
-| Java        | `TempoDef.java:88`, `DynamicsDef.java:88`, `RubatoDef.java:135,148,153-154`, `AccentuationPatternDef.java:113,122-136,198-212`, `ArticulationDef.java:100-133` |
-| TypeScript  | `src/supplementary/parseJavaDouble.ts` and the five def classes that call it                                                                                   |
-| Guard tests | `tests/supplementary/parseJavaDouble.test.ts` + a malformed-input block in each of the five def test files                                                     |
+|             |                                                                                                                                                                                                     |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item        | `TD2`                                                                                                                                                                                               |
+| Java        | `TempoDef.java:88`, `DynamicsDef.java:88`, `RubatoDef.java:135,148,153-154`, `AccentuationPatternDef.java:113,122-136,198-212`, `ArticulationDef.java:100-133`                                      |
+| TypeScript  | `src/supplementary/parseJavaDouble.ts`, and the readers of the five definitions that read by it: `src/mpm/record/definitions.ts`, `defValueOf` in `src/mpm/record/view.ts`                          |
+| Guard tests | `tests/supplementary/parseJavaDouble.test.ts`; the malformed-value cases of `tests/mpm/record/definitions.test.ts` and of `tests/mpm/record/view.test.ts`, "defValueOf / readLevel without a style" |
 
 `parseFloat` and `Double.parseDouble` agree about numbers and disagree about **failure**.
 `parseFloat('abc')` is `NaN` and `parseFloat('12abc')` is `12`; Java throws
@@ -207,12 +276,13 @@ the corrections as _rejected_ — that inversion is the deliberate half of this 
 and the enclosing style skips the def. The port kept a def whose value was `NaN`, which then
 propagated silently into rendered tempo, dynamics, rubato and articulation.
 
-The five def classes now read every numeric attribute through `parseJavaDouble`, which
-implements the grammar published by `Double.valueOf`'s javadoc and throws `NumberFormatError`
-otherwise. Nothing else about the parse paths changed, so a malformed def reaches exactly the
-`catch` that Java's does and is skipped the same way. `AccentuationPatternDef.addAccentuationFromXml`
-is the one site with no factory above it, and it propagates to its caller — which is what Java's
-unchecked exception does from `addAccentuation(Element)`.
+The readers of the five definitions read every numeric attribute as `parseJavaDouble` does,
+which implements the grammar published by `Double.valueOf`'s javadoc. A value it cannot read
+refuses the definition, reported, where Java's factory catches the `NumberFormatException`, logs
+and returns null, and the style skips the definition the same way; a `<tempoDef>` or
+`<dynamicsDef>` whose value it cannot read names nothing a level resolves to (`defValueOf`). An
+`<accentuation>` it cannot read refuses its whole pattern, which is what Java's unchecked
+exception does from `addAccentuation(Element)`, which has no factory of its own above it.
 
 **One residual difference, chosen deliberately.** A hexadecimal float literal (`0x1.8p1`) is
 legal input to `Double.parseDouble` and is rejected here, because accepting it needs a
@@ -223,20 +293,19 @@ Java accepts them too — rejecting them would be a new divergence rather than a
 
 Every fixture is well-formed, so the probe hash is unchanged.
 
-**Not covered by this entry**, and still `parseFloat`: the numeric reads in the map and data
-classes, the render-time reads in `ArticulationDef.articulateNote` / `TemporalSpread` /
-`DynamicsGradient`, and the def classes P1 did not name (`OrnamentDef`, `TemporalSpread`,
-`DynamicsGradient`). Those are the same family and remain open — see the [TD2] worker entry's
-DISCOVERED note.
+**Not covered by this entry**, and still `parseFloat`: the numeric reads of the instruction
+readers (`parsedNumber`) and of an `<ornamentDef>`'s spread and gradient
+(`src/mpm/record/ornament.ts`). Those are the same family and remain open — see the [TD2] worker
+entry's DISCOVERED note.
 
 ### P2 — a movement that cannot inherit a position is skipped, not placed at 0
 
-|             |                                                                        |
-| ----------- | ---------------------------------------------------------------------- |
-| Item        | `TD2` (ARCHITECTURE.md §6.3 row P2)                                    |
-| Java        | `MovementMap.java:200`                                                 |
-| TypeScript  | `src/mpm/elements/maps/MovementMap.ts`, `getPreviousPosition`          |
-| Guard tests | `tests/mpm/elements/MovementMap.test.ts`, "position inheritance" block |
+|             |                                                                   |
+| ----------- | ----------------------------------------------------------------- |
+| Item        | `TD2`                                                             |
+| Java        | `MovementMap.java:200`                                            |
+| TypeScript  | `src/mpm/render/movement.ts`, `readMovementInstructions`          |
+| Guard tests | `tests/mpm/render/movement.test.ts`, "position inheritance" block |
 
 A `<movement>` with no `position` inherits the preceding movement's `transition.to`. If that
 preceding movement has no `transition.to` either, Java dereferences null and throws a
@@ -244,8 +313,8 @@ preceding movement has no `transition.to` either, Java dereferences null and thr
 movement at "fully released" as though that were a real reading — a wrong pedal position
 rendered into the MIDI with no signal that anything was missing.
 
-Neither behaviour is defensible, so `getPreviousPosition` now returns null for that case and
-`getMovementDataOf` logs and returns null, skipping **that one movement** while the rest of the
+Neither behaviour is defensible, so the inherited position is null for that case
+(`inheritedPositionsOf`) and the reader reports and reads null, skipping **that one movement** while the rest of the
 map renders. This is the interior's house policy for malformed input (ARCHITECTURE.md RULE E1,
 logs-and-returns-null) and the same shape the def factories use, which is why it was preferred
 over a typed throw: an aborted render is Java's behaviour and is worse than a skipped movement.
@@ -259,7 +328,7 @@ alone kept it out of reach.
 
 |             |                                                                          |
 | ----------- | ------------------------------------------------------------------------ |
-| Item        | `TD2` (ARCHITECTURE.md §6.3 row P4)                                      |
+| Item        | `TD2`                                                                    |
 | Java        | present identically in `RandomNumberProvider.java` — this fixes both     |
 | TypeScript  | `src/supplementary/RandomNumberProvider.ts`, `requireUsableIndex`        |
 | Guard tests | `tests/supplementary/RandomNumberProvider.test.ts`, "index guards" block |
@@ -292,7 +361,7 @@ costs 1.7 s and 1.5 GB, and 10^9 spends 1.9 s allocating before V8 refuses to gr
 limit sits at the last value that is merely expensive; at the default 100 ms timing basis it
 stands for about eleven days of music, where a real document reaches an index in the hundreds.
 
-For the record, the inherited description of this bug (ARCHITECTURE.md §6.3) says it
+For the record, the inherited description of this bug says it
 "hangs". On this runtime it does not: it allocates for a few seconds and then dies with an
 untyped `RangeError`. The table above is what a re-run reproduces.
 
@@ -315,8 +384,8 @@ hangs-or-overflows.
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Item                      | `TD3`, ground-truth regeneration approved 2026-08-09                                                                                  |
 | Java                      | `pfefferniels/meico@1d662105`, "Fix getAccentuationAt segment-end selection (dead condition)" — `AccentuationPatternDef.java:316-320` |
-| TypeScript                | `src/mpm/elements/styles/defs/AccentuationPatternDef.ts` — `getAccentuationAt` at `:261`, the corrected guard at `:272`               |
-| Guard tests               | `tests/mpm/elements/styles/defs/AccentuationPatternDef.test.ts`, `tests/mpm/elements/styles/Styles.test.ts`                           |
+| TypeScript                | `src/mpm/record/definitions.ts`, `accentuationAt`                                                                                     |
+| Guard tests               | `tests/mpm/record/definitions.test.ts`, "accentuationAt"                                                                              |
 | Reachable from a fixture? | **Yes** — `metrical_accentuation` and `all_maps`, both regenerated                                                                    |
 
 `segmentEnd` is meant to become the _next_ accentuation's beat, so that each transition ramps to
@@ -381,9 +450,10 @@ the root. A 2185-byte reference MPM came back out at 3527 bytes with the declara
 
 **It was invisible because the gate was laundering it.** `cross-validation.test.ts` carried a
 normaliser that collapsed the repeats on both sides before comparing, so the suite compared a
-cleaned-up version of our output rather than our output. The normaliser has been deleted and
-the suite now compares the raw bytes; with the defect deliberately reinstated, 80 tests across
-the round-trip and cross-validation suites go red, where before it went entirely unnoticed.
+cleaned-up version of our output rather than our output. The normaliser has been deleted. With
+the defect deliberately reinstated, `tests/integration/xml-round-trip.test.ts`, which compares the
+serialized text and counts each namespace's declarations, goes red; cross-validation does not,
+because it compares XML by value and a namespace declaration is not part of the value.
 
 The rule now applied is the one XML specifies: a default-namespace declaration is emitted only
 when an element's namespace differs from the one it inherits. Three consequences, the third of
@@ -396,11 +466,6 @@ which means the old behaviour was not merely verbose but wrong:
 
 A prefixed element declares its own prefix and leaves the default namespace in scope untouched.
 
-**One normaliser in that suite remains, and is load-bearing:** Java writes `720.0` where this
-port writes `720`. Measured — removing it turns 24 of cross-validation's 48 tests red. It is
-the same kind of divergence, with a blast radius across every numeric attribute in the tree
-rather than one line in the serializer, and is left for its own change.
-
 ### `Attribute.detach()` was a silent no-op on everything that came out of the parser
 
 |                           |                                                                                                                                                         |
@@ -408,7 +473,7 @@ rather than one line in the serializer, and is left for its own change.
 | Item                      | `TD4`                                                                                                                                                   |
 | Java                      | `nu.xom.Attribute.detach()` — XOM removes the attribute from its parent unconditionally; an attribute in a parsed XOM document always knows its element |
 | TypeScript                | `src/xml/XomTypes.ts` — `Element.wrap` at `:389`, the parent wiring at `:418`, `Attribute.detach` at `:264`                                             |
-| Guard tests               | `tests/xml/XomTypes.test.ts` (9), `tests/mpm/elements/styles/defs/OrnamentDef.test.ts` (4), `tests/xml/AbstractXmlSubtree.test.ts` (1)                  |
+| Guard tests               | `tests/xml/XomTypes.test.ts`                                                                                                                            |
 | Reachable from a fixture? | **No** — no conversion or rendering path detaches a parser-sourced attribute; proven by probe, see below                                                |
 
 A port bug, and the second half of one that was only ever half fixed. This layer emulates XOM on
@@ -426,12 +491,9 @@ for attributes the code had built itself. Nothing set the parent on the parser's
 documents kept the bug for another year. The two halves are now symmetric: **every** attribute
 that sits on an element carries `_xomParent`, whichever route put it there.
 
-**The live consequence.** `AbstractXmlSubtree.setId(null)`, and the private copies of it in
-`TemporalSpread` and `DynamicsGradient`, remove an `xml:id` by detaching its attribute. For any
-MPM subtree read from a file that removal did not happen: the object reported `getId() === null`
-while the serialized XML still carried the old `xml:id`. The same shape reached
-`Author.setNumber(null)`. All of them are fixed by the one assignment, and all are now pinned by
-tests.
+**The live consequence** is any removal of an attribute from a parsed tree by detaching it: the
+code that removed an `xml:id` reports it gone while the serialized XML still carries it. The one
+assignment fixes every such site, and the tests above pin it on parsed trees.
 
 **Why the parent is assigned directly rather than routed through `addAttribute`.** `addAttribute`
 would also set the parent, but it first removes any same-named attribute, and its lookup
@@ -456,32 +518,30 @@ document, which is the bug stated as a measurement.
 
 ### Two map reads that skipped attributes Java reads, and the fixture blind spot that hid them
 
-|                           |                                                                                                                                                                                                                         |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Item                      | `E1`/`E2` — reported by the mpmify v4 data generator, from outside this port                                                                                                                                            |
-| Java                      | `ArticulationMap.java:310-356`, `DynamicsMap.java:344-350`                                                                                                                                                              |
-| TypeScript                | `src/mpm/elements/maps/ArticulationMap.ts`, `getArticulationDataOf`; `src/mpm/elements/maps/DynamicsMap.ts`, `getDynamicsDataOf`                                                                                        |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`, "reads the inline numeric modifiers" (6); `tests/mpm/elements/DynamicsMap.test.ts`, "reads curvature and protraction" (4) + "addDynamics clamps the curve parameters" (3) |
-| Reachable from a fixture? | **No** — for a reason worth reading, see below                                                                                                                                                                          |
+|                           |                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | `E1`/`E2` — reported by the mpmify v4 data generator, from outside this port                                                           |
+| Java                      | `ArticulationMap.java:310-356`, `DynamicsMap.java:344-350`                                                                             |
+| TypeScript                | `src/mpm/render/articulation.ts`, `readArticulationInstructions`; `src/mpm/render/dynamics.ts`, `readDynamicsInstructions`             |
+| Guard tests               | `tests/mpm/render/articulation.test.ts`, "readArticulationInstructions"; `tests/mpm/data/dynamics.test.ts`, "readDynamicsInstructions" |
+| Reachable from a fixture? | **No** — for a reason worth reading, see below                                                                                         |
 
-Two port bugs of the same shape: a map's `get…DataOf` stopped short of attributes its Java
+Two port bugs of the same shape: a map's reader stopped short of attributes its Java
 counterpart reads, so the values were silently dropped on the way in.
 
-`getArticulationDataOf` read the identifying fields and stopped. The twelve numeric modifiers an
+The articulation reader read the identifying fields and stopped. The twelve numeric modifiers an
 `<articulation>` may carry itself — `absoluteVelocity`, `relativeVelocity`,
 `absoluteVelocityChange`, `absoluteDuration`, `absoluteDurationChange`, `relativeDuration`,
 `absoluteDelay`, `absoluteDurationMs`, `absoluteDurationChangeMs`, `absoluteDelayMs`,
 `detuneCents`, `detuneHz` — were never read, so every one of them kept its neutral default and an
 inline articulation rendered as the **identity**. `ArticulationData`'s own XML constructor parses
-all twelve; it is simply not the path the map takes. `getDynamicsDataOf` had the same omission in
+all twelve; it is simply not the path the map takes. The dynamics reader had the same omission in
 its transition branch: `curvature` and `protraction` were never read, leaving both null, so every
 transition rendered on the straight Bézier whatever curve the document asked for. Both now read
 what Java reads, in Java's order, and the two curve parameters pass the boundary guards Java
-applies (`curvature` into `[0, 1]`, `protraction` into `[-1, 1]`) on the way in — and, matching
-`DynamicsMap.java:91-163,225-230`, on the way out through `addDynamics` too. Java additionally
-writes the corrected value back into the caller's `DynamicsData`; this port does not, because the
-payload is now a `readonly` options object and no caller reads it again. That is an argument
-mutation, not an output, so no byte moves.
+applies (`curvature` into `[0, 1]`, `protraction` into `[-1, 1]`) on the way in. Java's
+`addDynamics` clamps them on the way out as well (`DynamicsMap.java:91-163,225-230`); a record is
+written with the values it holds (§16).
 
 **The fixture blind spot, which is the part worth keeping.** Both defects survived every
 equivalence suite because the fixtures cannot express them. Every `<articulation>` in
@@ -519,13 +579,13 @@ P1 fixed, but a def can be skipped by the factory above it and a map entry canno
 nowhere for a `NumberFormatError` to go. These are two of the map-level reads P1's closing note
 lists as open.
 
-### `Builder.build` — a UTF-8 BOM no longer rejects the document
+### `parseDocument` — a UTF-8 BOM no longer rejects the document
 
 |                           |                                                                                    |
 | ------------------------- | ---------------------------------------------------------------------------------- |
 | Item                      | `CMP1`                                                                             |
 | Java                      | `XmlBase.java:99`, `:128`, `:162`; `mei/Helper.java:1042`, `:1061`                 |
-| TypeScript                | `src/xml/XomTypes.ts` — `stripByteOrderMark`, applied in `Builder.build`           |
+| TypeScript                | `src/xml/XomTypes.ts` — `stripByteOrderMark`, applied in `parseDocument`           |
 | Guard tests               | `tests/xml/XomTypes.test.ts` (Builder), `tests/api/bom-tolerance.test.ts` (facade) |
 | Reachable from a fixture? | No — no fixture carries a BOM; reached from the MPM format's own sample corpus     |
 
@@ -548,11 +608,9 @@ xml declaration which is only at the start of the document` — so the whole doc
 The divergence is an artefact of parsing characters where Java parses bytes; it is not a
 decision either side made about BOMs.
 
-**Where the fix goes, and why not higher up.** In `Builder.build`, which is the one choke point
-every document passes through: `XmlBase`'s constructor for `Mei`/`Msm`/`Mpm`
-(`src/xml/XmlBase.ts:56-59`), and the expression layer's two raw parses
-(`src/expression/mpmDocument.ts:52`, `src/expression/msmFacts.ts:80`) which deliberately bypass
-those classes. The obvious alternative, `src/api/parse.ts`, cannot do it:
+**Where the fix goes, and why not higher up.** In `parseDocument`, which is the one choke point
+every document passes through: `Builder.build`, which the `Mei` constructor uses, and
+`parseLaidOut` (`src/xml/layout.ts`), which `readMpm` and `readMsm` use. The obvious alternative, `src/api/parse.ts`, cannot do it:
 `parseOrThrow` receives an already-bound `() => parse(text)` closure and never sees the text, so
 normalising there would have meant changing its signature and would still have covered only the
 facade — leaving the expression engine, and any future module that follows its raw-`Builder`
@@ -603,8 +661,7 @@ not have. That is what a dangling `@staff` is supposed to produce — nothing.
 **Fixed**, by porting the method in full. The evidence standard is met in both directions: the
 complete suite (**4062 tests, 90 files**) passes unchanged, so no reference fixture moves a byte,
 and §8's sixteen-fixture equivalence suite goes green, which is the direct measurement of the
-behaviour the fix restores. Attribute append order in both branches follows Java's exactly — it
-_is_ the fixture bytes — and is commented as such at the site.
+behaviour the fix restores.
 
 ### A sharp key signature reached MIDI as no accidentals
 
@@ -612,7 +669,7 @@ _is_ the fixture bytes — and is commented as such at the site.
 | ---------- | ------------------------------------------------------------------- |
 | Item       | ground-truth regeneration approved 2026-08-21                       |
 | Java       | `pfefferniels/meico@db83c7c5`, "Fix key signature accidental count" |
-| TypeScript | `src/msm/Msm.ts`, `parseKeySignatureMap`                            |
+| TypeScript | `src/msm/midi.ts`, `keySignatures`                                  |
 
 `parseKeySignatureMap` reduces a `<keySignature>`'s `<accidental>` children to the signed count
 MIDI wants, and its thresholds were `value > 1.0` and `value < 1.0` (`Msm.java:1151,1155`).
@@ -639,102 +696,54 @@ distinct bytes, every one an `sf` byte of `0` becoming the sharp count it always
 been. All 120 reference files were regenerated and compared; the other 112 are unchanged
 (barring the two nondeterministic imprecision outputs of §4).
 
-Note that `readKeyFifths` (`src/mpm/elements/maps/ornamentInstantiation.ts`) had already declined
-to reproduce this bug — as new v3 code bound by no fixture, it counted with `> 0` from the start
-so that a trill would not be put in the wrong key. The two readings now agree rather than
+Note that the v3 key reading (`OrnamentScore.keyFifthsAt` in `src/mpm/render/ornamentScore.ts`)
+had already declined to reproduce this bug — as new v3 code bound by no fixture, it counted with
+`> 0` from the start so that a trill would not be put in the wrong key. The two readings now agree rather than
 diverging deliberately.
 
 ### `GenericMap.sort()` swapped where it must shift, so it was not a sort
 
-|            |                                                      |
-| ---------- | ---------------------------------------------------- |
-| Item       | fixed 2026-08-21, alongside the key signature repair |
-| Java       | `pfefferniels/meico@a1bdf254`, "Fix GenericMap.sort" |
-| TypeScript | `src/mpm/elements/maps/GenericMap.ts`, `sort`        |
+|            |                                                                          |
+| ---------- | ------------------------------------------------------------------------ |
+| Item       | fixed 2026-08-21, alongside the key signature repair                     |
+| Java       | `pfefferniels/meico@a1bdf254`, "Fix GenericMap.sort"                     |
+| TypeScript | none: the render holds a map's entries in index order and never re-sorts |
 
 The pass computes the leftmost index an element should move to and then **swapped** the two
 positions, where an insertion sort shifts the intervening elements right. A swap strands
 everything between the two ends, so the pass left the array unsorted and was not stable either:
 `[2,3,1]` became `[1,3,2]`, `[1,3,2,0]` became `[0,2,3,1]`, `[5,4,3,2,1]` became `[1,5,4,3,2]`.
 Java did the same (`GenericMap.java`, `Collections.swap(this.elements, i, moveToIndex)`), so it
-was inherited rather than a port defect. It got simple cases right, which is why it never looked
-broken: an arrangement with a single displaced element belonging at the end comes out sorted,
-and that is exactly the case the pre-existing unit test covered.
+was inherited rather than a port defect.
 
-**Why no output moved, and why that was expected.** The index is keyed on `@date`, the _symbolic_
-date, and that is correct: `parseData` builds every key from `@date`, every lookup on the index is
-symbolic, and `ArticulationMap` compares `getKey()` against an articulation's symbolic `@date`.
-Keying it on `@date.perf` would break every symbolic lookup in the renderer. There was no
-attribute mismatch to repair.
-
-It never fired because its one caller cannot perturb what it re-checks. `ArticulationMap`'s
-`if (mapTimingChanged) map.sort()` runs after articulating notes, and articulation writes
-`@date.perf`, `@duration.perf` and `@velocity` — never `@date`. The keys really are unchanged and
-the array really is already ordered, so the pass finds nothing to move. The call is a no-op by
-construction, here and in Java, where `ArticulationMap.java:479` is likewise the only `sort()`
-call in the entire `mpm` package.
-
-**Fixed** because the defect was reachable by any future caller that edits `@date` on elements
-already in the map and then sorts — a loaded gun rather than an active one. The regeneration
-confirmed it moves nothing: all 120 reference files are unchanged by this half of the work. The
-unit test that used to assert the unsorted result on purpose now asserts the sorted one, and
-carries the three arrangements the swap got wrong plus a stability case.
-
-**Measured before the repair, 2026-08-20, rather than only argued.** The no-op-by-construction
-reasoning above had never been checked against the corpus. Instrumenting `sort()` to compare the
-key sequence before and after itself, and running the whole of `tests/integration` and
-`tests/mpm`: **28 calls, 26 of them no-ops.** The two that reordered anything were both in
-`tests/mpm/elements/GenericMap.test.ts` — the test that edits `@date` by hand, and the test that
-pinned this very defect, which produced `100,200,300 -> 1,3,2`, a sort whose output is not
-sorted. Across every MEI fixture, every all-maps fixture and every render in the suite, `sort()`
-never once changed an order.
-
-That measurement survives the fix as a **fixture-coverage gap**, and is the reason this entry
-still matters: deleting `if (mapTimingChanged) map.sort()` outright left the entire suite green
-(2796 tests in `tests/mpm` + `tests/integration`), so the suite cannot protect this call. It
-belongs on the gap list next to `<pedal>` and `subNoteDynamics`. What the repair changes is the
-consequence of that gap — a future change that writes `@date` mid-render now gets a correctly
-ordered map instead of a scrambled one.
+**Why no output moves.** The index is keyed on `@date`, the _symbolic_ date, and its one caller
+cannot perturb what it re-checks: `ArticulationMap`'s `if (mapTimingChanged) map.sort()` runs
+after articulating notes, and articulation writes `@date.perf`, `@duration.perf` and `@velocity` —
+never `@date`. The call is a no-op by construction in Java, where `ArticulationMap.java:479` is
+the only `sort()` call in the entire `mpm` package. The port's render holds each map's entries in
+the order `GenericMap` indexes them (`indexedEntries` in `src/mpm/render/msmTables.ts`), and no
+pass writes `@date`, so it has no counterpart of the call. The regeneration from the fixed fork
+moved none of the 120 reference files.
 
 ### `Goto`'s attribute constructor dropped the last character of `target.id`
 
-|            |                                                                                  |
-| ---------- | -------------------------------------------------------------------------------- |
-| Item       | GH issue #1, fixed 2026-08-21                                                    |
-| Java       | `pfefferniels/meico`, `Goto.java:40` (was `substring(1, targetId.length() - 1)`) |
-| TypeScript | `src/msm/Goto.ts`, `fromValues`                                                  |
+|            |                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------- |
+| Item       | GH issue #1, fixed 2026-08-21                                                                           |
+| Java       | `pfefferniels/meico`, `Goto.java:40` (was `substring(1, targetId.length() - 1)`)                        |
+| TypeScript | `src/msm/record/sequencing.ts`, `resolveSequencingMaps`; `src/mei/Mei2MsmConverter.ts`, `processEnding` |
 
-`fromValues`' `#` stripping was `substring(1, length - 1)`, which drops the first character _and_
-the last, so `#marker1` became `marker`, not `marker1`. `fromElement` got it right a few lines
-away (`substring(1, length)`, equivalent to `substring(1)`), so the same class parsed the same
-value two different ways depending on which constructor was used. Java had exactly this asymmetry
-(`Goto.java:40` vs `:57`). Fixed to `substring(1)` in both, in the fork first and mirrored here per
-the procedure in this file's preamble.
+Java's parameter constructor stripped a leading `#` with `substring(1, length - 1)`, which drops
+the first character _and_ the last, so `#marker1` became `marker`, not `marker1`; its element
+constructor strips with `substring(1)` (`Goto.java:40` vs `:57`), so one class parsed one value
+two ways. The fork fixed the parameter constructor to `substring(1)`. The port has no `Goto` class:
+`resolveSequencingMaps` strips one leading `#` from a `<goto>`'s `@target.id`, as `Goto.java:57`
+does, and `processEnding` writes the `<goto>` element that meico's constructor and `toXml` write
+for its values.
 
-**Why no output moved.** Latent at the only production call site: `Mei2MsmMpmConverter.processEnding`
-(`:1098` in Java, `src/mei/Mei2MsmMpmConverter.ts:1498` here) passes an internally generated
-`endingMarker_…` id, which never starts with `#`. No fixture exercises the buggy branch, so the
-fix moves no reference byte. The round trip was lossy in principle all the same: `toElement` writes
-`target.id` with a leading `#`, so any caller feeding that value back through `fromValues` (as
-opposed to `fromElement`) lost a character — a loaded gun rather than an active one, same shape as
-the `GenericMap.sort()` entry above.
-
-### `TempoMap.getTempoDataAt` no longer scans down to `-1`
-
-|            |                                                       |
-| ---------- | ----------------------------------------------------- |
-| Item       | GH issue #4, fixed 2026-08-21                         |
-| Java       | `TempoMap.java:181` (`for (int i = …; i >= -1; --i)`) |
-| TypeScript | `src/mpm/elements/maps/TempoMap.ts`, `getTempoDataAt` |
-
-Confirmed as an isolated typo, not a convention: Java's five sibling `…DataAt` loops
-(`DynamicsMap.java:284`, `MetricalAccentuationMap.java:165`, `MovementMap.java:136`,
-`RubatoMap.java:221`, `ImprecisionMap.java:517`) all stop at `i >= 0`; `TempoMap` alone reaches one
-index further. `getTempoDataOf` (`TempoMap.java:196`) returns null unconditionally for
-`index < 0`, before touching any element data, so the extra round at `-1` can never resolve to
-usable tempo data — proven from the guard, not inferred from output. Tightened to `i >= 0` here: a
-provably dead iteration removed, not a behavior change, so no reference fixture byte moves and no
-Java-fork patch is needed for this one.
+No output moves. meico's only caller of the parameter constructor, `processEnding`
+(`Mei2MsmMpmConverter.java:1098`), passes an internally generated `endingMarker_…` id that never
+starts with `#`, so the buggy branch is not reached, and no fixture reaches it.
 
 ### `ArticulationData.xmlId` — the third and last `xml:id` misspelling
 
@@ -742,8 +751,8 @@ Java-fork patch is needed for this one.
 | ------------------------- | ------------------------------------------------------------------------- |
 | Item                      | GH issue #14, fixed 2026-08-22                                            |
 | Java                      | `ArticulationMap.java:293`, fixed in the fork at `meico@c1f3fffd`         |
-| TypeScript                | `src/mpm/elements/maps/ArticulationMap.ts`, `getArticulationDataOf`       |
-| Guard tests               | `tests/mpm/elements/ArticulationMap.test.ts`, the `xml:id` block          |
+| TypeScript                | `src/mpm/render/articulation.ts`, `readArticulationInstructions`          |
+| Guard tests               | `tests/mpm/render/articulation.test.ts`, "readArticulationInstructions"   |
 | Reachable from a fixture? | No — every fixture articulation carries `name.ref`/`noteid`/`xml:id` only |
 
 The last of the three sites `68ccd3b8` opened. `Helper.getAttribute` matches **local** names, so
@@ -775,13 +784,13 @@ asserted date and def name but not the id, and so stayed green over a round-trip
 
 ### The position-inheritance scan stopped one entry short
 
-|                           |                                                                  |
-| ------------------------- | ---------------------------------------------------------------- |
-| Item                      | GH issue #2, fixed 2026-08-25                                    |
-| Java                      | `MovementMap.java:200`, fixed in the fork at `meico@c13e7ae4`    |
-| TypeScript                | `src/mpm/elements/maps/MovementMap.ts`, `getPreviousPosition`    |
-| Guard tests               | `tests/mpm/elements/MovementMap.test.ts`, "position inheritance" |
-| Reachable from a fixture? | No — every fixture `<movement>` carries an explicit `@position`  |
+|                           |                                                                 |
+| ------------------------- | --------------------------------------------------------------- |
+| Item                      | GH issue #2, fixed 2026-08-25                                   |
+| Java                      | `MovementMap.java:200`, fixed in the fork at `meico@c13e7ae4`   |
+| TypeScript                | `src/mpm/render/movement.ts`, `inheritedPositionsOf`            |
+| Guard tests               | `tests/mpm/render/movement.test.ts`, "position inheritance"     |
+| Reachable from a fixture? | No — every fixture `<movement>` carries an explicit `@position` |
 
 `for (int j = index - 1; j > 0; --j)` where the loop means `j >= 0`, so **entry 0 was never
 examined**. A `<movement>` with no `@position` whose nearest preceding `<movement>` was the map's
@@ -805,8 +814,8 @@ test.
 `c13e7ae4` and its parent `c1f3fffd`; after UUID canonicalization the only two that differ are
 `imprecision_timing_augmented.msm` and `imprecision_timing_expressive.mid`, which two runs of the
 _same_ build also differ in (§4). The corpus does not reach the change at all: every `<movement>`
-in `movement.mpm` and `all_maps.mpm` carries an explicit `@position`, so `getPreviousPosition` is
-never called. Hence no regeneration.
+in `movement.mpm` and `all_maps.mpm` carries an explicit `@position`, so no position is ever
+inherited. Hence no regeneration.
 
 The comparison module transliterates this scan and moved with it — `inheritedPosition` in
 `src/comparison/pedalCurve.ts` now slices from 0, and `tests/comparison/pedal.test.ts` pins the
@@ -818,8 +827,8 @@ renderer's own `<position>` events at the inheriting date against it.
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Item                      | fixed 2026-11-09, on the maintainer's request                                                                      |
 | Java                      | `OrnamentationMap.java`, the v2 chord sequence: one single-note chord per note                                     |
-| TypeScript                | `src/mpm/elements/maps/unisons.ts`, called from `OrnamentationMap.apply`                                           |
-| Guard tests               | `tests/mpm/elements/OrnamentationMap.test.ts`, "unisons share a slot"; `tests/mpm/elements/maps/unisons.test.ts`   |
+| TypeScript                | `src/mpm/render/unisons.ts`, called from `applyOrnaments` (`src/mpm/render/ornaments.ts`)                          |
+| Guard tests               | `tests/mpm/render/passOne.test.ts`, "unisons share a slot"; `tests/mpm/render/unisons.test.ts`                     |
 | Reachable from a fixture? | No — no fixture has two notes of one pitch at the date of a v2 ornament, and no v2 `note.order` names a note twice |
 
 A score writes a note shared by two voices, two layers or two parts as two `<note>`s of one
@@ -869,6 +878,107 @@ yields — which a unison can only lower.
 MPM v3 note-generating ornaments are not touched: a figure is built on one principal note, and
 a unison partner of that note goes on sounding under the figure, as before.
 
+### Three MEI-converter fixes no fixture reaches
+
+|                           |                                                                                                                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | fixed 2026-12-19                                                                                                                                                                                              |
+| TypeScript                | `src/mei/Mei.ts` (`copyWithFreshIds`), `src/mei/Mei2MsmConverter.ts` (`MovementContext`)                                                                                                                      |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`: "an expansion plays a repeated section twice", "a note without @oct takes the octave.default in force", "keeps an enclosing movement whole across an mdiv nested in it" |
+| Reachable from a fixture? | No — no MEI fixture has an `<expansion>`, an `octave.default` or more than one `<mdiv>`                                                                                                                       |
+
+| Case                                         | Java                                                                                          | Before                                         | Now                                                                             |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `<expansion plist="#A #B #A">`               | `Mei.java`: the `MultipleParentException` handler copies `A` with fresh ids, refs rewritten   | `appendChild` re-parents silently: plays `B A` | plays `A B A`; the repeat is a copy with `meico_expansion_of_…` ids, as in Java |
+| a note without `@oct` under `octave.default` | `Mei2MsmMpmConverter.java` writes the miscMap entry's `@oct` and reads `@oct.default`: null   | same as Java: `MissingNodeError`               | reads `@oct`                                                                    |
+| an `<mdiv>` nested in another                | `reset()` per mdiv clears the enclosing movement's accidentals, spans, endings and note index | same as Java                                   | each movement owns its state; the enclosing one resumes intact                  |
+
+The first restores Java's behaviour; the other two fix Java bugs under the carve-out. The gate
+passes unchanged.
+
+### An onset rolled back before a tempo curve is timed under the tempo in force there
+
+|                           |                                                                                                                                                                                                                                                           |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | fixed 2026-12-22, reported from welte225.org                                                                                                                                                                                                              |
+| Java                      | `TempoMap.renderTempoToMap`: an onset is `computeDiffTiming(date.perf, ppq, td) + td.startDateMilliseconds` for the `td` whose span holds its `@date`; an end under the first `td` from there on whose span reaches it, at 100 bpm at or before its start |
+| TypeScript                | `src/mpm/render/tempo.ts`, `renderTempo` and `millisecondsAt`                                                                                                                                                                                             |
+| Guard tests               | `tests/mpm/render/tempo.test.ts`, "renderTempo, a performed date moved out of its instruction"                                                                                                                                                            |
+| Reachable from a fixture? | No — no fixture moves an onset before the start of a transition, or an end before its onset's instruction where an earlier one holds it                                                                                                                   |
+
+meico picks the tempo instruction a note is timed under by its symbolic date and evaluates it at
+its performed onset, which rubato and a tick-domain ornament have moved. A transition is a curve
+over its span's fraction, and before its start that fraction is negative: `pow` of it is NaN
+unless the curve's exponent is a whole number, as it is for `@meanTempoAt` 0.5. An end, which
+meico times under the first instruction from its onset's on whose span reaches it, is timed at 100
+bpm from tick 0 where it lies at or before that instruction's start. Consumers saw a note of a
+chord rolled back across the start of a tempo curve with a NaN onset; welte225.org reads it as
+the onset's tick, seconds off its chord and, under a fast tempo, after the note's end.
+
+    welte225.org/mpm/, exaggerated by weightedFactors(s, {}), every tempo as written or doubled
+      s = 2    ny3j1yd, rolled by ornament_50040 and rubato to 49676, before tempo_49680:
+               milliseconds.date NaN
+      s = 2.5  np0a80i (ornament_50040) and nnvjq93 (to before tempo_53640) as well
+      s = 3    n1dddcnp (ornament_50040) as well, every tempo doubled
+
+**Fixed.** An onset moved before the start of a transition, and every end, is timed under the
+first instruction read whose span ends at or after it (`millisecondsAt`), as meico chooses for an
+end, but looked up over every instruction read so far. The fix changes nothing else: on the
+Träumerei, at s = 1 and s = 2, every tempo as written and doubled, only `ny3j1yd` moves, from NaN.
+
+Everything else stays meico's. An onset dated at or before its instruction's start, before the
+first instruction or past one that does not read, is timed at 100 bpm from tick 0 wherever it
+moved: the Java reference times `all-maps-reference/ornamentation`'s `n3`, dated 0 and rolled to
+22 under a 120 bpm tempo, at 18.33 ms, and a build that times it under the 120 turns
+`all-maps-equivalence` and `midi-byte-equivalence` red on that attribute. A constant tempo is
+carried on to an onset moved out of its span either way, and a transition past its end: a note on
+a tempo change that rubato's `lateStart` delays takes the old tempo over the delay in ordinary
+scores, `bach-bwv1007-minuet2` and `vulpius-die-helle-sonn` in `tests/comparison/fixtures`, and
+the instruction holding it would move both their milliseconds and the minuet's MIDI bytes. A
+ritardando carried past its end keeps falling, so under strong exaggeration a chord rolled past it
+still comes apart: in the Träumerei, from s = 2.5 on, `n1ennzqw` and `n1wgljx2`, rolled past the
+end of `tempo_86400`, start after they end.
+Timing those onsets under the instruction that holds them would also move ordinary
+performances, which are fitted against meico's timing: 24 onsets of the Träumerei as published
+move by up to 43 ms, most of them away from the recording. espressivo departs from meico's
+rendering only where meico's output is invalid, as a NaN onset is.
+
+**Evidence — zero moved bytes.** An instrumented build recorded every date the pass times over
+the 24 reference MSM + MPM pairs. No onset left its instruction for a date before a transition's
+start, and those dated at or before it, `n3` the one an ornament moved, keep meico's 100 bpm.
+The three ends at or before an instruction's start, in `tempo_dynamics_spans`, lie past a
+`<tempo>` without `@beatLength`, where no earlier instruction holds them and the lookup keeps
+meico's 100 bpm. The gate passes unchanged, the rendered output of the comparison fixtures does
+not move, and the Java fork is not patched: no reference fixture reaches the case.
+
+### An ornament delay that reaches a note's end shifts the end
+
+|                           |                                                                                                                                                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | fixed 2026-12-22, reported from welte225.org                                                                                                                                                                     |
+| Java                      | `OrnamentationMap.renderAllNonmillisecondsModifiersToMap` and `renderMillisecondsModifiersToMap`: without `ornament.noteoff.shift`, the onset shifts by the offset and the end stays, however far the onset goes |
+| TypeScript                | `src/mpm/render/ornamentation.ts`, `ornamentNote`, `endOf` and `ornamentInMilliseconds`                                                                                                                          |
+| Guard tests               | `tests/mpm/render/ornamentation.test.ts`, "shifts the end with an onset the offset would carry to or past it"; `tests/mpm/render/milliseconds.test.ts`, the same in milliseconds                                 |
+| Reachable from a fixture? | Not from a reference or comparison fixture; four of the facade's synthetic cases move, below                                                                                                                     |
+
+Without `noteoff.shift` an ornament delays a note's onset and keeps its end, so the notes of a
+rolled chord release together. A delay as long as what is left of the note leaves a note that
+ends before it starts, which meico renders as such. An arpeggio spread wider than a short note
+reaches it: welte225.org strikes held chords again on a grid, one ornament for each, and from
+`weightedFactors(1.5, {})` on notes such as `nusg357-r1` in its piece on sixteenths ended
+before they started, the delay of 167 ticks plus rubato's 24 past the end of a note of 180.
+
+**Fixed.** Where the shifted onset would reach the end, the end shifts with it, as under
+`noteoff.shift`, so the note keeps the length it had. A delay short of the end is meico's.
+
+**Evidence.** The gate passes unchanged, and the comparison fixtures' output does not move. The
+tick-domain rule moves nothing in the facade's cases. The millisecond rule moves 14 values in
+`orn-global`, `orn-part-all`, `global-everything` and `all-part`, whose millisecond ornament
+offsets outrun notes at 720: `orn-global`'s `c`, which meico ends 17.7 ms before its onset, now
+lasts 22.3 ms. In the cases that also run imprecision, other notes move as well, because its
+draws are keyed by millisecond position; there `all-part`'s `c` still ends before it starts,
+by imprecision's own offsets.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
@@ -876,80 +986,44 @@ supply: `IMP1`, from defective imprecision input, where both sides destroy the p
 different means, and `XB1`, from any source text that is not well-formed XML, where this port
 throws and Java hands back an empty document. `TS1` was the third, and the only plain defect
 among them; §9 removed the code that produced it, so its entry below is a record of the ruling
-rather than a live divergence. The first
-three bullets come from capability gaps in the XML layer rather than from choices; the fourth is
-a choice, and is the one place where this port returns something Java's own code computes and
-then throws away.
+rather than a live divergence. The first bullet comes from a capability gap in the XML layer
+rather than from a choice; the second is benign by construction.
 
 - **The `setLocalName` family.** Java renames an element in place when parsing a foreign one
   (`GenericMap.setType`, `ImprecisionMap.setDomain`, and the `tempoDef` / `rubatoDef` /
   `articulationDef` factories). The XomTypes layer has no `setLocalName` — xmldom nodes cannot
-  be renamed in place — so a def parsed from a differently named element keeps that name and
-  serializes under it. All five sites carry a `PARITY NOTE`; none is reachable, since the
-  styles only ever feed the factories correctly named children.
-- **`RelatedResource.setType` whitespace class.** Mirrors `RelatedResource.java:110`'s
-  `replaceAll("\\s+", "")`, but JavaScript's `\s` also matches non-ASCII whitespace (NBSP,
-  U+2028, …) where Java's default `\s` is the six ASCII characters. A type containing exotic
-  whitespace would be stripped here and kept there. No fixture reaches it. (`parseJavaDouble`
-  deliberately avoids adding a second instance of this class — it trims Java's `[\x00-\x20]`
-  by character code rather than calling `String.trim`.)
-- **Global ornamentation guard.** `Performance.renderGlobalOrnamentation` tests only for null
-  where `OrnamentationMap.java:215` tests `(map == null) || map.isEmpty()`, so an _empty_ global
-  `ornamentationMap` reaches the render path here and returns early there. Benign and reasoned
-  through at the site: with no ornament entries the apply loop runs zero times, and the one
-  observable difference (an error logged when neither header is set) cannot occur for a global
-  map, because a `Global` always has a `Header`.
-- **`OrnamentationMap.getOrnamentDataOf` returns the data Java computes and discards.**
-  `OrnamentationMap.java:144-206` clamps the index, resolves the style by scanning backwards for
-  the nearest `<style>` switch, looks up the def, and fills in `name.ref`, date, `note.order`,
-  `scale` and `xml:id` — and then, at `:205`, **returns `null` unconditionally**. There is no
-  `return od;` anywhere in the method, and no Java caller exists; the whole body is dead. The
-  port (`src/mpm/elements/maps/OrnamentationMap.ts`) returns the object instead.
-
-  Reproducing "always null" would mean shipping a public method that cannot do anything, and the
-  method is genuinely useful to a consumer editing MPM — which is what the class API is for. It
-  is left as a divergence rather than promoted to §1 because there is no bug to fix on the Java
-  side: the code is unreachable there, so nothing observable in meico is wrong. **Unreachable
-  from rendering here too** — `apply()` re-reads the same data inline so that it can carry the
-  style forward across entries — so no fixture, probe or performance can see it; it is visible
-  only to a caller who invokes it. Eighteen unit tests in
-  `tests/mpm/elements/OrnamentationMap.test.ts` pin the returned shape, including the v3 fields.
-  Found by a survey of v2 ornamentation semantics as the last ornamentation divergence this
-  ledger had not recorded; recorded now.
+  be renamed in place — and the MPM record writes every element under the name it was read
+  under, so an element read under another name keeps it. None of the five sites is reachable,
+  since the styles only ever feed the factories correctly named children.
+- **Global ornamentation guard.** `distributeGlobalOrnamentation` (`src/mpm/render/perform.ts`)
+  tests only for a map where `OrnamentationMap.java:215` tests `(map == null) || map.isEmpty()`,
+  so an _empty_ global `ornamentationMap` reaches pass one here and returns early there. Benign:
+  pass one over no ornament changes no score.
 
 ### `XB1` — malformed XML throws here and yields an empty document there
 
-| Item                      | `XB1` (`src/xml`)                                                                                                       |
+|                           |                                                                                                                         |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Item                      | `XB1` (`src/xml`)                                                                                                       |
 | Java                      | `XmlBase`'s string constructor: `try { data = builder.build(xml); } catch (ParsingException e) { print; data = null; }` |
-| TypeScript                | `src/xml/XmlBase.ts` `parseXmlString`, and `Builder.build` in `src/xml/XomTypes.ts`                                     |
-| Guard tests               | `tests/xml/XmlBase.test.ts` — "malformed XML throws, and only a `<parsererror>` yields an empty document"               |
+| TypeScript                | the `Mei` constructor, `readMpm`, and `Builder.build` in `src/xml/XomTypes.ts`                                          |
+| Guard tests               | `tests/mei/Mei.test.ts`, "construction"; `tests/mpm/record/xml.test.ts`, "refuses a text that is not well-formed XML"   |
 | Reachable from a fixture? | No fixture is malformed. Reachable from any caller who hands a document type text that is not well-formed XML           |
 
-**The catch arm and the rethrow arm have swapped roles, and both halves were measured.**
-Java's XOM `Builder` throws `ParsingException` for malformed XML, `XmlBase` catches it, and
-the caller gets a document whose `isEmpty()` is true. This port's `Builder.build` also throws
-`ParsingException` — twice, for a `parsererror` node and for a missing root element — but
-under `@xmldom/xmldom` neither throw is reached for malformed input: `DOMParser.parseFromString`
-raises **its own** `ParseError` first. Probed across seven categories (plain text, empty source,
-comment-only, two roots, invalid element name, undeclared prefix, unterminated CDATA); all seven
-throw out of the constructor, where Java answers all seven with an empty document.
+Java's XOM `Builder` throws `ParsingException` for malformed XML, `XmlBase` catches it, and the
+caller gets a document whose `isEmpty()` is true. Here no document type catches, so none is
+ever empty. Under `@xmldom/xmldom`, `DOMParser.parseFromString` raises its own `ParseError`
+before `Builder.build` can throw `ParsingException`; probed across seven categories (plain text,
+empty source, comment-only, two roots, invalid element name, undeclared prefix, unterminated
+CDATA), all seven throw out of the constructor.
 
-The `parsererror` probe is browser-`DOMParser` semantics — a browser signals a parse failure by
-_returning_ a document containing that element — so under xmldom it fires only as a **false
-positive**: a perfectly well-formed document containing an element named `parsererror`, at any
-depth and in any namespace, is reported as a failed parse. That is the one and only way a `Mei`,
-`Msm` or `Mpm` can leave a constructor with `isEmpty()` true, and four tests in
-`tests/mei/Mei.test.ts` now use it instead of forging the state with `Object.create`.
+`Builder.build`'s `parsererror` probe is browser-`DOMParser` semantics, so under xmldom it fires
+only as a false positive: a well-formed document containing an element named `parsererror`
+throws `ParsingException`. No MEI, MSM or MPM schema has such an element.
 
-Frozen deliberately. The throwing behaviour is the one `src/api/parse.ts` is built on — its
-`parseOrThrow` exists precisely because "a fatal parser error escapes as `@xmldom/xmldom`'s
-`ParseError`" — so restoring Java's silent-empty-document would change the facade's contract,
-not just an internal. The `parsererror` false positive cannot bite a real document: no MEI, MSM
-or MPM schema has such an element. What is worth correcting is the _comment_ in
-`src/api/pipeline.ts`'s `checkParsed`, which states the Java behaviour ("`XmlBase` swallows the
-`ParsingException` and leaves `data` null") as though it were this port's; that file is outside
-the audit that found this.
+Frozen deliberately: `src/api/parse.ts`'s `parseOrThrow` turns every parser throw into the
+facade's `ParseError`, so restoring Java's silent empty document would change the facade's
+contract.
 
 ### `TS1` — the work-level tempo's style switch is written even with no style to point at
 
@@ -1010,7 +1084,8 @@ throw and make this port emit `NaN`. Both outcomes destroy the performance; neit
 
 - For `brownianNoise` and `compensatingTriangle` it holds the walk's current value.
   `ImprecisionMap` seeds it through `doHandover` and calls `setSeed` **afterwards**
-  (`ImprecisionMap.java:601-620`, ported at `ImprecisionMap.ts:319-354`), so the next draw
+  (`ImprecisionMap.java:601-620`, ported as `handoverValue` and `applyHandover` in
+  `src/mpm/render/imprecision.ts`), so the next draw
   reads the last element of an empty list. Java's `ArrayList.get(-1)` throws
   `IndexOutOfBoundsException`; JavaScript's `series[-1]` is `undefined`, and
   `undefined + step` is `NaN`.
@@ -1047,35 +1122,19 @@ uncorrelated three and the unseeded control stay green.
 
 ---
 
-### Numbers are written `720`, not `720.0` — accepted, not a defect
+### `MEI1` — the conversion leaves the MEI as it was
 
-Java's `Double.toString` keeps the fractional zero on a whole number; JavaScript's
-`String(number)` does not. Every numeric attribute this port writes therefore differs from the
-reference by a trailing `.0` — **1488 occurrences** across the reference corpus, concentrated
-in `@date` (397), `@midi.pitch` (242), `@duration` (238), `@octave` (227) and `@accidentals`
-(227).
+|            |                                                                                                |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| Java       | `Mei2MsmMpmConverter.java` preprocesses the caller's `Mei` and restores it only with `cleanup` |
+| TypeScript | `convertMei` in `src/mei/Mei2MsmConverter.ts` converts a private copy                          |
+| Guard test | `tests/mei/Mei2MsmConverter.test.ts`, "the MEI it converts is left as it was"                  |
 
-**This is a deliberate, permanent divergence, decided by the repository owner (2026-08-20).**
-The two spellings parse to the same double, nothing downstream distinguishes them, and the
-shorter form is the better one. A Java-double formatter at every numeric write was considered
-and rejected: it would add a formatting layer to the whole output path to reproduce a
-difference nobody wants.
-
-`tests/integration/cross-validation.test.ts` keeps one normaliser for it. That normaliser is
-therefore _not_ the blind-spot kind — it forgives a difference that has been examined and
-accepted, which is exactly what a normaliser is for. Removing it reds 24 of that suite's 48
-tests, and should not be removed.
-
-**One latent case this does not cover, recorded because no fixture reaches it.** Java switches
-`Double.toString` to scientific notation at `>= 1e7` (and `< 1e-3`), where JavaScript does not
-until `1e21`. So a `date` of 12345678 would be `1.2345678E7` in Java and `12345678` here — a
-difference the `="N.0"` normaliser does not match, which would surface as a red test rather
-than as silent drift. At 720 ppq that threshold is about **3472 bars of 4/4**, so it is
-reachable by a long score even though the corpus tops out at `date="23040"`. If it ever fires,
-this entry is the explanation; the fix would be to accept the JavaScript spelling there too and
-widen the normaliser.
-
----
+Java rewrites the input (`copyof`, `rend`, `expansion`, a fresh `mdiv/@xml:id`, missing `@oct`)
+and keeps the rewrite when `cleanup` is off. Here the input is never touched, and `cleanup` has
+one meaning: strip the working attributes from the MSM. The walk's clocks are typed values,
+not attributes, so an uncleaned MSM carries no `currentDate`. The cleaned MSM, the only one the
+byte gate compares, is unchanged.
 
 ## 3. Bug-for-bug preservations
 
@@ -1085,7 +1144,7 @@ costs nothing. Several are pinned by unit tests that assert the wrong-looking va
 
 ### Articulation duration modifiers overwrite, they do not compose
 
-`src/mpm/elements/maps/data/articulation.ts:138-178`. `duration` is read **once**, up front,
+`articulateBy` in `src/mpm/render/articulation.ts`. `duration` is read **once**, up front,
 and every branch computes from that original value rather than from what the previous branch
 wrote — so `absoluteDuration`, `relativeDuration` and `absoluteDurationChange` do not compose;
 the last one to fire simply overwrites.
@@ -1097,25 +1156,6 @@ It survived the `TD1` divergence intact (the
 guard tests the hoisted local, and the attribute is deliberately not re-read) and a unit test
 pins it: `relativeDuration=0.5` plus `absoluteDurationChange=-70` on `duration.perf=200` yields
 **130**, computed from the original 200, not from the 100 that `relativeDuration` just wrote.
-
-### A `…Styles` collection can be indexed and then not found again
-
-`src/mpm/elements/Header.ts`. `Header.parseData` discovers style-type collections by **local
-name in any namespace** — `descendantElements(…, e => e.getLocalName().includes('Styles'))` —
-which is what lets a vendor-specific or future style type be read at all. But `addStyleDef` and
-`removeStyleDef` reach for the collection again with a namespace-**exact**
-`getFirstChildElement(type, MPM_NAMESPACE)`. A `<header>` carrying, say, a foreign-namespace
-`<tempoStyles>` therefore gets `tempoStyles` into the index while that lookup answers null for
-it, and both writers abort.
-
-`Header.java:141,163` dereference the same lookup unguarded, so the reference does the same
-thing with a NullPointerException. Not repaired here: making the lookup match on local name
-would change **which element a def is written into** for any document with two same-named
-collections in different namespaces, and the exact lookup is deliberate — the comment that used
-to sit at the call site said so. The two `!`s that spelled it are gone; the throw is now a
-`MissingNodeError` naming the missing collection, and `tests/mpm/elements/Header.test.ts`
-builds such a header and pins both aborts, so neither half can be "tidied" into agreement with
-the other by accident.
 
 ### `attribute()` matched qualified names — and the divergence was Java's bug, not ours
 
@@ -1145,7 +1185,7 @@ third lookup while leaving `attribute()` itself faithful to XOM. **24 `_raw.mid`
 regenerated** from the fixed fork; the change is confined to text-event payloads, with event
 counts identical (`simple_notes_raw.mid` 177 → 193 bytes, eight `FF 01 00` becoming `n1`…`n8`).
 No `.msm` reference moved, because no fixture's asynchrony instruction has an id to record —
-`tests/mpm/elements/AsynchronyMap.test.ts` pins that case instead.
+`tests/mpm/render/asynchrony.test.ts` pins that case instead.
 
 `imprecision_timing_augmented.msm` and `imprecision_timing_expressive.mid` were deliberately **not**
 replaced: those two are nondeterministic in Java itself, so a diff there is expected and carries no
@@ -1156,9 +1196,10 @@ matching read here, closing #14. It was left standing on the expectation of a la
 measured, it moved **zero reference bytes**. §1 has the entry.
 
 `OrnamentationMap.java:200` has the identical misspelling upstream, but the port does not
-reproduce it: `OrnamentationMap.ts`'s two `OrnamentData.xmlId` reads both ask `attribute('id',
-xml)`, not `'xml:id'`, and so resolve correctly through `attribute()`'s third lookup (pinned by
-`tests/mpm/elements/OrnamentationMap.test.ts`, "should parse the xml:id from XML"). That's a
+reproduce it: an ornament's `xmlId` is its record's `id` field, `xml:id` found as `attribute()`'s
+third lookup finds it (`ornamentOf` in `src/mpm/render/ornaments.ts`; pinned by
+`tests/mpm/render/ornamentInstantiation.test.ts`, "a global ornamentation map", where each
+generated note's `ornament.ref` is its ornament's `xml:id`). That's a
 deliberate divergence from the Java fork, predating #14 — MPM v3's `ornament.ref` /
 `ornament.anchor` provenance depends on reading a real id — not an unfixed carryover.
 
@@ -1228,7 +1269,7 @@ criterion**.
 **What replaces it.** Every number this feature produces is derived by hand from the
 specification before it is asserted, and the derivation is written above the assertion — the
 arithmetic in `tests/integration/ornamentation-v3.test.ts` and
-`tests/mpm/elements/maps/ornamentInstantiation.test.ts` is the readable part of this section's
+`tests/mpm/render/ornamentInstantiation.test.ts` is the readable part of this section's
 claim. The v3 inputs live in their own directory, `tests/integration/fixtures-v3/` (nine
 hand-authored MSM + MPM pairs), kept apart from the Java-generated ground truth in
 `tests/integration/fixtures/`, which the whole feature leaves untouched.
@@ -1275,8 +1316,8 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   name, and the transformer phase indexes only `note` and `rest`, so every lookup returns null,
   both transformers are skipped, and the generated elements never reach MIDI export either —
   a seven-note cluster stacked on one instant, silent. `note` is also now accepted by
-  `Mpm.isInNamespace`, which was already a deliberate superset of Java's vocabulary (§1).
-  _Pinned:_ `tests/mpm/elements/maps/data/OrnamentNote.test.ts`, `tests/mpm/Mpm.test.ts`.
+  `isMpmElementName`, which was already a deliberate superset of Java's vocabulary (§1).
+  _Pinned:_ `tests/mpm/record/ornament.test.ts`, "poolOf"; `tests/mpm/names.test.ts`.
 - **D3 — unit suffixes are parsed, and a suffix-less value still reads.** This is the reference's
   worst defect, and it is worth stating at full strength: `frameLength="80%"` — the spec's own
   spelling — reaches a bare `Double.parseDouble`, whose `NumberFormatException` propagates out of
@@ -1288,8 +1329,8 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   with three documented leniencies for the corpus the schematron rejects: a suffix-less value
   takes the legacy `time.unit` if the element still carries one and ticks otherwise, and
   `frame.start` is accepted as the old name of `frame.offset`. Reading is lenient, writing is
-  canonical v3. _Pinned:_ `tests/mpm/elements/styles/defs/TemporalValue.test.ts`,
-  `tests/mpm/elements/styles/defs/OrnamentDef.test.ts`, and end to end on
+  canonical v3. _Pinned:_ `tests/mpm/read/temporalGrammar.test.ts`,
+  `tests/mpm/record/ornament.test.ts`, and end to end on
   `fixtures-v3/legacy-timeunit`.
 - **D4 — `%` resolves against the principal note's TICK duration**, where the reference uses its
   millisecond duration. Three reasons, in the order they carry weight: the ODD's pipeline
@@ -1307,13 +1348,13 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   already fixed by then. One millisecond marker is new (`ornament.milliseconds.fromend.offset`,
   for an end-aligned millisecond frame whose anchor does not exist before the tempo pass); it
   lands in both copies of the duplicated millisecond pass, and three tests compare the two copies
-  token for token so they cannot drift. _Pinned:_ `tests/mpm/elements/maps/ornamentInstantiation.test.ts`,
+  token for token so they cannot drift. _Pinned:_ `tests/mpm/render/ornamentInstantiation.test.ts`,
   `fixtures-v3/atend-ms`.
 - **D9 — `repetitions` plays every group `r + 1` times.** The reference reuses its
   fill-the-frame loop with a note budget and charges the non-repeated slots against it, so
   `#a |: #b #c :| #d` with `repetitions="2"` gives six slots where the spec's own wording ("three
   times … so it is played four times") gives eight. Multiple repeat groups each expand; the
-  reference supports one. _Pinned:_ `tests/mpm/elements/maps/data/ornamentExpansion.test.ts`.
+  reference supports one. _Pinned:_ `tests/mpm/data/ornamentExpansion.test.ts`.
 - **D9 — dedup never reaches inside a chord.** Consecutive duplicate pitches are dropped (unless
   the whole sequence is one pitch, which preserves tremolos), but the reference's "last note"
   cursor persists across `[` and `]`, so it mutilates chords. Ours treats a chord as one slot
@@ -1333,10 +1374,11 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   `> 1.0`, which counted no sharp at all, would have put a trill in the wrong key. That bug has
   since been fixed at the source and in the port (§1), so the two readings now agree rather than
   diverging deliberately.
-- **D12 — serialization is generation-preserving**, and the two writer divergences below follow
-  from it. A document parsed as v2 (or built through the v2 API) serializes exactly as it does
-  today — that is what keeps the all-maps fixtures byte-green — while anything v3 serializes
-  canonically.
+- **D12 — serialization says what the record says**, and the two writer divergences below are
+  how a new `<ornament>` is written (`ORNAMENT_TABLE`). A document read is written through its
+  layout, each field under the name it was read under: a v2 document stays v2 and a v3 one v3,
+  its aliases (`frame.start`) and a legacy `@time.unit` included — that is what keeps the
+  all-maps fixtures byte-green. Nothing is converted to canonical v3 on the way out.
   - **`scale` is always written.** The reference omits it at `1.0`, but the attribute's schema
     default is `0.0`, which multiplies every dynamics gradient to nothing — so its omission is a
     round-trip bug that silently deletes the gradient it just wrote.
@@ -1366,7 +1408,7 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
 
 - **An ornament over score notes is spread in place, in whichever generation its def is
   written.** Only a note pool, `repetitions` or the `note.order` grouping syntax makes an
-  ornament generate notes (`generatesNotes`). A `noteid` alone does not: it names the principal,
+  ornament generate notes (`generatesNotesOf`). A `noteid` alone does not: it names the principal,
   as in the guidelines' own arpeggio (`<ornament noteid="#n96" … note.order="#n96 #n97 #n98"/>`).
   Such an ornament runs through the v2 engine, and a v3 `temporalSpread` is first resolved
   against its principal, the `noteid` note or else the first note of the sequence: `%` against
@@ -1405,6 +1447,18 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   structural: carving reports whether the principal survived, and the id assignment is the
   exclusive branch of that answer. _Pinned at both levels_, and in both directions:
   `ornamentInstantiation.test.ts` and `ornamentation-v3.test.ts`.
+- **A generated note is its principal, less what makes it that note.** It is written as a copy
+  of its principal's element, so it carries every attribute of the principal the record does not
+  model, such as `@staff`, and every field but these: the identity (`id`, `xml:id`), the dates
+  and durations, symbolic, performed (`.perf`) and in milliseconds, `midi.pitch`, the spelling
+  (`pitchname`, `accidentals`, `octave`: a note a third above its principal is not spelled as it),
+  and the `ornament.*` markers an earlier ornament left on the principal, `ornament.dynamics`
+  aside (below). It has no children. Each name it does not inherit is a field of the record, so
+  the copy cannot carry one past `NOT_INHERITED` (`src/mpm/render/ornamentInstantiation.ts`),
+  even from a principal read back from an augmented MSM. What the copy carries that no field
+  finds, an `xml:date.end` and text, is in §14. _Pinned:_ `ornamentation-v3.test.ts`, "a
+  generated note is its principal, less what makes it that note": red where a generated note
+  keeps the spelling or `ornament.carved`, through the list or through the copy.
 - **A generated note keeps the dynamics a v2 ornament gave its principal.** The renderer copies
   the principal and strips every `ornament.*` marker an earlier ornament left on it, because the
   timing ones would place the figure twice. `ornament.dynamics` was stripped with them, and it is
@@ -1440,17 +1494,10 @@ pinned by tests. They are divergences from an unreviewed pull request, not from 
   on, and comparing every surviving score note's pitch, date, duration, velocity and millisecond
   times between the two runs, finds **nine altered notes, all nine reporting `ornamented: true`
   with a ref, and no altered-but-unmarked note anywhere**.
-- **Attribute order on a generated note is fixed here, not inherited.** Nothing in Java writes
-  these elements, so nothing binds the order; it is `date`, `midi.pitch`, `duration`, the
-  performance attributes, then the provenance family last. One visible consequence: a generated
-  note's `xml:id` sits where the principal's copy had it — after inherited attributes such as
-  `velocity` — while a hand-authored MSM note carries it first. No fixture and no schema cares,
-  and the alternative (rebuilding the attribute list) would reorder attributes the copy is meant
-  to preserve.
 - **Numbers are written the way this port writes every number.** `String(x)` gives `"0ticks"` and
   `"50%"` where Java's `Double.toString` would give `"0.0ticks"` and `"50.0%"`. Both satisfy the
-  schematron. This is the port-wide textual divergence recorded above, applied consistently
-  rather than specially.
+  schematron. This is the port-wide divergence recorded at the head of this file, applied
+  consistently rather than specially.
 
 ### 6.4 The provenance attributes
 
@@ -1536,8 +1583,8 @@ question asked twice.
   signs are ever _written into the MPM_.
 - **`PerformOptions.expandOrnaments`** (default `true`) decides whether the v3 ornaments already
   in an MPM _generate their notes_ during rendering. With it off, the ornaments stay in the
-  document — a consumer still reads them — and the score performs without them; no
-  `note.order.perf` is written either, so nothing records an expansion that did not happen.
+  document — a consumer still reads them — and the score performs without them, so no
+  provenance attribute records an expansion that did not happen.
 
 Neither flag touches MPM **v2** ornaments. A v2 ornament generates no notes in the first place —
 it shifts and shades notes the score already has — so there is nothing to suppress, and those
@@ -1562,7 +1609,7 @@ have stored, so it belongs in a release note rather than in a patch.
 
 ### 6.8 `parseJavaDouble` in v3 parse code, and the one exemption
 
-§1's `P1` entry replaced `parseFloat` with `parseJavaDouble` in the five def classes, because
+§1's `P1` entry replaced `parseFloat` with `parseJavaDouble` in the readers of the five definitions, because
 `parseFloat` and `Double.parseDouble` disagree about _failure_. New v3 parse code follows the same
 rule — the D16 ruling — with one
 deliberate exemption:
@@ -1587,8 +1634,7 @@ deliberate exemption:
   them, and then rejected by this port's own finiteness check — a pitch or a repeat count must be
   a number a note can be played at. A rejected pool note is logged and skipped (never thrown, per
   the v3 error policy); a rejected `repetitions` falls back to the schema default `0` with a log.
-  _Pinned:_ `tests/mpm/elements/maps/data/OrnamentNote.test.ts`,
-  `tests/mpm/elements/OrnamentationMap.test.ts`.
+  _Pinned:_ `tests/mpm/record/ornament.test.ts`, "repetitionsOf" and "poolOf".
 
 The MSM attribute reads inside the renderer stay on `parseFloat`, which is what every other
 renderer in this port uses for MSM note attributes; `P1`'s closing note lists that family as open
@@ -1774,9 +1820,7 @@ it when the method returns. The port **returns** that table instead, widened to 
 well: one `Map<string, StaffProvenance>` per `mdiv`, in `getAllMdivs()` order.
 
 This changes no XML, no fixture byte and no behaviour; it stops discarding something already
-computed. The same shape of divergence is already in §2 (`OrnamentationMap.getOrnamentDataOf`
-returns the data Java computes and then unconditionally discards), and the justification is
-stronger here, because §8.3's numbering is **lossy**: `111` alone cannot tell you whether it came
+computed, and something a consumer needs, because §8.3's numbering is **lossy**: `111` alone cannot tell you whether it came
 from staff 1 / layer 11 or staff 11 / layer 1, so without the table a consumer cannot map an MSM
 part back to the voice it represents. Requested by a downstream consumer whose schema codes part
 numbers as small integers with "part 1 = top voice", for which the concatenated numbers are
@@ -1795,9 +1839,9 @@ types `staff/@n` and `layer/@n` as `data.INT` (`att.nInteger`), so a conforming 
 reach it. The port sorts such entries last instead of throwing: strictly more useful than a crash,
 and unobservable on any schema-valid input.
 
-### 8.6 `XmlBase.fixDuplicateIds`
+### 8.6 `fixDuplicateIds`
 
-`layersToStaffs` ends by calling it, because the `staffDef` copies carry the originals' `xml:id`s.
+`layersToStaffs` ends by calling it (a module function in `src/mei/Mei.ts`), because the `staffDef` copies carry the originals' `xml:id`s.
 It is a straight port of `XmlBase.java:448` — first occurrence keeps its id, every later one is
 reassigned `meico_<uuid>` — and that asymmetry is what keeps the original's references valid while
 the copies move. It draws a UUID per duplicate and so is not idempotent in the ids it produces,
@@ -1903,7 +1947,7 @@ versions on npm do not carry the half.
 The reference skips a grace `chord` whole (`Mei2MsmMpmConverter.java:243`) and a `graceGrp`
 whole, by having no case for it, and the port does the same: MSM has no place for a note
 that takes no time, and a performance is not derived from the score (§9). What changed is that the
-port now **keeps a record of what it skipped**. `Mei2MsmConverter.getGraceGroups()` and the
+port now **keeps a record of what it skipped**. `convertMei(...)[i].graces` and the
 facade's `MovementDocuments.graces` report, per movement, one entry per `graceGrp` or grace
 `chord`: each note's pitch and spelling, the MSM note the group leads to, its date, and whether
 the group's last note is tied into it. That is what an MPM v3 `<ornament>` needs to play the
@@ -1948,3 +1992,293 @@ into, else the one nearest in pitch to the group's last note, the higher of two 
 chords outside a `graceGrp` that lead to the same note merge into one group. The date is the
 principal's, written back onto its MEI element by `processNote`; with no principal it is the
 converter's clock at the group.
+
+## 11. Expression and comparison readers agree with the renderer
+
+The expression transform's estimates and the comparison each read an MPM document without
+rendering it, and each had readings of its own for facts the renderer also reads. Those readings
+now follow one set of rules, and the renderer is the truth: where a reader disagreed with it, the
+reader changed. The renderer, the comparison and the expression transform all read records, and
+read an ornament through `src/mpm/record/ornament.ts` and a part through `src/mpm/record/view.ts`,
+the one statement of each rule; the rules over values and texts they apply are the read layer's
+(`src/mpm/read/`). The renderer's own bytes do not move — the gate is unchanged, and it goes red
+when the shared reader is broken, so the renderer really reads through it. None of the inputs
+below occurs in a reference fixture; each is pinned by a test that fails on the reader it
+replaced.
+
+The frame of a `<temporalSpread>` is read by the record's `frameOf` (as written) and
+`performedFrameOf` (as performed), the transformer an `<ornamentDef>` performs by
+`performedSpreadOf` and `performedGradientOf`. A v3
+offset is used only on its frame's clock (`v3OffsetOnFrameClock`, which `resolveFrame` decides
+by): milliseconds for a millisecond `frameLength`, ticks for a tick or `%` one. The renderer
+drops an offset off that clock to 0; the comparison reads it as 0 (`PerformedSpread.startDomain`
+carries the domain a used offset is in), and the expression estimates leave it out
+(`usedFrameBounds`).
+
+| Input                                                     | Reader               | Reading before                                    | Reading now (the renderer's)                                                               |
+| --------------------------------------------------------- | -------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| an `<ornamentDef>` with two `<temporalSpread>` children   | comparison           | the first child is priced                         | the last child, the one `OrnamentDef.parseData` keeps                                      |
+| the same                                                  | expression estimates | every child is counted for `ornamentSpreadCliffs` | the last child alone                                                                       |
+| an `<ornamentDef>` with two `<dynamicsGradient>` children | comparison           | the first child is priced                         | the last child                                                                             |
+| an `<ornamentDef>` with two `<temporalSpread>` children   | expression transform | both are scaled, and counted transformed          | the last; the first is left as found and counted inert, with a `transformer-shadowed` note |
+| an `<ornamentDef>` with two `<dynamicsGradient>` children | expression transform | both are scaled                                   | the last, likewise                                                                         |
+| a v2 `frameLength="-Infinity"`                            | comparison           | `⊥` (`renderer-error`)                            | a frame of length 0, a rigid shift by `@frame.start`                                       |
+| a v2 spread with `time.unit="relative"`                   | expression estimates | each bound measured as a percentage of the note   | ticks: v2 knows only `milliseconds` and ticks                                              |
+| a negative `frameLength`                                  | expression estimates | its magnitude is measured                         | it is clamped to 0 first, and reaches nowhere                                              |
+| `frame.offset="100ms" frameLength="360ticks"`             | comparison           | a start of 100, priced as 100 ticks               | a start of 0: the offset is off the frame's clock                                          |
+| `frame.offset="100ticks" frameLength="200ms"`             | comparison           | a start of 100 ticks priced as 100 ms             | a start of 0                                                                               |
+| `frame.offset="5000ms" frameLength="10ticks"`             | expression estimates | the offset needs a millisecond note length        | the offset reaches nowhere; the length is measured                                         |
+| `frame.offset="100ticks" frameLength="50%"`               | comparison           | a start of 100 priced as a percentage             | a start of 100 ticks, priced in quarters                                                   |
+| the same, on a one-note pool                              | comparison           | one shift of 150 percent                          | a 100-tick start and a 50% length, kept apart                                              |
+| `frame.offset="10%"` against `"72ticks"`, both on `50%`   | comparison           | 10 against 72 on one scale                        | incomparable: only the principal relates the two                                           |
+
+_Pinned:_ `tests/comparison/ornamentation.test.ts` ("the transformer a def performs, and its
+frame, read as the renderer reads them"; "a v3 frame offset, used or dropped as the renderer
+resolves it"), `tests/api/expression-facade.test.ts` ("measures the frame the renderer
+performs"; "plans the `<ornamentDef>` child the renderer performs, and leaves the rest"), and rule
+by rule in `tests/mpm/record/ornament.test.ts`.
+
+An MSM part finds the MPM part that performs it through `correspondingPart`, on both sides'
+identities as `partIdentity` and the record's `partIdentityOf` read them (`parseInt` of `@number`,
+`@name` with absent read as `''`), among the parts `isRenderablePart` admits. That predicate reads
+the part's attributes
+alone, and is exact for a parsed document: meico's `Part` also refuses a part whose `<dated>`
+fails to parse, but its `Dated` and `Header` read every map and styleDef on its own, so no parsed
+document reaches that refusal. Each row below is an MSM part whose map governs
+differently under the reading before.
+
+| Input                                                             | Reader                 | Reading before                              | Reading now (the renderer's)                |
+| ----------------------------------------------------------------- | ---------------------- | ------------------------------------------- | ------------------------------------------- |
+| MSM `number="1.5"` against MPM part 1                             | comparison, expression | 1.5 matches no part: the global maps govern | 1, MPM part 1                               |
+| MSM `number="1e2"` against MPM parts 1 and 100                    | comparison, expression | 100, MPM part 100                           | 1, MPM part 1                               |
+| MSM `number="0x10"` against MPM parts 0 and 16                    | comparison, expression | 0, MPM part 0                               | 16, MPM part 16                             |
+| MPM `number="2.9"` against MSM part 2                             | expression             | 2.9 matches no part                         | 2, a match                                  |
+| MPM `number="0x10"` against MSM part 16                           | expression             | 0 matches no part                           | 16, a match                                 |
+| an MPM part without `@midi.channel`, before a renderable one      | expression             | the refused part is matched                 | the renderable part                         |
+| an MSM part with no `@name` and no usable `@number`, or `name=""` | comparison, expression | no match: the global maps govern            | the first MPM part with no or empty `@name` |
+
+_Pinned:_ `tests/mpm/read/parts.test.ts` against the renderer, hostile `<header>` and `<dated>` children included, and per consumer in `tests/comparison/compare.test.ts` ("a score part is compared
+in the MPM part the renderer performs it with") and `tests/api/expression-facade.test.ts`, over
+the cases of `tests/support/partCorrespondence.ts`.
+
+An `<ornament>`'s note pool and `@repetitions` are read by the record's `poolOf` and
+`repetitionsOf`, the latter by `parseOrnamentRepetitions` (`src/mpm/read/ornamentPool.ts`), for the
+renderer and the comparison alike. The comparison's v3-shape gate is the renderer's own,
+`generatesNotesOf`, which asks whether a usable pool note is left.
+
+| Input                                                                                 | Reader     | Reading before                               | Reading now (the renderer's)                     |
+| ------------------------------------------------------------------------------------- | ---------- | -------------------------------------------- | ------------------------------------------------ |
+| a pool of only unusable `<note>`s (no `xml:id`, or a pitch `parseJavaDouble` refuses) | comparison | v3-shaped, and skipped without `@note.order` | v2-shaped: the def's gradient and spread perform |
+| `repetitions="2abc"`                                                                  | comparison | 2                                            | 0, with a `repetitions-unusable` note            |
+| `repetitions="0x10"`                                                                  | comparison | 0, without a note                            | 0, with a `repetitions-unusable` note            |
+
+_Pinned:_ `tests/comparison/ornamentation.test.ts` ("the pool and the repeat count, read by the
+renderer's own reader"), `tests/mpm/record/ornament.test.ts` and
+`tests/mpm/read/ornamentPool.test.ts`.
+
+An `<ornament>`'s `@scale` and `@note.order`, a `<dynamicsGradient>`'s endpoints and a
+`<temporalSpread>`'s `@intensity` are read by the record's `ornamentScaleOf`, `noteOrderTextOf`
+(listed by `noteOrderList` in `src/mpm/read/ornament.ts`), `gradientEndpointsOf` and
+`spreadIntensityOf`, which `OrnamentationMap`, `DynamicsGradient` and `TemporalSpread` read
+through too. Whether a value
+the renderer reads as NaN or infinite poisons a note depends on the pool, so the comparison
+decides `⊥` with the renderer's arithmetic: a lone chord gets `to·scale` and the frame's far end
+alone, several chords get `scale·(to−from)/(n−1)·k + from·scale` and onsets at
+`(i/(n−1))^intensity` of the frame.
+
+| Input                                                  | Reader     | Reading before                                      | Reading now (the renderer's)                  |
+| ------------------------------------------------------ | ---------- | --------------------------------------------------- | --------------------------------------------- |
+| `note.order="#n1 #n3"` against `note.order="n1 n3"`    | comparison | two pools: a `note-order-ids` finding, no composing | one pool                                      |
+| `note.order="n1 n1"`                                   | comparison | a pool of up to 2: both endpoints priced            | a pool of 1: `transition.to` alone            |
+| `note.order=""` or `note.order="#"`                    | comparison | no list: every note at the date                     | a list naming the id `""`, a pool of up to 1  |
+| `x:note.order="n1"`, in a foreign namespace            | comparison | absent: every note at the date                      | the list `n1`                                 |
+| `transition.from="abc"` or `"Infinity"`, one-note pool | comparison | `⊥` (`renderer-error`)                              | `transition.to·scale`                         |
+| `intensity="abc"`, one-note pool                       | comparison | `⊥`                                                 | inert: a lone chord never reads it            |
+| `intensity="Infinity"`                                 | comparison | `⊥`                                                 | every chord but the last at the frame's start |
+| `intensity="-1"` over more than one chord              | comparison | an exponent of −1                                   | `⊥`: the first onset is infinite              |
+
+_Pinned:_ `tests/comparison/ornamentation.test.ts` ("@scale, the gradient, @intensity and
+@note.order, read as the renderer reads them"), `tests/mpm/record/ornament.test.ts` and
+`tests/mpm/read/ornament.test.ts`.
+
+Still read differently: the expression transform scales a v3 offset the renderer drops
+together with its length, since the frame is one atomic pair and the offset is used again once
+the length is on its clock; and `ornamentScales` counts a non-finite `@scale` as 0, so the
+`ornamentDynamics` plan reports the gradient dead where the renderer writes a NaN or infinite
+velocity onto the pool.
+
+---
+
+## 12. The renderer reads the MPM record
+
+The render reads the performance's record (`perform` in `src/mpm/render/perform.ts`), the reading
+the comparison and the expression transform take: each scope reads the record of every map it
+renders under once, through the readers of `src/mpm/render/`, and pass one of ornamentation
+performs each ornament's definition as `ornamentDefinitionOf` reads it. The facade reads the MPM
+text once with `readMpm`. The record holds a number by its value and not its spelling, and
+finds an attribute by meico's namespace priority (no namespace, then the element's own, then
+XML's; `src/xml/attributeLookup.ts`). Where an element reader read the text, the renderer now reads what the record holds. No
+reference fixture holds an input below, and the gate is unchanged; each row is pinned by a test
+that fails on the element readers.
+
+| Input                                                                                               | Reading before                       | Reading now                                                                        |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `bpm="120.0"` under a style holding `<tempoDef name="120.0">`; likewise `@volume`, `@transition.to` | that definition                      | the number 120: a level that reads as a number names the definition `"120"`        |
+| `bpm="120.0"` under a style holding `<tempoDef name="120">`                                         | the number 120                       | that definition                                                                    |
+| a `distribution.*` with `x:limit.lower`, `x` bound to a foreign namespace                           | read as `@limit.lower`               | absent                                                                             |
+| `seed="1e3"` on a `distribution.*`                                                                  | seed 1, as `parseInt` reads the text | seed 1000, the number's value                                                      |
+| the articulation whose date its referee note does not share, quoted in the diagnostic               | the element as written               | the record: each number as `String` spells it, the attributes in table order       |
+| a definition the reader repairs or refuses, such as `<rubatoDef intensity="0">`                     | reported when `new Mpm` parses it    | reported to `onDiagnostic` once a render, by the first map that looks its style up |
+
+_Pinned:_ `tests/mpm/render/recordReadings.test.ts`, which also holds that a distribution
+attribute in the MPM namespace is read as before, and that a map nested in another map is a map of
+its own and shadows the one of its local name before it, as `Dated` indexes it.
+
+The render writes nothing into the MPM. A note-generating ornament no longer leaves the
+`note.order.perf` attribute on its `<ornament>`, the expanded sequence written back for
+downstream visibility: the generated notes carry the same sequence as their `ornament.source`
+and `ornament.slot` (§6.4). No reference fixture holds a v3 ornament. _Pinned:_
+`tests/integration/ornamentation-v3.test.ts` ("leaves the ornament element as written").
+
+## 13. The MIDI export reads the MSM record
+
+The MIDI export is a pair of functions over the MSM record (`exportMidi` and `exportExpressiveMidi`
+in `src/msm/midi.ts`). The record finds each attribute as meico's readers of it
+do (`src/xml/attributeLookup.ts`, the lookups of `src/msm/record/tables.ts`): by
+`Helper.getAttribute`'s three lookups (no namespace, the element's own, XML's), or in no namespace
+alone where one of them reads it with XOM's one-argument `getAttribute`. The element readers read
+some attributes with this port's one-argument `Element.getAttribute`, which matches a local name in
+any namespace; the first row departs from the port alone, toward meico. Where meico's readers of
+one attribute disagree, the record holds what all of them find; the second row departs from meico.
+The record holds a number by its value, and `parseInt` and `parseFloat` read it as they read its
+text (`parsedInteger`, `parsedNumber`). No reference fixture holds an input below, and the gate is
+unchanged; each row is pinned by a test that fails on the element readers.
+
+| Input                                                                                                                                                                        | Reading before                                                  | Reading now                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| a `<part>` with `x:midi.channel` or `xml:name`, `x` bound to any namespace; likewise `@midi.port`, `@numerator`, `@denominator`, `@message` and an `<accidental>`'s `@value` | read, as by a local name: a track on that channel, that program | absent, as in meico: no channel, so no track; Acoustic Grand Piano                                                        |
+| an entry with `xml:date` or `xml:duration` and no attribute of that name in no namespace                                                                                     | read, as meico's MIDI export reads it: a note at that date      | absent, as meico's `convertPPQ` and its sequencing find it: a note at no date, which the facade refuses in a score        |
+| an entry without `@milliseconds.date` or `@milliseconds.date.end`, quoted in the diagnostic                                                                                  | the element as written                                          | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
+
+_Pinned:_ `tests/msm/midi.test.ts` ("the readings PARITY.md §13 records"), and for the facade
+`tests/api/pipeline.test.ts` ("checks a score note's attributes as the record finds them").
+
+meico's `Msm.exportExpressiveMidi` without a performance fits the velocities of its own document
+into the MIDI range in place; `exportExpressiveMidi` leaves the record it exports as it was and
+plays the fitted velocities (`fitVelocities`).
+
+## 14. The renderer renders the MSM record
+
+`perform` (`src/mpm/render/perform.ts`) renders an MSM record into a new one. The facade reads the
+MSM text once (`readMsm`) and writes the performed record once, through the layout the read
+returned, each map the render indexes ordered as meico's `GenericMap` orders it (`writeMsm`,
+`performedLayout`). A map's table holds a row per entry `GenericMap` indexes, in its order
+(`indexedEntries` in `src/mpm/render/msmTables.ts`), and the row holds its entry's record
+(`PerformedNote` in `src/mpm/render/performedNotes.ts`); the maps the render makes,
+`channelVolumeMap` and `positionMap`, are records built in that order; a change of resolution
+rescales the record (`convertPulsesPerQuarter`). Pass one of ornamentation runs on the entries of
+each score it ornaments, held in the order `GenericMap` indexes them (`OrnamentScore` in
+`src/mpm/render/ornamentScore.ts`), and reads them out as a new map record.
+
+The record finds each attribute as §13 says. Where meico's renderer finds an attribute by
+`Helper.getAttribute`'s three lookups and another reader of meico finds it in no namespace alone,
+the record holds what all of them find: the first four rows depart from meico's renderer, toward
+its other reader. The record models the entries of maps, and no other element and no attribute
+outside its tables: the last rows. No reference fixture holds an input below, and the gate is
+unchanged; each row is pinned by a test that fails on the element trees.
+
+| Input                                                                                                                            | Reading before                                                                                           | Reading now                                                                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| an entry with `xml:duration` or `xml:date.end` and no attribute of that name in none                                             | read, as meico's renderer reads it: `duration.perf`, `date.end.perf`                                     | absent, as meico's `convertPPQ` finds it: no `duration.perf` or `date.end.perf` from it                                   |
+| an entry of a map the render indexes, such as a `<pedal>`, with `xml:date` and no `@date`                                        | indexed, as meico's `GenericMap` indexes it: performed, in date order                                    | not indexed, as meico's `convertPPQ` finds no date: unperformed, after the entries the map indexes                        |
+| a `<timeSignature>` with `xml:numerator` or `xml:denominator` and no attribute of that name in none, under an accentuation       | read, as meico's metrical accentuation reads it                                                          | absent, as meico's MIDI export finds it: every beat, and every velocity the accentuation gives, NaN                       |
+| a `<part>` with `xml:name` and no `@name`                                                                                        | matched to the MPM part of that name, as meico's renderer matches it                                     | no name, as meico's MIDI export finds it: matched by number alone                                                         |
+| an `<accidental>` with `xml:value` and no `@value`, in the key a v3 ornament's diatonic steps read (§6)                          | read                                                                                                     | absent, as the MIDI export finds it: no accidental                                                                        |
+| a principal note of a note-generating ornament (§6) with `xml:date.end` and no `@date.end`, or with text                         | every note generated from it given a `@date.end` of its own, and neither the `xml:date.end` nor the text | every note generated from it carries both, as a copy of its principal's element (§6.3), and no `@date.end`                |
+| an element outside a map with `@date`, `@date.end` or `@duration`, such as a header's, when the performance's resolution differs | rescaled, as meico's `convertPPQ` rescales every element                                                 | as written: the record rescales the entries of maps                                                                       |
+| an MSM part no MPM part corresponds to, named in the diagnostic                                                                  | `@number` and `@name` as written, each found by `Helper.getAttribute`                                    | the record's: the number as `String` spells it (`07` is `7`), the name found in no namespace alone                        |
+| the referee note an articulation's date does not match, quoted in the diagnostic                                                 | the element as written, with the performance attributes the passes gave                                  | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
+
+_Pinned:_ `tests/mpm/render/msmReadings.test.ts`, and `tests/mpm/render/performedNotes.test.ts`
+("reads @duration and @date.end in no namespace only", "quotes a row as its entry").
+
+## 15. The MSM passes read the MSM record
+
+The passes meico's `Msm` makes over a document are functions over the MSM record:
+`resolveSequencingMaps` (`src/msm/record/sequencing.ts`) plays its maps through their
+`sequencingMap`s, `deleteEmptyMaps` and `removeRests` (`src/msm/record/prune.ts`) remove its empty
+maps and its rests, and `convertPulsesPerQuarter`, `minimalPulsesPerQuarter` and `endDate`
+(`src/msm/record/time.ts`) change its resolution and measure its notes. Each returns a new record;
+written through the layout the document was read with, an entry the pass keeps keeps its element,
+and an entry it repeats is written as a copy of that element (`copyOf`), with what the record does
+not model, as meico copies it. `@repetitionCounter` is a field of the entry table, read as meico
+reads it.
+
+The record finds each attribute as §13 says, in no namespace alone where meico's `Goto`, its
+sequencing and its `convertPPQ` read it with XOM's one-argument `getAttribute`; this port's
+one-argument `Element.getAttribute` matches a local name in any namespace, so the second row
+departs from the port alone, toward meico, and the last departs from meico's `getEndDate` and
+`getMinimalPPQ`, toward its `convertPPQ`, as §13's second row does. The record holds no text
+between entries and no element outside its environments' maps: the other rows. On a document with
+neither, each pass writes what meico's writes, by value. No reference fixture holds an input below,
+and the gate is unchanged; each row is pinned by a test.
+
+| Input                                                                                                                | Reading before                                                                               | Reading now                                                                                                               |
+| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| a map played through a `<goto>` whose entries text separates, such as a pretty-printed `<score>`                     | copied up to the first text node and no further: the walk steps to an adjacent element alone | every entry played                                                                                                        |
+| a `<goto>` or an entry with `xml:date`, `xml:target.date` or another attribute the expansion reads, and none in none | read, as by a local name                                                                     | absent, as in meico: a `<goto>` that describes no jump, an entry with no date                                             |
+| a `<goto>` that describes no jump, quoted in the diagnostic                                                          | the element as written                                                                       | the record: fields in table order, as `String` spells each number; no children and no attribute the record does not model |
+| a map holding text alone, such as a pretty-printed empty `<markerMap>`                                               | kept by `deleteEmptyMaps`: it holds a node                                                   | removed: it holds no entry                                                                                                |
+| an element outside a map whose name contains `Map`, or that is a `<rest>`, such as one in a `<header>`               | removed by `deleteEmptyMaps` where empty, by `removeRests` always                            | kept: the record models the entries of maps                                                                               |
+| a `<note>` with `xml:date` or `xml:duration` and none in none, measured by `getEndDate` or `getMinimalPPQ`           | read, by `Helper.getAttribute`'s three lookups                                               | absent, as meico's `convertPPQ` finds it: an end at NaN, after no date                                                    |
+
+A repetition whose `xml:id` finds no chain to extend, as where an entry with an `xml:id` carries a
+`@repetitionCounter` above 0, is refused with a `MeicoError`; meico's `HashMap` answers null there and records the new id under a null key.
+
+_Pinned:_ `tests/msm/record/sequencing.test.ts` ("the readings PARITY.md §15 records", "writes the
+map and every copy as the entry it copies is written, under its own fields", "counts the
+repetitions a repetitionCounter says were made, and leaves none behind", "describes no jump
+without a date, or a date that is no number"), `tests/msm/record/prune.test.ts` ("removes a map
+holding text alone, which the record does not hold"), and `tests/msm/record/time.test.ts` ("reads
+no date or duration outside no namespace").
+
+## 16. MPM documents are authored as records
+
+An MPM document is authored as a record (`src/mpm/record/document.ts`): built from literals or
+with the authoring functions of `src/mpm/record/author.ts` and written with `writeMpm` and no
+layout, each new element as meico writes one of its kind, or read with `readMpm`, amended
+(`applyEdits`, or the authoring functions, which add, replace and remove performances, parts,
+instructions and definitions and replace the metadata) and written through its layout, every element
+and attribute the record does not model as it was read. The authoring functions follow meico's
+authoring classes where they place a node: a new part, map, style collection, styleDef or definition
+last in its container, an instruction after every entry dated at or before it, a style switch before
+every entry dated at or after it, and an entry whose date a replacement changes where meico's
+re-sort puts it. meico's authoring API, the `Mpm` class family (`Mpm`,
+`Performance`, `Part`, `Global`, `Header`, the maps and the style definitions), is not ported, and
+neither are its readings of one instruction: the readings of `src/mpm/render/readings.ts` stand
+for `TempoMap.getTempoDataOf` and its siblings, and a caller finds the instruction at a date in
+`orderedEntriesOf`'s view, where `TempoMap.getTempoDataAt` and its siblings looked it up.
+`OrnamentationMap.getOrnamentDataOf` has no counterpart: what an ornament performs depends on the
+score it ornaments, which pass one reads (§6). The reference fixtures were authored through
+meico's API, and the port reads them as documents, so the gate is unchanged. What meico's writers
+do that a record does not:
+
+| meico's API                                                                                                                                                                                                                                 | A record                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DynamicsMap.addDynamics` clamps `@curvature` into `[0, 1]` and `@protraction` into `[-1, 1]` as it writes them                                                                                                                             | a new element is written clamped, and `insertInstruction` holds the clamped values; an element read is written with the values it states, and the reader clamps them on the way in, as meico's does (E1/E2), so a render is the same                                                                                                            |
+| `ImprecisionMap.addDistributionCompensatingTriangle` writes `@degreeOfCorrelation` clamped at 0                                                                                                                                             | a new element is written clamped, and `insertInstruction` holds the clamped value; an element read is written with the value it states, and rendered as meico renders a document that says it                                                                                                                                                   |
+| `Header.addStyleDef` removes a styleDef of the same name before it adds one, and a style's `addDef` a definition of the same name                                                                                                           | a style collection holds the definitions its record holds; of two of a name, the render resolves the last, as meico's `Header` reads a document. `insertDef` adds to the last styleDef of the name, creating one only where none is, and refuses a name the styleDef holds (`defNameTaken`); `replaceDef` replaces that definition in its place |
+| `GenericMap.addStyleSwitch` and `ArticulationMap.addArticulationStyleSwitch` put a switch dated after every entry of a non-empty map first in it: `insertElement` falls through to the front where no entry is dated at or after the switch | `insertInstruction` puts it last, in date order, where it takes effect                                                                                                                                                                                                                                                                          |
+| `GenericMap.addElement` and the maps' `add*` methods add an element with no `xml:id`, or with one the document has                                                                                                                          | `insertInstruction` refuses an instruction with no `xml:id` (`missingAttribute`) or with one a node of the record carries (`idTaken`): `findInstruction`, `replaceInstruction` and `removeInstruction` find an instruction by its id                                                                                                            |
+| `Performance.addPart` adds a part of a number another part has, which `Performance.getPart` does not find                                                                                                                                   | `addPart` refuses it (`partNumberTaken`): a `Place` finds a part by its number                                                                                                                                                                                                                                                                  |
+| `ImprecisionMap.setDetuneUnit` writes `@detuneUnit`, `Hertz` as `Hz`                                                                                                                                                                        | not modelled: a document read keeps it through its layout, and a new document carries none                                                                                                                                                                                                                                                      |
+| `Mpm.addMetadata` appends a new `<metadata>` to the root, after the performances of a document that has them, and adds to one it has; `Metadata.addAuthor`, `addComment` and `addRelatedResource` append                                    | `setMetadata` replaces the whole `<metadata>`, its children in the order given; `writeMpm` writes a new one right before the first performance, as the content model `metadata? performance+` puts it, and one read in its place                                                                                                                |
+| `Author` and `Comment` read the element's first child where it is a text; XOM writes a `\r` in a text as `&#x0D;`                                                                                                                           | an author's name and a comment's text are the texts before the first child element, joined over a comment, which the layout does not keep; the text writer escapes no line end, so `setMetadata` holds a text's `\r\n` and `\r` as the `\n` the parser reads back                                                                               |
+| `RelatedResource` adds an empty `@uri` or `@type` to a resource read without one, and `setType` takes out the whitespace of a type                                                                                                          | a resource read is written as read, without them and with its type as stated; a new one is written with both, the empty one for null, and its type without Java's `\s` whitespace                                                                                                                                                               |
+| `TempoDef.createDefaultTempoDef`, `DynamicsDef.createDefaultDynamicsDef`, `ArticulationDef.createDefaultArticulationDef` and `OrnamentDef.createDefaultOrnamentDef` fill a definition from meico's tables of named defaults                 | no counterpart: a definition says the values its record holds                                                                                                                                                                                                                                                                                   |
+
+_Pinned:_ `tests/mpm/writingSurface.test.ts` (a document authored from literals, and a read
+document changed by one value, written with what the record does not model as it was read),
+`tests/mpm/record/xml.test.ts` ("writeMpm with no layout", and where a new `<metadata>` goes)
+and `tests/mpm/record/author.test.ts` (the placement of an inserted instruction and switch, a
+replacement's re-sort, the refusals, and the metadata `setMetadata` holds and writes).

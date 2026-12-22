@@ -9,7 +9,6 @@
  * "was F1 fixed, and how would we know" is answerable without reading forty assertions.
  */
 import { describe, expect, it } from 'vitest';
-import { ReportSink } from '../../src/expression/report.js';
 import {
   exaggerate,
   firstNoteOfKind,
@@ -447,7 +446,7 @@ describe('the population is built from gate-surviving values', () => {
     expect(performance.centers.tempo).toBe(center);
     expect(numberAt(root, 'h1', 'bpm')).toBe(center * Math.pow(120 / center, 2));
     expect(numberAt(root, 'h2', 'bpm')).toBe(center * Math.pow(60 / center, 2));
-    expect(textAt(root, 'bad', 'bpm')).toBe('1e-320');
+    expect(numberAt(root, 'bad', 'bpm')).toBe(1e-320);
   });
 
   it('does the same on the def side, where the normalizer is the referencing beatLength', () => {
@@ -460,27 +459,25 @@ describe('the population is built from gate-surviving values', () => {
         '</tempoMap>',
     );
     const { root, performance } = exaggerate(OVERFLOWING_DEF, { tempo: 2 });
-    expect(textAt(root, 'big', 'value')).toBe('1e308');
+    expect(numberAt(root, 'big', 'value')).toBe(1e308);
     expect(performance.centers.tempo).toBe(90);
     expect(noteKinds(performance)).toContain('out-of-domain-input');
   });
 });
 
-describe('MINOR — the report hands out copies, never the sink’s interior', () => {
-  it('cannot be grown through the array it returned', () => {
+describe('MINOR — a report hands out fresh arrays, never shared ones', () => {
+  it('cannot reach a later run through an array it returned', () => {
     // CHARTER: "outputs freshly created, no internal mutable state leaked". `readonly
-    // ReportNote[]` is a compile-time claim only; the runtime one is that the accumulating
-    // array never escapes.
-    const sink = new ReportSink();
-    sink.note('identity-factor', 'tempo', null, 'first');
-    sink.mergeLevels('f', 'ff');
+    // ReportNote[]` is a compile-time claim only; the runtime one is that no array a report
+    // returns is shared with the engine or with another report.
+    const DOCUMENT = globalDocument('', '<tempoMap><tempo date="0.0" bpm="120"/></tempoMap>');
+    const first = exaggerate(DOCUMENT, { tempo: 1 }).performance;
+    const notes = first.notes.length;
+    (first.notes as unknown as { push: (value: unknown) => void }).push({ kind: 'forged' });
+    (first.mergedLevels as unknown as { push: (value: unknown) => void }).push(['f', 'f']);
 
-    const notes = sink.notes;
-    const merged = sink.mergedLevels;
-    (notes as unknown as { push: (value: unknown) => void }).push({ kind: 'forged' });
-    (merged as unknown as { push: (value: unknown) => void }).push(['forged', 'forged']);
-
-    expect(sink.notes).toHaveLength(1);
-    expect(sink.mergedLevels).toHaveLength(1);
+    const second = exaggerate(DOCUMENT, { tempo: 1 }).performance;
+    expect(second.notes).toHaveLength(notes);
+    expect(second.mergedLevels).toHaveLength(0);
   });
 });

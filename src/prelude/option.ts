@@ -96,7 +96,7 @@ export function normalize<T>(x: T | null | undefined): T | null {
  *
  * `??`, so a `NaN` parsed out of a present-but-malformed attribute survives: the difference
  * between absent and unusable decides whether a `rubatoDef` is inherited from
- * (`mpm/elements/maps/data/rubato.ts`).
+ * (`mpm/data/rubato.ts`).
  */
 export function optional<T>(x: T | null | undefined): T | undefined {
   return x ?? undefined;

@@ -138,6 +138,28 @@ describe('the date term is INSIDE the minimand (the correction)', () => {
   });
 });
 
+describe('the tie rule', () => {
+  it('matches at an equal-cost tie between a match and two drops', () => {
+    // |10 − (−10)| = 20 for the match, |10| + |−10| = 20 for the two drops.
+    const alignment = alignEvents([event(0, 10)], [event(0, -10)], cost, PPQ);
+    expect(alignment.cost).toBe(20);
+    expect(alignment.pairs).toEqual([{ a: 0, b: 0 }]);
+  });
+
+  it('drops the earlier event at an equal-cost tie between drops, from either side', () => {
+    // At the last cell, dropping `a[0]` after dropping all of `b` costs 5 + 10 + 10, and dropping
+    // `b[1]` after matching `a[0]` with `b[0]` costs 15 + 10; matching `a[0]` with `b[1]` costs
+    // 5 + 32. `a[0]` is the earlier event, so no pair survives, whichever side it is on.
+    const a = [event(0, 10)];
+    const b = [event(0, -5), event(1440, 10)];
+    const forward = alignEvents(a, b, cost, PPQ);
+    const swapped = alignEvents(b, a, cost, PPQ);
+    expect([forward.cost, swapped.cost]).toEqual([25, 25]);
+    expect(forward.pairs).toEqual([]);
+    expect(swapped.pairs).toEqual([]);
+  });
+});
+
 describe('opportunistic id-pinning', () => {
   it('forces a match between equal ids, even when the dates argue against it', () => {
     // Without the pin these would not match: two quarters apart at λ = 16 costs 32 against 20

@@ -7,14 +7,13 @@
  * rather than the two numbers separately, because the ratio is the claim.
  */
 import { describe, expect, it } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import {
   readImprecisionSpans,
   type ImprecisionReading,
 } from '../../src/comparison/imprecisionLaws.js';
 import {
   imprecisionDistance,
-  imprecisionGridTicks,
   lawDistance,
   lawMoments,
 } from '../../src/comparison/imprecisionDistance.js';
@@ -34,7 +33,7 @@ import {
   type ComparisonRegistryRow,
 } from '../../src/comparison/registry.js';
 import { bottom, valued } from '../../src/comparison/values.js';
-import type { ComparisonWindow } from '../../src/comparison/window.js';
+import { refinementGridTicks, type ComparisonWindow } from '../../src/comparison/window.js';
 
 const doc = (body: string): string =>
   '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
@@ -46,7 +45,7 @@ const readingFor = (body: string): ImprecisionReading => {
   const scope = pair.a.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readImprecisionSpans(
-    readScopeMapViews(scope).get('imprecisionMap.timing') ?? null,
+    scope.views.get('imprecisionMap.timing') ?? null,
     'imprecisionTiming',
     pair.a.scaleFactor,
   );
@@ -162,7 +161,7 @@ describe('the grid, and reading the law at a cell’s left edge', () => {
   it('carries every span edge of both documents', () => {
     const a = readingFor(uniform('0.0', -30, 30) + uniform('1440.0', -10, 10));
     const b = readingFor(uniform('720.0', -20, 20));
-    const grid = imprecisionGridTicks(a, b, windowOf(4), TICKS);
+    const grid = refinementGridTicks(a, b, windowOf(4), TICKS);
     expect(grid).toEqual([0, 720, 1440, 2880]);
   });
 

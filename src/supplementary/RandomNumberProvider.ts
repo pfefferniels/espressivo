@@ -421,7 +421,7 @@ export class RandomNumberProvider {
  * The `RandomNumberProvider.DISTRIBUTION_*` constants as a type, so a provider cannot be
  * built for a number that names no distribution.
  */
-export type DistributionType =
+type DistributionType =
   | typeof RandomNumberProvider.DISTRIBUTION_UNIFORM
   | typeof RandomNumberProvider.DISTRIBUTION_GAUSSIAN
   | typeof RandomNumberProvider.DISTRIBUTION_TRIANGULAR

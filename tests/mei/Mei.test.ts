@@ -1,26 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { collectInto } from '../../src/prelude/index.js';
 import { Mei } from '../../src/mei/Mei.js';
 import { getAttributeValue } from '../../src/xml/tree.js';
-import { Element, Attribute, Builder } from '../../src/xml/XomTypes.js';
-
-/**
- * An empty `Mei` — one whose `isEmpty()` is true — reached through the constructor.
- *
- * There is exactly one route to it: `Builder.build` screens the parsed document for a
- * `<parsererror>` element — browser-`DOMParser` semantics that `@xmldom/xmldom` never
- * produces — so a *well-formed* document containing one is reported as a failed parse and
- * `XmlBase.parseXmlString` leaves `data` null. Every actually malformed source throws
- * instead. Both halves are measured and pinned in `tests/xml/XmlBase.test.ts`, and recorded
- * in PARITY.md as `XB1`.
- */
-function emptyMei(): Mei {
-  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  try {
-    return Mei.fromXml('<parsererror/>');
-  } finally {
-    errSpy.mockRestore();
-  }
-}
+import { Element, Attribute, Builder, ParsingException } from '../../src/xml/XomTypes.js';
 
 /** put the given markup into a minimal but complete MEI score, in measure 1 / staff 1 / layer 1 */
 function wrap(inner: string): string {
@@ -72,28 +54,43 @@ const SAMPLE_MEI = `<?xml version="1.0" encoding="UTF-8"?>
 describe('Mei – construction', () => {
   it('should create a minimal MEI from no-arg constructor', () => {
     const mei = new Mei();
-    expect(mei.isEmpty()).toBe(false);
     expect(mei.getRootElement()).not.toBeNull();
     expect(mei.getRootElement()!.getLocalName()).toBe('mei');
   });
 
   it('should create from XML string', () => {
     const mei = new Mei(SAMPLE_MEI);
-    expect(mei.isEmpty()).toBe(false);
-    expect(mei.getRootElement()!.getLocalName()).toBe('mei');
+    expect(mei.getRootElement().getLocalName()).toBe('mei');
   });
 
   it('should create via fromXml static method', () => {
-    const mei = Mei.fromXml(SAMPLE_MEI);
-    expect(mei.isEmpty()).toBe(false);
+    expect(Mei.fromXml(SAMPLE_MEI).getTitle()).toBe('Test Piece');
   });
 
   it('should create from a Document', () => {
     const builder = new Builder();
     const doc = builder.build(SAMPLE_MEI);
     const mei = new Mei(doc);
-    expect(mei.isEmpty()).toBe(false);
-    expect(mei.getRootElement()!.getLocalName()).toBe('mei');
+    expect(mei.getDocument()).toBe(doc);
+    expect(mei.getRootElement().getLocalName()).toBe('mei');
+  });
+
+  /** PARITY.md `XB1`: Java answers every one of these with an empty document. */
+  it.each([
+    ['plain text', 'this is not xml at all'],
+    ['empty source', ''],
+    ['no root element', '<!-- just a comment -->'],
+    ['two root elements', '<a/><b/>'],
+    ['an invalid element name', '<1a/>'],
+    ['an undeclared prefix', '<p:a/>'],
+    ['an unterminated CDATA', '<a><![CDATA[x</a>'],
+  ])('throws for %s', (_what, xml) => {
+    expect(() => new Mei(xml)).toThrow();
+  });
+
+  it('throws ParsingException for a well-formed document containing <parsererror>', () => {
+    // `Builder.build`'s browser-`DOMParser` probe; xmldom never produces the element itself
+    expect(() => new Mei('<mei><parsererror/></mei>')).toThrow(ParsingException);
   });
 });
 
@@ -105,10 +102,10 @@ describe('Mei – getMeiHead', () => {
     expect(head!.getLocalName()).toBe('meiHead');
   });
 
-  it('should return null for empty MEI', () => {
+  it('should return null when the document has none', () => {
     // The default `new Mei()` is built from MINIMAL_MEI and therefore does have a meiHead.
     expect(new Mei().getMeiHead()).not.toBeNull();
-    expect(emptyMei().getMeiHead()).toBeNull();
+    expect(new Mei('<mei/>').getMeiHead()).toBeNull();
   });
 });
 
@@ -120,8 +117,8 @@ describe('Mei – getMusic', () => {
     expect(music!.getLocalName()).toBe('music');
   });
 
-  it('should return null for empty document', () => {
-    expect(emptyMei().getMusic()).toBeNull();
+  it('should return null when the document has none', () => {
+    expect(new Mei('<mei/>').getMusic()).toBeNull();
   });
 });
 
@@ -269,7 +266,6 @@ describe('Mei – serialization', () => {
   it('writeMei should return XML string', () => {
     const mei = new Mei(SAMPLE_MEI);
     const xml = mei.writeMei();
-    expect(xml).not.toBeNull();
     expect(xml).toContain('mei');
     expect(xml).toContain('Test Piece');
   });
@@ -362,18 +358,18 @@ describe('Mei – getAllVariantEncodings', () => {
 </mei>`;
     const mei = new Mei(xml);
     const variants = mei.getAllVariantEncodings();
-    expect(variants.size()).toBeGreaterThanOrEqual(1);
+    expect(variants.length).toBeGreaterThanOrEqual(1);
   });
 
   it('should find app elements as well', () => {
     const inner = `<app><lem><note dur="4"/></lem><rdg><note dur="8"/></rdg></app>`;
     const mei = new Mei(wrap(inner));
-    expect(mei.getAllVariantEncodings().size()).toBe(1);
+    expect(mei.getAllVariantEncodings().length).toBe(1);
   });
 
   it('should return an empty result when there is no variant encoding', () => {
     const mei = new Mei(wrap('<note dur="4"/>'));
-    expect(mei.getAllVariantEncodings().size()).toBe(0);
+    expect(mei.getAllVariantEncodings().length).toBe(0);
   });
 });
 
@@ -426,19 +422,6 @@ describe('Mei – addIds', () => {
       .query("descendant::*[local-name()='layer']")
       .get(0) as unknown as Element;
     expect(layer.getAttribute('id', 'http://www.w3.org/XML/1998/namespace')).toBeNull();
-  });
-
-  it('should return 0 when there is no root element', () => {
-    // `emptyMei()` installs and restores a spy of its own, so it has to finish before this
-    // one is installed — nesting them makes the inner `mockRestore` undo the outer spy.
-    const empty = emptyMei();
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    try {
-      expect(empty.addIds()).toBe(0);
-      expect(errSpy).toHaveBeenCalled();
-    } finally {
-      errSpy.mockRestore();
-    }
   });
 });
 
@@ -527,22 +510,21 @@ describe('Mei – resolveCopyofs', () => {
   it('should report and drop a placeholder whose target does not exist', () => {
     const mei = new Mei(wrap('<note xml:id="n1" dur="4"/><note xml:id="n2" copyof="#missing"/>'));
 
-    const notResolved = mei.resolveCopyofs()!;
+    const notResolved = mei.resolveCopyofs();
 
     expect(notResolved.length).toBe(1);
     expect(notResolved[0]).toContain('copyof');
     expect(mei.getMusic()!.query("descendant::*[local-name()='note']").size()).toBe(1);
   });
 
-  it('should detect a circular reference and give up', () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  it('should detect a circular reference, report it and give up', () => {
     const mei = new Mei(wrap('<note xml:id="n1" copyof="#n2"/><note xml:id="n2" copyof="#n1"/>'));
+    const reports: string[] = [];
 
-    const notResolved = mei.resolveCopyofs()!;
+    const notResolved = mei.resolveCopyofs(collectInto(reports));
 
     expect(notResolved.length).toBeGreaterThan(0);
-    expect(errSpy).toHaveBeenCalled();
-    errSpy.mockRestore();
+    expect(reports[0]).toMatch(/circular copyof or sameas/);
   });
 
   it('should give the copied descendants fresh ids', () => {
@@ -564,23 +546,6 @@ describe('Mei – resolveCopyofs', () => {
 
     expect(copied).not.toBe(original);
     expect(copied).toContain('_meico_');
-  });
-
-  it('resolveCopyofsAndSameas should be the same operation', () => {
-    const mei = new Mei(
-      wrap('<note xml:id="n1" dur="4" pname="e"/><note xml:id="n2" copyof="#n1"/>'),
-    );
-
-    expect(mei.resolveCopyofsAndSameas()).toEqual([]);
-    const second = mei
-      .getMusic()!
-      .query("descendant::*[local-name()='note']")
-      .get(1) as unknown as Element;
-    expect(second.getAttributeValue('pname')).toBe('e');
-  });
-
-  it('should return null when there is no root element', () => {
-    expect(emptyMei().resolveCopyofs()).toBeNull();
   });
 });
 
@@ -627,16 +592,56 @@ describe('Mei – resolveExpansions', () => {
     expect(sectionOrder(mei)).toEqual(['b', 'a']);
   });
 
-  it('should currently move rather than copy a section the plist repeats', () => {
-    // Java relies on XOM throwing MultipleParentException when a node that still
-    // has a parent is appended, and only then makes the copy with fresh ids
-    // (Mei.java, resolveExpansions). XomTypes.appendChild re-parents silently
-    // instead, so the repeat moves the section rather than duplicating it.
+  it('should play a section the plist repeats once per mention', () => {
     const mei = new Mei(withExpansion);
 
     mei.resolveExpansions();
 
-    expect(sectionOrder(mei)).toEqual(['b', 'a']);
+    const order = sectionOrder(mei);
+    expect(order).toHaveLength(3);
+    expect(order[0]).toBe('a');
+    expect(order[1]).toBe('b');
+    // the repeat is a copy under a fresh id, so the document keeps unique ids
+    expect(order[2]).toMatch(/^meico_expansion_of_a_[0-9a-f-]{36}$/);
+  });
+
+  it('should point references inside a repeat at the repeat, and leave others alone', () => {
+    const xml = withExpansion.replace(
+      '<section xml:id="a"><measure n="1"/></section>',
+      `<section xml:id="a"><measure xml:id="m1" n="1"><staff n="1"><layer n="1">
+        <note xml:id="n1" pname="c" oct="4" dur="4"/><note xml:id="n2" pname="c" oct="4" dur="4"/>
+      </layer></staff><tie xml:id="t1" startid="#n1" endid="#n2"/><dir startid="#elsewhere"/></measure></section>`,
+    );
+    const mei = new Mei(xml);
+
+    mei.resolveExpansions();
+
+    const ties = mei.getMusic()!.query("descendant::*[local-name()='tie']").toArray() as Element[];
+    expect(ties).toHaveLength(2);
+    const [first, repeat] = ties as [Element, Element];
+    expect(first.getAttributeValue('startid')).toBe('#n1');
+    const notes = mei
+      .getMusic()!
+      .query("descendant::*[local-name()='note']")
+      .toArray() as Element[];
+    const repeatIds = notes.slice(2).map((n) => getAttributeValue('id', n));
+    expect(repeat.getAttributeValue('startid')).toBe(`#${repeatIds[0] ?? ''}`);
+    expect(repeat.getAttributeValue('endid')).toBe(`#${repeatIds[1] ?? ''}`);
+    const dirs = mei.getMusic()!.query("descendant::*[local-name()='dir']").toArray() as Element[];
+    expect(dirs.map((d) => d.getAttributeValue('startid'))).toEqual(['#elsewhere', '#elsewhere']);
+  });
+
+  it('should not modify the element a repeat is copied from', () => {
+    const mei = new Mei(withExpansion);
+
+    mei.resolveExpansions();
+
+    const ids = mei
+      .getMusic()!
+      .query("descendant::*[local-name()='measure']")
+      .toArray()
+      .map((m) => (m as Element).getAttributeValue('n'));
+    expect(ids).toEqual(['1', '2', '1']);
   });
 
   it('should leave a score without expansions untouched', () => {
@@ -695,16 +700,6 @@ describe('Mei – staff and layer identification', () => {
     const doc = new Builder().build(xml);
     const note = doc.getRootElement().getFirstChildElement('note')!;
     expect(Mei.getLayer(note)).toBeNull();
-  });
-});
-
-describe('Mei – the export entry point', () => {
-  // Java converts right here (Mei.java exportMsm). The port defers the import of the converter
-  // to dodge the Mei <-> Mei2MsmConverter cycle, but does so with require(), which does not
-  // exist in this ESM package, so every caller has to build the converter itself, as
-  // tests/integration does. This test pins that limitation, not a contract.
-  it('exportMsm cannot load the converter in this ESM build', () => {
-    expect(() => new Mei(SAMPLE_MEI).exportMsm()).toThrow(/Mei2MsmConverter/);
   });
 });
 

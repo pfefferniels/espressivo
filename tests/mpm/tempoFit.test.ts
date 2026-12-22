@@ -6,7 +6,7 @@ import {
   type TimedTempoTransitionSpan,
 } from '../../src/mpm/tempoFit.js';
 import { millisecondsAt, resolveSpan } from '../../src/mpm/timing.js';
-import { tempoAt } from '../../src/mpm/elements/maps/data/tempo.js';
+import { tempoAt } from '../../src/mpm/data/tempo.js';
 
 const PPQ = 720;
 

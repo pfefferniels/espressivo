@@ -7,9 +7,9 @@
  * them to ±∞ for a quantity whose musical meaning — pedal depth as a fraction of full travel —
  * is already linear.
  *
- * The density is capped where tempo's and dynamics' are not, because this dimension can produce
+ * The density is capped where tempo's is not, because this dimension can produce
  * `⊥`: a non-monotone date component has no `date ↦ position` function at all. See
- * {@link integrateCappedAbsolute} for why a reachable `⊥` forces the value-value case through
+ * `integrateCappedAbsolute` for why a reachable `⊥` forces the value-value case through
  * the cap as well.
  *
  * ## What is integrated is the ideal Bézier (the rule 3)
@@ -22,44 +22,23 @@
  * `innerControlPointsXPositions` and the same smoothstep value fraction, differing only in
  * their defaults and their output range.
  */
-import { pairwise } from '../prelude/index.js';
 import { comparisonRowFor, localDistance } from './registry.js';
-import { CompensatedSum, integrateCappedAbsolute } from './quadrature.js';
+import { cappedCell, constantCell, integrateDifference, type CurveDistance } from './piecewise.js';
 import { BEZIER_PAIR_SUBDIVISIONS } from './dynamicsDistance.js';
 import { hasBottomIn, pedalSegmentAt, positionAt, type PedalCurve } from './pedalCurve.js';
 import { isBottom } from './values.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
-export interface PedalCell {
-  readonly startTicks: number;
-  readonly endTicks: number;
-  readonly startQuarters: number;
-  readonly endQuarters: number;
-  readonly mass: number;
-  /** True where the cap bound this cell — a `⊥` span, or a difference past `2·δ_row`. */
-  readonly capped: boolean;
-  /**
-   * `p_pedal(t)` in JND per quarter, at a position in QUARTERS. Exposed rather than
-   * recomputed because the design refines segment boundaries to the ROOTS of `p_D − τ_D` and a
-   * cell-quantized edge can sit many bars from the crossing. `mass` stays the authority: the
-   * aggregation rescales the sampler's shape onto it.
-   */
-  readonly densityAt: (quarters: number) => number;
-}
-
 /** A controller one document drives and the other does not — the structural channel. */
-export interface ControllerFinding {
+interface ControllerFinding {
   readonly onlyIn: 'a' | 'b';
   readonly controller: string;
 }
 
-export interface PedalDistance {
-  readonly distance: number;
-  readonly mean: number | null;
-  readonly cells: readonly PedalCell[];
+/** `d_pedal` in JND·quarters, cell by cell, capped at `2·δ_row`. */
+interface PedalDistance extends CurveDistance {
   readonly jnd: number;
-  readonly capped: boolean;
   /**
    * Controller mismatches, reported and never folded into the distance.
    *
@@ -68,24 +47,6 @@ export interface PedalDistance {
    * finding as the `@subNoteDynamics`.
    */
   readonly controllerFindings: readonly ControllerFinding[];
-}
-
-/** The sorted, deduplicated union of both curves' breakpoints, clipped to the window. */
-export function pedalGridTicks(
-  a: PedalCurve,
-  b: PedalCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
 }
 
 /** Controllers named by one side and not the other, in first-appearance order. */
@@ -116,82 +77,37 @@ export function pedalDistance(
   const row = comparisonRowFor('pedal/movement@position');
   const jnd = jndOverride ?? row.jnd;
   const cap = 2 * row.delta;
-  const grid = pedalGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
-  const cells: PedalCell[] = [];
-  const total = new CompensatedSum();
-  let anyCapped = false;
-
-  for (const [cellStart, cellEnd] of pairwise(grid)) {
-    const lengthQuarters = (cellEnd - cellStart) / ticksPerQuarter;
-
+  const distance = integrateDifference(grid, window, ticksPerQuarter, (cellStart, cellEnd) => {
     const left = positionAt(a, cellStart);
     const right = positionAt(b, cellStart);
 
-    let mass: number;
-    let capped: boolean;
-    let densityAt: (quarters: number) => number;
-    if (isBottom(left) || isBottom(right)) {
-      const local = localDistance(row, left, right);
-      mass = local.distance * lengthQuarters;
-      capped = local.capped;
-      // A `⊥` cell is priced at `δ_row` for its whole length, so its density is that constant.
-      densityAt = () => local.distance;
-    } else {
-      const difference = (ticks: number) => {
-        const x = positionAt(a, ticks);
-        const y = positionAt(b, ticks);
-        // Unreachable while the grid carries every segment boundary — a ⊥ segment cannot
-        // begin strictly inside a cell — and priced at the cap if it ever is, which is what
-        // an incomparable pair costs anyway.
-        if (isBottom(x) || isBottom(y)) return cap * jnd;
-        return canonicalValue(canonical.a, x.value) - canonicalValue(canonical.b, y.value);
-      };
+    // A `⊥` cell is priced at `δ_row` for its whole length, so its density is that constant.
+    if (isBottom(left) || isBottom(right))
+      return constantCell(localDistance(row, left, right), cellStart, cellEnd, ticksPerQuarter);
 
-      const bothBezier =
-        shapeKindAt(a, cellStart) === 'bezier' && shapeKindAt(b, cellStart) === 'bezier';
-      const splitPoints: number[] = [];
-      if (bothBezier)
-        for (let k = 1; k < BEZIER_PAIR_SUBDIVISIONS; ++k)
-          splitPoints.push(cellStart + ((cellEnd - cellStart) * k) / BEZIER_PAIR_SUBDIVISIONS);
+    const difference = (ticks: number) => {
+      const x = positionAt(a, ticks);
+      const y = positionAt(b, ticks);
+      // Unreachable while the grid carries every segment boundary — a ⊥ segment cannot
+      // begin strictly inside a cell — and priced at the cap if it ever is, which is what
+      // an incomparable pair costs anyway.
+      if (isBottom(x) || isBottom(y)) return cap * jnd;
+      return canonicalValue(canonical.a, x.value) - canonicalValue(canonical.b, y.value);
+    };
 
-      const integral = integrateCappedAbsolute(
-        (ticks) => difference(ticks) / jnd,
-        cap,
-        cellStart,
-        cellEnd,
-        splitPoints,
-      );
-      mass = integral.mass / ticksPerQuarter;
-      capped = integral.capped;
-      // The capped integrand itself (the `min(|·|, 2·δ_row)`), so the sampler and the
-      // quadrature see one function rather than two that agree by inspection.
-      densityAt = (quarters) =>
-        Math.min(Math.abs(difference(quarters * ticksPerQuarter)) / jnd, cap);
-    }
+    const bothBezier =
+      shapeKindAt(a, cellStart) === 'bezier' && shapeKindAt(b, cellStart) === 'bezier';
+    const splitPoints: number[] = [];
+    if (bothBezier)
+      for (let k = 1; k < BEZIER_PAIR_SUBDIVISIONS; ++k)
+        splitPoints.push(cellStart + ((cellEnd - cellStart) * k) / BEZIER_PAIR_SUBDIVISIONS);
 
-    if (capped) anyCapped = true;
-    total.add(mass);
-    cells.push({
-      startTicks: cellStart,
-      endTicks: cellEnd,
-      startQuarters: cellStart / ticksPerQuarter,
-      endQuarters: cellEnd / ticksPerQuarter,
-      mass,
-      capped,
-      densityAt,
-    });
-  }
+    return cappedCell(difference, jnd, cap, cellStart, cellEnd, ticksPerQuarter, splitPoints);
+  });
 
-  const length = window.endQuarters - window.startQuarters;
-  return {
-    distance: total.total,
-    mean: length > 0 ? total.total / length : null,
-    cells,
-    jnd,
-    capped: anyCapped,
-    controllerFindings: controllerFindings(a, b),
-  };
+  return { ...distance, jnd, controllerFindings: controllerFindings(a, b) };
 }
 
 /**

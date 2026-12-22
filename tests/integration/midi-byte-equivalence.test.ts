@@ -4,8 +4,8 @@
  *
  * ## What this oracle does and does not see
  *
- * Despite the file's name it never compares bytes. `Msm.exportMidi` and
- * `exportExpressiveMidi` return a `Midi` object, so the TS side is an in-memory
+ * Despite the file's name it never compares bytes. `exportMidi` and `exportExpressiveMidi`
+ * return a `Midi` object, so the TS side is an in-memory
  * `Sequence` that is never serialised; the Java side is a reference `.mid` read back
  * through this port's own `Midi.readMidiData`. Both are reduced to {@link MidiEventInfo}
  * by {@link extractEvents} and compared field by field with `tickTolerance = 0` — which
@@ -21,8 +21,8 @@
  * 2. A defect on the shared construction path cancels. `channelMessage` builds the short
  *    messages on both sides, so swapping its two data bytes, or making a program change
  *    emit a second one, leaves every comparison here equal.
- *    `tests/midi/MidiTypes.test.ts` and `tests/msm/Msm.test.ts` catch both, because they
- *    pin bytes against literals rather than against a re-read.
+ *    `tests/midi/MidiTypes.test.ts` and `tests/msm/midiEvents.test.ts` catch both, because
+ *    they pin bytes against literals rather than against a re-read.
  *
  * So `npm run gate` alone is not sufficient for a change to the message constructors or
  * to the SMF writer; `npm run verify` is. What this suite catches on its own is the whole
@@ -34,8 +34,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
+import { exportMidi } from '../../src/msm/midi.js';
 import { Midi } from '../../src/midi/Midi.js';
 import {
   ShortMessage,
@@ -45,6 +44,7 @@ import {
   shortData2,
   metaPayload,
 } from '../../src/midi/MidiTypes.js';
+import { msmReadOf, performedMidi } from '../support/perform.js';
 
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
 const MEI_DIR = join(__dirname2, 'fixtures', 'mei');
@@ -198,12 +198,10 @@ describe('Expressive MIDI event-level equivalence (MEI fixtures)', () => {
       const refPath = join(PERF_REF, `${fixture}_expressive.mid`);
       expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-      const msm = new Msm(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
-      const mpm = new Mpm(readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'));
-      const perf = mpm.getAllPerformances()[0];
-
-      const tsMidi = msm.exportExpressiveMidi(perf, true)!;
-      expect(tsMidi).not.toBeNull();
+      const tsMidi = performedMidi(
+        readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'),
+        readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'),
+      );
 
       const refBytes = new Uint8Array(readFileSync(refPath));
       const refMidi = Midi.fromBytes(refBytes);
@@ -222,10 +220,9 @@ describe('Expressive MIDI event-level equivalence (MEI fixtures)', () => {
       const refPath = join(PERF_REF, `${fixture}_raw.mid`);
       expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-      const msm = new Msm(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
+      const msm = msmReadOf(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
 
-      const tsMidi = msm.exportMidi(120, true)!;
-      expect(tsMidi).not.toBeNull();
+      const tsMidi = exportMidi(msm.record, { bpm: 120, generateProgramChanges: true });
 
       const refBytes = new Uint8Array(readFileSync(refPath));
       const refMidi = Midi.fromBytes(refBytes);
@@ -257,14 +254,10 @@ describe('Expressive MIDI event-level equivalence (all-maps fixtures)', () => {
       const refPath = join(MAPS_REF, `${fixture}_expressive.mid`);
       expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-      const msmXml = readFileSync(join(MAPS_REF, `${fixture}.msm`), 'utf-8');
-      const mpmXml = readFileSync(join(MAPS_REF, `${fixture}.mpm`), 'utf-8');
-      const msm = new Msm(msmXml);
-      const mpm = new Mpm(mpmXml);
-      const perf = mpm.getAllPerformances()[0];
-
-      const tsMidi = msm.exportExpressiveMidi(perf, true)!;
-      expect(tsMidi).not.toBeNull();
+      const tsMidi = performedMidi(
+        readFileSync(join(MAPS_REF, `${fixture}.msm`), 'utf-8'),
+        readFileSync(join(MAPS_REF, `${fixture}.mpm`), 'utf-8'),
+      );
 
       const refBytes = new Uint8Array(readFileSync(refPath));
       const refMidi = Midi.fromBytes(refBytes);
@@ -283,11 +276,9 @@ describe('Expressive MIDI event-level equivalence (all-maps fixtures)', () => {
       const refPath = join(MAPS_REF, `${fixture}_raw.mid`);
       expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-      const msmXml = readFileSync(join(MAPS_REF, `${fixture}.msm`), 'utf-8');
-      const msm = new Msm(msmXml);
+      const msm = msmReadOf(readFileSync(join(MAPS_REF, `${fixture}.msm`), 'utf-8'));
 
-      const tsMidi = msm.exportMidi(120, true)!;
-      expect(tsMidi).not.toBeNull();
+      const tsMidi = exportMidi(msm.record, { bpm: 120, generateProgramChanges: true });
 
       const refBytes = new Uint8Array(readFileSync(refPath));
       const refMidi = Midi.fromBytes(refBytes);
@@ -307,11 +298,9 @@ describe('Expressive MIDI event-level equivalence (all-maps fixtures)', () => {
     const refPath = join(MAPS_REF, 'all_maps_raw.mid');
     expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-    const msmXml = readFileSync(join(MAPS_REF, 'all_maps.msm'), 'utf-8');
-    const msm = new Msm(msmXml);
+    const msm = msmReadOf(readFileSync(join(MAPS_REF, 'all_maps.msm'), 'utf-8'));
 
-    const tsMidi = msm.exportMidi(120, true)!;
-    expect(tsMidi).not.toBeNull();
+    const tsMidi = exportMidi(msm.record, { bpm: 120, generateProgramChanges: true });
 
     const refBytes = new Uint8Array(readFileSync(refPath));
     const refMidi = Midi.fromBytes(refBytes);

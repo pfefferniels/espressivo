@@ -12,13 +12,13 @@
  *
  * ## Four renderer behaviours, each of which changes the curve
  *
- * 1. Trailing transitions are inert. `TempoMap.getEndDate:166-175` returns
+ * 1. Trailing transitions are inert. `GenericMap.nextDateOfType` returns
  *    `Number.MAX_VALUE` when no later `<tempo>` exists, so `u ≈ 0` for every real date and the
  *    tempo stays pinned at `bpm₀`: an instruction with no successor performs as a constant at
  *    its own bpm. The repo's own `all_maps.mpm` ends with `transition.to="90"` from 120, and
  *    reading it as a ritardando would invent the most audible gesture in the file.
  * 2. A skipped instruction still ends the previous span, and opens a 100-qbpm gap.
- *    `getTempoDataOf` returns null iff `@bpm` or `@beatLength` is absent, but `getEndDate`
+ *    `getTempoDataOf` returns null iff `@bpm` or `@beatLength` is absent, but `nextDateOfType`
  *    scans for the next element *named* `tempo` regardless of whether it parses. The render
  *    then `continue`s past it and times the intervening notes at the no-tempo default —
  *    `computeDiffTiming(date, ppq, null)`, i.e. 100 quarter-bpm.
@@ -32,23 +32,16 @@
  * where a document places an instruction there — a divergence of measure zero for an integral,
  * documented rather than reproduced.
  */
-import {
-  elementAtOrNull,
-  filterMap,
-  isNonEmpty,
-  last,
-  upperBoundBy,
-  withNext,
-} from '../prelude/index.js';
+import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
-import { readAttributeValue, readNumericAttributeValue } from '../expression/attributes.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import type { TempoRecord } from '../mpm/record/document.js';
+import { levelText, numberOrNaN } from '../fields/read.js';
+import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { TEMPO_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
+import { heldSegmentAt } from './segments.js';
 
 /** MPM's no-tempo default, in quarter-bpm: `computeMillisecondsForNoTempo` is `600·date/ppq`. */
 export const NO_TEMPO_QUARTER_BPM = 100;
@@ -75,18 +68,19 @@ export type TempoSegment =
       readonly exponent: number;
     };
 
-/** Why a span carries the 100-qbpm default rather than an authored tempo. */
-export type TempoGapCause = 'pre-first' | 'skip';
-
 /** One reportable event the curve reader met. */
-export interface TempoCurveNote {
+interface TempoCurveNote {
   readonly kind: 'renderer-skip' | 'renderer-default-level' | 'inert-transition';
   readonly dateTicks: number;
   readonly detail: string;
 }
 
 export interface TempoCurve {
-  /** Contiguous, ascending, gap-free over `[0, lastEndTicks]`. */
+  /**
+   * Ascending by `startTicks`, co-starting segments in map order, covering every tick from the
+   * first start on. Segments that overlap share their right end. Every finite `endTicks` is
+   * some segment's `startTicks`; the last segment's is not finite.
+   */
   readonly segments: readonly TempoSegment[];
   /** Segment boundaries in common ticks — the grid's contribution from this dimension. */
   readonly breakpointsTicks: readonly number[];
@@ -115,7 +109,7 @@ function quarterBpm(bpm: number, beatLength: number): number {
 }
 
 interface RawTempo {
-  readonly element: Element;
+  readonly element: TempoRecord;
   readonly dateTicks: number;
   /** Null when the renderer would skip this instruction (`@bpm` or `@beatLength` absent). */
   readonly parsed: {
@@ -131,25 +125,24 @@ interface RawTempo {
  * end-date scan.
  *
  * The skip test is exactly the renderer's: `@bpm` or `@beatLength` absent ⇒ null
- * (`TempoMap.ts:118-121`). An unresolvable *level* is not a skip — the design makes it the
- * renderer's fabricated 100.0 — while a missing attribute is.
+ * (`TempoMap.getTempoDataOf`). An unresolvable *level* is not a skip — the design makes it the
+ * renderer's fabricated 100 — while a missing attribute is.
  */
 function readRawTempo(
-  element: Element,
+  element: TempoRecord,
   dateTicks: number,
   scaleFactor: number,
   styleName: string | null,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): RawTempo {
-  const bpmText = readAttributeValue(element, 'bpm');
-  const beatLengthText = readAttributeValue(element, 'beatLength');
-  if (bpmText === null || beatLengthText === null) return { element, dateTicks, parsed: null };
+  const bpmText = levelText(element.bpm);
+  if (bpmText === null || element.beatLength === null) return { element, dateTicks, parsed: null };
 
-  const beatLength = parseFloat(beatLengthText);
+  const beatLength = numberOrNaN(element.beatLength);
   const bpm = resolveComparisonLevel(bpmText, 'tempo', styleName, environment, globalEnvironment);
 
-  const transitionToText = readAttributeValue(element, 'transition.to');
+  const transitionToText = levelText(element.transitionTo);
   const transitionTo =
     transitionToText === null
       ? null
@@ -161,7 +154,7 @@ function readRawTempo(
           globalEnvironment,
         );
 
-  const meanTempoAtRaw = readNumericAttributeValue(element, 'meanTempoAt');
+  const meanTempoAtRaw = numberOrNaN(element.meanTempoAt);
 
   return {
     element,
@@ -183,7 +176,7 @@ function readRawTempo(
  * | case | performed |
  * |---|---|
  * | `@transition.to` equals `@bpm` | constant at `bpm` |
- * | `meanTempoAt ≤ 0` | constant at `transition.to` — `TempoMap.ts:144-151` reassigns `bpm := transitionTo` |
+ * | `meanTempoAt ≤ 0` | constant at `transition.to`: `resolveTempo` sets `bpm := transitionTo` |
  * | `meanTempoAt ≥ 1` | constant at `bpm` |
  * | `@meanTempoAt` absent, `@transition.to` present and differing | linear ramp, `e = 1` |
  *
@@ -250,8 +243,8 @@ function segmentFor(
 export function readTempoSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): TempoCurve {
   assertSpanEndRule(TEMPO_MAP, 'same-local-name');
 
@@ -260,11 +253,11 @@ export function readTempoSegments(
   // Read each entry, skipping the ones that are not a dated `<tempo>`. The index addresses the
   // view's PARALLEL arrays (`styleNames`, `entryResolutions`), not the entries.
   const raws = filterMap(view.entries, (entry, index) => {
-    if (entry.element.getLocalName() !== 'tempo') return null;
+    if (entry.instruction.kind !== 'tempo') return null;
     if (!Number.isFinite(entry.date)) return null;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     return readRawTempo(
-      entry.element,
+      entry.instruction,
       entry.date,
       resolution.scaleFactor,
       optionAt(view.styleNames, index, 'a map view style-name list'),
@@ -278,13 +271,8 @@ export function readTempoSegments(
   const segments: TempoSegment[] = [];
   const notes: TempoCurveNote[] = [];
 
-  // Every VALID instruction with the position it holds in `raws`, ascending — the one structure
-  // both look-aheads below need. The positions ascend because `filterMap` preserves order, so
-  // "the first valid instruction strictly after `index`" is `upperBoundBy`, O(log n) after one
-  // O(n) pass. Measured on the isolated shape at 16 000 entries, 5% of them valid: 167 ms for a
-  // per-instruction `raws.slice(index + 1).find(…)`, 529 ms for the `find((c, at) => at > index
-  // && …)` that removes only the allocation — a JS predicate call per skipped element costs far
-  // more than the memcpy it saves — and 0.07 ms for this.
+  // Every VALID instruction with its position in `raws`, ascending by position, so "the first
+  // valid instruction strictly after `index`" is an `upperBoundBy`, O(log n).
   const valid = filterMap(raws, (raw, at) =>
     raw.parsed === null ? null : { at, dateTicks: raw.dateTicks },
   );
@@ -301,8 +289,8 @@ export function readTempoSegments(
     });
 
   // Each instruction with its successor — the next element named `tempo`, valid or not, since
-  // getEndDate ignores validity — and `null` for the last. `pairwise` cannot serve: it drops the
-  // last entry, and the last instruction is a span too. "There is no next one" is then a value
+  // nextDateOfType ignores validity — and `null` for the last. `pairwise` cannot serve: it drops
+  // the last entry, and the last instruction is a span too. "There is no next one" is then a value
   // rather than an out-of-range read.
   const paired = withNext(raws);
   // The index is a BOUND in the look-ahead below, never a read.
@@ -346,14 +334,14 @@ export function readTempoSegments(
         kind: 'inert-transition',
         dateTicks: raw.dateTicks,
         detail:
-          'last <tempo> of the map: getEndDate is MAX_VALUE, so @transition.to and ' +
+          'last <tempo> of the map: nextDateOfType is MAX_VALUE, so @transition.to and ' +
           '@meanTempoAt are inert and the span performs as a constant',
       });
     if (raw.parsed.rendererDefault)
       notes.push({
         kind: 'renderer-default-level',
         dateTicks: raw.dateTicks,
-        detail: 'unresolvable level performed at the renderer default of 100.0',
+        detail: 'unresolvable level performed at the renderer default of 100',
       });
   }
 
@@ -373,19 +361,16 @@ export function readTempoSegments(
   };
 }
 
-/**
- * `g(t) = ln(qbpm(t))` at a position in common ticks, right-continuous.
- *
- * Past the last segment the curve holds its final value, which is what the renderer does:
- * the trailing instruction's span runs to `MAX_VALUE`.
- */
-export function tempoLogAt(curve: TempoCurve, ticks: number): number {
-  return Math.log(quarterBpmAt(curve, ticks));
+/** `qbpm(t)` at a position in common ticks. Right-continuous; holds past the end. O(log n). */
+export function quarterBpmAt(curve: TempoCurve, ticks: number): number {
+  return quarterBpmOn(segmentAt(curve, ticks), ticks);
 }
 
-/** `qbpm(t)` at a position in common ticks. Right-continuous; holds past the end. */
-export function quarterBpmAt(curve: TempoCurve, ticks: number): number {
-  const segment = segmentAt(curve, ticks);
+/**
+ * `qbpm(t)` by `segment`'s own interpolation, clamped to its endpoints outside its span; a span
+ * without a positive finite length reads `qbpm0`, and `null` the no-tempo default. O(1).
+ */
+function quarterBpmOn(segment: TempoSegment | null, ticks: number): number {
   if (segment === null) return NO_TEMPO_QUARTER_BPM;
   if (segment.kind === 'constant') return segment.qbpm;
 
@@ -398,36 +383,29 @@ export function quarterBpmAt(curve: TempoCurve, ticks: number): number {
 }
 
 /**
- * The segment governing `ticks`, right-continuous: `[start, end)`.
+ * `ticks ↦ quarterBpmAt(curve, ticks)`, reading `segment` directly inside `[cellStart, cellEnd)`:
+ * O(1) there, O(log n) outside.
  *
- * A scan, deliberately, where the accentuation, rubato and pedal siblings share
- * `segments.ts`'s `coveringSegmentAt`. Three differences, each alone sufficient:
- *
- * 1. `|| !Number.isFinite(segment.endTicks)` makes an `Infinity`-ended segment count as covering
- *    a tick it does not contain. A bare containment test after a bound drops that arm — a silent
- *    behaviour change, not a speed-up.
- * 2. `?? last(curve.segments)` returns the LAST segment where the bound returns `null`. Past the
- *    end the two coincide; BEFORE the first segment they do not, and the bound gives −1.
- * 3. The segments genuinely overlap, where the other three provably do not: a skipped
- *    instruction opens a gap running to the next VALID instruction, so two consecutive skips
- *    give `[d1, dv)` and `[d2, dv)` — nested, sharing a right end. `coveringSegmentAt` assumes
- *    at most one segment covers a tick, which does not hold here.
- *
- * The overlap alone would be survivable — every overlapping family shares its right endpoint and
- * only invalid instructions lie strictly inside a gap, so "last start wins" holds. Clauses 1 and
- * 2 are not: both decide what a published report field says at a tick nothing covers, and the
- * hazard is a `NaN` tick, where a wrong answer looks like an answer.
+ * Precondition: `segment` is `segmentAt(curve, cellStart)`, and no segment of `curve` starts
+ * strictly between `cellStart` and `cellEnd`.
  */
-export function segmentAt(curve: TempoCurve, ticks: number): TempoSegment | null {
-  let found: TempoSegment | null = null;
-  for (const segment of curve.segments) {
-    if (segment.startTicks > ticks) break;
-    if (ticks < segment.endTicks || !Number.isFinite(segment.endTicks)) found = segment;
-  }
-  return found ?? (isNonEmpty(curve.segments) ? last(curve.segments) : null);
+export function quarterBpmOverCell(
+  curve: TempoCurve,
+  segment: TempoSegment | null,
+  cellStart: number,
+  cellEnd: number,
+): (ticks: number) => number {
+  return (ticks) =>
+    cellStart <= ticks && ticks < cellEnd
+      ? quarterBpmOn(segment, ticks)
+      : quarterBpmAt(curve, ticks);
 }
 
-/** Whether `element` is a `<tempo>` the renderer would skip — exported for the grid. */
-export function isSkippedTempo(element: Element): boolean {
-  return attribute('bpm', element) === null || attribute('beatLength', element) === null;
+/**
+ * The segment governing `ticks`, right-continuous: {@link heldSegmentAt} over the curve's
+ * segments. Before the first segment and at `NaN` that is the last segment. `null` only for a
+ * curve with no segments. O(log n).
+ */
+export function segmentAt(curve: TempoCurve, ticks: number): TempoSegment | null {
+  return heldSegmentAt(curve.segments, ticks);
 }

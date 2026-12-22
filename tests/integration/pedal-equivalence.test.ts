@@ -3,9 +3,10 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { Mei } from '../../src/mei/Mei.js';
-import { Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
+import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
+import { writeMsm } from '../../src/msm/record/xml.js';
+import { performedText } from '../support/perform.js';
+import { firstXmlDifference } from '../support/xmlByValue.js';
 
 /**
  * The `<pedal>` element, against Java — a path with no other fixture coverage.
@@ -21,19 +22,15 @@ import { Mpm } from '../../src/mpm/Mpm.js';
  * `endids` deferred list, a `@tstamp2` span resolved through the `tstamp2s` deferred list, and
  * a `@staff`-scoped entry that must land in the part's map rather than the global one.
  *
- * One normaliser, the one `cross-validation.test.ts` keeps for the same reason: Java's
- * `Double.toString` writes `720.0` where JavaScript's `String(number)` writes `720`, an
- * examined and accepted difference (PARITY.md). Nothing else is forgiven — not attribute
- * order, not the XML declaration, not the trailing newline, not the namespace declaration.
+ * Documents compare as XML by value (`tests/support/xmlByValue.ts`), as every equivalence suite
+ * does: a number's spelling and the order of attributes are not compared, and nothing else is
+ * forgiven.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIX = join(HERE, 'fixtures-pedal');
 const read = (name: string): string => readFileSync(join(FIX, name), 'utf-8');
 
-/** Java's `Double.toString` keeps the fractional zero; `String(number)` does not. */
-const normalize = (xml: string): string => xml.replace(/="(-?\d+)\.0"/g, '="$1"');
-
-/** Every `<pedal …>` open tag, in document order, exactly as serialized. */
+/** Every `<pedal …>` tag, in document order, as serialized; each is a whole empty element. */
 const pedalTags = (xml: string): string[] => [...xml.matchAll(/<pedal [^>]*>/g)].map((m) => m[0]);
 
 describe('<pedal> against the Java reference', () => {
@@ -42,13 +39,13 @@ describe('<pedal> against the Java reference', () => {
   beforeAll(() => {
     const mei = Mei.fromXml(read('pedal.mei'));
     mei.setFile('pedal.mei');
-    const msms = new Mei2MsmConverter(720, true, false, true).convert(mei);
+    const msms = convertMei(mei).map(({ msm }) => writeMsm(msm.record, msm.layout));
     expect(msms.length).toBe(1);
-    msmXml = msms[0]!.toXML();
+    msmXml = msms[0]!;
   });
 
-  it('converts MEI to MSM byte for byte', () => {
-    expect(normalize(msmXml)).toBe(normalize(read('pedal.msm')));
+  it('converts MEI to MSM as Java does', () => {
+    expect(firstXmlDifference(msmXml, read('pedal.msm'))).toBeNull();
   });
 
   it('produces five pedals, not an empty pedalMap', () => {
@@ -61,15 +58,23 @@ describe('<pedal> against the Java reference', () => {
   });
 
   it('resolves both span forms — @endid and @tstamp2 — to the same dates as Java', () => {
-    const ours = pedalTags(msmXml).map(normalize);
-    const theirs = pedalTags(read('pedal.msm')).map(normalize);
-    expect(ours).toEqual(theirs);
+    const ours = pedalTags(msmXml);
+    const theirs = pedalTags(read('pedal.msm'));
+    expect(ours).toHaveLength(theirs.length);
+    ours.forEach((tag, i) => {
+      expect(firstXmlDifference(tag, theirs[i])).toBeNull();
+    });
 
     // Named explicitly, because these two are the deferred-resolution lists and a refactor
     // that dropped either would still produce five pedals.
-    expect(ours.join('')).toContain('xml:id="ped3"');
-    expect(ours.some((t) => t.includes('ped3') && t.includes('date.end="7200"'))).toBe(true);
-    expect(ours.some((t) => t.includes('ped5') && t.includes('date.end="10080"'))).toBe(true);
+    const dateEnd = (id: string): number | null => {
+      const value = /date\.end="([^"]*)"/.exec(
+        ours.find((t) => t.includes(`xml:id="${id}"`)) ?? '',
+      );
+      return value === null ? null : Number(value[1]);
+    };
+    expect(dateEnd('ped3')).toBe(7200);
+    expect(dateEnd('ped5')).toBe(10080);
   });
 
   it('puts the @staff-scoped pedal in the part, not in the global map', () => {
@@ -83,22 +88,16 @@ describe('<pedal> against the Java reference', () => {
     expect(pedalTags(partPart)[0]).toContain('xml:id="ped4"');
   });
 
-  it('renders the pedalMap through perform() byte for byte', () => {
-    const msm = new Msm(read('pedal.msm'));
-    const mpm = new Mpm(read('pedal.mpm'));
-    const performance = mpm.getAllPerformances()[0]!;
-    const augmented = performance.perform(msm);
+  it('renders the pedalMap through perform() as Java does', () => {
+    const augmented = performedText(read('pedal.msm'), read('pedal.mpm'));
 
-    expect(normalize(augmented.toXML())).toBe(normalize(read('pedal_augmented.msm')));
+    expect(firstXmlDifference(augmented, read('pedal_augmented.msm'))).toBeNull();
   });
 
   it('gives every pedal the performance attributes the render pass writes', () => {
     // No other fixture reaches the render stages that touch a pedalMap, so this states what
     // they must produce rather than trusting the byte comparison to notice.
-    const msm = new Msm(read('pedal.msm'));
-    const mpm = new Mpm(read('pedal.mpm'));
-    const augmented = mpm.getAllPerformances()[0]!.perform(msm);
-    const tags = pedalTags(augmented.toXML());
+    const tags = pedalTags(performedText(read('pedal.msm'), read('pedal.mpm')));
 
     expect(tags).toHaveLength(5);
     for (const tag of tags) {

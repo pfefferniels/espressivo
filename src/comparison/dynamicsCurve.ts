@@ -5,7 +5,7 @@
  *
  * Rule 3 is the reason this module does not call `bezier.ts`'s `tForDate`. That
  * function inverts the curve's x-component by bisection and stops at a ONE-TICK tolerance in the
- * date domain (`bezier.ts:57-78`), so the renderer's `date ↦ volume` is a staircase with
+ * date domain, so the renderer's `date ↦ volume` is a staircase with
  * thousands of treads across a long transition and no smooth quadrature rule can converge
  * against it. The DEFINED comparison object is the smooth ideal Bézier; `tForDate` is the
  * renderer's approximation of it and belongs to the replay, where the divergence is bounded
@@ -16,44 +16,42 @@
  *
  * ## What the renderer does that a reader would not guess
  *
- * - Trailing transitions are inert, exactly as in tempo: `DynamicsMap.getEndDate:187-193`
- *   has the same `MAX_VALUE` shape, so a trailing `volume=40 transition.to=100` performs a flat
- *   40. `all_maps.mpm` ends with `volume="80" transition.to="110"` and its reference rendering
- *   shows velocities around 80, not a crescendo.
- * - `@curvature` and `@protraction` are read only in the transition branch
- *   (`DynamicsMap.ts:170-181`), default 0.0, and are clamped to `[0,1]` and `[−1,1]` on the way
- *   in. `<movement>` defaults to 0.4 instead, which is why the shared Bézier
+ * - Trailing transitions are inert, exactly as in tempo: `GenericMap.nextDateOfType`, which
+ *   ends a `<dynamics>` span, has the same `MAX_VALUE` shape, so a trailing
+ *   `volume=40 transition.to=100` performs a flat 40. `all_maps.mpm` ends with
+ *   `volume="80" transition.to="110"` and its reference rendering shows velocities around 80,
+ *   not a crescendo.
+ * - `@curvature` and `@protraction` are read only in the transition branch of
+ *   `DynamicsMap.getDynamicsDataOf`, default 0.0, and are clamped to `[0,1]` and `[−1,1]` on
+ *   the way in. `<movement>` defaults to 0.4 instead, which is why the shared Bézier
  *   machinery must not share a default.
  * - The neutral is velocity 100, before the first instruction and for a wholly absent map
- *   (`DynamicsMap.ts:251-253`) — not a left extension of the first instruction.
+ *   (`dynamicsVelocities`, `defaultVelocities`) — not a left extension of the first
+ *   instruction.
  * - `@subNoteDynamics` switches the rendering MECHANISM and is a structural finding, never a
  *   curve difference: on a sub-note span every note is pinned to velocity 100 and the shape
  *   becomes a CC 7 channel-volume curve. Two documents identical but for the flag are distance 0
  *   on the date axis while driving two different MIDI mechanisms. It is inert on a map's last
  *   instruction, by the same `size()-1` guard as the trailing rule.
  */
-import {
-  elementAtOrNull,
-  filterMap,
-  isNonEmpty,
-  last,
-  upperBoundBy,
-  withNext,
-} from '../prelude/index.js';
+import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { innerControlPointsXPositions } from '../mpm/elements/maps/data/bezier.js';
-import { readAttributeValue, readNumericAttributeValue } from '../expression/attributes.js';
-import type { MpmEnvironment } from '../expression/mpmTree.js';
+import { innerControlPointsXPositions } from '../mpm/read/bezier.js';
+import type { DynamicsRecord } from '../mpm/record/document.js';
+import type { Field } from '../fields/fields.js';
+import { levelText, parsedNumber } from '../fields/read.js';
+import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { DYNAMICS_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import { resolutionAt, type OrderedMapView } from './document.js';
+import { resolutionAt, type OrderedMapView } from './mapView.js';
+import { heldSegmentAt, type TickSpan } from './segments.js';
+import { comparisonRowFor } from './registry.js';
 
-/** `DynamicsMap.renderDynamicsToMap`'s pin for notes with no dynamics in force. */
+/** `DEFAULT_VELOCITY` (`render/velocity.ts`): the pin for notes with no dynamics in force. */
 export const NEUTRAL_VELOCITY = 100;
 
-export type DynamicsSegment =
+type DynamicsSegment =
   | {
       readonly kind: 'constant';
       readonly startTicks: number;
@@ -71,18 +69,24 @@ export type DynamicsSegment =
       readonly x2: number;
     };
 
-export interface DynamicsCurveNote {
+interface DynamicsCurveNote {
   readonly kind:
     | 'renderer-default-level'
     | 'inert-transition'
     | 'sub-note-mechanism'
     | 'renderer-skip'
-    | 'degenerate-shape';
+    | 'degenerate-shape'
+    | 'renderer-error';
   readonly dateTicks: number;
   readonly detail: string;
 }
 
 export interface DynamicsCurve {
+  /**
+   * Ascending by `startTicks`, co-starting segments in map order, covering every tick from the
+   * first start on. Segments that overlap share their right end. Every finite `endTicks` is
+   * some segment's `startTicks`; the last segment's is not finite.
+   */
   readonly segments: readonly DynamicsSegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly DynamicsCurveNote[];
@@ -105,8 +109,8 @@ export function neutralDynamicsCurve(): DynamicsCurve {
 }
 
 /**
- * `DynamicsMap.clampCurvature` / `clampProtraction`, applied on the way in — including what they
- * do to a value that is not a number.
+ * The curvature and protraction clamps `DynamicsMap.getDynamicsDataOf` applies when it reads an
+ * instruction, including what they do to a value that is not a number.
  *
  * The clamps are two comparisons, `value < 0` and `value > 1`, and `NaN` fails both — so an
  * unusable `@curvature` reaches the curve as `NaN` rather than as the 0.0 an absent one gets.
@@ -114,9 +118,9 @@ export function neutralDynamicsCurve(): DynamicsCurve {
  * entirely (see {@link readDynamicsSegments}). ABSENT is still 0.0, `resolveDynamics`'s own
  * initializer.
  */
-function shapeParameter(element: Element, name: string, low: number, high: number): number {
-  if (readAttributeValue(element, name) === null) return 0;
-  const value = readNumericAttributeValue(element, name);
+function shapeParameter(field: Field<number>, low: number, high: number): number {
+  const value = parsedNumber(field);
+  if (value === null) return 0;
   if (!Number.isFinite(value)) return value;
   return Math.min(high, Math.max(low, value));
 }
@@ -177,38 +181,38 @@ interface RawDynamics {
 /**
  * Build the performed dynamics curve of one scope.
  *
- * Span ends follow the same-local-name rule (`DynamicsMap.getEndDate:187-193` scans for the
- * next `<dynamics>`), so a `<style>` between two instructions is transparent — unlike
+ * Span ends follow the same-local-name rule (`GenericMap.nextDateOfType` scans for the next
+ * `<dynamics>`), so a `<style>` between two instructions is transparent — unlike
  * `asynchronyMap`, where it is not.
  *
  * A `<dynamics>` with no `@volume` is a SKIP, not a no-op. `getDynamicsDataOf` rejects
- * it (`DynamicsMap.ts:162-163`), but `getEndDate:187-193` scans for the next element NAMED
+ * it, but `nextDateOfType` scans for the next element NAMED
  * `dynamics` regardless of whether it parses, so the volume-less element still ends the previous
- * span; `renderDynamicsToMap` then `continue`s past it and the next valid instruction's inner
- * loop pins every note in the gap to `velocity="100.0"` (`DynamicsMap.ts:251-253`). Same shape as
+ * span; `DynamicsMap.getDynamicsSpans` drops it, and `dynamicsVelocities` pins every note in the
+ * gap, up to the next valid instruction, to velocity 100. Same shape as
  * tempo's skip rule, same constant, a different mechanism. Reading it as "the previous span
  * continues" costs `|ln 60 − ln 100| = 0.511` nepers — 5.36 JND — held across the whole gap.
  *
- * An unresolvable LEVEL is still not a skip: the design makes it the renderer's 100.0.
+ * An unresolvable LEVEL is still not a skip: the design makes it the renderer's 100.
  */
 export function readDynamicsSegments(
   view: OrderedMapView | null,
   scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
+  environment: EnvironmentView,
+  globalEnvironment: EnvironmentView,
 ): DynamicsCurve {
   assertSpanEndRule(DYNAMICS_MAP, 'same-local-name');
 
   if (view === null) return neutralDynamicsCurve();
 
   const raws: readonly RawDynamics[] = filterMap(view.entries, (entry, index) => {
-    const element: Element = entry.element;
-    if (element.getLocalName() !== 'dynamics') return null;
+    if (entry.instruction.kind !== 'dynamics') return null;
+    const element: DynamicsRecord = entry.instruction;
     if (!Number.isFinite(entry.date)) return null;
 
     const styleName = optionAt(view.styleNames, index, 'a map view style-name list');
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
-    const volumeText = readAttributeValue(element, 'volume');
+    const volumeText = levelText(element.volume);
 
     if (volumeText === null) {
       // The renderer skips it but still ends the previous span with it.
@@ -230,7 +234,7 @@ export function readDynamicsSegments(
       resolution.environment,
       resolution.globalEnvironment,
     );
-    const transitionToText = readAttributeValue(element, 'transition.to');
+    const transitionToText = levelText(element.transitionTo);
     const transitionTo =
       transitionToText === null
         ? null
@@ -248,9 +252,9 @@ export function readDynamicsSegments(
       transitionTo: transitionTo === null ? null : transitionTo.value,
       // Read ONLY in the transition branch, and defaulted to 0.0 there — not 0.4, which is
       // <movement>'s default and a different family.
-      curvature: shapeParameter(element, 'curvature', 0, 1),
-      protraction: shapeParameter(element, 'protraction', -1, 1),
-      subNoteDynamics: readAttributeValue(element, 'subNoteDynamics') === 'true',
+      curvature: shapeParameter(element.curvature, 0, 1),
+      protraction: shapeParameter(element.protraction, -1, 1),
+      subNoteDynamics: element.subNoteDynamics === true,
       rendererDefault:
         volume.source === 'renderer-default' ||
         (transitionTo !== null && transitionTo.source === 'renderer-default'),
@@ -262,9 +266,8 @@ export function readDynamicsSegments(
   const segments: DynamicsSegment[] = [];
   const notes: DynamicsCurveNote[] = [];
 
-  // Every VALID instruction with its position in `raws`, ascending — the tempo reader's
-  // structure, so that the skip look-ahead below is a bounded search rather than a tail slice
-  // per instruction; `tempoCurve.readTempoSegments` carries the measurement.
+  // Every VALID instruction with its position in `raws`, ascending by position, so "the first
+  // valid instruction strictly after `index`" is an `upperBoundBy`, O(log n).
   const valid = filterMap(raws, (raw, at) =>
     raw.volume === null ? null : { at, dateTicks: raw.dateTicks },
   );
@@ -280,6 +283,19 @@ export function readDynamicsSegments(
       volume: NEUTRAL_VELOCITY,
     });
 
+  // A performed volume outside the row's domain has no logarithm: the span reads `⊥`.
+  const pushPerformed = (segment: DynamicsSegment): void => {
+    segments.push(segment);
+    if (segment.endTicks > segment.startTicks && volumeRange(segment) === null)
+      notes.push({
+        kind: 'renderer-error',
+        dateTicks: segment.startTicks,
+        detail:
+          'a performed volume of 0, below 0 or not finite has no logarithm, so the span reads ' +
+          '⊥ and is priced at δ_row from every value',
+      });
+  };
+
   // `withNext`, not `pairwise`: the last instruction is a span too, running to `+Infinity`.
   const paired = withNext(raws);
   // The index survives only as a BOUND in the look-ahead predicate below, never as a read.
@@ -294,7 +310,7 @@ export function readDynamicsSegments(
         detail:
           'no @volume: the renderer skips the instruction but still ends the previous span ' +
           'with it, and pins every note up to the next valid <dynamics> to velocity 100 ' +
-          '(DynamicsMap.ts:251-253)',
+          '(dynamicsVelocities)',
       });
       const nextValid = elementAtOrNull(
         valid,
@@ -324,7 +340,7 @@ export function readDynamicsSegments(
       // The two exact endpoints (`getTForDate` short-circuits `t = 0` and `t = 1`) are single
       // points of measure zero and are not modelled: an integral does not see them, and a
       // breakpoint for each would put two zero-width cells in every grid.
-      segments.push({
+      pushPerformed({
         kind: 'constant',
         startTicks: raw.dateTicks,
         endTicks,
@@ -336,11 +352,11 @@ export function readDynamicsSegments(
         detail:
           'an unusable @curvature or @protraction leaves the Bézier control points NaN, so ' +
           "tForDate's loop never runs and the span performs the midpoint of its endpoints as a " +
-          'constant — not the ramp a repaired 0.0 would give',
+          'constant — not the ramp a repaired 0 would give',
       });
     } else if (isTransition) {
       const [x1, x2] = innerControlPointsXPositions(raw.curvature, raw.protraction);
-      segments.push({
+      pushPerformed({
         kind: 'bezier',
         startTicks: raw.dateTicks,
         endTicks,
@@ -350,7 +366,7 @@ export function readDynamicsSegments(
         x2,
       });
     } else {
-      segments.push({
+      pushPerformed({
         kind: 'constant',
         startTicks: raw.dateTicks,
         endTicks,
@@ -361,7 +377,7 @@ export function readDynamicsSegments(
           kind: 'inert-transition',
           dateTicks: raw.dateTicks,
           detail:
-            'last <dynamics> of the map: getEndDate is MAX_VALUE, so @transition.to is ' +
+            'last <dynamics> of the map: nextDateOfType is MAX_VALUE, so @transition.to is ' +
             'inert and the span performs flat at @volume',
         });
     }
@@ -370,11 +386,11 @@ export function readDynamicsSegments(
       notes.push({
         kind: 'renderer-default-level',
         dateTicks: raw.dateTicks,
-        detail: 'unresolvable level performed at the renderer default of 100.0',
+        detail: 'unresolvable level performed at the renderer default of 100',
       });
 
     // Structural, never a curve difference — and inert on the last instruction, by the same
-    // size()-1 guard the trailing rule uses (`DynamicsMap.ts:223`).
+    // size()-1 guard the trailing rule uses (`DynamicsMap.getDynamicsSpans`).
     if (raw.subNoteDynamics && !isTrailing)
       notes.push({
         kind: 'sub-note-mechanism',
@@ -386,6 +402,10 @@ export function readDynamicsSegments(
       });
   }
 
+  // Ascending by start, as `DynamicsCurve.segments` states: a skip dated before 0 belongs ahead
+  // of the neutral lead-in, which opens at 0. Stable, so co-starting segments keep map order.
+  segments.sort((a, b) => a.startTicks - b.startTicks);
+
   return {
     segments,
     breakpointsTicks: [...new Set(segments.map((segment) => segment.startTicks))].sort(
@@ -396,25 +416,41 @@ export function readDynamicsSegments(
 }
 
 /**
- * The segment governing `ticks`, right-continuous.
- *
- * A SCAN, deliberately — the same three reasons `tempoCurve.segmentAt` gives, in the same shape:
- * the `!Number.isFinite(endTicks)` arm, the `?? last(curve.segments)` fallback, and skip gaps
- * that nest. The accentuation, rubato and pedal siblings share `segments.ts`'s
- * `coveringSegmentAt`; these two do not.
+ * The segment governing `ticks`, right-continuous: {@link heldSegmentAt} over the curve's
+ * segments. Before the first segment and at `NaN` that is the last segment. `null` only for a
+ * curve with no segments. O(log n).
  */
 export function dynamicsSegmentAt(curve: DynamicsCurve, ticks: number): DynamicsSegment | null {
-  let found: DynamicsSegment | null = null;
-  for (const segment of curve.segments) {
-    if (segment.startTicks > ticks) break;
-    if (ticks < segment.endTicks || !Number.isFinite(segment.endTicks)) found = segment;
-  }
-  return found ?? (isNonEmpty(curve.segments) ? last(curve.segments) : null);
+  return heldSegmentAt(curve.segments, ticks);
 }
 
-/** `volume(t)` on the ideal curve, at a position in common ticks. */
+/** `volume(t)` on the ideal curve, at a position in common ticks. O(log n). */
 export function volumeAt(curve: DynamicsCurve, ticks: number): number {
-  const segment = dynamicsSegmentAt(curve, ticks);
+  return volumeOn(dynamicsSegmentAt(curve, ticks), ticks);
+}
+
+/**
+ * `ticks ↦ volumeAt(curve, ticks)`, reading `segment` directly inside `[cellStart, cellEnd)`:
+ * O(1) there, O(log n) outside.
+ *
+ * Precondition: `segment` is `dynamicsSegmentAt(curve, cellStart)`, and no segment of `curve`
+ * starts strictly between `cellStart` and `cellEnd`.
+ */
+export function volumeOverCell(
+  curve: DynamicsCurve,
+  segment: DynamicsSegment | null,
+  cellStart: number,
+  cellEnd: number,
+): (ticks: number) => number {
+  return (ticks) =>
+    cellStart <= ticks && ticks < cellEnd ? volumeOn(segment, ticks) : volumeAt(curve, ticks);
+}
+
+/**
+ * `volume(t)` by `segment`'s own ideal curve, clamped to its endpoints outside its span; a span
+ * without a positive finite length reads `from`, and `null` the neutral velocity. O(1).
+ */
+export function volumeOn(segment: DynamicsSegment | null, ticks: number): number {
   if (segment === null) return NEUTRAL_VELOCITY;
   if (segment.kind === 'constant') return segment.volume;
 
@@ -426,6 +462,29 @@ export function volumeAt(curve: DynamicsCurve, ticks: number): number {
 
   const t = idealCurveParameter(segment.x1, segment.x2, x);
   return segment.from + (segment.to - segment.from) * valueFraction(t);
+}
+
+/**
+ * The least and greatest volume `segment` performs, or null where it performs one outside the
+ * volume row's domain (0, a negative or a non-finite volume), which has no logarithm and so
+ * reads `⊥`. A Bézier performs every volume between its endpoints, so its endpoints decide; a
+ * null segment performs the neutral velocity. O(1).
+ */
+export function volumeRange(segment: DynamicsSegment | null): readonly [number, number] | null {
+  if (segment === null) return [NEUTRAL_VELOCITY, NEUTRAL_VELOCITY];
+  const [low, high] =
+    segment.kind === 'constant'
+      ? [segment.volume, segment.volume]
+      : [Math.min(segment.from, segment.to), Math.max(segment.from, segment.to)];
+  const inDomain = comparisonRowFor('dynamics/dynamics@volume').valueDomain;
+  return inDomain(low) && inDomain(high) ? [low, high] : null;
+}
+
+/** The non-empty spans whose segment reads `⊥` (see {@link volumeRange}), ascending. O(n). */
+export function dynamicsBottomSpans(curve: DynamicsCurve): readonly TickSpan[] {
+  return curve.segments.filter(
+    (segment) => segment.endTicks > segment.startTicks && volumeRange(segment) === null,
+  );
 }
 
 /** `g(t) = ln(volume(t))`, in nepers. */

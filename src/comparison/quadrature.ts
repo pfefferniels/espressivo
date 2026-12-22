@@ -323,11 +323,11 @@ export function bisectSignChange(f: (x: number) => number, a: number, b: number)
  * `∫ₐᵇ min(|f|, cap)` — {@link integrateAbsolute} under the cap, for the dimensions whose
  * pointwise density has to be capped rather than merely accumulated.
  *
- * Tempo and dynamics integrate `|g_A − g_B|/jnd` uncapped and are metric doing so, because
- * neither can produce `⊥`: an unresolvable level is performed at 100.0. Accentuation and
- * pedal *can* — an unresolvable `accentuationPatternDef` aborts the render, and an
- * out-of-domain `@curvature` makes the date component non-monotone, so there is no
- * `date ↦ position` function at all. The design prices `⊥` at `δ_row` from every value, so a
+ * Tempo integrates `|g_A − g_B|/jnd` uncapped and is metric doing so, because it cannot produce
+ * `⊥`: an unresolvable level is performed at 100.0, and a `qbpm ≤ 0` is refused where the curve
+ * is built. Dynamics, accentuation and pedal *can* — a volume of 0 or below has no logarithm, an
+ * unresolvable `accentuationPatternDef` aborts the render, and an out-of-domain `@curvature`
+ * makes the date component non-monotone, so there is no `date ↦ position` function at all. The design prices `⊥` at `δ_row` from every value, so a
  * value-value pair priced uncapped breaks the triangle inequality the moment a `⊥` document is
  * the middle term: `d(x, ⊥) + d(⊥, y) = 2δ` while `d(x, y)` grows without bound. Capping the
  * pointwise density at `2·δ_row` is what the design requires of `localDistance`, applied under the
@@ -381,7 +381,7 @@ export function integrateCappedAbsolute(
 }
 
 /** {@link integrateCappedAbsolute}'s result: the mass, and whether the cap bound anywhere. */
-export interface CappedIntegral {
+interface CappedIntegral {
   readonly mass: number;
   /** True where the cap replaced the raw difference on at least one piece of `[a, b]`. */
   readonly capped: boolean;

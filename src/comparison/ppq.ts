@@ -16,26 +16,22 @@
  * factor and says nothing about which values earn it — that is the registry's question, and
  * the evaluators ask it.
  */
-import type { Element } from '../xml/XomTypes.js';
-import { attribute } from '../xml/tree.js';
-
-/**
- * MPM's documented default, and the value `Performance` assumes when a document declares none
- * (`Performance.ts:134`, written back into the document at `:196-200` — one of the parse-time
- * mutations this module exists to avoid provoking).
- */
-export const DEFAULT_PPQ = 720;
+import type { PerformanceRecord } from '../mpm/record/document.js';
+import { isMalformed } from '../fields/fields.js';
+import { DEFAULT_PULSES_PER_QUARTER } from '../mpm/record/view.js';
 
 /** One document's tick grid, and whether the document actually said so. */
 export interface PpqReading {
   readonly value: number;
   /**
-   * False when `@pulsesPerQuarter` was absent and {@link DEFAULT_PPQ} was assumed — which is
-   * the *only* thing the `fallbackUsed` stamp is allowed to mean.
+   * False when `@pulsesPerQuarter` was absent and {@link DEFAULT_PULSES_PER_QUARTER}, the
+   * renderer's default, was assumed — which is the *only* thing the `fallbackUsed` stamp is
+   * allowed to mean.
    */
   readonly declared: boolean;
   /**
-   * The raw attribute text when it was present but unusable, else null.
+   * The declaration when it was present but unusable, else null: a malformed text as written,
+   * a well-formed integer in its `String` spelling.
    *
    * Separate from `declared`: a document writing `pulsesPerQuarter="lots"` did declare one, so
    * reporting "no declaration" would be false, but the value cannot be used and the default
@@ -45,21 +41,25 @@ export interface PpqReading {
 }
 
 /**
- * Read one `<performance>`'s tick grid without constructing `Performance`.
+ * Read one `<performance>`'s tick grid, saying whether it was declared and how.
  *
  * `parseInt` rather than `parseFloat`, because that is what the renderer uses
- * (`Performance.ts:202`) and it is lenient in a way that shows up in real documents:
+ * (`pulsesPerQuarterOf`) and it is lenient in a way that shows up in real documents:
  * `parseInt("720.5")` is 720. A non-positive or unparseable value cannot index a grid, so
  * the default stands in and the raw text is carried for the report.
  */
-export function readPpq(performance: Element): PpqReading {
-  const raw = attribute('pulsesPerQuarter', performance);
-  if (raw === null) return { value: DEFAULT_PPQ, declared: false, unusableDeclaration: null };
+export function readPpq(performance: PerformanceRecord): PpqReading {
+  const declared = performance.pulsesPerQuarter;
+  if (declared === null)
+    return { value: DEFAULT_PULSES_PER_QUARTER, declared: false, unusableDeclaration: null };
 
-  const text = raw.getValue();
-  const parsed = parseInt(text);
+  const parsed = isMalformed(declared) ? parseInt(declared.malformed) : declared;
   if (!Number.isFinite(parsed) || parsed <= 0)
-    return { value: DEFAULT_PPQ, declared: true, unusableDeclaration: text };
+    return {
+      value: DEFAULT_PULSES_PER_QUARTER,
+      declared: true,
+      unusableDeclaration: isMalformed(declared) ? declared.malformed : String(declared),
+    };
 
   return { value: parsed, declared: true, unusableDeclaration: null };
 }
@@ -94,8 +94,9 @@ export interface PpqNormalization {
 /**
  * The common tick grid for a pair.
  *
- * The two readings are already resolved (a missing declaration has become {@link DEFAULT_PPQ}),
- * so the lcm is always well defined and the factors are always integers. Equal grids give
+ * The two readings are already resolved (a missing declaration has become
+ * {@link DEFAULT_PULSES_PER_QUARTER}), so the lcm is always well defined and the factors are
+ * always integers. Equal grids give
  * `factorA === factorB === 1`, the overwhelmingly common case in the corpus — 279 of the 283
  * `pulsesPerQuarter` occurrences surveyed are 720 — and are not special-cased.
  */
@@ -109,16 +110,16 @@ export function normalizePpq(a: PpqReading, b: PpqReading): PpqNormalization {
     factorA: lcm / a.value,
     factorB: lcm / b.value,
     fallbackUsed,
-    assumed: fallbackUsed ? DEFAULT_PPQ : null,
+    assumed: fallbackUsed ? DEFAULT_PULSES_PER_QUARTER : null,
   };
 }
 
 /**
  * A date in one document's own ticks, on the common grid.
  *
- * `NaN` in, `NaN` out: `datedView` keeps unparseable dates as `NaN` on purpose
- * (`datedView.ts:17-27`), and silently repairing one here would move an instruction the
- * renderer puts at the front of the map.
+ * `NaN` in, `NaN` out: `orderedEntriesOf` keeps unparseable dates as `NaN` on purpose, and
+ * silently repairing one here would move an instruction the renderer puts at the front of the
+ * map.
  */
 export function toCommonTicks(date: number, factor: number): number {
   return date * factor;

@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   NO_TEMPO_QUARTER_BPM,
@@ -21,7 +21,8 @@ import {
   readTempoSegments,
   type TempoCurve,
 } from '../../src/comparison/tempoCurve.js';
-import { refinementGridTicks, tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { tempoDistance } from '../../src/comparison/tempoDistance.js';
+import { refinementGridTicks } from '../../src/comparison/window.js';
 import { TEMPO_JND_NEPERS } from '../../src/comparison/registry.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -39,7 +40,7 @@ const curveOf = (pair: ComparisonPair, side: 'a' | 'b'): TempoCurve => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readTempoSegments(
-    readScopeMapViews(scope).get('tempoMap') ?? null,
+    scope.views.get('tempoMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -62,7 +63,7 @@ describe('tempo curve: the degenerate table', () => {
   });
 
   it('performs meanTempoAt <= 0 as a constant at TRANSITION.TO, not at bpm', () => {
-    // TempoMap.ts:144-151 reassigns bpm := transitionTo, so reading the row as "collapses to a
+    // TempoMap.getTempoDataOf reassigns bpm := transitionTo, so reading the row as "collapses to a
     // constant [at bpm]" is wrong by a factor of two here.
     const curve = curveFor(tempo('transition.to="120" meanTempoAt="0"'));
     expect(quarterBpmAt(curve, 0)).toBe(120);

@@ -59,16 +59,15 @@ export class SelectionNotFoundError extends MeicoError {}
  * The expression engine broke one of its own invariants — a guard that should have held did
  * not, so the run was abandoned rather than allowed to write a document nobody intends.
  *
- * No document can provoke it, at any factor. Exactly one input can:
- * `ExaggerateOptions.minRubatoWindow` below about 2⁻⁵³. The guard clamps the rubato joint trim
- * to `1 − minRubatoWindow`, then asserts the resulting window is still ordered
- * (`lateStart < earlyEnd`) before writing it. Below the double epsilon, `1 − minRubatoWindow`
- * rounds to exactly 1, the clamp stops clamping, and a saturating trim collapses the window
- * onto a point. The option's *validated* domain is the whole of (0,1), so such a value is
- * accepted and then cannot be honoured.
+ * No document and no validated option can provoke it, at any factor: raising it means the
+ * engine has a defect. The engine checks its plan before writing — every rubato window it
+ * planned is still ordered (`lateStart < earlyEnd`), and every edit addresses one existing
+ * attribute other than `@date`, at most once — and a violation abandons the run with the
+ * document unwritten. `ExaggerateOptions.minRubatoWindow` is validated against the smallest
+ * window the rubato guard can honour, which is what keeps the first check unreachable.
  *
- * Interior failures throw a plain `Error` by design — `src/expression/**` has no typed-error
- * vocabulary of its own, because the hierarchy lives here — and this is where they become
+ * The engine reports a broken invariant as a value — `src/expression/**` has no typed-error
+ * vocabulary of its own, because the hierarchy lives here — and this is where it becomes
  * catchable.
  */
 export class EngineInvariantError extends MeicoError {}

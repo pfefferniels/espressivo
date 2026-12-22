@@ -1,5 +1,5 @@
 /**
- * The report, as types and as the builder the applier accumulates into.
+ * The report, as types.
  *
  * The report is the engine's second output and, for two of its obligations, the only one.
  * `totalWrites === 0` is the exact contract for "this sample is a no-op", and the
@@ -13,17 +13,13 @@
  * `null`, not `NaN`; a dimension that touches no velocity has `null` coefficients, not `{0,0}`,
  * and a caller summing velocity contributions must be able to tell the two apart.
  *
- * There is no `sitesPartial` counter, and it is a field a reader will look for: the design gives three
- * site counters and a `partial` STATE. A partial site *was written*, so it is counted under
+ * There is no `sitesPartial` counter: a partial site was written, so it is counted under
  * `sitesTransformed`; the dimension's state records that something beside it was excluded, and
- * which components were unreachable is in the notes.
+ * the notes say which components were unreachable.
  *
- * `options.msm` is a facade-level option feeding `estimates` only, so `applyExaggeration` does
- * not take it (the carve-out).
+ * `findings.ts` builds these values; `estimates.ts` fills in {@link MsmDependentEstimates}.
  */
-import { fromEntriesExact } from '../prelude/index.js';
 import type { ExpressionDimension } from './registry.js';
-import { EXPRESSION_DIMENSIONS } from './registry.js';
 import type { SiteRef } from './siteRef.js';
 
 /**
@@ -117,6 +113,12 @@ export type ReportNoteKind =
    * as found; this note is what keeps that from being a silent skip.
    */
   | 'frame-alias-shadowed'
+  /**
+   * a `<temporalSpread>` or `<dynamicsGradient>` followed by another of its name in the same
+   * `<ornamentDef>`: the renderer performs only the last, so this one is dead, counted inert and
+   * left exactly as found.
+   */
+  | 'transformer-shadowed'
   /** `@noteoff.shift`, which decides what absorbs the offset and can flip its sign. */
   | 'frame-noteoff-shift'
   /** `@subNoteDynamics="true"`: a CC-based regime for which the clamp is the wrong model. */
@@ -158,8 +160,9 @@ export interface DimensionReport {
 }
 
 /**
- * the two per-document bounds, computed from the document rather than baked in as constants.
- * The tempo half is a deviation ratio, not the original maximum `s` (W2 amendment #7).
+ * The two per-document bounds, computed from the document rather than baked in as constants.
+ * The tempo half is a deviation ratio rather than a maximum `s`, because the admissible `s`
+ * depends on the caller's musical window, which only the caller knows.
  */
 export interface PerformanceBounds {
   /**
@@ -223,169 +226,6 @@ export interface ExaggerationReport {
   readonly totalWrites: number;
 }
 
-/**
- * The mutable accumulator the applier writes into, one per (performance, dimension). The two
- * extra counters here — `partial` and `present` — are how {@link finishDimension} derives a
- * state the three counters cannot express on their own: a dimension with one inert site and no
- * others is `inert`, one with no sites at all is `absent`, and the counters alone cannot tell
- * either from `skipped`.
- */
-export class DimensionAccumulator {
-  /** Sites written with every component reachable — the `transformed`. */
-  private full = 0;
-  /** Sites written with a component out of reach — the `partial`. */
-  private partialSites = 0;
-  private skippedSites = 0;
-  private inertSites = 0;
-  private written = 0;
-  private clampEvents = 0;
-  /** Whether the walk saw this dimension's attributes at all — the `absent` discriminator. */
-  private present = false;
-  /** Set only where the design applies; the accumulator maxes over sites. */
-  private velocity: { multiplicative: number; additive: number } | null = null;
-  /**
-   * A DIMENSION-level verdict, which overrides the per-site tally whenever one is set.
-   *
-   * Two producers, both reachable only through the named methods below. The `s === 1`
-   * short-circuit declares `skipped`: the dimension was never walked, so the site counters
-   * describe nothing. An empty center population declares `inert` (R-W2-5/#10); without the
-   * override it would surface as `skipped`, because the unresolvable levels that emptied the
-   * population were themselves counted as skips — a failure where the truthful answer is "this
-   * document gives this dimension nothing to work on".
-   */
-  private dimensionVerdict: SiteState | null = null;
-
-  markPresent(): void {
-    this.present = true;
-  }
-
-  countTransformed(writes: number): void {
-    this.present = true;
-    this.full += 1;
-    this.written += writes;
-  }
-
-  /**
-   * One site written, but with a component the design puts out of reach.
-   *
-   * Not a delegation to {@link countTransformed}: `transformed` outranks `partial`, so the two
-   * must be tallied apart or a document holding one full site and one partial site could never
-   * read `transformed`. Both count as writes and both appear in `sitesTransformed`.
-   */
-  countPartial(writes: number): void {
-    this.present = true;
-    this.partialSites += 1;
-    this.written += writes;
-  }
-
-  countSkipped(): void {
-    this.present = true;
-    this.skippedSites += 1;
-  }
-
-  countInert(): void {
-    this.present = true;
-    this.inertSites += 1;
-  }
-
-  countClamp(): void {
-    this.clampEvents += 1;
-  }
-
-  /** the running total, read by {@link ReportSink.totalWrites}. */
-  get writeCount(): number {
-    return this.written;
-  }
-
-  /** the dimension was short-circuited at `s = 1` and never walked. */
-  declareNotWalked(): void {
-    this.dimensionVerdict = 'skipped';
-  }
-
-  /** R-W2-5/#10 — the level population came out empty, so there is no center to transform on. */
-  declareNoCenter(): void {
-    this.dimensionVerdict = 'inert';
-  }
-
-  /**
-   * the coefficients are a per-dimension maximum over the sites that contribute.
-   *
-   * RULE F1 is enforced here rather than at the call sites, which is what makes the module
-   * header's "every number is finite or null" true by construction: both producers compute a
-   * PRODUCT of two independently gated finite quantities — a gradient endpoint times an
-   * `@ornament/@scale`, an accentuation amplitude times a `@scale` — and a product of two finite
-   * doubles can overflow. An estimate that cannot be represented leaves the previous value.
-   *
-   * @returns false when the contribution was rejected, so the caller can name the site.
-   */
-  contributeVelocity(multiplicative: number, additive: number): boolean {
-    this.enableVelocityReporting();
-    if (!Number.isFinite(multiplicative) || !Number.isFinite(additive)) return false;
-    const current = this.velocity ?? { multiplicative: 0, additive: 0 };
-    this.velocity = {
-      multiplicative: Math.max(current.multiplicative, multiplicative),
-      additive: Math.max(current.additive, additive),
-    };
-    return true;
-  }
-
-  /** Declare that this dimension reports velocity coefficients even if no site contributed. */
-  enableVelocityReporting(): void {
-    this.velocity ??= { multiplicative: 0, additive: 0 };
-  }
-
-  /** the shape, with the state derived — see {@link finishDimension} for the precedence. */
-  finish(requestedFactor: number | null): DimensionReport {
-    return {
-      requestedFactor,
-      state: this.state(),
-      // Sites the run WROTE, whether or not every component was reachable.
-      sitesTransformed: this.full + this.partialSites,
-      sitesSkipped: this.skippedSites,
-      sitesInert: this.inertSites,
-      writes: this.written,
-      clamps: this.clampEvents,
-      velocityCoefficients:
-        this.velocity === null
-          ? null
-          : { multiplicative: this.velocity.multiplicative, additive: this.velocity.additive },
-    };
-  }
-
-  private state(): SiteState {
-    if (this.dimensionVerdict !== null) return this.dimensionVerdict;
-    if (!this.present) return 'absent';
-    if (this.full > 0) return 'transformed';
-    if (this.partialSites > 0) return 'partial';
-    if (this.skippedSites > 0) return 'skipped';
-    return this.inertSites > 0 ? 'inert' : 'skipped';
-  }
-}
-
-/**
- * Freeze one accumulator into the shape, deriving the state.
- *
- * A dimension-level verdict wins outright where one is set. Otherwise the order is:
- * `transformed > partial > skipped > inert > absent`. A dimension holding one fully-reachable
- * site beside a lopsided one reads `transformed`; `partial` is reserved for the case where EVERY
- * written site had a component out of reach — meico's `stacc`, whose only duration lever is
- * excluded, so "more staccato" renders as "softer" and never as "shorter". `skipped` outranks
- * `inert` because a skip is actionable while inertness is a property of the document.
- *
- * A "site" is one element for the dimensions whose the row group is per element — `dynamics`,
- * `articulation`, the ornament pair — and one attribute where the row is the whole story.
- * `sitesTransformed` counts every site the run WROTE, partial ones included. `articulation` is
- * the one asymmetry: `transformed`/`partial` are counted per ELEMENT, since the partiality is
- * a property of the element, while `inert` is counted per COMPONENT, since inline duration
- * precedence disables one attribute of an element whose others are still written.
- */
-export function finishDimension(
-  accumulator: DimensionAccumulator,
-  requestedFactor: number | null,
-): DimensionReport {
-  return accumulator.finish(requestedFactor);
-}
-
 /** The MSM-dependent block as it stands without an MSM: every count null. */
 export function estimatesWithoutMsm(accentuationRan: boolean): MsmDependentEstimates {
   return {
@@ -395,56 +235,4 @@ export function estimatesWithoutMsm(accentuationRan: boolean): MsmDependentEstim
     imprecisionDurationCliffs: null,
     beatsUnverifiable: accentuationRan,
   };
-}
-
-/** A fresh accumulator per dimension — the full fifteen-key record RULE N4 requires. */
-export function newAccumulators(): Record<ExpressionDimension, DimensionAccumulator> {
-  return fromEntriesExact(EXPRESSION_DIMENSIONS, () => new DimensionAccumulator());
-}
-
-/**
- * Everything one performance's handlers report into: the fifteen accumulators, the note log,
- * and the two whole-performance findings that no single dimension owns.
- *
- * The note log stays append-only and in walk order, which is the order a caller reads the
- * document in and therefore the order in which a list of skips is intelligible.
- */
-export class ReportSink {
-  readonly dimensions = newAccumulators();
-  private readonly collected: ReportNote[] = [];
-  private readonly merged: (readonly [string, string])[] = [];
-
-  note(
-    kind: ReportNoteKind,
-    dimension: ExpressionDimension | null,
-    site: SiteRef | null,
-    detail: string,
-  ): void {
-    this.collected.push({ kind, dimension, site, detail });
-  }
-
-  /** record a pair of named levels the clamp collapsed onto one value. */
-  mergeLevels(first: string, second: string): void {
-    this.merged.push([first, second]);
-  }
-
-  /**
-   * A COPY, not the live array. CHARTER's public-API rule is that outputs are freshly created
-   * and no internal mutable state leaks; `readonly ReportNote[]` is only a compile-time claim,
-   * so a caller holding `this.collected` as `unknown[]` could push into the returned report.
-   */
-  get notes(): readonly ReportNote[] {
-    return [...this.collected];
-  }
-
-  get mergedLevels(): readonly (readonly [string, string])[] {
-    return [...this.merged];
-  }
-
-  get totalWrites(): number {
-    return EXPRESSION_DIMENSIONS.reduce(
-      (sum, dimension) => sum + this.dimensions[dimension].writeCount,
-      0,
-    );
-  }
 }

@@ -6,21 +6,27 @@
  * common tick grid, matched scopes, resolved maps, ordered instruction views, a window with its
  * two stamps, and the comparability evidence.
  *
+ * It works in two stages. {@link prepareDocument} reads one document's selected performance:
+ * its tick grid, its scopes with their map views, its last date and instruction count — every
+ * fact that does not depend on the other document. {@link pairDocuments} joins two prepared
+ * documents on a common grid. A corpus prepares each item once and pairs the prepared values;
+ * {@link readComparisonPair} does both stages for one pair.
+ *
  * ## Reading discipline
  *
- * The parse is `expression/mpmDocument`'s raw `Builder` (`parseMpmRoot`), because `new
- * Mpm(text)` rewrites the document in its own constructor: `rubatoDef` gains
+ * A document is read into its record (`mpm/record`'s `readMpm`), which repairs nothing, where
+ * meico's `Mpm` rewrites the document in its own constructor: `rubatoDef` gains
  * `intensity`/`lateStart`/`earlyEnd` and has present values respelled,
  * `accentuationPatternDef` gains `length="4"` and has its children reordered,
  * `GenericMap.parseData` ends in an unconditional `sortXml()`, and
  * `Dated.addMap`/`Header.addStyleType` delete duplicates. The design forbids mutating an input, and a
  * reader that provoked those edits could not honestly report what the document says.
  *
- * Navigation is `expression/mpmTree` (which reproduces `Header`/`Dated`'s descendant-axis,
- * last-one-wins discovery without repairing anything) and ordering is `expression/datedView`
- * (which reproduces `GenericMap.parseData`'s insertion loop including its NaN-to-front
- * behaviour, and the positional `<style>` scope the renderer actually uses rather than the
- * public date-based lookup).
+ * Navigation and ordering are `mpm/record/view`'s: `performancesOf` reproduces
+ * `Header`/`Dated`'s descendant-axis, last-one-wins discovery without repairing anything, and
+ * `orderedEntriesOf` reproduces `GenericMap.parseData`'s insertion loop including its
+ * NaN-to-front behaviour, with the positional `<style>` scope the renderer actually uses rather
+ * than the public date-based lookup.
  *
  * ## What this layer does not do
  *
@@ -30,14 +36,8 @@
  */
 import { head, isNonEmpty } from '../prelude/index.js';
 import { elementAt } from '../prelude/seq.js';
-import type { Element } from '../xml/XomTypes.js';
-import { parseMpmRoot } from '../expression/mpmDocument.js';
-import {
-  readPerformances,
-  type MpmEnvironment,
-  type PerformanceView,
-} from '../expression/mpmTree.js';
-import { orderedEntries, styleNamesOf, type DatedEntry } from '../expression/datedView.js';
+import { readMpm, type MpmRead } from '../mpm/record/xml.js';
+import { performancesOf, type PerformanceView } from '../mpm/record/view.js';
 import {
   PerformanceSelectionAmbiguousError,
   PerformanceSelectionNotFoundError,
@@ -53,105 +53,38 @@ import {
   type PpqReading,
 } from './ppq.js';
 import { matchScopes, readScopes, type ComparisonScope, type ScopePairing } from './parts.js';
-import { spanEndRuleOf, type SpanEndRule } from './spanEnds.js';
 import { computeWindow, type ComparisonWindow } from './window.js';
 
 /** A performance selector: an index, a `@name`, or nothing. */
 export type PerformanceSelector = string | number;
 
 /**
- * One map, ordered the way the renderer reads it, with its span law attached.
- *
- * `entries` is `datedView`'s date-stable view, NOT document order: `GenericMap.parseData`
- * indexes by a backwards insertion scan and then rewrites the document to match, so the renderer
- * sees this order and a comparison using document order would integrate the wrong curve over the
- * wrong interval. The view is computed in memory and the tree is left exactly as parsed.
- *
- * `styleNames[i]` is the style in scope at view position `i` by the POSITIONAL rule
- * (`GenericMap.findStyleSwitchAt`), which is what `TempoMap`/`DynamicsMap` call — not the public
- * `getStyleAt(date)`. The two disagree whenever an instruction precedes a `<style>` at the same
- * date, and the disagreement changes a rendered value rather than a lookup path.
+ * One document's selected performance, read once: everything a comparison takes from it that
+ * does not depend on the document it is compared with.
  */
-export interface OrderedMapView {
-  readonly mapName: string;
-  readonly element: Element;
-  readonly entries: readonly DatedEntry[];
-  /** Index-aligned with `entries`; null before the map's first `<style>` switch. */
-  readonly styleNames: readonly (string | null)[];
-  /** Null for a map name the MPM model does not define (e.g. a corpus `gestureMap`). */
-  readonly spanEndRule: SpanEndRule | null;
-  /**
-   * Per-entry resolution, for a view whose entries come from TWO documents (the edit states).
-   *
-   * ABSENT on every view `readScopeMapViews` builds, where one document's tick grid and one
-   * style environment govern the whole map and the reader's own arguments say so. The edit path
-   * is the one caller that needs otherwise: an intermediate state is A's map with some of B's
-   * instructions in it, and each instruction keeps the resolution it PERFORMS (see
-   * `editState.ts`).
-   *
-   * Two things vary per entry and nothing else does: the tick `scaleFactor` onto the common grid
-   * (the documents may declare different `@pulsesPerQuarter`, and tick-VALUED attributes such as
-   * `@frameLength` are scaled with it, not only dates) and the pair of environments a symbolic
-   * level or a `@name.ref` resolves against. `styleNames` is already per entry.
-   */
-  readonly entryResolutions?: readonly EntryResolution[];
-}
-
-/** What one entry of a mixed view resolves against; see {@link OrderedMapView.entryResolutions}. */
-export interface EntryResolution {
-  readonly scaleFactor: number;
-  readonly environment: MpmEnvironment;
-  readonly globalEnvironment: MpmEnvironment;
-}
-
-/**
- * The resolution governing entry `index`: the view's own where it has one, else the caller's.
- *
- * Every reader goes through this rather than closing over its `scaleFactor` argument, so a
- * mixed view is read correctly by construction instead of by each reader remembering to ask.
- */
-export function resolutionAt(
-  view: OrderedMapView,
-  index: number,
-  scaleFactor: number,
-  environment: MpmEnvironment,
-  globalEnvironment: MpmEnvironment,
-): EntryResolution {
-  return (
-    view.entryResolutions?.[index] ?? {
-      scaleFactor,
-      environment,
-      globalEnvironment,
-    }
-  );
-}
-
-/** The common-tick date of entry `index`, which is the one quantity every reader needs. */
-export function entryTicksAt(view: OrderedMapView, index: number, scaleFactor: number): number {
-  return (
-    elementAt(view.entries, index, 'an ordered map view entry list').date *
-    (view.entryResolutions?.[index]?.scaleFactor ?? scaleFactor)
-  );
-}
-
-/** One side of the pair, normalized. */
-export interface ComparisonDocument {
-  readonly role: ComparisonDocumentRole;
-  /** The selected `<performance>`, as `mpmTree` sees it. */
+export interface PreparedDocument {
+  /** The selected `<performance>`, as `performancesOf` sees it. */
   readonly performance: PerformanceView;
   readonly ppq: PpqReading;
-  /** Multiply a date in this document's own ticks by this to reach the common grid. */
-  readonly scaleFactor: number;
-  /** Global scope first, then every `<part>` in document order. */
+  /** Global scope first, then every `<part>` in document order, each with its map views. */
   readonly scopes: readonly ComparisonScope[];
-  /** Last dated instruction, in quarters. 0 for a document with no dated instruction. */
-  readonly lastDateQuarters: number;
+  /** Last dated instruction, in the document's own ticks. 0 for a document with no dated one. */
+  readonly lastDateTicks: number;
   /** Every dated entry across every resolved map of every scope — the comparability count. */
   readonly instructionCount: number;
 }
 
+/** One side of the pair: a prepared document placed on the pair's common grid. */
+export interface ComparisonDocument extends PreparedDocument {
+  readonly role: ComparisonDocumentRole;
+  /** Multiply a date in this document's own ticks by this to reach the common grid. */
+  readonly scaleFactor: number;
+  /** Last dated instruction, in quarters on the common grid. */
+  readonly lastDateQuarters: number;
+}
+
 /** The evidence that the two documents plausibly encode the same piece. */
-export interface Comparability {
+interface Comparability {
   readonly lastDateA: number;
   readonly lastDateB: number;
   /** `min/max` of the two last dates, in `[0, 1]`; 1 when both are 0. */
@@ -177,16 +110,16 @@ export interface ComparisonPair {
 }
 
 /**
- * A document, as text or as a root the caller already parsed.
+ * A document, as text or as the record and layout the caller already read.
  *
- * The facade parses `a`, then `b`, then the MSM so that the FIRST failure reported is the
- * earliest one and each carries its document's role — a text this layer parsed itself
- * could only report "one of them". Passing the root through rather than the text is what keeps
- * that from costing a second parse of a 300 KB document.
+ * The facade reads `a`, then `b`, then the MSM so that the FIRST failure reported is the
+ * earliest one and each carries its document's role — a text this layer read itself
+ * could only report "one of them". Passing the read document through rather than the text is
+ * what keeps that from costing a second parse of a 300 KB document.
  */
-export type MpmSource = string | Element;
+export type MpmSource = string | MpmRead;
 
-export interface ReadComparisonPairOptions {
+interface ReadComparisonPairOptions {
   readonly a: MpmSource;
   /** Omit to compare two performances inside `a`. */
   readonly b?: MpmSource;
@@ -236,22 +169,6 @@ function selectPerformance(
   return found;
 }
 
-/** The ordered view of every resolved map of one scope, keyed by map local name. */
-export function readScopeMapViews(scope: ComparisonScope): ReadonlyMap<string, OrderedMapView> {
-  const views = new Map<string, OrderedMapView>();
-  for (const [mapName, element] of scope.maps) {
-    const entries = orderedEntries(element);
-    views.set(mapName, {
-      mapName,
-      element,
-      entries,
-      styleNames: styleNamesOf(entries),
-      spanEndRule: spanEndRuleOf(mapName),
-    });
-  }
-  return views;
-}
-
 /**
  * The last dated instruction of a performance, in its own ticks, and the total entry count.
  *
@@ -272,8 +189,8 @@ function summarize(scopes: readonly ComparisonScope[]): {
   let instructionCount = 0;
   for (const scope of scopes) {
     if (scope.scope === 'part' && !scope.renderable) continue;
-    for (const element of scope.maps.values()) {
-      for (const entry of orderedEntries(element)) {
+    for (const view of scope.views.values()) {
+      for (const entry of view.entries) {
         instructionCount += 1;
         if (Number.isFinite(entry.date) && entry.date > lastDateTicks) lastDateTicks = entry.date;
       }
@@ -282,79 +199,76 @@ function summarize(scopes: readonly ComparisonScope[]): {
   return { lastDateTicks, instructionCount };
 }
 
-function readDocument(
-  root: Element,
+/**
+ * Read the performance `selector` picks from `performances` (a document's `performancesOf`):
+ * its tick grid, its scopes with the view of every map they resolve, its last dated instruction
+ * and its instruction count.
+ *
+ * Throws the performance-selection errors, naming `role`, when `selector` picks nothing or is
+ * ambiguous. Reads the record and writes nothing. O(maps · entries²) worst case, one
+ * `orderedEntriesOf` per map.
+ */
+export function prepareDocument(
+  performances: readonly PerformanceView[],
   selector: PerformanceSelector | undefined,
   role: ComparisonDocumentRole,
-): { performance: PerformanceView; ppq: PpqReading; scopes: readonly ComparisonScope[] } {
-  const performance = selectPerformance(readPerformances(root), selector, role);
+): PreparedDocument {
+  const performance = selectPerformance(performances, selector, role);
+  const scopes = readScopes(performance);
+  return { performance, ppq: readPpq(performance.performance), scopes, ...summarize(scopes) };
+}
+
+/** What a pair's window is taken from besides its two documents; each null when absent. */
+export interface PairWindowInputs {
+  /** The MSM score end in quarters, when an MSM was supplied and could answer. */
+  readonly msmEndQuarters: number | null;
+  /** `options.window`, already validated by the facade. */
+  readonly window: { readonly start: number; readonly end: number } | null;
+  /** The corpus-shared end, when this pair is one cell of a corpus matrix. */
+  readonly corpusEndQuarters: number | null;
+}
+
+/** `document` placed on the common grid of `ppq` with the factor `scaleFactor`. */
+function placed(
+  document: PreparedDocument,
+  role: ComparisonDocumentRole,
+  scaleFactor: number,
+  lcm: number,
+): ComparisonDocument {
   return {
-    performance,
-    ppq: readPpq(performance.element),
-    scopes: readScopes(performance),
+    ...document,
+    role,
+    scaleFactor,
+    lastDateQuarters: toQuarters(toCommonTicks(document.lastDateTicks, scaleFactor), lcm),
   };
 }
 
 /**
- * Read and normalize a pair.
- *
- * `b` defaults to `a`, so that comparing two performances inside one document is
- * not stricter here than in the corpus entry point; the ambiguity error still fires when a
- * selector is missing. The parse order is `a` then `b`, so the first failure reported is the
- * earliest one.
+ * Pair two prepared documents: their common tick grid, their matched scopes, the window and the
+ * comparability evidence. Reads no XML. O(parts) beyond what {@link matchScopes} costs.
  */
-export function readComparisonPair(options: ReadComparisonPairOptions): ComparisonPair {
-  const rootA = typeof options.a === 'string' ? parseMpmRoot(options.a) : options.a;
-  const rootB =
-    options.b === undefined
-      ? rootA
-      : typeof options.b === 'string'
-        ? parseMpmRoot(options.b)
-        : options.b;
-
-  const readA = readDocument(rootA, options.performanceA, 'a');
-  const readB = readDocument(rootB, options.performanceB, 'b');
-
-  const ppq = normalizePpq(readA.ppq, readB.ppq);
-
-  const summaryA = summarize(readA.scopes);
-  const summaryB = summarize(readB.scopes);
-
-  const lastDateQuartersA = toQuarters(toCommonTicks(summaryA.lastDateTicks, ppq.factorA), ppq.lcm);
-  const lastDateQuartersB = toQuarters(toCommonTicks(summaryB.lastDateTicks, ppq.factorB), ppq.lcm);
-
-  const a: ComparisonDocument = {
-    role: 'a',
-    performance: readA.performance,
-    ppq: readA.ppq,
-    scaleFactor: ppq.factorA,
-    scopes: readA.scopes,
-    lastDateQuarters: lastDateQuartersA,
-    instructionCount: summaryA.instructionCount,
-  };
-  const b: ComparisonDocument = {
-    role: 'b',
-    performance: readB.performance,
-    ppq: readB.ppq,
-    scaleFactor: ppq.factorB,
-    scopes: readB.scopes,
-    lastDateQuarters: lastDateQuartersB,
-    instructionCount: summaryB.instructionCount,
-  };
+export function pairDocuments(
+  preparedA: PreparedDocument,
+  preparedB: PreparedDocument,
+  inputs: PairWindowInputs,
+): ComparisonPair {
+  const ppq = normalizePpq(preparedA.ppq, preparedB.ppq);
+  const a = placed(preparedA, 'a', ppq.factorA, ppq.lcm);
+  const b = placed(preparedB, 'b', ppq.factorB, ppq.lcm);
 
   const scopes = matchScopes(a.scopes, b.scopes);
   const partRows = scopes.filter((pairing) => pairing.scope === 'part');
 
   const window = computeWindow({
-    msmEndQuarters: options.msmEndQuarters ?? null,
-    explicit: options.window ?? null,
-    corpusEndQuarters: options.corpusEndQuarters ?? null,
-    lastDateQuartersA,
-    lastDateQuartersB,
+    msmEndQuarters: inputs.msmEndQuarters,
+    explicit: inputs.window,
+    corpusEndQuarters: inputs.corpusEndQuarters,
+    lastDateQuartersA: a.lastDateQuarters,
+    lastDateQuartersB: b.lastDateQuarters,
   });
 
-  const longest = Math.max(lastDateQuartersA, lastDateQuartersB);
-  const shortest = Math.min(lastDateQuartersA, lastDateQuartersB);
+  const longest = Math.max(a.lastDateQuarters, b.lastDateQuarters);
+  const shortest = Math.min(a.lastDateQuarters, b.lastDateQuarters);
 
   return {
     a,
@@ -363,8 +277,8 @@ export function readComparisonPair(options: ReadComparisonPairOptions): Comparis
     window,
     scopes,
     comparability: {
-      lastDateA: lastDateQuartersA,
-      lastDateB: lastDateQuartersB,
+      lastDateA: a.lastDateQuarters,
+      lastDateB: b.lastDateQuarters,
       // 1 for two empty documents: they are the same length, and 0/0 is not a ratio.
       lengthRatio: longest === 0 ? 1 : shortest / longest,
       ppqA: ppq.a,
@@ -372,10 +286,47 @@ export function readComparisonPair(options: ReadComparisonPairOptions): Comparis
       partCountA: a.scopes.filter((scope) => scope.scope === 'part').length,
       partCountB: b.scopes.filter((scope) => scope.scope === 'part').length,
       partNumbersMatched: partRows.length > 0 && partRows.every((pairing) => pairing.matched),
-      instructionCountA: summaryA.instructionCount,
-      instructionCountB: summaryB.instructionCount,
+      instructionCountA: a.instructionCount,
+      instructionCountB: b.instructionCount,
     },
   };
+}
+
+/**
+ * Read and normalize a pair: {@link prepareDocument} on each side, then {@link pairDocuments}.
+ *
+ * `b` defaults to `a`, so that comparing two performances inside one document is
+ * not stricter here than in the corpus entry point; the ambiguity error still fires when a
+ * selector is missing. The parse order is `a` then `b`, so the first failure reported is the
+ * earliest one.
+ */
+export function readComparisonPair(options: ReadComparisonPairOptions): ComparisonPair {
+  const readA = readSource(options.a);
+  const readB = options.b === undefined ? readA : readSource(options.b);
+
+  return pairDocuments(
+    prepareDocument(performancesOf(readA.record), options.performanceA, 'a'),
+    prepareDocument(performancesOf(readB.record), options.performanceB, 'b'),
+    {
+      msmEndQuarters: options.msmEndQuarters ?? null,
+      window: options.window ?? null,
+      corpusEndQuarters: options.corpusEndQuarters ?? null,
+    },
+  );
+}
+
+/**
+ * `source` read: a document already read as it is, MPM text through `readMpm`.
+ *
+ * Precondition: text is well-formed XML; the facade parses and reports first (RULE E4), so a
+ * text reaching here unread is a test's or an interior caller's literal.
+ * O(text) for text, O(1) otherwise.
+ */
+export function readSource(source: MpmSource): MpmRead {
+  if (typeof source !== 'string') return source;
+  const read = readMpm(source);
+  if (!read.ok) throw new Error(`MPM text is not well-formed: ${read.error.message}`);
+  return read.value;
 }
 
 /** A date in one document's own ticks, expressed in quarters on the common grid. */

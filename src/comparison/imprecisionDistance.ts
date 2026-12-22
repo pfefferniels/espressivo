@@ -55,8 +55,15 @@ import {
   type ImprecisionReading,
   type ProcessParameter,
 } from './imprecisionLaws.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import type { InvarianceMode } from './decomposition.js';
+import {
+  constantCell,
+  integrateDifference,
+  type CellPrice,
+  type CurveDistance,
+} from './piecewise.js';
+import type { TickSpan } from './segments.js';
 
 /**
  * Which registry row prices each process parameter.
@@ -167,23 +174,12 @@ function memoized(
   return value;
 }
 
-export interface ImprecisionCell {
-  readonly startTicks: number;
-  readonly endTicks: number;
-  readonly startQuarters: number;
-  readonly endQuarters: number;
-  /** `W₁/jnd`, capped — the density, constant across the cell. */
+/** An imprecision cell's two components, each constant across the cell; its price is their sum. */
+interface ImprecisionComponents {
+  /** `W₁/jnd`, capped: the marginal's density. */
   readonly density: number;
-  /** The `processParameters` component's density, also constant across the cell. */
+  /** The `processParameters` component's density. */
   readonly processDensity: number;
-  readonly mass: number;
-  readonly capped: boolean;
-  /**
-   * `p_imprecision(t)` in JND per quarter, at a position in QUARTERS — the integrand
-   * this cell's mass was computed from, exposed so the caller can root-refine segment boundaries
-   * rather than quantize them to cells. `mass` remains the authority.
-   */
-  readonly densityAt: (quarters: number) => number;
 }
 
 export interface ImprecisionDecomposition {
@@ -211,37 +207,13 @@ export interface ImprecisionDecomposition {
   readonly closingResidual: number;
 }
 
-export interface ImprecisionDistanceResult {
-  readonly distance: number;
-  readonly mean: number | null;
-  readonly cells: readonly ImprecisionCell[];
+/** `d_imprecision` in JND·quarters, cell by cell, with its process share and decomposition. */
+interface ImprecisionDistanceResult extends CurveDistance<CellPrice & ImprecisionComponents> {
   readonly jnd: number;
-  readonly capped: boolean;
   /** The `processParameters` component's own total, already included in `distance`. */
   readonly processDistance: number;
   readonly decomposition: ImprecisionDecomposition;
   readonly invariance: InvarianceMode;
-}
-
-/** The sorted, deduplicated union of both readings' span edges, clipped to the window. */
-export function imprecisionGridTicks(
-  a: ImprecisionReading,
-  b: ImprecisionReading,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-  for (const span of [...a.spans, ...b.spans])
-    for (const edge of [span.startTicks, span.endTicks])
-      if (edge > startTicks && edge < endTicks) points.add(edge);
-
-  return [...points].sort((x, y) => x - y);
 }
 
 /**
@@ -251,6 +223,8 @@ export function imprecisionGridTicks(
  * edge of both readings: no span boundary falls strictly inside a cell, so the left edge's law
  * is the cell's law throughout. Right-continuity makes the left edge the correct probe —
  * an imprecision span governs from its own date.
+ *
+ * Precondition: `ticksPerQuarter > 0`.
  */
 export function imprecisionDistance(
   a: ImprecisionReading,
@@ -264,20 +238,66 @@ export function imprecisionDistance(
     throw new Error(`imprecisionDistance: ${a.domain} against ${b.domain}`);
 
   const row = marginalRow(a.domain, jnd);
-  const grid = imprecisionGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
   const canonical = canonicalizers(a, b, grid, ticksPerQuarter, invariance);
+  const lawsAt = (ticks: number) =>
+    [canonical.a(lawAt(a, ticks)), canonical.b(lawAt(b, ticks))] as const;
 
   const w1Memo = new Map<string, number>();
-  const w2Memo = new Map<string, ReturnType<typeof wasserstein2Decomposition>>();
+  const distance = integrateDifference(grid, window, ticksPerQuarter, (cellStart, cellEnd) => {
+    const [lawA, lawB] = lawsAt(cellStart);
+    const marginal = lawDistance(row, lawA, lawB, w1Memo);
+    const process = processDistanceOf(
+      a.domain,
+      processParametersAt(a, cellStart),
+      processParametersAt(b, cellStart),
+      jnd,
+    );
+    // Both components are piecewise CONSTANT in `t`, since the grid carries every span edge.
+    const local = {
+      distance: marginal.distance + process.distance,
+      capped: marginal.capped || process.capped,
+    };
+    return {
+      density: marginal.distance,
+      processDensity: process.distance,
+      ...constantCell(local, cellStart, cellEnd, ticksPerQuarter),
+    };
+  });
 
-  const cells: ImprecisionCell[] = [];
-  const total = new CompensatedSum();
   const processTotal = new CompensatedSum();
-  let anyCapped = false;
+  for (const cell of distance.cells)
+    processTotal.add(cell.processDensity * lengthInQuarters(cell, ticksPerQuarter));
 
-  // the decomposition runs on the NORMALIZED measure dμ = w dt / ∫w, so its accumulators are
-  // kept apart from the headline's and divided at the end; the unnormalized measure would
-  // silently change ℓ's unit.
+  return {
+    ...distance,
+    jnd: row.jnd,
+    processDistance: processTotal.total,
+    decomposition: decompositionOver(distance.cells, lawsAt, ticksPerQuarter),
+    invariance,
+  };
+}
+
+/** A cell's length in quarters. */
+function lengthInQuarters(cell: TickSpan, ticksPerQuarter: number): number {
+  return (cell.endTicks - cell.startTicks) / ticksPerQuarter;
+}
+
+/**
+ * The `W₂` decomposition of two readings over `cells`, on the normalized measure
+ * `dμ = w dt / ∫w`.
+ *
+ * Its accumulators are kept apart from the headline's and divided at the end; the unnormalized
+ * measure would silently change ℓ's unit. A cell where either law is `⊥` has no moments and drops
+ * out of every term but the normalizer. Complexity: one `W₂` decomposition per distinct pair of
+ * laws.
+ */
+function decompositionOver(
+  cells: readonly TickSpan[],
+  lawsAt: (ticks: number) => readonly [Valued<ImprecisionLaw>, Valued<ImprecisionLaw>],
+  ticksPerQuarter: number,
+): ImprecisionDecomposition {
+  const w2Memo = new Map<string, ReturnType<typeof wasserstein2Decomposition>>();
   const locationSquared = new CompensatedSum();
   const locationSum = new CompensatedSum();
   const spreadSquared = new CompensatedSum();
@@ -287,43 +307,11 @@ export function imprecisionDistance(
   let rhoWeight = 0;
   let windowLength = 0;
 
-  for (const [cellStart, cellEnd] of pairwise(grid)) {
-    const lengthQuarters = (cellEnd - cellStart) / ticksPerQuarter;
-    if (!(lengthQuarters > 0)) continue;
+  for (const cell of cells) {
+    const lengthQuarters = lengthInQuarters(cell, ticksPerQuarter);
     windowLength += lengthQuarters;
 
-    const lawA = canonical.a(lawAt(a, cellStart));
-    const lawB = canonical.b(lawAt(b, cellStart));
-    const marginal = lawDistance(row, lawA, lawB, w1Memo);
-
-    const process = processDistanceOf(
-      a.domain,
-      processParametersAt(a, cellStart),
-      processParametersAt(b, cellStart),
-      jnd,
-    );
-
-    const density = marginal.distance;
-    const mass = (density + process.distance) * lengthQuarters;
-    if (marginal.capped || process.capped) anyCapped = true;
-    total.add(mass);
-    processTotal.add(process.distance * lengthQuarters);
-    cells.push({
-      startTicks: cellStart,
-      endTicks: cellEnd,
-      startQuarters: cellStart / ticksPerQuarter,
-      endQuarters: cellEnd / ticksPerQuarter,
-      density,
-      processDensity: process.distance,
-      mass,
-      capped: marginal.capped || process.capped,
-      // Both components are piecewise CONSTANT in `t`, since the grid carries every span edge.
-      densityAt: () => density + process.distance,
-    });
-
-    // A `⊥` span has no moments to take — the terms are integrals of means and spreads — so
-    // the cell drops out of the decomposition while still carrying its δ_row in the headline, the
-    // same split `accentuationSampler` and `pedalSampler` make.
+    const [lawA, lawB] = lawsAt(cell.startTicks);
     if (isBottom(lawA) || isBottom(lawB)) continue;
     const w2Key = `${lawSignature(lawA.value)}|${lawSignature(lawB.value)}`;
     let parts = w2Memo.get(w2Key);
@@ -352,25 +340,15 @@ export function imprecisionDistance(
   const w2 = Math.sqrt(Math.max(0, w2Squared.total / normalizer));
   const assembled = location * location + spread * spread + shape * shape;
 
-  const length = window.endQuarters - window.startQuarters;
   return {
-    distance: total.total,
-    mean: length > 0 ? total.total / length : null,
-    cells,
-    jnd: row.jnd,
-    capped: anyCapped,
-    processDistance: processTotal.total,
-    decomposition: {
-      location,
-      locationSigned,
-      spread,
-      shape,
-      rho: rhoWeight > 0 ? rhoWeighted.total / rhoWeight : null,
-      shapeless: rhoWeight === 0,
-      w2,
-      closingResidual: Math.abs(w2 * w2 - assembled),
-    },
-    invariance,
+    location,
+    locationSigned,
+    spread,
+    shape,
+    rho: rhoWeight > 0 ? rhoWeighted.total / rhoWeight : null,
+    shapeless: rhoWeight === 0,
+    w2,
+    closingResidual: Math.abs(w2 * w2 - assembled),
   };
 }
 

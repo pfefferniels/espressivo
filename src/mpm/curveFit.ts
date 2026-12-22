@@ -31,11 +31,7 @@
  * the cooling schedule makes late steps behave like descent. The best candidate ever seen is
  * kept separately from the current one, so a late uphill step cannot lose it.
  */
-import {
-  bezierPoint,
-  innerControlPointsXPositions,
-  tForDate,
-} from './elements/maps/data/bezier.js';
+import { bezierPoint, innerControlPointsXPositions, tForDate } from './read/bezier.js';
 
 /** A transition's endpoints, in the domain the curve is drawn over. */
 export interface TransitionSpan {

@@ -40,6 +40,7 @@ import { compareCorpusInterior, type InteriorCorpusOptions } from '../comparison
 import type { Linkage } from '../comparison/clustering.js';
 export { SCAPE_MAX_BINS, scapeIndex } from '../comparison/scape.js';
 import { SCAPE_MAX_BINS } from '../comparison/scape.js';
+import { normalizeZeros } from './plainData.js';
 import { defaultWeights } from '../comparison/aggregate.js';
 import { DEFAULT_LAMBDA_DATE } from '../comparison/eventAlignment.js';
 import {
@@ -51,8 +52,7 @@ import {
   PerformanceSelectionNotFoundError,
   PerformanceSelectorInvalidError,
 } from '../comparison/errors.js';
-import { parseMpmRoot } from '../expression/mpmDocument.js';
-import { parseMsmRoot } from '../comparison/msm.js';
+import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
 import {
   COMPARISON_DIMENSIONS,
   COMPARISON_JND_KEYS,
@@ -69,14 +69,8 @@ import type {
   DiffResult,
 } from '../comparison/report.js';
 import { andThen, fromEntriesExact, mapOk, traverse } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import {
-  ComparisonEngineError,
-  InvalidOptionError,
-  ParseError,
-  PerformanceNotFoundError,
-} from './errors.js';
-import { parseOrThrow, requireXmlText } from './parse.js';
+import { ComparisonEngineError, InvalidOptionError, PerformanceNotFoundError } from './errors.js';
+import { readMpmText, readMsmText } from './parse.js';
 import type { XmlText } from './types.js';
 import {
   accepted,
@@ -304,11 +298,9 @@ export function compareMpm(options: CompareMpmOptions): ComparisonResult {
 
   // the parse order: `a`, then `b`, then `msm`, so the first failure reported is the
   // earliest one — and each carries its own role, which a single interior parse could not say.
-  const rootA = parseDocument('MPM a', options.a, parseMpmRoot, 'mpm');
-  const rootB =
-    options.b === undefined ? undefined : parseDocument('MPM b', options.b, parseMpmRoot, 'mpm');
-  const msm =
-    options.msm === undefined ? null : parseDocument('MSM', options.msm, parseMsmRoot, 'msm');
+  const rootA = readMpmText('MPM a', options.a);
+  const rootB = options.b === undefined ? undefined : readMpmText('MPM b', options.b);
+  const msm = options.msm === undefined ? null : parseMsmDocument(options.msm);
 
   const report = run({
     a: rootA,
@@ -358,11 +350,9 @@ export function compareMpm(options: CompareMpmOptions): ComparisonResult {
 export function diffMpm(options: DiffMpmOptions): DiffResult {
   orInvalidOption(checkDiffOptions(options));
 
-  const rootA = parseDocument('MPM a', options.a, parseMpmRoot, 'mpm');
-  const rootB =
-    options.b === undefined ? undefined : parseDocument('MPM b', options.b, parseMpmRoot, 'mpm');
-  const msm =
-    options.msm === undefined ? null : parseDocument('MSM', options.msm, parseMsmRoot, 'msm');
+  const rootA = readMpmText('MPM a', options.a);
+  const rootB = options.b === undefined ? undefined : readMpmText('MPM b', options.b);
+  const msm = options.msm === undefined ? null : parseMsmDocument(options.msm);
 
   const report = runDiff({
     a: rootA,
@@ -413,12 +403,11 @@ export function compareMpmCorpus(options: CompareCorpusOptions): CorpusResult {
   orInvalidOption(checkCorpusOptions(options));
 
   const items = options.items.map((item, index) => ({
-    root: parseDocument(`MPM items[${String(index)}]`, item.mpm, parseMpmRoot, 'mpm'),
+    document: readMpmText(`MPM items[${String(index)}]`, item.mpm),
     performance: item.performance,
     label: item.label,
   }));
-  const msm =
-    options.msm === undefined ? null : parseDocument('MSM', options.msm, parseMsmRoot, 'msm');
+  const msm = options.msm === undefined ? null : parseMsmDocument(options.msm);
 
   const report = runCorpus({
     items,
@@ -517,25 +506,9 @@ function translate(cause: unknown): Error {
   );
 }
 
-/**
- * Parse and check the root, with the document's ROLE in the message.
- *
- * `MPM a: …` rather than `MPM: …`, because two are in play and an error naming neither sends
- * the caller bisecting their own inputs.
- */
-function parseDocument(
-  role: string,
-  text: XmlText,
-  parse: (text: string) => Element,
-  rootName: string,
-): Element {
-  requireXmlText(role as 'MPM', text);
-  const root = parseOrThrow(role as 'MPM', () => parse(text));
-  if (root.getLocalName() !== rootName)
-    throw new ParseError(
-      `${role}: expected a <${rootName}> root element, found <${root.getLocalName()}>`,
-    );
-  return root;
+/** The MSM `text` as the facts the comparison reads, read once into its record. */
+function parseMsmDocument(text: XmlText): MsmFacts {
+  return readMsmFacts(readMsmText(text));
 }
 
 // ---------------------------------------------------------------------------
@@ -821,25 +794,4 @@ function resolveInvariance(
   invariance: ComparisonSettings['invariance'],
 ): Record<ComparisonDimension, InvarianceMode> {
   return fromEntriesExact(COMPARISON_DIMENSIONS, (dimension) => invariance?.[dimension] ?? 'none');
-}
-
-/**
- * `-0 ↦ +0` at the report boundary.
- *
- * A signed descriptor is a difference, and a difference of equals is `-0` as often as `+0`
- * depending on which side was subtracted — so `Object.is(compare(a,b).x, compare(b,a).x)` and
- * the JSON round trip would disagree with each other on a pair that is identical. The walk also
- * discharges RULE I3(b) on the way past: every level of the returned value is freshly allocated,
- * so a consumer's `===` memoization sees a change when one occurred.
- */
-function normalizeZeros<T>(value: T): T {
-  if (typeof value === 'number') return (value === 0 ? 0 : value) as T;
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map((item) => normalizeZeros(item)) as T;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-      key,
-      normalizeZeros(item),
-    ]),
-  ) as T;
 }

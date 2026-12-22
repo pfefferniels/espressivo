@@ -105,6 +105,21 @@ describe('dynamicsShape — @curvature and @protraction', () => {
     expect(performance.dimensions.dynamicsShape.state).toBe('inert');
   });
 
+  it('writes nothing where a value is its own image, however the document spells it', () => {
+    // 0 is a fixed point of both scale spaces, so the site is transformed and no value changes:
+    // an edit is a change of value, and `curvature="0.0"` holds the value 0.
+    const FLAT = globalDocument(
+      '',
+      '<dynamicsMap><dynamics id="d1" date="0.0" volume="60" transition.to="90" ' +
+        'curvature="0.0" protraction="0.0"/></dynamicsMap>',
+    );
+    const { root, performance } = exaggerate(FLAT, { dynamicsShape: 2 });
+    expect(performance.dimensions.dynamicsShape.sitesTransformed).toBe(2);
+    expect(performance.totalWrites).toBe(0);
+    expect(numberAt(root, 'd1', 'curvature')).toBe(0);
+    expect(numberAt(root, 'd1', 'protraction')).toBe(0);
+  });
+
   it('leaves the whole dimension absent when the document carries no curve parameters', () => {
     const PLAIN = globalDocument(
       '',
@@ -451,7 +466,7 @@ describe('ornamentation v3 — the TemporalValue frame', () => {
         ornamentSpread: 1,
       });
       expect(report.totalWrites).toBe(0);
-      expect(textAt(root, 'spread', 'frame.offset')).toBe('-22.0ms');
+      expect(textAt(root, 'spread', 'frame.offset')).toBe('-22ms');
       expect(textAt(root, 'spread', 'frameLength')).toBe('80%');
     });
   });
@@ -461,7 +476,7 @@ describe('ornamentation v3 — the TemporalValue frame', () => {
       const { root, performance } = exaggerate(withSpread('frame.offset="-22.0ticks"'), {
         ornamentSpread: 2,
       });
-      expect(textAt(root, 'spread', 'frame.offset')).toBe('-22.0ticks');
+      expect(textAt(root, 'spread', 'frame.offset')).toBe('-22ticks');
       expect(performance.dimensions.ornamentSpread.sitesSkipped).toBe(1);
       expect(firstNoteOfKind(performance, 'atomic-group-skipped').detail).toContain('100%');
     });
@@ -504,7 +519,7 @@ describe('ornamentation v3 — the TemporalValue frame', () => {
         { ornamentSpread: 2 },
       );
       expect(textAt(root, 'spread', 'frame.offset')).toBe('-44ticks');
-      expect(textAt(root, 'spread', 'frame.start')).toBe('-11.0');
+      expect(numberAt(root, 'spread', 'frame.start')).toBe(-11);
       expect(firstNoteOfKind(performance, 'frame-alias-shadowed').attribute).toBe('frame.start');
     });
   });
@@ -793,8 +808,8 @@ describe('imprecision — the two correlated families', () => {
     expect(performance.totalWrites).toBe(21);
 
     const { root: onlyDuration } = exaggerate(CORRELATED, { imprecisionDuration: 2 });
-    expect(textAt(onlyDuration, 'bn-t', 'stepWidth.max')).toBe('3.0');
-    expect(textAt(onlyDuration, 'bn-d', 'stepWidth.max')).toBe('3.0');
+    expect(numberAt(onlyDuration, 'bn-t', 'stepWidth.max')).toBe(3);
+    expect(numberAt(onlyDuration, 'bn-d', 'stepWidth.max')).toBe(3);
     expect(numberAt(onlyDuration, 'bn-n', 'stepWidth.max')).toBe(6);
   });
 
@@ -805,7 +820,7 @@ describe('imprecision — the two correlated families', () => {
         'stepWidth.max="3.0" limit.lower="-10.0" limit.upper="wide"/></imprecisionMap.timing>',
     );
     const { root, performance } = exaggerate(BROKEN, { imprecisionTiming: 2 });
-    expect(textAt(root, 'bn', 'stepWidth.max')).toBe('3.0');
+    expect(numberAt(root, 'bn', 'stepWidth.max')).toBe(3);
     expect(noteKinds(performance)).toContain('atomic-group-skipped');
     expect(performance.totalWrites).toBe(0);
   });
@@ -830,8 +845,8 @@ describe('pedalShape — the movement curve', () => {
 
   it('leaves @position and @transition.to alone — they stay excluded', () => {
     const { root } = exaggerate(PEDAL, { pedalShape: 2 });
-    expect(textAt(root, 'v1', 'position')).toBe('0.0');
-    expect(textAt(root, 'v1', 'transition.to')).toBe('1.0');
+    expect(numberAt(root, 'v1', 'position')).toBe(0);
+    expect(numberAt(root, 'v1', 'transition.to')).toBe(1);
   });
 
   it('reports the three inert cases and writes none of them', () => {

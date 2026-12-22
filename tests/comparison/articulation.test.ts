@@ -2,18 +2,15 @@
  * Articulation atoms and their liveness.
  *
  * Every liveness claim is checked against the real renderer as well as against the reader:
- * `ArticulationMap.renderArticulationToMap_noMillisecondModifiers` is run over a note map, and
- * the resulting `duration.perf` / `velocity` is what decides whether an attribute was live. A
- * liveness table tested only against itself would pin a reading of the precedence rather than
- * the precedence.
+ * `perform` is run over notes 100 ticks long under a dynamics of 64, and the resulting
+ * `duration.perf` / `velocity` is what decides whether an attribute was live. A liveness table
+ * tested only against itself would pin a reading of the precedence rather than the precedence.
  */
 import { describe, it, expect } from 'vitest';
-import { okValue } from '../support/result.js';
-import { Attribute, Element } from '../../src/xml/XomTypes.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
-import { GenericMap } from '../../src/mpm/elements/maps/GenericMap.js';
-import type { ArticulationMap } from '../../src/mpm/elements/maps/ArticulationMap.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { performedText } from '../support/perform.js';
+import { performedEntries } from '../support/performedEntries.js';
+import { rootOf } from '../support/xom.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   ARTICULATION_NEUTRALS,
@@ -69,36 +66,44 @@ const atomsOf = (map: string): ArticulationAtoms => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readArticulationAtoms(
-    readScopeMapViews(scope).get('articulationMap') ?? null,
+    scope.views.get('articulationMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
   );
 };
 
+/**
+ * The notes at `dates`, each 100 ticks long, performed under a dynamics of 64 and the map body
+ * `map`, with what the renderer made of each one's duration and velocity.
+ */
+function performedNotes(
+  map: string,
+  dates: readonly number[],
+): { duration: number; velocity: number }[] {
+  const notes = dates.map(
+    (date) => `<note date="${String(date)}" duration="100" midi.pitch="60"/>`,
+  );
+  const msm =
+    '<msm title="t" pulsesPerQuarter="720"><global><dated/></global>' +
+    `<part name="P" number="1" midi.channel="0" midi.port="0"><dated><score>${notes.join('')}` +
+    '</score></dated></part></msm>';
+  const mpm = doc(map).replace(
+    '<dated>',
+    '<dated><dynamicsMap><dynamics date="0" volume="64"/></dynamicsMap>',
+  );
+  return performedEntries(performedText(msm, mpm)).map((entry) => {
+    const note = rootOf(entry);
+    return {
+      duration: parseFloat(note.getAttributeValue('duration.perf') ?? 'NaN'),
+      velocity: parseFloat(note.getAttributeValue('velocity') ?? 'NaN'),
+    };
+  });
+}
+
 /** Render the same map body against one 100-tick note and report what the renderer performed. */
 function performed(map: string): { duration: number; velocity: number } {
-  const mpm = new Mpm(doc(map));
-  const articulationMap = mpm
-    .getPerformance(0)!
-    .getGlobal()!
-    .getDated()!
-    .getMap('articulationMap') as unknown as ArticulationMap;
-
-  const notes = okValue(GenericMap.createGenericMap('someMap'));
-  const note = new Element('note', NS);
-  note.addAttribute(new Attribute('date', '0'));
-  note.addAttribute(new Attribute('date.perf', '0'));
-  note.addAttribute(new Attribute('duration.perf', '100'));
-  note.addAttribute(new Attribute('velocity', '64'));
-  notes.addElement(note);
-
-  articulationMap.renderArticulationToMap_noMillisecondModifiers(notes);
-  const rendered = notes.getXml().getChildElements().get(0);
-  return {
-    duration: parseFloat(rendered.getAttributeValue('duration.perf')!),
-    velocity: parseFloat(rendered.getAttributeValue('velocity')!),
-  };
+  return elementAt(performedNotes(map, [0]), 0, 'the performed note');
 }
 
 const STYLE0 = '<style date="0.0" name.ref="A"/>';
@@ -319,7 +324,7 @@ describe('the default articulation step function', () => {
     const scope = document.scopes.find((candidate) => candidate.scope === 'global');
     if (scope === undefined) throw new Error('no global scope');
     return readDefaultArticulation(
-      readScopeMapViews(scope).get('articulationMap') ?? null,
+      scope.views.get('articulationMap') ?? null,
       document.scaleFactor,
       scope.environment,
       document.performance.global,
@@ -328,28 +333,7 @@ describe('the default articulation step function', () => {
 
   /** What the renderer performs for notes at these dates, each 100 ticks long. */
   function performedAt(map: string, dates: readonly number[]): number[] {
-    const mpm = new Mpm(doc(map));
-    const articulationMap = mpm
-      .getPerformance(0)!
-      .getGlobal()!
-      .getDated()!
-      .getMap('articulationMap') as unknown as ArticulationMap;
-
-    const notes = okValue(GenericMap.createGenericMap('someMap'));
-    for (const date of dates) {
-      const note = new Element('note', NS);
-      note.addAttribute(new Attribute('date', String(date)));
-      note.addAttribute(new Attribute('date.perf', String(date)));
-      note.addAttribute(new Attribute('duration.perf', '100'));
-      note.addAttribute(new Attribute('velocity', '64'));
-      notes.addElement(note);
-    }
-    articulationMap.renderArticulationToMap_noMillisecondModifiers(notes);
-    return notes
-      .getXml()
-      .getChildElements()
-      .toArray()
-      .map((note) => parseFloat(note.getAttributeValue('duration.perf')!));
+    return performedNotes(map, dates).map((note) => note.duration);
   }
 
   const DATES = [0, 360, 720, 1080];
@@ -411,7 +395,7 @@ describe('the default articulation step function', () => {
     expect(performedAt(map, DATES)).toEqual([50, 50, 50, 50]);
     const curve = defaultsOf(map);
     expect(curve.steps).toHaveLength(1);
-    expect(defaultArticulationAt(curve, 1080)?.getAttributeValue('name')).toBe('stacc');
+    expect(defaultArticulationAt(curve, 1080)?.name).toBe('stacc');
     expect(curve.notes.some((note) => note.kind === 'unresolved-style')).toBe(true);
   });
 
@@ -455,7 +439,7 @@ describe('the composed effective modifier', () => {
       const scope = document.scopes.find((candidate) => candidate.scope === 'global');
       if (scope === undefined) throw new Error('no global scope');
       return readArticulationAtoms(
-        readScopeMapViews(scope).get('articulationMap') ?? null,
+        scope.views.get('articulationMap') ?? null,
         document.scaleFactor,
         scope.environment,
         document.performance.global,
@@ -577,7 +561,7 @@ describe('d_articulation', () => {
       const scope = document.scopes.find((candidate) => candidate.scope === 'global');
       if (scope === undefined) throw new Error('no global scope');
       return readArticulationAtoms(
-        readScopeMapViews(scope).get('articulationMap') ?? null,
+        scope.views.get('articulationMap') ?? null,
         document.scaleFactor,
         scope.environment,
         document.performance.global,
@@ -686,7 +670,7 @@ describe('articulation atom placement', () => {
       const scope = document.scopes.find((candidate) => candidate.scope === 'global');
       if (scope === undefined) throw new Error('no global scope');
       return readArticulationAtoms(
-        readScopeMapViews(scope).get('articulationMap') ?? null,
+        scope.views.get('articulationMap') ?? null,
         document.scaleFactor,
         scope.environment,
         document.performance.global,

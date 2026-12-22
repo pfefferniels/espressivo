@@ -31,6 +31,12 @@ import {
 } from '../../src/api/index.js';
 
 import { elementAt } from '../../src/prelude/index.js';
+import {
+  PART_CASES,
+  partCaseMpm,
+  partCaseMsm,
+  unreachableCountFor,
+} from '../support/partCorrespondence.js';
 
 /**
  * The sole performance sub-report of a run, checked. A run that produced none fails here,
@@ -123,7 +129,7 @@ describe('P1: the identity transform returns the canonical baseline byte for byt
     expect(exaggerateMpm(ALL_MAPS, { factors }).mpm).toBe(exaggerateMpm(ALL_MAPS, { factors }).mpm);
   });
 
-  it("does not touch the caller's input, which is a string and so cannot be (RULE I3a)", () => {
+  it("does not touch the caller's input, which is a string and so cannot be (RULE I3(a))", () => {
     const before = SPANS;
     exaggerateMpm(SPANS, { factors: uniformFactors(3) });
     expect(SPANS).toBe(before);
@@ -200,7 +206,7 @@ describe('RULE F1: the result is plain data', () => {
     }
   });
 
-  it('hands out fresh objects, so `===` memoization sees a change (RULE I3b)', () => {
+  it('hands out fresh objects, so `===` memoization sees a change (RULE I3(b))', () => {
     const first = result();
     const second = result();
     expect(second).toEqual(first);
@@ -280,8 +286,8 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
      * `canonicalMpm` is called on the same text as `exaggerateMpm` — it is the oracle every
      * identity claim in this file compares against — so the two have to agree on the failure
      * path as exactly as they agree on the success path. Exporting the interior
-     * `canonicalBaseline` verbatim would not: it parses with a bare `Builder` and hands back
-     * `@xmldom/xmldom`'s own `ParseError`, a class that is not a `MeicoError` at all.
+     * `writeMpm(readMpm(t))` verbatim would not: its read answers a parse failure as a value,
+     * not as a `MeicoError` at all.
      */
     describe('canonicalMpm agrees with exaggerateMpm on every rejection', () => {
       const inputs: readonly (readonly [string, unknown])[] = [
@@ -418,45 +424,41 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
     });
   });
 
-  describe('EngineInvariantError', () => {
+  describe('the rubato window guard', () => {
     /**
-     * the `lateStart < earlyEnd` assertion, reached the only way it can be.
-     *
-     * The guard clamps the joint trim to `1 − minRubatoWindow`, so the split is ordered by
-     * construction for a `minRubatoWindow` big enough to survive the subtraction. Below about
-     * 2⁻⁵³ it is not: `1 − 1e-17` rounds to exactly 1.0, the clamp stops clamping, and a
-     * saturating trim collapses the window onto a point. The failure is the engine reporting on
-     * itself, not a condition of the document.
+     * The guard clamps the joint trim to `1 − minRubatoWindow`, and the two bounds are rounded
+     * independently off it, so the window that survives is `minRubatoWindow` to within a few
+     * units of 2⁻⁵³. A guard that small can round to a crossed pair, which the renderer resets
+     * to (0,1) — so it is refused as an option, before any document is read, rather than
+     * discovered by the engine mid-run.
      */
-    const crossing: ExaggerateOptions = {
-      factors: { rubato: 2000 },
-      minRubatoWindow: 1e-17,
-    };
     const rubato = document(
       performance(
         'P',
         '<rubatoMap><rubato date="0.0" frameLength="720.0" lateStart="0.25" earlyEnd="0.75"/></rubatoMap>',
       ),
     );
+    const bound = (mpm: string, name: string): number =>
+      Number(new RegExp(`${name}="([^"]+)"`).exec(mpm)?.[1]);
 
-    it('wraps an interior invariant failure, keeping the interior message', () => {
-      expect(() => exaggerateMpm(rubato, crossing)).toThrow(EngineInvariantError);
-      expect(() => exaggerateMpm(rubato, crossing)).toThrow(
-        /failed an internal invariant — rubato window \(0.25, 0.75\).*crossed pair at s = 2000/,
-      );
+    it('refuses a minRubatoWindow too small to be honoured, naming the bound', () => {
+      const call = () =>
+        exaggerateMpm(rubato, { factors: { rubato: 2000 }, minRubatoWindow: 1e-17 });
+      expect(call).toThrow(InvalidOptionError);
+      expect(call).toThrow(/minRubatoWindow must be at least 2\^-50 .*got 1e-17/);
     });
 
-    it('keeps the interior error as `cause`, so a bug report can carry the stack', () => {
-      try {
-        exaggerateMpm(rubato, crossing);
-        expect.unreachable('the crossing window should have thrown');
-      } catch (error) {
-        expect((error as Error).cause).toBeInstanceOf(Error);
-      }
+    it('keeps the window ordered at the smallest admissible guard and a saturating factor', () => {
+      const { mpm } = exaggerateMpm(rubato, {
+        factors: { rubato: 2000 },
+        minRubatoWindow: 2 ** -50,
+      });
+      expect(bound(mpm, 'lateStart')).toBeLessThan(bound(mpm, 'earlyEnd'));
     });
 
-    it('does not fire at the documented default, which is what the default is for', () => {
-      expect(() => exaggerateMpm(rubato, { factors: { rubato: 2000 } })).not.toThrow();
+    it('keeps the window ordered at the documented default', () => {
+      const { mpm } = exaggerateMpm(rubato, { factors: { rubato: 2000 } });
+      expect(bound(mpm, 'lateStart')).toBeLessThan(bound(mpm, 'earlyEnd'));
     });
   });
 
@@ -467,6 +469,8 @@ describe('RULE E2: every failure is a typed error naming the offender', () => {
       () => exaggerateMpm(SPANS, { factors, performance: 'nope' }),
     ])
       expect(thrower).toThrow(MeicoError);
+    // No document or validated option reaches it, so it is pinned by class alone.
+    expect(new EngineInvariantError('engine defect')).toBeInstanceOf(MeicoError);
   });
 });
 
@@ -660,6 +664,19 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
     expect(estimates.unreachableLevels).toBe(2);
   });
 
+  it.each(PART_CASES)(
+    'reads the dynamics map of the MPM part the renderer performs the score part with: $name',
+    (c) => {
+      const { estimates } = soleReportOf(
+        exaggerateMpm(partCaseMpm(c) as XmlText, {
+          factors: { dynamics: 2 },
+          msm: partCaseMsm(c) as XmlText,
+        }),
+      );
+      expect(estimates.unreachableLevels).toBe(unreachableCountFor(c.renderer));
+    },
+  );
+
   it('counts every note when no dynamics map governs the part at all', () => {
     // `tempo.mpm` has a tempoMap and nothing else, so every note gets the renderer's hardcoded
     // 100.0 and no dynamics factor can move any of them.
@@ -763,6 +780,83 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
     expect(cliffs(perf360, undeclaredScore)).toBe(cliffs(perf360, reference('tempo', 'msm')));
   });
 
+  it('answers null for a frame the planner refuses to read, rather than judging half of it', () => {
+    // One reader decides what a frame is for both the transform and the estimate. A v3 value
+    // outside the v3 grammar is not scaled — the renderer ignores it and applies its default —
+    // so there is no transformed value to judge, and the well-formed other bound alone would be
+    // a guess.
+    const frame = (offset: string) =>
+      document(
+        performance(
+          'P',
+          '',
+          '<ornamentationStyles><styleDef name="S"><ornamentDef name="roll">' +
+            `<temporalSpread frame.offset="${offset}" frameLength="900ticks"/>` +
+            '</ornamentDef></styleDef></ornamentationStyles>',
+        ),
+      );
+    const cliffs = (mpm: XmlText) =>
+      soleReportOf(
+        exaggerateMpm(mpm, { factors: { ornamentSpread: 2 }, msm: reference('tempo', 'msm') }),
+      ).estimates.ornamentSpreadCliffs;
+    expect(cliffs(frame('0ticks'))).toBe(1);
+    expect(cliffs(frame('1e2ticks'))).toBeNull();
+  });
+
+  describe('measures the frame the renderer performs', () => {
+    // `tempo.msm`'s shortest note is 720 ticks. Each frame below is at risk under one reading
+    // and clear under the renderer's, at `ornamentSpread = 2`.
+    const cliffs = (ornamentDef: string) =>
+      soleReportOf(
+        exaggerateMpm(
+          document(
+            performance(
+              'P',
+              '',
+              `<ornamentationStyles><styleDef name="S"><ornamentDef name="roll">${ornamentDef}` +
+                '</ornamentDef></styleDef></ornamentationStyles>',
+            ),
+          ),
+          { factors: { ornamentSpread: 2 }, msm: reference('tempo', 'msm') },
+        ),
+      ).estimates.ornamentSpreadCliffs;
+
+    it('reads a v2 @time.unit="relative" as ticks, as the renderer does', () => {
+      // 120 ticks against 720: clear. Read as a percentage, 120 would reach the note's 100.
+      expect(
+        cliffs('<temporalSpread frame.start="0.0" frameLength="60.0" time.unit="relative"/>'),
+      ).toBe(0);
+      expect(cliffs('<temporalSpread frame.start="0.0" frameLength="60.0%"/>')).toBe(1);
+    });
+
+    it('clamps a negative length to 0 before measuring it, as the renderer does', () => {
+      // A negative length performs as 0 whether or not the transform scales it; its magnitude
+      // would reach the 720-tick note.
+      expect(cliffs('<temporalSpread frame.start="0.0" frameLength="-800.0"/>')).toBe(0);
+      expect(cliffs('<temporalSpread frame.start="0.0" frameLength="800.0"/>')).toBe(1);
+    });
+
+    it('counts only the last <temporalSpread> of a def, the one the renderer performs', () => {
+      const wideThenNarrow =
+        '<temporalSpread frame.start="0.0" frameLength="400.0"/>' +
+        '<temporalSpread frame.start="0.0" frameLength="10.0"/>';
+      const narrowThenWide =
+        '<temporalSpread frame.start="0.0" frameLength="10.0"/>' +
+        '<temporalSpread frame.start="0.0" frameLength="400.0"/>';
+      expect(cliffs(wideThenNarrow)).toBe(0);
+      expect(cliffs(narrowThenWide)).toBe(1);
+    });
+
+    it('does not measure a v3 offset the renderer drops for being off its frame’s clock', () => {
+      // A millisecond offset on a tick frame is dropped, so only the 10-tick length is measured.
+      // Measured, the offset would need a millisecond note length this score does not have.
+      expect(cliffs('<temporalSpread frame.offset="5000ms" frameLength="10ticks"/>')).toBe(0);
+      expect(cliffs('<temporalSpread frame.offset="5000ms"/>')).toBe(0);
+      // A tick offset on a % frame is on the frame's clock, and is measured.
+      expect(cliffs('<temporalSpread frame.offset="800ticks" frameLength="10%"/>')).toBe(1);
+    });
+  });
+
   it('answers null — not zero — where the risk is a millisecond one and the MSM is a score', () => {
     // The distinction the field exists to keep: `0` means "sites of this family, none at risk",
     // `null` means "sites whose risk this MSM does not determine". A note's length in
@@ -826,5 +920,51 @@ describe('options.msm reaches the report and nothing else (the carve-out)', () =
       soleReportOf(exaggerateMpm(mpm, { factors: { tempo: 2 }, msm: score })).estimates
         .beatsUnverifiable,
     ).toBe(false);
+  });
+});
+
+describe('plans the <ornamentDef> child the renderer performs, and leaves the rest', () => {
+  const run = (children: string, factors: ExaggerationFactors) =>
+    exaggerateMpm(
+      document(
+        performance(
+          'P',
+          '<ornamentationMap><style date="0.0" name.ref="S"/>' +
+            '<ornament date="0.0" name.ref="roll" scale="1.0"/></ornamentationMap>',
+          `<ornamentationStyles><styleDef name="S"><ornamentDef name="roll">${children}` +
+            '</ornamentDef></styleDef></ornamentationStyles>',
+        ),
+      ),
+      { factors },
+    );
+
+  it.each([
+    [
+      'ornamentSpread',
+      '<temporalSpread frame.start="-30" frameLength="60"/>',
+      '<temporalSpread frame.start="-10" frameLength="20"/>',
+      'frame.start="-30" frameLength="60"',
+    ],
+    [
+      'ornamentSpacing',
+      '<temporalSpread frame.start="-20" frameLength="40" intensity="2"/>',
+      '<temporalSpread frame.start="-10" frameLength="20" intensity="3"/>',
+      'frame.start="-20" frameLength="40" intensity="2"',
+    ],
+    [
+      'ornamentDynamics',
+      '<dynamicsGradient transition.from="-0.3" transition.to="0.3"/>',
+      '<dynamicsGradient transition.from="-0.1" transition.to="0.1"/>',
+      'transition.from="-0.3" transition.to="0.3"',
+    ],
+    // [knowledge] Each dead child's values differ from what s = 2 makes of the live one, so
+    // finding the dead text in the output can only mean the dead child was left alone.
+  ] as const)('%s', (dimension, dead, live, deadBytes) => {
+    const result = run(dead + live, { [dimension]: 2 });
+    const report = soleReportOf(result);
+    expect(result.mpm).toContain(deadBytes);
+    expect(report.dimensions[dimension].sitesTransformed).toBe(1);
+    expect(report.dimensions[dimension].sitesInert).toBe(1);
+    expect(report.notes.map((note) => note.kind)).toContain('transformer-shadowed');
   });
 });

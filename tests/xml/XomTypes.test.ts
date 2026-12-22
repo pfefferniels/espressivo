@@ -9,6 +9,9 @@ import {
   Elements,
   ParsingException,
   ValidityException,
+  escapeTextValue,
+  parseDocument,
+  parsedTextValue,
 } from '../../src/xml/XomTypes.js';
 
 describe('Attribute', () => {
@@ -92,6 +95,24 @@ describe('Text', () => {
   });
 });
 
+describe('parsedTextValue', () => {
+  it('is what the parser reads back from every text written as text', () => {
+    const texts = [
+      ...Array.from({ length: 0x10000 }, (_, code) => `a${String.fromCharCode(code)}b`),
+      ...['\r\n', '\r\u0085', '\r\r', '\n\r', '\r\n\n', '\u2028\u2029'].map((ends) => `a${ends}b`),
+      '\r',
+      '\ud83c\udfbb',
+      '',
+    ];
+    const { root } = parseDocument(
+      `<r>${texts.map((text) => `<t>${escapeTextValue(text)}</t>`).join('')}</r>`,
+    );
+    const read = Array.from(root.childNodes, (t) => t.textContent ?? '');
+    expect(read).toEqual(texts.map(parsedTextValue));
+    expect(parsedTextValue('a\r\nb\u2028c')).toBe('a\nb\nc');
+  });
+});
+
 describe('Element', () => {
   it('should create a simple element', () => {
     const el = new Element('note');
@@ -128,6 +149,19 @@ describe('Element', () => {
     el.addAttribute(new Attribute('dur', '8'));
     expect(el.getAttributeValue('dur')).toBe('8');
     expect(el.getAttributeCount()).toBe(1);
+  });
+
+  it('puts an attribute in place of one of its name and namespace alone', () => {
+    const XML = 'http://www.w3.org/XML/1998/namespace';
+    const el = new Element('note');
+    el.addAttribute(new Attribute('xml:id', XML, 'n1'));
+    el.addAttribute(new Attribute('dur', '4'));
+    el.putAttribute(new Attribute('id', 'a'));
+    el.putAttribute(new Attribute('dur', '8'));
+    expect(el.getAttributeValue('id', XML)).toBe('n1');
+    expect(el.getAttributeValue('id', '')).toBe('a');
+    expect(el.getAttributeValue('dur')).toBe('8');
+    expect(el.getAttributeCount()).toBe(3);
   });
 
   it('should remove an attribute by reference', () => {
@@ -170,6 +204,17 @@ describe('Element – children', () => {
     parent.appendChild(child1);
     parent.appendChild(child2);
     expect(parent.getChildCount()).toBe(2);
+  });
+
+  it('should move an element appended under a new parent out of its old one', () => {
+    const before = new Element('measure');
+    const after = new Element('measure');
+    const note = new Element('note');
+    before.appendChild(note);
+    after.appendChild(note);
+    expect(before.getChildCount()).toBe(0);
+    expect(after.getChild(0)).toBe(note);
+    expect(note.getParent()).toBe(after);
   });
 
   it('should append a text string as a child', () => {

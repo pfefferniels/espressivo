@@ -1,5 +1,3 @@
 {
-  "tests/integration": 3,
-  "tests/midi": 4,
-  "tests/music": 2
+  "tests/midi": 2
 }

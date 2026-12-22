@@ -1,9 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import {
-  dateBeforeRubato,
-  rubatoAt,
-  type Rubato,
-} from '../../src/mpm/elements/maps/data/rubato.js';
+import { dateBeforeRubato, rubatoAt, type Rubato } from '../../src/mpm/data/rubato.js';
 
 const FRAME = 720;
 

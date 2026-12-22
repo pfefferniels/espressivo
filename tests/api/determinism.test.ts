@@ -3,26 +3,15 @@
  * consumer's request) and the movement sampling step
  * (RULE I5).
  *
- * The class-level tests prove the plumbing through the four seed hops (ARCHITECTURE.md §2.4).
+ * The class-level tests prove the plumbing through the render chain (ARCHITECTURE.md RULE F8).
  * What is proved here
  * is that `PerformOptions` reaches it: the facade is the layer the consumer calls, and a knob
  * that is validated and then dropped passes every one of those tests.
  */
 import { describe, it, expect } from 'vitest';
-import { okValue } from '../support/result.js';
-import { Element, Attribute } from '../../src/xml/XomTypes.js';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
-import { Part } from '../../src/mpm/elements/Part.js';
-import { Performance } from '../../src/mpm/elements/Performance.js';
-import { GenericMap } from '../../src/mpm/elements/maps/GenericMap.js';
-import { ImprecisionMap } from '../../src/mpm/elements/maps/ImprecisionMap.js';
-import { MovementMap } from '../../src/mpm/elements/maps/MovementMap.js';
-import { TempoMap } from '../../src/mpm/elements/maps/TempoMap.js';
-import type { Normalized } from '../../src/units.js';
+import { MPM_NAMESPACE } from '../../src/mpm/names.js';
 import { performMsm, renderExpressiveMidi } from '../../src/api/index.js';
 
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const PPQ = 720;
 
 /**
@@ -36,52 +25,50 @@ const PPQ = 720;
  * `tests/mpm/RenderOptions.test.ts` carries the same fixture and the same warning.
  */
 function msmText(): string {
-  const msm = Msm.createMsm('Facade Options Test', 'msm-id', PPQ);
-  const part = Msm.makePart('Piano', 1, 0, 0);
-  const score = part.getFirstChildElement('dated')!.getFirstChildElement('score')!;
-  for (let i = 0; i < 8; ++i) {
-    const note = new Element('note');
-    note.addAttribute(new Attribute('xml:id', XML_NS, `n${i + 1}`));
-    note.addAttribute(new Attribute('date', String(i * PPQ)));
-    note.addAttribute(new Attribute('duration', String(PPQ / 2)));
-    note.addAttribute(new Attribute('midi.pitch', String(60 + i)));
-    score.appendChild(note);
-  }
-  msm.addPart(part);
-  return msm.getRootElement()!.toXML();
+  const notes = Array.from(
+    { length: 8 },
+    (_, i) =>
+      `<note xml:id="n${String(i + 1)}" date="${String(i * PPQ)}" ` +
+      `duration="${String(PPQ / 2)}" midi.pitch="${String(60 + i)}"/>`,
+  );
+  return (
+    `<msm title="Facade Options Test" xml:id="msm-id" pulsesPerQuarter="${String(PPQ)}">` +
+    '<global><header/><dated><timeSignatureMap/><keySignatureMap/><markerMap/><sectionMap/>' +
+    '<phraseMap/><sequencingMap/><pedalMap/><miscMap/></dated></global>' +
+    '<part name="Piano" number="1" midi.channel="0" midi.port="0"><header/><dated>' +
+    '<timeSignatureMap/><keySignatureMap/><markerMap/><sequencingMap/><pedalMap/><phraseMap/>' +
+    `<miscMap><tupletSpanMap/></miscMap><score>${notes.join('')}</score></dated></part></msm>`
+  );
 }
 
-function mpmTextOf(...maps: GenericMap[]): string {
-  const performance = okValue(Performance.fromName('facade test', PPQ));
-  const tempoMap = TempoMap.createTempoMap()!;
-  tempoMap.addTempo({ date: 0, bpm: '120', beatLength: 0.25 });
-  performance.getGlobal()!.getDated()!.addMap(tempoMap);
-  for (const map of maps) performance.getGlobal()!.getDated()!.addMap(map);
-  performance.addPart(okValue(Part.fromValues('Piano', 1, 0, 0)));
-
-  const mpm = Mpm.createMpm();
-  mpm.addPerformance(performance);
-  return mpm.getRootElement()!.toXML();
+/** A performance at 120 bpm with `maps` in its global `<dated>` and one part, as MPM text. */
+function mpmTextOf(...maps: string[]): string {
+  return (
+    `<mpm xmlns="${MPM_NAMESPACE}"><performance name="facade test" pulsesPerQuarter="${PPQ}">` +
+    '<global><header/><dated><tempoMap><tempo date="0" bpm="120" beatLength="0.25"/></tempoMap>' +
+    `${maps.join('')}</dated></global>` +
+    '<part name="Piano" number="1" midi.channel="0" midi.port="0"><header/><dated/></part>' +
+    '</performance></mpm>'
+  );
 }
 
 /** A global timing imprecision that perturbs every note. `mpmSeed` writes MPM's own `seed`. */
 function imprecisionMpm(mpmSeed?: number): string {
-  const map = ImprecisionMap.createImprecisionMap('timing')!;
-  map.addDistributionUniform(0, -30, 30, mpmSeed);
-  return mpmTextOf(map);
+  const seed = mpmSeed === undefined ? '' : ` seed="${String(mpmSeed)}"`;
+  return mpmTextOf(
+    '<imprecisionMap.timing>' +
+      `<distribution.uniform date="0" limit.lower="-30" limit.upper="30"${seed}/>` +
+      '</imprecisionMap.timing>',
+  );
 }
 
 /** A movement ramp, whose sampling density `movementSampleMaxStep` controls. */
 function movementMpm(): string {
-  const map = MovementMap.createMovementMap()!;
-  map.addMovement({ date: 0, position: 0.0 as Normalized, transitionTo: 1.0 as Normalized });
   // The last entry of a movementMap is never rendered; it marks where the transition aims.
-  map.addMovement({
-    date: 5760,
-    position: 1.0 as Normalized,
-    transitionTo: 1.0 as Normalized,
-  });
-  return mpmTextOf(map);
+  return mpmTextOf(
+    '<movementMap><movement date="0" position="0" transition.to="1" controller="sustain"/>' +
+      '<movement date="5760" position="1" transition.to="1" controller="sustain"/></movementMap>',
+  );
 }
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');

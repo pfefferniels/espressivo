@@ -1,8 +1,7 @@
 /**
  * MPM v3 ornamentation, end to end: hand-authored MSM + MPM documents from
- * `fixtures-v3/`, driven through the real pipeline — `new Msm(...)`, `new Mpm(...)`,
- * `Performance.perform`, `Msm.exportExpressiveMidi` — with nothing stubbed and no helper
- * standing in for a library class.
+ * `fixtures-v3/`, driven through the real pipeline — `readMsm`, `readMpmRecord`, `perform`,
+ * `writeMsm`, `exportExpressiveMidi` (`tests/support/perform.ts`) — with nothing stubbed.
  *
  * ## Why these fixtures sit apart from `fixtures/`
  *
@@ -42,24 +41,26 @@
  *
  * ## Timeouts
  *
- * Every case here carries an explicit timeout. `vitest.config.ts` sets a 30 s global one, but
- * the rule in ARCHITECTURE.md §1216-1221 is that a family which can fail to terminate states
- * its own, so a regression fails the suite instead of hanging it — and an integration case
- * drives the expansion engine's repeat loops through the whole pipeline.
+ * Every case here carries an explicit timeout. `vitest.config.ts` sets a high global one, but
+ * a family that can fail to terminate states its own as the outer net (ARCHITECTURE.md
+ * RULE T2), and an integration case drives the expansion engine's repeat loops through the
+ * whole pipeline.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
-import { ORNAMENTATION_MAP, ORNAMENTATION_STYLE } from '../../src/mpm/names.js';
-import type { OrnamentDef } from '../../src/mpm/elements/styles/defs/OrnamentDef.js';
+import type { PerformanceRecord } from '../../src/mpm/record/document.js';
+import { readMpm, writeMpm } from '../../src/mpm/record/xml.js';
+import { writeMsm, type MsmRead } from '../../src/msm/record/xml.js';
 import { firstChildElement } from '../../src/xml/tree.js';
 import type { Element } from '../../src/xml/XomTypes.js';
 import type { Midi } from '../../src/midi/Midi.js';
 import { messageStatus } from '../../src/midi/MidiTypes.js';
-import type { Performance } from '../../src/mpm/elements/Performance.js';
+import { collectInto, elementAt } from '../../src/prelude/index.js';
+import { msmReadOf, performanceOf, performedMidi, performedRead } from '../support/perform.js';
+import { okValue } from '../support/result.js';
+import { rootOf } from '../support/xom.js';
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures-v3');
 const TIMEOUT = 10000;
@@ -84,12 +85,25 @@ const MS_PRECISION = 9;
 // loading and reading
 // ---------------------------------------------------------------------------------------
 
-function load(name: string): { msm: Msm; mpm: Mpm; performance: Performance } {
-  const msm = new Msm(readFileSync(join(FIXTURE_DIR, `${name}.msm`), 'utf-8'));
-  const mpm = new Mpm(readFileSync(join(FIXTURE_DIR, `${name}.mpm`), 'utf-8'));
-  const performances = mpm.getAllPerformances();
-  expect(performances).toHaveLength(1);
-  return { msm, mpm, performance: performances[0] };
+/** A fixture's texts, its MSM read, and the one performance of its MPM. */
+function load(name: string): {
+  msmText: string;
+  mpmText: string;
+  msm: MsmRead;
+  performance: PerformanceRecord;
+} {
+  const msmText = readFileSync(join(FIXTURE_DIR, `${name}.msm`), 'utf-8');
+  const mpmText = readFileSync(join(FIXTURE_DIR, `${name}.mpm`), 'utf-8');
+  expect(okValue(readMpm(mpmText)).record.performances).toHaveLength(1);
+  return { msmText, mpmText, msm: msmReadOf(msmText), performance: performanceOf(mpmText) };
+}
+
+/** `msm` performed with `performance`, written as text. */
+function performed(msm: MsmRead, performance: PerformanceRecord, warnings: string[] = []): string {
+  const { record, layout } = performedRead(msm, performance, {
+    onDiagnostic: collectInto(warnings),
+  });
+  return writeMsm(record, layout);
 }
 
 /** One note of the augmented score, as the plain record the assertions read from. */
@@ -150,25 +164,20 @@ function readNote(note: Element): NoteRecord {
   };
 }
 
-/** Every `<note>` of every part's `<score>`, in document order. */
-function scoreNotes(msm: Msm): NoteRecord[] {
-  const notes: NoteRecord[] = [];
-  const parts = msm.getParts();
-  for (let p = 0; p < parts.size(); ++p) {
-    const dated = firstChildElement('dated', parts.get(p));
-    const score = dated === null ? null : firstChildElement('score', dated);
-    if (score === null) continue;
-    for (const note of score.getChildElements('note').toArray()) notes.push(readNote(note));
-  }
-  return notes;
+/** Every `<note>` element of every part's `<score>` of the MSM `xml`, in document order. */
+function scoreNoteElements(xml: string): Element[] {
+  return rootOf(xml)
+    .getChildElements('part')
+    .toArray()
+    .flatMap((part) => {
+      const dated = firstChildElement('dated', part);
+      const score = dated === null ? null : firstChildElement('score', dated);
+      return score === null ? [] : score.getChildElements('note').toArray();
+    });
 }
 
-/** The `<ornament>` elements of the performance's global ornamentationMap, in map order. */
-function ornaments(performance: Performance): Element[] {
-  const map = performance.getGlobal()?.getDated()?.getMap(ORNAMENTATION_MAP) ?? null;
-  expect(map).not.toBeNull();
-  return map!.getAllElementsOfType('ornament').map((entry) => entry.value);
-}
+/** Every `<note>` of every part's `<score>` of the MSM `xml`, in document order. */
+const scoreNotes = (xml: string): NoteRecord[] => scoreNoteElements(xml).map(readNote);
 
 /**
  * Perform a fixture and hand back what the assertions need.
@@ -181,25 +190,14 @@ function ornaments(performance: Performance): Element[] {
 function render(name: string): {
   notes: NoteRecord[];
   generated: NoteRecord[];
-  ornaments: Element[];
   warnings: string[];
 } {
   const { msm, performance } = load(name);
   const warnings: string[] = [];
-  const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    warnings.push(args.map(String).join(' '));
-  });
-  let augmented: Msm;
-  try {
-    augmented = performance.perform(msm);
-  } finally {
-    spy.mockRestore();
-  }
-  const notes = scoreNotes(augmented);
+  const notes = scoreNotes(performed(msm, performance, warnings));
   return {
     notes,
     generated: notes.filter((note) => note.generated === 'true'),
-    ornaments: ornaments(performance),
     warnings,
   };
 }
@@ -383,11 +381,15 @@ describe('turn-atstart: the figure-1 turn', () => {
   );
 
   it(
-    'writes note.order.perf onto the ornament element',
+    'leaves the ornament as written: the expansion is told by the notes it made',
     () => {
-      const { ornaments: elements, warnings } = render('turn-atstart');
-      expect(elements).toHaveLength(1);
-      expect(elements[0].getAttributeValue('note.order.perf')).toBe('n2 P n3 P');
+      const { msm, mpmText } = load('turn-atstart');
+      const { record, layout } = okValue(readMpm(mpmText));
+      const written = writeMpm(record, layout);
+      const warnings: string[] = [];
+      performed(msm, elementAt(record.performances, 0, 'performance'), warnings);
+      expect(writeMpm(record, layout)).toBe(written);
+      expect(written).not.toContain('note.order.perf');
       expect(warnings).toEqual([]);
     },
     TIMEOUT,
@@ -529,11 +531,10 @@ describe('turn-atend: the figure-2 turn', () => {
   it(
     'writes the same provenance as the at-start reading, under its own ornament id',
     () => {
-      const { generated, ornaments: elements, warnings } = render('turn-atend');
+      const { generated, warnings } = render('turn-atend');
       expect(generated.map((note) => note.ref)).toEqual(['orn2', 'orn2', 'orn2', 'orn2']);
       expect(generated.map((note) => note.source)).toEqual(['n2', 'P', 'n3', 'P']);
       expect(generated.map((note) => note.slot)).toEqual(['0', '1', '2', '3']);
-      expect(elements[0].getAttributeValue('note.order.perf')).toBe('n2 P n3 P');
       expect(warnings).toEqual([]);
     },
     TIMEOUT,
@@ -623,7 +624,7 @@ describe('trill-repetitions: the figure-3 trill', () => {
     'numbers the four passes of the repeat group in the provenance',
     () => {
       // the group holds 2 slots and is played 4 times, so slots 0…7 carry passes 0 0 1 1 2 2 3 3
-      const { generated, ornaments: elements } = render('trill-repetitions');
+      const { generated } = render('trill-repetitions');
       expect(generated.map((note) => note.source)).toEqual([
         'n1',
         'P',
@@ -638,7 +639,6 @@ describe('trill-repetitions: the figure-3 trill', () => {
       expect(generated.map((note) => note.pass)).toEqual(['0', '0', '1', '1', '2', '2', '3', '3']);
       expect(generated.map((note) => note.anchor)).toEqual(Array(8).fill('P'));
       expect(generated.map((note) => note.ref)).toEqual(Array(8).fill('orn3'));
-      expect(elements[0].getAttributeValue('note.order.perf')).toBe('n1 P n1 P n1 P n1 P');
     },
     TIMEOUT,
   );
@@ -1121,31 +1121,6 @@ describe('legacy-timeunit: frame values written the pre-v3 way (D3)', () => {
     },
     TIMEOUT,
   );
-
-  it(
-    'is read leniently and written canonically (D12)',
-    () => {
-      // The other half of D3: what comes back out carries per-value suffixes and no
-      // `time.unit`, whatever the document was written with. `generateXML` is what a caller
-      // reaches through `Mpm.toXml`, so this is the shape a re-saved document has.
-      const { performance } = load('legacy-timeunit');
-      const style = performance
-        .getGlobal()!
-        .getHeader()!
-        .getStyleDef(ORNAMENTATION_STYLE, 'orn style');
-      const spreadOf = (name: string) =>
-        (style!.getDef(name) as OrnamentDef).getTemporalSpread()!.generateXML().toXML();
-
-      expect(spreadOf('legacyTicks')).toContain('frame.offset="0ticks" frameLength="360ticks"');
-      expect(spreadOf('legacyAlias')).toContain('frame.offset="180ticks" frameLength="50%"');
-      expect(spreadOf('legacyMs')).toContain('frame.offset="-30ms" frameLength="60ms"');
-      for (const name of ['legacyTicks', 'legacyAlias', 'legacyMs']) {
-        expect(spreadOf(name)).not.toContain('time.unit');
-        expect(spreadOf(name)).not.toContain('frame.start');
-      }
-    },
-    TIMEOUT,
-  );
 });
 
 // ---------------------------------------------------------------------------------------
@@ -1188,7 +1163,7 @@ describe('v2-passthrough: a v2 ornamentation document is untouched by v3 (D6)', 
   it(
     'generates nothing and writes no v3 attribute anywhere',
     () => {
-      const { notes, generated, ornaments: elements, warnings } = render('v2-passthrough');
+      const { notes, generated, warnings } = render('v2-passthrough');
       expect(notes).toHaveLength(6);
       expect(generated).toEqual([]);
       expect(notes.map((note) => note.id)).toEqual(['a1', 'a2', 'a3', 'b1', 'b2', 'b3']);
@@ -1200,8 +1175,6 @@ describe('v2-passthrough: a v2 ornamentation document is untouched by v3 (D6)', 
         expect(note.anchor).toBeNull();
         expect(note.msFromEnd).toBeNull();
       }
-      for (const element of elements)
-        expect(element.getAttributeValue('note.order.perf')).toBeNull();
       expect(warnings).toEqual([]);
     },
     TIMEOUT,
@@ -1306,34 +1279,25 @@ describe('a negative intensity reaches neither the augmented MSM nor the MIDI ex
    * The substitution is asserted rather than assumed — without that, a fixture edit or a
    * changed attribute order would quietly turn this into a second `turn-atstart` run.
    */
-  function loadDegenerate(): { msm: Msm; performance: Performance } {
-    const msm = new Msm(readFileSync(join(FIXTURE_DIR, 'turn-atstart.msm'), 'utf-8'));
+  function loadDegenerate(): { msmText: string; mpmText: string } {
+    const msmText = readFileSync(join(FIXTURE_DIR, 'turn-atstart.msm'), 'utf-8');
     const authored = readFileSync(join(FIXTURE_DIR, 'turn-atstart.mpm'), 'utf-8');
     const patched = authored.replace(/<temporalSpread[^>]*\/>/, DEGENERATE_SPREAD);
     expect(patched).not.toBe(authored);
     expect(patched).toContain(DEGENERATE_SPREAD);
     expect(patched).not.toContain('frameLength="50%"');
-    const performances = new Mpm(patched).getAllPerformances();
-    expect(performances).toHaveLength(1);
-    return { msm, performance: performances[0] };
+    expect(okValue(readMpm(patched)).record.performances).toHaveLength(1);
+    return { msmText, mpmText: patched };
   }
 
   it(
     'drops the non-finite slot and writes no Infinity or NaN into the augmented score',
     () => {
-      const { msm, performance } = loadDegenerate();
+      const { msmText, mpmText } = loadDegenerate();
       const warnings: string[] = [];
-      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        warnings.push(args.map(String).join(' '));
-      });
-      let augmented: Msm;
-      try {
-        augmented = performance.perform(msm);
-      } finally {
-        spy.mockRestore();
-      }
+      const xml = performed(msmReadOf(msmText), performanceOf(mpmText), warnings);
 
-      const notes = scoreNotes(augmented);
+      const notes = scoreNotes(xml);
       expect(notes).toHaveLength(3);
       for (const note of notes) {
         expect(Number.isFinite(note.date)).toBe(true);
@@ -1346,7 +1310,6 @@ describe('a negative intensity reaches neither the augmented MSM nor the MIDI ex
 
       // the strongest form of the same statement: not one non-finite literal anywhere in the
       // serialized document, whichever attribute might have carried it
-      const xml = augmented.getRootElement()!.toXML();
       expect(xml).not.toMatch(/Infinity/);
       expect(xml).not.toMatch(/NaN/);
 
@@ -1368,25 +1331,17 @@ describe('a negative intensity reaches neither the augmented MSM nor the MIDI ex
   it(
     'exports to MIDI with three note-ons, three note-offs and no event at an unreal tick',
     () => {
-      const { msm, performance } = loadDegenerate();
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      let midi: Midi | null;
-      try {
-        midi = msm.exportExpressiveMidi(performance);
-      } finally {
-        spy.mockRestore();
-      }
-      expect(midi).not.toBeNull();
+      const { msmText, mpmText } = loadDegenerate();
+      const midi = performedMidi(msmText, mpmText);
 
-      const events = noteEvents(midi!);
+      const events = noteEvents(midi);
       expect(events.filter((event) => event.command === NOTE_ON)).toHaveLength(3);
       expect(events.filter((event) => event.command === NOTE_OFF)).toHaveLength(3);
       // a tick has to be a real, non-negative number
       expect(events.filter((event) => !Number.isFinite(event.tick) || event.tick < 0)).toEqual([]);
 
-      const bytes = midi!.exportMidi();
-      expect(bytes).not.toBeNull();
-      expect(String.fromCharCode(bytes![0], bytes![1], bytes![2], bytes![3])).toBe('MThd');
+      const bytes = midi.exportMidi();
+      expect(String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!)).toBe('MThd');
     },
     TIMEOUT,
   );
@@ -1412,10 +1367,10 @@ describe('grace-crescendo: a figure as loud as its principal, in a global map to
       .replace(map, '')
       .replace('<header />', `<header>${styles}</header>`)
       .replace('<dynamicsMap>', `${map}<dynamicsMap>`);
-    const msm = new Msm(readFileSync(join(FIXTURE_DIR, 'grace-crescendo.msm'), 'utf-8'));
-    const performance = new Mpm(moved).getAllPerformances().at(0);
-    if (performance === undefined) throw new Error('the twin has no performance');
-    return scoreNotes(performance.perform(msm)).filter((note) => note.generated === 'true');
+    const msm = msmReadOf(readFileSync(join(FIXTURE_DIR, 'grace-crescendo.msm'), 'utf-8'));
+    return scoreNotes(performed(msm, performanceOf(moved))).filter(
+      (note) => note.generated === 'true',
+    );
   }
 
   it(
@@ -1469,20 +1424,18 @@ describe('every fixture exports to MIDI', () => {
     it(
       `${name}: ${notes} notes become ${notes} note-ons and ${notes} note-offs, none before tick 0`,
       () => {
-        const { msm, performance } = load(name);
-        const midi = msm.exportExpressiveMidi(performance);
-        expect(midi).not.toBeNull();
+        const { msmText, mpmText } = load(name);
+        const midi = performedMidi(msmText, mpmText);
 
-        const events = noteEvents(midi!);
+        const events = noteEvents(midi);
         expect(events.filter((event) => event.command === NOTE_ON)).toHaveLength(notes);
         expect(events.filter((event) => event.command === NOTE_OFF)).toHaveLength(notes);
         // D14 exists so that a frame reaching before the piece cannot produce one of these
         expect(events.filter((event) => event.tick < 0)).toEqual([]);
 
         // and the bytes come out
-        const bytes = midi!.exportMidi();
-        expect(bytes).not.toBeNull();
-        expect(String.fromCharCode(bytes![0], bytes![1], bytes![2], bytes![3])).toBe('MThd');
+        const bytes = midi.exportMidi();
+        expect(String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!)).toBe('MThd');
       },
       TIMEOUT,
     );
@@ -1496,8 +1449,8 @@ describe('performing twice gives the same document', () => {
    * document byte for byte is therefore the strongest available statement: it covers
    * attribute order, number formatting and element order at once.
    *
-   * The same `Msm` object is performed both times, so a pass that mutated its input rather
-   * than the clone would also show up here.
+   * The same MSM record is performed both times, so a pass that mutated its input rather than
+   * the clone would also show up here.
    */
   function canonicalise(xml: string): string {
     const seen = new Map<string, string>();
@@ -1512,8 +1465,8 @@ describe('performing twice gives the same document', () => {
       `${name}: two renders are byte-identical once generated ids are canonicalised`,
       () => {
         const { msm, performance } = load(name);
-        const first = performance.perform(msm).getRootElement()!.toXML();
-        const second = performance.perform(msm).getRootElement()!.toXML();
+        const first = performed(msm, performance);
+        const second = performed(msm, performance);
         expect(canonicalise(second)).toBe(canonicalise(first));
       },
       TIMEOUT,
@@ -1527,11 +1480,81 @@ describe('performing twice gives the same document', () => {
       // be equal — otherwise the test would pass for a renderer that emitted no ids at all,
       // or a canonicaliser that erased everything.
       const { msm, performance } = load('turn-atstart');
-      const first = performance.perform(msm).getRootElement()!.toXML();
-      const second = performance.perform(msm).getRootElement()!.toXML();
+      const first = performed(msm, performance);
+      const second = performed(msm, performance);
       expect(second).not.toBe(first);
       expect(first.match(/meico_[0-9a-f-]{36}/g)).toHaveLength(3);
       expect(canonicalise(first)).toContain('generated-1');
+    },
+    TIMEOUT,
+  );
+});
+
+// ---------------------------------------------------------------------------------------
+// what a generated note inherits
+// ---------------------------------------------------------------------------------------
+
+describe('a generated note is its principal, less what makes it that note (PARITY.md §6.3)', () => {
+  /** The principal of `atend-ms`, as the fixture writes it. */
+  const PRINCIPAL =
+    '<note xml:id="P" date="2880.0" midi.pitch="64.0" pitchname="x" accidentals="0.0" ' +
+    'octave="3.0" duration="1440.0" />';
+
+  /** The score notes of `atend-ms` performed with its principal written as `principal`. */
+  function scoreWith(principal: string): Element[] {
+    const { msmText, performance } = load('atend-ms');
+    expect(msmText.split(PRINCIPAL)).toHaveLength(2);
+    return scoreNoteElements(
+      performed(msmReadOf(msmText.replace(PRINCIPAL, principal)), performance),
+    );
+  }
+
+  /** Of `notes`, the ones an ornament generated. */
+  const generatedOf = (notes: readonly Element[]): Element[] =>
+    notes.filter((note) => note.getAttributeValue('ornament.generated') === 'true');
+
+  /** The value of `name` on each of `notes`. */
+  const valuesOf = (notes: readonly Element[], name: string): (string | null)[] =>
+    notes.map((note) => note.getAttributeValue(name));
+
+  it(
+    'carries every attribute of its principal the record does not model',
+    () => {
+      const generated = generatedOf(scoreWith(PRINCIPAL.replace('<note ', '<note staff="1" ')));
+      expect(generated).toHaveLength(3);
+      expect(valuesOf(generated, 'staff')).toEqual(['1', '1', '1']);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "carries none of its principal's spelling: a note a third above it is not that note",
+    () => {
+      const notes = scoreWith(PRINCIPAL);
+      const generated = generatedOf(notes);
+      expect(generated).toHaveLength(3);
+      for (const name of ['pitchname', 'accidentals', 'octave'])
+        expect(valuesOf(generated, name)).toEqual([null, null, null]);
+      // the score note no ornament names keeps its own
+      const kept = notes.filter((note) => note.getAttributeValue('xml:id') === 'pre');
+      expect(['pitchname', 'accidentals', 'octave'].map((name) => valuesOf(kept, name))).toEqual([
+        ['x'],
+        ['0.0'],
+        ['3.0'],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'carries none of the markers an earlier render left on a principal read back from its output',
+    () => {
+      const stale = 'ornament.carved="true" ornament.ref="stale" ornament.date.offset="7"';
+      const generated = generatedOf(scoreWith(PRINCIPAL.replace('<note ', `<note ${stale} `)));
+      expect(generated).toHaveLength(3);
+      expect(valuesOf(generated, 'ornament.carved')).toEqual([null, null, null]);
+      expect(valuesOf(generated, 'ornament.date.offset')).toEqual([null, null, null]);
+      expect(valuesOf(generated, 'ornament.ref')).toEqual(['ornMsEnd', 'ornMsEnd', 'ornMsEnd']);
     },
     TIMEOUT,
   );

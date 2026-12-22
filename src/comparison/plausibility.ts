@@ -18,14 +18,15 @@
  * performed goes unreported here — a stated limitation, and the band it would have tripped is
  * the same band the referencing instruction's own attributes are checked against.
  */
-import { readAttributeValue, readNumericAttributeValue } from '../expression/attributes.js';
-import { readScopeMapViews, type ComparisonDocument } from './document.js';
+import { attributeText } from '../mpm/record/schema.js';
+import { localNameOf } from '../mpm/record/view.js';
+import type { ComparisonDocument } from './document.js';
 import { COMPARISON_REGISTRY_ROWS, type ComparisonJndKey } from './registry.js';
 import type { ComparisonDocumentRole } from './errors.js';
 import type { ComparisonSiteRef } from './report.js';
 
 /** One value outside its row's `plausibleRange`, with everything needed to report it. */
-export interface PlausibilityFinding {
+interface PlausibilityFinding {
   readonly key: ComparisonJndKey;
   readonly value: number;
   readonly range: readonly [number, number];
@@ -51,23 +52,22 @@ export function plausibilityFindings(
 
   for (const scope of document.scopes) {
     if (scope.scope === 'part' && !scope.renderable) continue;
-    const views = readScopeMapViews(scope);
-    for (const [container, view] of views) {
+    for (const [container, view] of scope.views) {
       const rows = COMPARISON_REGISTRY_ROWS.filter((row) =>
         row.sites.some((site) => site.kind === 'instruction' && site.container === container),
       );
       if (rows.length === 0) continue;
 
       for (const [index, entry] of view.entries.entries()) {
-        const element = entry.element;
-        const localName = element.getLocalName();
+        const instruction = entry.instruction;
+        const localName = localNameOf(instruction);
         for (const row of rows) {
           if (row.element !== localName) continue;
           const range = overrides[row.key] ?? row.plausibleRange;
           if (range === null) continue;
-          const raw = readAttributeValue(element, row.attribute);
-          if (raw === null) continue;
-          const value = readNumericAttributeValue(element, row.attribute);
+          const text = attributeText(instruction, row.attribute);
+          if (text === null) continue;
+          const value = parseFloat(text);
           // An unusable value is not implausible — it is `⊥`, and the readers already price
           // and report it. Reporting it here as well would put the same fact in two channels
           // with two different meanings.
@@ -87,7 +87,7 @@ export function plausibilityFindings(
                 : null,
               index,
               attribute: row.attribute,
-              xmlId: readAttributeValue(element, 'id'),
+              xmlId: instruction.id,
             },
           });
         }

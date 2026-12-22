@@ -14,7 +14,7 @@
  * `buildTrackChunk` below are a reimplementation of the JDK's
  * `StandardMidiFileWriter`/`Reader`, so there is no `.java` file to compare them against.
  * `tests/integration/midi-byte-equivalence.test.ts` pins the reader — it reaches this file
- * only through `Msm.exportMidi`, which never calls the writer — and
+ * only through `exportMidi` (`src/msm/midi.ts`), which never calls the writer — and
  * `midi-writer-equivalence.test.ts` pins the writer, by reading each Java reference and
  * writing it back.
  *
@@ -358,15 +358,11 @@ export class Midi {
    * safe because a message is a value.
    *
    * @param midi the Midi whose sequence should be appended
+   * @throws when either sequence uses SMPTE timing; neither is changed then
    */
   append(midi: Midi): void {
     const clone = new Midi(Midi.cloneSequence(midi.getSequence())); // in case we have to apply changes we do so with a clone and not the original
-    try {
-      clone.convertPPQ(this.getPPQ()); // adapt the PPQ timing basis if necessary
-    } catch (e) {
-      console.error(e);
-      return;
-    }
+    clone.convertPPQ(this.getPPQ()); // adapt the PPQ timing basis if necessary
 
     while (this.getSequence().getTracks().length < clone.getSequence().getTracks().length) {
       this.getSequence().createTrack();

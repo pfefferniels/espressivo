@@ -210,13 +210,7 @@ export class InstrumentsDictionary {
   /** name (lower case) → program change number, in `DICT_DATA` line order */
   private readonly dict: Map<string, number>;
 
-  /**
-   * The constructor. It builds the dictionary from the embedded data.
-   * In Java this read from resources/instuments.dict; here the data is embedded directly.
-   *
-   * Cheap enough to be built per lookup, which is what callers do — Java rebuilds it
-   * per instance too, and nothing in `getProgramChange` mutates it.
-   */
+  /** Builds the dictionary from the embedded data. Nothing mutates it afterwards. */
   constructor() {
     this.dict = new Map<string, number>();
     this.buildDictionary();

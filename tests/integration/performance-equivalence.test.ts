@@ -2,10 +2,19 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
-import { Performance } from '../../src/mpm/elements/Performance.js';
+import type { PerformanceRecord } from '../../src/mpm/record/document.js';
+import { perform } from '../../src/mpm/render/perform.js';
 import { Midi } from '../../src/midi/Midi.js';
+import { exportMidi } from '../../src/msm/midi.js';
+import type { MsmRecord } from '../../src/msm/record/document.js';
+import { writeMsm, type MsmRead } from '../../src/msm/record/xml.js';
+import {
+  msmReadOf,
+  performanceOf,
+  performedMidi,
+  performedRead,
+  performedText,
+} from '../support/perform.js';
 
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(__dirname2, 'fixtures');
@@ -117,22 +126,21 @@ const fixtures = readdirSync(MEI_DIR)
 describe('Performance equivalence: TypeScript vs Java reference', () => {
   for (const fixture of fixtures) {
     describe(fixture, () => {
-      let msm: Msm;
-      let mpm: Mpm;
-      let performance: Performance;
+      let msm: MsmRecord;
+      let msmText: string;
+      let mpmText: string;
 
       beforeAll(() => {
-        msm = new Msm(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
-        mpm = new Mpm(readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'));
-        performance = mpm.getAllPerformances()[0];
+        msmText = readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8');
+        mpmText = readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8');
+        msm = msmReadOf(msmText).record;
       });
 
       it('should produce augmented MSM with same note structure as Java', () => {
         const refPath = join(PERF_REF_DIR, `${fixture}_augmented.msm`);
         expect(existsSync(refPath), `missing Java reference ${fixture}_augmented.msm`).toBe(true);
 
-        const augmented = performance.perform(msm);
-        const tsXml = augmented.getRootElement()!.toXML();
+        const tsXml = performedText(msmText, mpmText);
         const refXml = readFileSync(refPath, 'utf-8');
 
         const tsNotes = extractNoteStructure(tsXml);
@@ -151,8 +159,7 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
         const refPath = join(PERF_REF_DIR, `${fixture}_augmented.msm`);
         expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-        const augmented = performance.perform(msm);
-        const tsXml = augmented.getRootElement()!.toXML();
+        const tsXml = performedText(msmText, mpmText);
         const refXml = readFileSync(refPath, 'utf-8');
 
         const tsNotes = extractNoteStructure(tsXml);
@@ -177,8 +184,7 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
         const refPath = join(PERF_REF_DIR, `${fixture}_augmented.msm`);
         expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-        const augmented = performance.perform(msm);
-        const tsXml = augmented.getRootElement()!.toXML();
+        const tsXml = performedText(msmText, mpmText);
         const refXml = readFileSync(refPath, 'utf-8');
 
         const tsNotes = extractNoteStructure(tsXml);
@@ -198,8 +204,7 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
         const refPath = join(PERF_REF_DIR, `${fixture}_raw.mid`);
         expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-        const midi = msm.exportMidi(120, true)!;
-        expect(midi).not.toBeNull();
+        const midi = exportMidi(msm, { bpm: 120, generateProgramChanges: true });
 
         const refBytes = new Uint8Array(readFileSync(refPath));
         const comparison = compareMidiStructure(midi, refBytes);
@@ -214,8 +219,7 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
         const refPath = join(PERF_REF_DIR, `${fixture}_expressive.mid`);
         expect(existsSync(refPath), `missing Java reference: ${refPath}`).toBe(true);
 
-        const midi = msm.exportExpressiveMidi(performance, true)!;
-        expect(midi).not.toBeNull();
+        const midi = performedMidi(msmText, mpmText);
 
         const refBytes = new Uint8Array(readFileSync(refPath));
         const comparison = compareMidiStructure(midi, refBytes);
@@ -227,8 +231,7 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
       });
 
       it('should produce valid binary MIDI that round-trips', () => {
-        const midi = msm.exportExpressiveMidi(performance, true)!;
-        expect(midi).not.toBeNull();
+        const midi = performedMidi(msmText, mpmText);
         const bytes = midi.exportMidi();
         expect(bytes).not.toBeNull();
         expect(bytes!.length).toBeGreaterThan(14);
@@ -244,36 +247,37 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
 
   describe('Edge cases', () => {
     it('should handle MSM with no parts gracefully', () => {
-      const emptyMsm = Msm.createMsm('empty', null, 720);
+      const emptyMsm = msmReadOf(
+        '<msm title="empty" pulsesPerQuarter="720"><global><header/><dated>' +
+          '<timeSignatureMap/><keySignatureMap/><markerMap/><sectionMap/><phraseMap/>' +
+          '<sequencingMap/><pedalMap/><miscMap/></dated></global></msm>',
+      ).record;
       // MSM with no parts still produces a MIDI with just the global track
-      const midi = emptyMsm.exportMidi()!;
-      if (midi !== null) {
-        const bytes = midi.exportMidi();
-        expect(bytes).not.toBeNull();
-      }
+      const midi = exportMidi(emptyMsm);
+      expect(midi.getSequence().getTracks().length).toBe(1);
+      expect(midi.exportMidi().length).toBeGreaterThan(14);
+    });
+
+    const simpleNotes = (): { msm: MsmRead; performance: PerformanceRecord } => ({
+      msm: msmReadOf(readFileSync(join(REF_DIR, 'simple_notes.msm'), 'utf-8')),
+      performance: performanceOf(readFileSync(join(REF_DIR, 'simple_notes.mpm'), 'utf-8')),
     });
 
     it('should handle performance with no matching parts', () => {
-      const msm = new Msm(readFileSync(join(REF_DIR, 'simple_notes.msm'), 'utf-8'));
-      const mpm = new Mpm(readFileSync(join(REF_DIR, 'simple_notes.mpm'), 'utf-8'));
-      const perf = mpm.getAllPerformances()[0];
-
-      const augmented = perf.perform(msm);
-      expect(augmented).not.toBeNull();
-      const midi = augmented.exportMidi()!;
-      expect(midi).not.toBeNull();
+      const { msm, performance } = simpleNotes();
+      const midi = exportMidi(performedRead(msm, performance).record);
+      expect(midi.getSequence().getTracks().length).toBeGreaterThan(0);
     });
 
     it('should produce consistent output across multiple calls', () => {
-      const msm = new Msm(readFileSync(join(REF_DIR, 'simple_notes.msm'), 'utf-8'));
-      const mpm = new Mpm(readFileSync(join(REF_DIR, 'simple_notes.mpm'), 'utf-8'));
-      const perf = mpm.getAllPerformances()[0];
+      const { msm, performance } = simpleNotes();
 
-      const augmented1 = perf.perform(msm);
-      const augmented2 = perf.perform(msm);
-
-      const notes1 = extractNoteStructure(augmented1.getRootElement()!.toXML());
-      const notes2 = extractNoteStructure(augmented2.getRootElement()!.toXML());
+      const performedNotes = () => {
+        const { record, layout } = performedRead(msm, performance);
+        return extractNoteStructure(writeMsm(record, layout));
+      };
+      const notes1 = performedNotes();
+      const notes2 = performedNotes();
 
       expect(notes1.length).toBe(notes2.length);
       for (let i = 0; i < notes1.length; i++) {
@@ -284,13 +288,12 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
     });
 
     it('should not modify the original MSM during perform()', () => {
-      const msm = new Msm(readFileSync(join(REF_DIR, 'simple_notes.msm'), 'utf-8'));
-      const mpm = new Mpm(readFileSync(join(REF_DIR, 'simple_notes.mpm'), 'utf-8'));
-      const perf = mpm.getAllPerformances()[0];
+      const { msm, performance } = simpleNotes();
+      const { record, layout } = msm;
 
-      const originalXml = msm.getRootElement()!.toXML();
-      perf.perform(msm);
-      const afterXml = msm.getRootElement()!.toXML();
+      const originalXml = writeMsm(record, layout);
+      perform(performance, record);
+      const afterXml = writeMsm(record, layout);
 
       expect(afterXml).toBe(originalXml);
     });
@@ -299,20 +302,12 @@ describe('Performance equivalence: TypeScript vs Java reference', () => {
   describe('Full pipeline: MEI → MSM+MPM → perform → expressive MIDI', () => {
     for (const fixture of fixtures) {
       it(`${fixture}: end-to-end pipeline produces valid output`, () => {
-        const msm = new Msm(readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8'));
-        const mpm = new Mpm(readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'));
-        const perf = mpm.getAllPerformances()[0];
+        const msm = readFileSync(join(REF_DIR, `${fixture}.msm`), 'utf-8');
+        const mpm = readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8');
 
-        const augmented = perf.perform(msm);
-        expect(augmented).not.toBeNull();
+        expect(performedText(msm, mpm)).toContain('milliseconds.date');
 
-        const augXml = augmented.getRootElement()!.toXML();
-        expect(augXml).toContain('milliseconds.date');
-
-        const midi = msm.exportExpressiveMidi(perf, true);
-        expect(midi).not.toBeNull();
-
-        const bytes = midi!.exportMidi();
+        const bytes = performedMidi(msm, mpm).exportMidi();
         expect(bytes).not.toBeNull();
         expect(bytes!.length).toBeGreaterThan(14);
 

@@ -437,24 +437,19 @@ export function createNoteOn(chan: number, date: number, pitch: number, vel: num
   return new MidiEvent(channelMessage(NOTE_ON, chan, pitch, velocity), date);
 }
 
+/** The embedded instruments dictionary, built on first use. Immutable once built. */
+let dictionary: InstrumentsDictionary | null = null;
+
 /**
- * create a program change event by parsing the name string and finding a known substring
- *
- * The name is resolved by fuzzy match against the embedded instruments dictionary —
- * see `InstrumentsDictionary.getProgramChange`, which never fails and falls back to
- * Acoustic Grand Piano. A fresh dictionary is built on every call (Java does the same),
- * which is why this is the expensive factory; `Msm.makeInstrumentName` calls it once per
- * part.
+ * A program change on `chan` at `date` for the instrument `name` names, matched fuzzily
+ * against the embedded instruments dictionary (`InstrumentsDictionary.getProgramChange`,
+ * which falls back to Acoustic Grand Piano).
  *
  * @param name an instrument name in any language the dictionary covers
  */
 export function createProgramChangeByName(chan: number, date: number, name: string): MidiEvent {
-  // Java wraps the line below in `catch (Exception)` and falls back to Acoustic Grand
-  // Piano, because its dictionary is read from a resource file and the read can fail; this
-  // port embeds the data in the source, so the constructor is total.
-  const dict = new InstrumentsDictionary();
-
-  return createProgramChange(chan, date, dict.getProgramChange(name));
+  dictionary ??= new InstrumentsDictionary();
+  return createProgramChange(chan, date, dictionary.getProgramChange(name));
 }
 
 /**
@@ -575,9 +570,9 @@ export function createInstrumentName(date: number, name: string): MidiEvent {
 /**
  * create a plain text event
  *
- * `Msm.exportMidi` writes one of these before every noteOn, carrying the note's
- * `xml:id`. That is what makes a rendered MIDI file traceable back to the MEI, and
- * it is why text events appear in the reference files at the same ticks as notes —
+ * The MIDI export of an MSM (`src/msm/midi.ts`) writes one of these before every noteOn,
+ * carrying the note's `xml:id`. That is what makes a rendered MIDI file traceable back to the
+ * MEI, and it is why text events appear in the reference files at the same ticks as notes —
  * their relative order comes from `Track.add`'s stable sort.
  */
 export function createTextEvent(date: number, plainText: string): MidiEvent {
@@ -606,7 +601,7 @@ export function createChannelPrefix(date: number, channel: number): MidiEvent {
 /**
  * this creates a midi port event
  *
- * A track's port plus its channel prefix is how `Msm.exportMidi` addresses more
+ * A track's port plus its channel prefix is how the MIDI export of an MSM addresses more
  * than 16 parts: parts beyond channel 15 continue on the next port.
  */
 export function createMidiPortEvent(date: number, port: number): MidiEvent {

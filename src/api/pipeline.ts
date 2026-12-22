@@ -1,15 +1,14 @@
 /**
- * The public facade: MEI ⇒ MSM+MPM ⇒ performed data / MIDI (ARCHITECTURE.md §2).
+ * The public facade: MEI ⇒ MSM+MPM ⇒ performed data / MIDI (ARCHITECTURE.md RULE F1).
  *
  * Nothing in `src/` calls anything here; what this layer adds is a boundary:
  *
  * - **documents cross it as XML text** (RULE F2), which is what makes every other guarantee
- *   free: text is plain data, so inputs cannot be mutated (RULE I3a) and outputs are
+ *   free: text is plain data, so inputs cannot be mutated (RULE I3(a)) and outputs are
  *   `structuredClone`-safe (RULE F1). No XomTypes type appears in any exported signature
  *   here, only in the module-private readers below;
- * - **document text is produced by `getRootElement().toXML()`** (RULE F2a), never
- *   `Document.toXML()`: the declaration-free form is the exact byte sequence the equivalence
- *   suite compares against the Java fixtures;
+ * - **document text is written from records** (RULE F2a): an MSM by `writeMsm`, through the
+ *   layout it was read or made with, in the one declaration-free form;
  * - **failures throw** (RULE E2). The interior logs and returns null, bug-for-bug with Java
  *   (RULE E1); every one of those nulls becomes a typed error here, and no function in this
  *   module returns `null`;
@@ -18,23 +17,44 @@
  */
 import { EventMaker } from '../midi/EventMaker.js';
 import { Mei } from '../mei/Mei.js';
-import { Mei2MsmConverter } from '../mei/Mei2MsmConverter.js';
+import { convertMei, DEFAULT_MEI_CONVERSION } from '../mei/Mei2MsmConverter.js';
 import type { GraceGroup as ConvertedGraceGroup } from '../mei/graceNotes.js';
-import { Msm } from '../msm/Msm.js';
-import { Mpm } from '../mpm/Mpm.js';
-import type { Performance } from '../mpm/elements/Performance.js';
+import { exportExpressiveMidi, exportMidi } from '../msm/midi.js';
+import type {
+  MsmEntryRecord,
+  MsmMapRecord,
+  MsmPartRecord,
+  MsmRecord,
+} from '../msm/record/document.js';
+import { entryText, writeMsm, type MsmRead } from '../msm/record/xml.js';
+import { performedLayout } from '../mpm/render/msmTables.js';
+import type { Field } from '../fields/fields.js';
+import { numberText, parsedInteger, parsedNumber } from '../fields/read.js';
 import type { RenderOptions } from '../mpm/RenderOptions.js';
+import type { MpmRecord } from '../mpm/record/document.js';
+import {
+  pulsesPerQuarterOf,
+  renderedPerformancesOf,
+  type PerformanceView,
+} from '../mpm/record/view.js';
+import { perform } from '../mpm/render/perform.js';
 import type { Midi7Bit, Milliseconds, Ticks } from '../units.js';
 import type { Element } from '../xml/XomTypes.js';
-import type { XmlBase } from '../xml/XmlBase.js';
-import { allChildElements, attribute, firstChildElement, requireAttribute } from '../xml/tree.js';
+import { MissingNodeError } from '../xml/errors.js';
 import {
   EmptyDocumentError,
   InvalidOptionError,
   ParseError,
   PerformanceNotFoundError,
 } from './errors.js';
-import { parseOrThrow, requireXmlText, type DocumentKind } from './parse.js';
+import {
+  parseOrThrow,
+  readMpmRecordText,
+  readMsmDocument,
+  readMsmText,
+  requireXmlText,
+  type DocumentKind,
+} from './parse.js';
 import {
   accepted,
   allOf,
@@ -66,18 +86,20 @@ export { VERSION } from '../version.js';
 // Input parsing. Everything below this line is module-private.
 // ---------------------------------------------------------------------------
 
-/**
- * Parse-and-check, shared by the three entry types. A document that did not parse is
- * indistinguishable from an empty one at the class API — `XmlBase` reports both as
- * `isEmpty()` — so both land on the same error here.
- */
-function checkParsed(doc: XmlBase, kind: DocumentKind, rootName: string): void {
-  if (doc.isEmpty()) throw new ParseError(`${kind}: the input is not well-formed XML`);
+/** Anything with a root element to check or serialize, such as `Mei`. */
+interface Rooted {
+  getRootElement(): Element;
+}
 
+/**
+ * Checks that `doc`'s root element is named `rootName`.
+ * @throws {ParseError} when it is another one
+ */
+function checkParsed(doc: Rooted, kind: DocumentKind, rootName: string): void {
   const root = doc.getRootElement();
-  if (root === null || root.getLocalName() !== rootName)
+  if (root.getLocalName() !== rootName)
     throw new ParseError(
-      `${kind}: expected a <${rootName}> root element, found <${root === null ? 'nothing' : root.getLocalName()}>`,
+      `${kind}: expected a <${rootName}> root element, found <${root.getLocalName()}>`,
     );
 }
 
@@ -88,21 +110,36 @@ function parseMei(mei: XmlText): Mei {
   return doc;
 }
 
-function parseMsm(msm: XmlText): Msm {
-  requireXmlText('MSM', msm);
-  const doc = parseOrThrow('MSM', () => new Msm(msm));
-  checkParsed(doc, 'MSM', 'msm');
-  return doc;
+/**
+ * Reads MSM text into its record and its layout, once, and checks every score note
+ * ({@link checkScoreNotes}): the read of a facade that writes the MSM back.
+ * @throws {ParseError} when the text is not a well-formed `<msm>` document, or a `<note>` of a
+ *   part's score lacks `date`, `duration` or `midi.pitch` or carries a non-number there
+ */
+function parseMsmDocument(msm: XmlText): MsmRead {
+  const read = readMsmDocument(msm);
+  checkScoreNotes(read.record);
+  return read;
 }
 
-function parseMpm(mpm: XmlText): Mpm {
-  requireXmlText('MPM', mpm);
-  const doc = parseOrThrow('MPM', () => new Mpm(mpm));
-  checkParsed(doc, 'MPM', 'mpm');
-  return doc;
+/**
+ * Reads MSM text into its record, once, and checks every score note ({@link checkScoreNotes}).
+ * @throws {ParseError} as {@link parseMsmDocument}
+ */
+function parseMsmRecord(msm: XmlText): MsmRecord {
+  const record = readMsmText(msm);
+  checkScoreNotes(record);
+  return record;
 }
 
-/** RULE F2a: the declaration-free serialization, which is what the fixtures are compared as. */
+/**
+ * Reads MPM text into its record, once.
+ * @throws {ParseError} when the text is not a well-formed `<mpm>` document
+ */
+function parseMpm(mpm: XmlText): MpmRecord {
+  return readMpmRecordText('MPM', mpm);
+}
+
 /** A converted grace group as plain, branded facade data (RULE F1, U3). */
 function toGraceGroup(group: ConvertedGraceGroup): GraceGroup {
   return {
@@ -122,12 +159,6 @@ function toGraceGroup(group: ConvertedGraceGroup): GraceGroup {
       slot: note.slot,
     })),
   };
-}
-
-function serialize(doc: XmlBase, kind: DocumentKind): XmlText {
-  const root = doc.getRootElement();
-  if (root === null) throw new EmptyDocumentError(`${kind}: nothing to serialize`);
-  return root.toXML();
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +200,7 @@ function checkPerformOptions(options: PerformOptions | undefined): Checked {
           `movementSampleMaxStep must be a positive finite number, got ${String(options.movementSampleMaxStep)}` +
             ' — the movement subdivision compares against it and never terminates at zero',
         ),
-    // Checked rather than coerced: the flag reaches `OrnamentationMap` through `??`, so a
+    // Checked rather than coerced: the flag reaches `perform` through `??`, so a
     // truthy non-boolean from an untyped caller ('false', 'no') expands what was meant to be
     // suppressed.
     checkOrnamentFlag(options.expandOrnaments),
@@ -193,75 +224,72 @@ function toRenderOptions(options: PerformOptions | undefined): RenderOptions {
   };
 }
 
-function selectPerformance(mpm: Mpm, which: string | number | undefined): Performance {
+/**
+ * The performance `which` picks among those the renderer renders (`renderedPerformancesOf`): by
+ * position among them for a number, the first of that name for a string, the first for none.
+ * @throws {InvalidOptionError} `which` is a number but no non-negative integer
+ * @throws {PerformanceNotFoundError} `which` picks nothing
+ */
+function selectPerformance(mpm: MpmRecord, which: string | number | undefined): PerformanceView {
   const selector = which ?? 0;
+  const performances = renderedPerformancesOf(mpm);
 
   if (typeof selector === 'number') {
     if (!Number.isInteger(selector) || selector < 0)
       throw new InvalidOptionError(
         `performance index must be a non-negative integer, got ${String(selector)}`,
       );
-    const byIndex = mpm.getPerformance(selector);
-    if (byIndex === null)
+    const byIndex = performances[selector];
+    if (byIndex === undefined)
       throw new PerformanceNotFoundError(
-        `MPM: no performance at index ${selector}; the document has ${mpm.size()}`,
+        `MPM: no performance at index ${selector}; the document has ${performances.length}`,
       );
     return byIndex;
   }
 
-  const byName = mpm.getPerformanceByName(selector);
-  if (byName === null)
+  const byName = performances.find((performance) => performance.name === selector);
+  if (byName === undefined)
     throw new PerformanceNotFoundError(`MPM: no performance named '${selector}'`);
   return byName;
 }
 
 // ---------------------------------------------------------------------------
-// Reading an augmented MSM. XomTypes types appear here and nowhere else.
+// Reading an augmented MSM, from its record.
 // ---------------------------------------------------------------------------
 
 /**
- * A numeric attribute the MSM must carry. Absent → `MissingNodeError` from the `require*`
- * accessor; present but unparseable → `ParseError`. Never `NaN`: `JSON.stringify` turns that
- * into `null` and the value would not survive RULE F1's round trip.
+ * A numeric attribute the MSM must carry, `name` on an element named `localName`. Absent →
+ * `MissingNodeError`; present but unparseable → `ParseError`. Never `NaN`: `JSON.stringify`
+ * turns that into `null` and the value would not survive RULE F1's round trip.
  */
-function requiredNumber(name: string, e: Element): number {
-  const raw = requireAttribute(name, e).getValue();
-  const value = parseFloat(raw);
-  if (!Number.isFinite(value))
+function requiredNumber(name: string, field: Field<number>, localName: string): number {
+  if (field === null) throw new MissingNodeError(`no attribute '${name}' found`);
+  const value = parsedNumber(field);
+  if (value === null || !Number.isFinite(value))
     throw new ParseError(
-      `MSM: attribute '${name}' of <${e.getLocalName()}> is not a number: '${raw}'`,
+      `MSM: attribute '${name}' of <${localName}> is not a number: '${numberText(field) ?? ''}'`,
     );
   return value;
 }
 
-/** A numeric attribute that may be absent. `null` for absent or unparseable — never `NaN`. */
-function optionalNumber(name: string, e: Element): number | null {
-  const a = attribute(name, e);
-  if (a === null) return null;
-  const value = parseFloat(a.getValue());
-  return Number.isFinite(value) ? value : null;
-}
-
-/** A string attribute that may be absent, as RULE N4 wants it: absence spelled `null`. */
-function optionalString(name: string, e: Element): string | null {
-  const a = attribute(name, e);
-  return a === null ? null : a.getValue();
+/**
+ * A numeric attribute that may be absent: `null` when absent, its finite value when present.
+ * @throws {ParseError} when present but not a finite number
+ */
+function optionalNumber(name: string, field: Field<number>, localName: string): number | null {
+  return field === null ? null : requiredNumber(name, field, localName);
 }
 
 /**
- * Every `ornament.*` attribute the ornamentation renderer can leave on a `<note>` — the
- * complete evidence behind {@link PerformedNote.ornamented}.
+ * Every `ornament.*` field the ornamentation renderer can leave on a `<note>` — the complete
+ * evidence behind {@link PerformedNote.ornamented}.
  *
- * Enumerated rather than matched by prefix because `Element` offers no way to iterate an
- * element's attributes, and because a closed list is what a reader can check against the
- * five writers.
- *
- * - `ornament.dynamics` — `DynamicsGradient.apply`, the velocity offset.
- * - `ornament.date.offset` / `ornament.duration` — `TemporalSpread.apply` in the tick domain,
- *   folded into `date.perf` / `duration.perf` by `OrnamentationMap`'s second pass.
+ * - `ornament.dynamics` — `applyGradient`, the velocity offset.
+ * - `ornament.date.offset` / `ornament.duration` — `spreadChords` in the tick domain, folded
+ *   into `date.perf` / `duration.perf` by `ornamentNotes`.
  * - `ornament.milliseconds.date.offset` / `ornament.milliseconds.duration` — the same pair in
- *   the millisecond domain, folded by the third pass.
- * - `ornament.noteoff.shift` — `TemporalSpread.apply` and the v3 renderer, on the notes whose
+ *   the millisecond domain, folded by `ornamentMilliseconds`.
+ * - `ornament.noteoff.shift` — `spreadChords` and the v3 renderer, on the notes whose
  *   note-off travels with their onset.
  * - `ornament.milliseconds.fromend.offset` — the v3 renderer's end-anchored millisecond
  *   marker, the one branch MPM v3 adds to the third pass.
@@ -274,80 +302,92 @@ function optionalString(name: string, e: Element): string | null {
  * Read here rather than into an ornament-shaped mirror of the notes: the rule against a
  * second representation applies to ornaments as much as to notes.
  */
-const ORNAMENT_MARKER_ATTRIBUTES: readonly string[] = [
-  'ornament.dynamics',
-  'ornament.date.offset',
-  'ornament.duration',
-  'ornament.noteoff.shift',
-  'ornament.milliseconds.date.offset',
-  'ornament.milliseconds.duration',
-  'ornament.milliseconds.fromend.offset',
-  'ornament.carved',
-  'ornament.generated',
-  'ornament.ref',
-  'ornament.source',
-  'ornament.slot',
-  'ornament.pass',
-  'ornament.anchor',
-];
+const ORNAMENT_MARKERS = [
+  'ornamentDynamics',
+  'ornamentDateOffset',
+  'ornamentDuration',
+  'ornamentNoteoffShift',
+  'ornamentMillisecondsDateOffset',
+  'ornamentMillisecondsDuration',
+  'ornamentMillisecondsFromendOffset',
+  'ornamentCarved',
+  'ornamentGenerated',
+  'ornamentRef',
+  'ornamentSource',
+  'ornamentSlot',
+  'ornamentPass',
+  'ornamentAnchor',
+] as const satisfies readonly (keyof MsmEntryRecord)[];
 
-/** The parts of an MSM, in document order — the order that decides MIDI track order. */
-function partElements(msm: Msm): Element[] {
-  const root = msm.getRootElement();
-  return root === null ? [] : allChildElements(root, 'part');
+/** The first map of `part`'s `<dated>` named `localName`; null where there is none. */
+function mapOf(part: MsmPartRecord, localName: string): MsmMapRecord | null {
+  return part.dated?.maps.find((map) => map.localName === localName) ?? null;
 }
 
-/** `<part><dated><score><note>`, guarded exactly as `Msm.processScore` guards it. */
-function noteElements(part: Element): Element[] {
-  const dated = firstChildElement('dated', part);
-  if (dated === null) return [];
-  const score = firstChildElement('score', dated);
-  if (score === null) return [];
-  return allChildElements(score, 'note');
+/** The entries of `map` named `localName`, in document order; none where `map` is null. */
+function entriesOf(map: MsmMapRecord | null, localName: string): readonly MsmEntryRecord[] {
+  return map === null ? [] : map.entries.filter((entry) => entry.localName === localName);
 }
 
-function readNote(note: Element): PerformedNote {
-  const date = requiredNumber('date', note);
-  const duration = requiredNumber('duration', note);
+/** `<part><dated><score><note>`, as the MIDI export reads the score. */
+function scoreNotes(part: MsmPartRecord): readonly MsmEntryRecord[] {
+  return entriesOf(mapOf(part, 'score'), 'note');
+}
 
-  // The three fallbacks are the interior's own, not repairs of it (RULE E3): an unperformed
-  // note reads its milliseconds date from `date` (`Msm.readMillisecondsDateFromElement`), its
-  // end from date + duration and its velocity as 100 (`Msm.processScore`). Unlike the MIDI
-  // renderer nothing is rounded here — the MSM's own values are what a consumer asked for.
-  const msDate = optionalNumber('milliseconds.date', note) ?? date;
-  const msEnd = optionalNumber('milliseconds.date.end', note) ?? msDate + duration;
+/**
+ * Every score note of `msm` carries a numeric `date`, `duration` and `midi.pitch` (RULE E3a).
+ * @throws {ParseError} naming the first attribute a note lacks or does not spell a number in
+ */
+function checkScoreNotes(msm: MsmRecord): void {
+  for (const note of msm.parts.flatMap(scoreNotes))
+    for (const [name, field] of [
+      ['date', note.date],
+      ['duration', note.duration],
+      ['midi.pitch', note.midiPitch],
+    ] as const)
+      if (field === null)
+        throw new ParseError(`MSM: a <note> lacks the attribute '${name}': ${entryText(note)}`);
+      else requiredNumber(name, field, note.localName);
+}
 
-  const id = attribute('id', note);
+function readNote(note: MsmEntryRecord): PerformedNote {
+  const date = requiredNumber('date', note.date, note.localName);
+  const duration = requiredNumber('duration', note.duration, note.localName);
+
+  // An absent attribute falls back as the MIDI renderer does (RULE E3): the milliseconds date
+  // to `date`, the end to date + duration, the velocity to 100. Nothing is rounded.
+  const msDate = optionalNumber('milliseconds.date', note.millisecondsDate, note.localName) ?? date;
+  const msEnd =
+    optionalNumber('milliseconds.date.end', note.millisecondsDateEnd, note.localName) ??
+    msDate + duration;
 
   return {
-    id: id === null ? null : id.getValue(),
-    pitch: requiredNumber('midi.pitch', note) as Midi7Bit,
+    id: note.id ?? note.xmlId,
+    pitch: requiredNumber('midi.pitch', note.midiPitch, note.localName) as Midi7Bit,
     date: date as Ticks,
     duration: duration as Ticks,
-    velocity: (optionalNumber('velocity', note) ?? 100) as Midi7Bit,
+    velocity: (optionalNumber('velocity', note.velocity, note.localName) ?? 100) as Midi7Bit,
     milliseconds: { date: msDate as Milliseconds, end: msEnd as Milliseconds },
-    ornamented: ORNAMENT_MARKER_ATTRIBUTES.some((name) => attribute(name, note) !== null),
-    ornamentRef: optionalString('ornament.ref', note),
-    ornamentSource: optionalString('ornament.source', note),
-    // `optionalNumber` rather than a parse of the raw text: the renderer writes plain
-    // integers, and a hand-edited MSM that writes something else reports null rather than the
-    // `NaN` that would not survive RULE F1's JSON round trip.
-    ornamentSlot: optionalNumber('ornament.slot', note),
-    ornamentPass: optionalNumber('ornament.pass', note),
-    ornamentAnchor: optionalString('ornament.anchor', note),
+    ornamented: ORNAMENT_MARKERS.some((key) => note[key] !== null),
+    ornamentRef: note.ornamentRef,
+    ornamentSource: note.ornamentSource,
+    ornamentSlot: optionalNumber('ornament.slot', note.ornamentSlot, note.localName),
+    ornamentPass: optionalNumber('ornament.pass', note.ornamentPass, note.localName),
+    ornamentAnchor: note.ornamentAnchor,
   };
 }
 
-function readControlChangePoint(e: Element): ControlChangePoint {
-  const date = requiredNumber('date', e);
+function readControlChangePoint(e: MsmEntryRecord): ControlChangePoint {
+  const date = requiredNumber('date', e.date, e.localName);
   return {
     date: date as Ticks,
-    milliseconds: (optionalNumber('milliseconds.date', e) ?? date) as Milliseconds,
-    value: requiredNumber('value', e) as Midi7Bit,
+    milliseconds: (optionalNumber('milliseconds.date', e.millisecondsDate, e.localName) ??
+      date) as Milliseconds,
+    value: requiredNumber('value', e.value, e.localName) as Midi7Bit,
   };
 }
 
-/** `sustain` → 64, `soft` → 67, anything else → 0. Mirrors `Msm.parsePositionMap`. */
+/** `sustain` → 64, `soft` → 67, anything else → 0, as the MIDI export maps a position. */
 function ccNumberOf(controller: string | null): number {
   if (controller === 'sustain') return EventMaker.CC_Damper_Pedal;
   if (controller === 'soft') return EventMaker.CC_Soft_Pedal;
@@ -362,18 +402,17 @@ function ccNumberOf(controller: string | null): number {
  * stream carries exactly one, so entries are grouped by their `controller` value in
  * first-appearance order. And a map with no entries yields no stream at all rather than an
  * empty one. The entries are reported as the MSM holds them, in document order: the
- * `CONTROL_CHANGE_DENSITY` thinning that `Msm.parseChannelVolumeMap` applies belongs to MIDI
+ * `CONTROL_CHANGE_DENSITY` thinning the MIDI export applies to channel volumes belongs to MIDI
  * event generation, not to the data.
  */
-function readControlChanges(part: Element): ControlChangeStream[] {
-  const dated = firstChildElement('dated', part);
-  if (dated === null) return [];
+function readControlChanges(part: MsmPartRecord): ControlChangeStream[] {
+  if (part.dated === null) return [];
 
   const streams: ControlChangeStream[] = [];
 
-  const volumeMap = firstChildElement('channelVolumeMap', dated);
+  const volumeMap = mapOf(part, 'channelVolumeMap');
   if (volumeMap !== null) {
-    const points = allChildElements(volumeMap, 'volume').map(readControlChangePoint);
+    const points = entriesOf(volumeMap, 'volume').map(readControlChangePoint);
     if (points.length > 0)
       streams.push({
         kind: 'channelVolume',
@@ -383,7 +422,7 @@ function readControlChanges(part: Element): ControlChangeStream[] {
       });
   }
 
-  const positionMap = firstChildElement('positionMap', dated);
+  const positionMap = mapOf(part, 'positionMap');
   if (positionMap !== null) {
     // Read every position FIRST, in document order, and only then bucket by controller.
     // `readControlChangePoint` goes through `requiredNumber`, which THROWS a `ParseError`
@@ -394,8 +433,8 @@ function readControlChanges(part: Element): ControlChangeStream[] {
     // Both orders `groupBy` guarantees are load-bearing here: points within a stream stay in
     // document order, and the streams come out in first-appearance order of their controller,
     // which is what the docstring above pins.
-    const positions = allChildElements(positionMap, 'position').map((position) => ({
-      controller: attribute('controller', position)?.getValue() ?? null,
+    const positions = entriesOf(positionMap, 'position').map((position) => ({
+      controller: position.controller,
       point: readControlChangePoint(position),
     }));
     for (const [controller, group] of groupBy(positions, (entry) => entry.controller))
@@ -410,24 +449,22 @@ function readControlChanges(part: Element): ControlChangeStream[] {
   return streams;
 }
 
-function readPart(part: Element, index: number): PerformedPart {
-  const name = attribute('name', part);
+function readPart(part: MsmPartRecord, index: number): PerformedPart {
   return {
     index,
-    name: name === null ? null : name.getValue(),
-    midiChannel: optionalNumber('midi.channel', part),
-    midiPort: optionalNumber('midi.port', part),
-    notes: noteElements(part).map(readNote),
+    name: part.name,
+    midiChannel: optionalNumber('midi.channel', part.midiChannel, 'part'),
+    midiPort: optionalNumber('midi.port', part.midiPort, 'part'),
+    notes: scoreNotes(part).map(readNote),
     controlChanges: readControlChanges(part),
   };
 }
 
 /** RULE E3's test: an MSM nobody performed has `milliseconds.date` on no note at all. */
-function isPerformed(msm: Msm): boolean {
-  for (const part of partElements(msm))
-    for (const note of noteElements(part))
-      if (attribute('milliseconds.date', note) !== null) return true;
-  return false;
+/** Whether `msm` has notes and none of them carries `milliseconds.date`. */
+function isUnperformed(msm: MsmRecord): boolean {
+  const notes = msm.parts.flatMap(scoreNotes);
+  return notes.length > 0 && notes.every((note) => note.millisecondsDate === null);
 }
 
 /**
@@ -435,16 +472,18 @@ function isPerformed(msm: Msm): boolean {
  * the two cannot drift: one goes through a serialize/re-parse round trip and the other does
  * not, and they must produce the same value.
  */
-function readPerformanceData(msm: Msm): PerformanceData {
-  if (!isPerformed(msm))
+function readPerformanceData(msm: MsmRecord): PerformanceData {
+  if (isUnperformed(msm))
     throw new EmptyDocumentError(
       'MSM: this MSM carries no performance attributes; call performMsm first',
     );
 
   return {
-    title: msm.getTitle(),
-    ppq: msm.getPPQ() as Ticks,
-    parts: partElements(msm).map(readPart),
+    // the facade's MSM has no file name for a title to fall back to, and a resolution meico
+    // reads with `parseInt`, 0 where absent
+    title: msm.title ?? '',
+    ppq: (parsedInteger(msm.pulsesPerQuarter) ?? 0) as Ticks,
+    parts: msm.parts.map(readPart),
   };
 }
 
@@ -473,23 +512,22 @@ export function convertMeiToMsm(
   // `<title>` titles its movement from it, so it reaches `<msm title>` and is output-visible.
   if (options?.sourceName !== undefined) document.setFile(options.sourceName);
 
-  const converter = new Mei2MsmConverter(
-    options?.ppq ?? 720,
-    options?.dontUseChannel10 ?? true,
-    options?.ignoreExpansions ?? false,
-    options?.cleanup ?? true,
-  );
-  const msms = converter.convert(document);
-  const graces = converter.getGraceGroups();
+  const defaults = DEFAULT_MEI_CONVERSION;
+  const movements = convertMei(document, {
+    ppq: options?.ppq ?? defaults.ppq,
+    dontUseChannel10: options?.dontUseChannel10 ?? defaults.dontUseChannel10,
+    ignoreExpansions: options?.ignoreExpansions ?? defaults.ignoreExpansions,
+    cleanup: options?.cleanup ?? defaults.cleanup,
+  });
 
-  if (msms.length === 0)
+  if (movements.length === 0)
     throw new EmptyDocumentError('MEI: no convertible movement (mdiv) in this document');
 
-  return msms.map((msm, index) => ({
+  return movements.map(({ msm, title, graces }, index) => ({
     index,
-    title: msm.getTitle(),
-    msm: serialize(msm, 'MSM'),
-    graces: (graces[index] ?? []).map(toGraceGroup),
+    title,
+    msm: writeMsm(msm.record, msm.layout),
+    graces: graces.map(toGraceGroup),
   }));
 }
 
@@ -499,20 +537,19 @@ export function convertMeiToMsm(
  * @throws {ParseError} the text is not a well-formed `<mpm>` document
  */
 export function listPerformances(mpm: XmlText): readonly PerformanceInfo[] {
-  return parseMpm(mpm)
-    .getAllPerformances()
-    .map((performance, index) => ({
-      index,
-      name: performance.getName(),
-      ppq: performance.getPulsesPerQuarter(),
-    }));
+  return renderedPerformancesOf(parseMpm(mpm)).map((performance, index) => ({
+    index,
+    name: performance.name,
+    ppq: pulsesPerQuarterOf(performance.performance),
+  }));
 }
 
 /**
  * Apply an MPM performance to an MSM. Returns the augmented (performed) MSM as text.
  *
- * The input MSM is not touched: the interior performs on a clone (`Performance.perform`
- * opens with `msm.clone()`), and the caller's value is a string anyway (RULE I3a).
+ * The MSM is read once, into its record and layout (`readMsm`), and the performed record written
+ * once, through that layout as `performedLayout` orders it (`writeMsm`); the MPM is read once,
+ * into its record, and rendered from it. The caller's values are strings (RULE I3(a)).
  *
  * @throws {ParseError} either input is not well-formed, or has the wrong root element
  * @throws {PerformanceNotFoundError} `options.performance` names/indexes nothing
@@ -523,25 +560,25 @@ export function performMsm(
   input: { readonly msm: XmlText; readonly mpm: XmlText },
   options?: PerformOptions,
 ): XmlText {
-  const msm = parseMsm(input.msm);
+  const { record, layout } = parseMsmDocument(input.msm);
   const mpm = parseMpm(input.mpm);
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
 
-  return serialize(performance.perform(msm, renderOptions), 'MSM');
+  const performed = perform(performance.performance, record, renderOptions);
+  return writeMsm(performed, performedLayout(layout, performed));
 }
 
 /**
  * Read the performance data out of an already-augmented MSM.
  *
- * @throws {ParseError} the text is not a well-formed `<msm>` document, or a required numeric
- *   attribute does not parse
- * @throws {EmptyDocumentError} no note in the document carries `milliseconds.date`, i.e. this
- *   MSM was never performed (RULE E3)
- * @throws {MissingNodeError} a `<note>` lacks `date`, `duration` or `midi.pitch`
+ * @throws {ParseError} the text is not a well-formed `<msm>` document, or a note attribute is
+ *   missing or not a number
+ * @throws {EmptyDocumentError} the MSM has notes and none carries `milliseconds.date`, i.e. it
+ *   was never performed (RULE E3)
  */
 export function extractPerformanceData(augmentedMsm: XmlText): PerformanceData {
-  return readPerformanceData(parseMsm(augmentedMsm));
+  return readPerformanceData(parseMsmRecord(augmentedMsm));
 }
 
 /**
@@ -558,19 +595,18 @@ export function performMsmToData(
   input: { readonly msm: XmlText; readonly mpm: XmlText },
   options?: PerformOptions,
 ): PerformanceData {
-  const msm = parseMsm(input.msm);
+  const msm = parseMsmRecord(input.msm);
   const mpm = parseMpm(input.mpm);
   const renderOptions = toRenderOptions(options);
   const performance = selectPerformance(mpm, options?.performance);
 
-  return readPerformanceData(performance.perform(msm, renderOptions));
+  return readPerformanceData(perform(performance.performance, msm, renderOptions));
 }
 
 /**
  * The score as written: symbolic timing, one tempo event, a fixed velocity of 100.
  *
  * @throws {ParseError} the text is not a well-formed `<msm>` document
- * @throws {EmptyDocumentError} the MSM is empty, so there is no MIDI to write
  * @throws {InvalidOptionError} `bpm` is not a positive finite number
  */
 export function renderMidi(
@@ -583,28 +619,26 @@ export function renderMidi(
       : rejected(`bpm must be a positive finite number, got ${String(options.bpm)}`),
   );
 
-  const msm = parseMsm(input.msm);
-  const midi = msm.exportMidi(options?.bpm ?? 120, options?.generateProgramChanges ?? true);
-  if (midi === null) throw new EmptyDocumentError('MSM: nothing to render');
-
-  // No guard on the bytes: `Midi.exportMidi` is total. The `midi === null` check above is a
-  // different matter — `Msm.exportMidi` really can decline.
-  return midi.exportMidi();
+  const msm = parseMsmRecord(input.msm);
+  return exportMidi(msm, {
+    bpm: options?.bpm ?? 120,
+    generateProgramChanges: options?.generateProgramChanges ?? true,
+  }).exportMidi();
 }
 
 /**
  * The score as performed: millisecond timing, dynamics, articulation, CC streams.
  *
  * With `mpm` omitted the MSM is rendered as it stands and must already carry the performance
- * attributes — mirroring `Msm.exportExpressiveMidi`'s own no-performance path. Nothing is
+ * attributes, as `exportExpressiveMidi` exports a record. Nothing is
  * performed on that path, so `PerformOptions` fields have nothing to act on and passing one
  * is an error rather than a silent no-op. `generateProgramChanges` is likewise inert there:
  * the interior hard-codes `true` when no performance is given (Java `Msm.java:667`), and
  * that behaviour is reproduced rather than corrected.
  *
  * @throws {ParseError} either input is not well-formed, or has the wrong root element
- * @throws {EmptyDocumentError} the MSM is empty, or — with `mpm` omitted — carries no
- *   performance attributes (RULE E3)
+ * @throws {EmptyDocumentError} with `mpm` omitted, the MSM has notes and none carries
+ *   `milliseconds.date` (RULE E3)
  * @throws {PerformanceNotFoundError} `options.performance` names/indexes nothing
  * @throws {InvalidOptionError} an out-of-domain option, or a `PerformOptions` field with
  *   `mpm` omitted
@@ -614,10 +648,8 @@ export function renderExpressiveMidi(
   options?: PerformOptions & MidiOptions,
 ): Uint8Array {
   const generateProgramChanges = options?.generateProgramChanges ?? true;
-  const msm = parseMsm(input.msm);
-
-  let midi;
   if (input.mpm === undefined) {
+    const msm = parseMsmRecord(input.msm);
     orInvalidOption(
       allOf(
         ...(['performance', 'seed', 'movementSampleMaxStep', 'expandOrnaments'] as const).map(
@@ -631,23 +663,18 @@ export function renderExpressiveMidi(
       ),
     );
 
-    if (!isPerformed(msm))
+    if (isUnperformed(msm))
       throw new EmptyDocumentError(
         'MSM: this MSM carries no performance attributes; pass an MPM or call performMsm first',
       );
 
-    midi = msm.exportExpressiveMidi();
-  } else {
-    const mpm = parseMpm(input.mpm);
-    const renderOptions = toRenderOptions(options);
-    const performance = selectPerformance(mpm, options?.performance);
-
-    midi = msm.exportExpressiveMidi(performance, generateProgramChanges, renderOptions);
+    return exportExpressiveMidi(msm, { generateProgramChanges: true }).exportMidi();
   }
 
-  if (midi === null) throw new EmptyDocumentError('MSM: nothing to render');
-
-  // No guard on the bytes: `Midi.exportMidi` is total. The `midi === null` check above is a
-  // different matter — `Msm.exportMidi` really can decline.
-  return midi.exportMidi();
+  const msm = parseMsmRecord(input.msm);
+  const mpm = parseMpm(input.mpm);
+  const renderOptions = toRenderOptions(options);
+  const performance = selectPerformance(mpm, options?.performance);
+  const performed = perform(performance.performance, msm, renderOptions);
+  return exportExpressiveMidi(performed, { generateProgramChanges }).exportMidi();
 }

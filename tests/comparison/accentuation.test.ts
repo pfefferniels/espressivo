@@ -1,21 +1,18 @@
 /**
  * The metrical-accentuation curve.
  *
- * `accentuationAt` is a transliteration of `AccentuationPatternDef.getAccentuationAt`, so it is
- * checked against the real thing across a beat sweep; hand-computed expectations would pin a
- * reading of the renderer rather than the renderer.
- *
- * The renderer class is constructed on a `copy()`: parsing an `accentuationPatternDef` adds
- * `length="4"` and reorders its children (`AccentuationPatternDef.ts:36-40`, `:192-199`), the
- * mutation the design forbids on a caller's document and the reason the comparison reader reads the
- * element raw.
+ * `accentuationAt` is a transliteration of the renderer's `accentuationAt`
+ * (`src/mpm/record/definitions.ts`), so it is checked against the real thing across a beat
+ * sweep; hand-computed expectations would pin a reading of the renderer rather than the renderer.
  */
 import { describe, it, expect } from 'vitest';
-import { okValue } from '../support/result.js';
-import { Builder } from '../../src/xml/XomTypes.js';
-import '../../src/mpm/Mpm.js';
-import { AccentuationPatternDef } from '../../src/mpm/elements/styles/defs/AccentuationPatternDef.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import {
+  accentuationAt as rendererAccentuationAt,
+  accentuationPatternOf,
+} from '../../src/mpm/record/definitions.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
+import type { AccentuationPatternDefRecord } from '../../src/mpm/record/document.js';
+import { defRecordOf } from '../support/documents.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   DEFAULT_PATTERN_LENGTH,
@@ -41,7 +38,11 @@ const NS = 'http://www.cemfi.de/mpm/ns/1.0';
 const defXml = (body: string, length = '4.0') =>
   `<accentuationPatternDef xmlns="${NS}" name="p" length="${length}">${body}</accentuationPatternDef>`;
 
-const parseDef = (xml: string) => new Builder().build(xml).getRootElement();
+const patternDefOf = (xml: string): AccentuationPatternDefRecord => {
+  const def = defRecordOf('metricalAccentuationStyles', xml);
+  if (def.kind !== 'accentuationPatternDef') throw new Error(`read a ${def.kind}`);
+  return def;
+};
 
 const doc = (map: string, header: string) =>
   `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720">` +
@@ -56,7 +57,7 @@ const curveOf = (pair: ComparisonPair, side: 'a' | 'b'): AccentuationCurve => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readAccentuationSegments(
-    readScopeMapViews(scope).get('metricalAccentuationMap') ?? null,
+    scope.views.get('metricalAccentuationMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -98,16 +99,15 @@ describe('accentuationAt agrees with the renderer, bit for bit', () => {
     ],
   ];
 
-  it.each(PATTERNS)('matches getAccentuationAt across a beat sweep: %s', (_label, xml) => {
-    const element = parseDef(xml);
-    const mine = readAccentuationPattern(element);
-    // copy(): building the def adds @length and reorders children of the element it is given.
-    const renderer = okValue(AccentuationPatternDef.fromXml(element.copy()));
+  it.each(PATTERNS)('matches the renderer across a beat sweep: %s', (_label, xml) => {
+    const mine = readAccentuationPattern(patternDefOf(xml));
+    const renderer = accentuationPatternOf(patternDefOf(xml));
+    if (renderer === null) throw new Error('the renderer refuses the pattern');
 
     for (let beat = 0; beat <= 6.02; beat += 0.01) {
       const position = Math.round(beat * 100) / 100;
       expect(accentuationAt(mine, position), `beat ${String(position)}`).toBe(
-        renderer.getAccentuationAt(position),
+        rendererAccentuationAt(renderer.definition, position),
       );
     }
   });
@@ -117,7 +117,7 @@ describe('accentuationAt agrees with the renderer, bit for bit', () => {
     // it runs to length + 1. Upstream cemfi/meico's guard can never hold, so there every
     // segment runs to the pattern end and all but the last interpolation is flattened.
     const pattern = readAccentuationPattern(
-      parseDef(
+      patternDefOf(
         defXml(
           '<accentuation beat="1" value="0" transition.from="0" transition.to="10"/>' +
             '<accentuation beat="2" value="0" transition.from="0" transition.to="10"/>',
@@ -132,7 +132,9 @@ describe('accentuationAt agrees with the renderer, bit for bit', () => {
 
   it('takes @value exactly on a beat, not @transition.from', () => {
     const pattern = readAccentuationPattern(
-      parseDef(defXml('<accentuation beat="1" value="20" transition.from="0" transition.to="1"/>')),
+      patternDefOf(
+        defXml('<accentuation beat="1" value="20" transition.from="0" transition.to="1"/>'),
+      ),
     );
     expect(accentuationAt(pattern, 1)).toBe(20);
     // Immediately after, it is on the ramp from transition.from = 0.
@@ -141,7 +143,7 @@ describe('accentuationAt agrees with the renderer, bit for bit', () => {
 
   it('is 0 before the first accentuation and transition.to at and after length + 1', () => {
     const pattern = readAccentuationPattern(
-      parseDef(defXml('<accentuation beat="2" value="8" transition.to="-3"/>')),
+      patternDefOf(defXml('<accentuation beat="2" value="8" transition.to="-3"/>')),
     );
     expect(accentuationAt(pattern, 1)).toBe(0);
     expect(accentuationAt(pattern, 1.99)).toBe(0);
@@ -150,19 +152,17 @@ describe('accentuationAt agrees with the renderer, bit for bit', () => {
   });
 
   it('defaults @length to 4', () => {
-    const element = new Builder()
-      .build(
-        `<accentuationPatternDef xmlns="${NS}" name="p"><accentuation beat="1" value="1"/></accentuationPatternDef>`,
-      )
-      .getRootElement();
-    expect(readAccentuationPattern(element).length).toBe(DEFAULT_PATTERN_LENGTH);
+    const def = patternDefOf(
+      `<accentuationPatternDef xmlns="${NS}" name="p"><accentuation beat="1" value="1"/></accentuationPatternDef>`,
+    );
+    expect(readAccentuationPattern(def).length).toBe(DEFAULT_PATTERN_LENGTH);
   });
 });
 
 describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () => {
   const grid = rendererDefaultBeatGrid();
   const pattern = readAccentuationPattern(
-    parseDef(defXml('<accentuation beat="1" value="20"/><accentuation beat="3" value="-10"/>')),
+    patternDefOf(defXml('<accentuation beat="1" value="20"/><accentuation beat="3" value="-10"/>')),
   );
   const segment = {
     startTicks: 0,
@@ -208,7 +208,7 @@ describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () 
 
   it('cycles on the MEASURE under stickToMeasures and on the PATTERN without it', () => {
     const shortPattern = readAccentuationPattern(
-      parseDef(defXml('<accentuation beat="1" value="1"/>', '2.0')),
+      patternDefOf(defXml('<accentuation beat="1" value="1"/>', '2.0')),
     );
     const sticky = { ...segment, pattern: { kind: 'value' as const, value: shortPattern } };
     const loose = { ...sticky, stickToMeasures: false };

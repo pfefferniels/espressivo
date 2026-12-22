@@ -33,8 +33,8 @@
  * carry the poison into a report field.
  */
 import { describe, it, expect } from 'vitest';
-import { Builder } from '../../src/xml/XomTypes.js';
-import { beatGridOf, readComparisonMsm, parseMsmRoot } from '../../src/comparison/msm.js';
+import { beatGridOf, readComparisonMsm } from '../../src/comparison/msm.js';
+import { defRecordOf, msmFactsOf } from '../support/documents.js';
 import { accentuationAt, readAccentuationPattern } from '../../src/comparison/accentuationCurve.js';
 
 const PPQ = 720;
@@ -51,7 +51,7 @@ const msmWith = (...signatures: readonly string[]): string =>
   `</msm>`;
 
 const readOf = (...signatures: readonly string[]) =>
-  readComparisonMsm(parseMsmRoot(msmWith(...signatures)));
+  readComparisonMsm(msmFactsOf(msmWith(...signatures)));
 
 const GOOD = '<timeSignature date="0.0" numerator="3" denominator="4"/>';
 
@@ -132,14 +132,14 @@ describe('readTimeSignatures drops what it cannot use', () => {
   });
 });
 
-const defOf = (body: string, length = '4.0') =>
-  readAccentuationPattern(
-    new Builder()
-      .build(
-        `<accentuationPatternDef xmlns="${NS}" name="p" length="${length}">${body}</accentuationPatternDef>`,
-      )
-      .getRootElement(),
+const defOf = (body: string, length = '4.0') => {
+  const def = defRecordOf(
+    'metricalAccentuationStyles',
+    `<accentuationPatternDef xmlns="${NS}" name="p" length="${length}">${body}</accentuationPatternDef>`,
   );
+  if (def.kind !== 'accentuationPatternDef') throw new Error(`read a ${def.kind}`);
+  return readAccentuationPattern(def);
+};
 
 describe('readAccentuationPattern drops an <accentuation> with no usable @beat', () => {
   it('keeps well-formed points — the control that says the rejections below are selective', () => {

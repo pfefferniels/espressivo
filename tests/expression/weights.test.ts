@@ -22,8 +22,6 @@ import {
   weightedFactors as publicWeightedFactors,
   type XmlText,
 } from '../../src/api/index.js';
-import { applyExaggeration } from '../../src/expression/applier.js';
-import { parseMpmRoot, serializeMpmRoot } from '../../src/expression/mpmDocument.js';
 import { EXPRESSION_DIMENSIONS, type ExpressionDimension } from '../../src/expression/registry.js';
 import {
   IDENTITY_WEIGHT,
@@ -33,6 +31,7 @@ import {
 } from '../../src/expression/weights.js';
 import { MPM_NAMESPACE } from '../../src/mpm/names.js';
 import { elementAt } from '../../src/prelude/index.js';
+import { canonicalText, exaggerate } from './applierFixtures.js';
 
 const IDENTITY_RECORD: Record<ExpressionDimension, number> = Object.fromEntries(
   EXPRESSION_DIMENSIONS.map((dimension) => [dimension, 1]),
@@ -169,14 +168,11 @@ describe('PROTOTYPE_WEIGHTS: the correspondence the design documents, pinned aga
 });
 
 describe('weightedFactors composes with the engine', () => {
-  const run = (weights: ExaggerationWeights, s: number) => {
-    const root = parseMpmRoot(DOCUMENT);
-    const report = applyExaggeration(root, weightedFactors(s, weights));
-    return { xml: serializeMpmRoot(root), report };
-  };
+  const run = (weights: ExaggerationWeights, s: number) =>
+    exaggerate(DOCUMENT, weightedFactors(s, weights));
 
   it('an all-ones scalar leaves the document exactly as the identity does', () => {
-    const baseline = serializeMpmRoot(parseMpmRoot(DOCUMENT));
+    const baseline = canonicalText(DOCUMENT);
     const { xml, report } = run(PROTOTYPE_WEIGHTS, 1);
     expect(xml).toBe(baseline);
     expect(report.totalWrites).toBe(0);

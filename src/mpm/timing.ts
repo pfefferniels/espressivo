@@ -3,7 +3,7 @@
  *
  * One direction is the renderer's own arithmetic, made reachable without a map to ask:
  * {@link resolveSpan} is `resolveTempo`, {@link getTempoAt} is `tempoAt`, and
- * {@link millisecondsAt} is `TempoMap.computeDiffTiming` — Simpson's rule and all, held
+ * {@link millisecondsAt} is `computeDiffTiming` — Simpson's rule and all, held
  * byte-equivalent to meico. Nothing here reimplements any of them.
  *
  * The other direction is the one a renderer never needs and therefore does not have.
@@ -36,14 +36,36 @@
  * ## `ppq`
  *
  * Every function that crosses between ticks and milliseconds takes the document's
- * `@pulsesPerQuarter` as an argument, exactly as `TempoMap.computeDiffTiming` does. See
+ * `@pulsesPerQuarter` as an argument, exactly as `computeDiffTiming` does. See
  * `./ppq.js` for why this layer has a default but no constant.
  */
-import { TempoMap, type AddTempoOptions } from './elements/maps/TempoMap.js';
-import { resolveTempo, tempoAt, type Tempo as ResolvedTempo } from './elements/maps/data/tempo.js';
+import { computeDiffTiming } from './render/tempo.js';
+import {
+  resolveTempo,
+  tempoAt,
+  type Tempo as ResolvedTempo,
+  type TempoLevel,
+} from './data/tempo.js';
 
 export interface WithEndDate {
   endDate: number;
+}
+
+/**
+ * The attributes of a `<tempo>` as a document states them. Optional properties are `?:` and never
+ * `null` (RULE N1): an attribute the document does not state is absent.
+ */
+export interface TempoAttributes {
+  /** `@date`, in ticks. */
+  readonly date: number;
+  /** `@bpm`: a number, or a name {@link resolveSpan} reads as `parseFloat` does. */
+  readonly bpm: number | string;
+  /** `@transition.to`, spelled as {@link bpm} is; absent means a constant tempo. */
+  readonly transitionTo?: number | string;
+  /** `@meanTempoAt`; absent is the reader's linear ramp. */
+  readonly meanTempoAt?: number;
+  /** `@beatLength`, as a fraction of a whole note: 0.25 is a quarter note. */
+  readonly beatLength: number;
 }
 
 /**
@@ -51,10 +73,11 @@ export interface WithEndDate {
  *
  * `@endDate` is not an MPM attribute and never was: it is the window a span is evaluated over,
  * which every one of these functions needs and which the instruction itself does not carry. A
- * reader gets it from `GenericMap.nextDateOfType`, which answers `Number.MAX_VALUE` for the last
- * instruction of a map — "runs to the end of time", spelled as a number.
+ * reader of a record takes it from the next `<tempo>` of the map, and `Number.MAX_VALUE` for the
+ * last instruction of a map — "runs to the end of time", spelled as a number — as
+ * `readTempoInstructions` does.
  */
-export type TempoWithEndDate = AddTempoOptions & WithEndDate;
+export type TempoWithEndDate = TempoAttributes & WithEndDate;
 
 // ── resolving one instruction ─────────────────────────────────────
 
@@ -66,20 +89,14 @@ export type TempoWithEndDate = AddTempoOptions & WithEndDate;
  * absent. Three of those normalisations are the ones the hand-written version got wrong (see the
  * module header), and they are made here, once, rather than at each evaluation.
  *
- * Exported because it is worth calling once per span and then evaluating many times: it parses
- * `@bpm` and `@transition.to` out of text, and a walk over a score asks about the same span once
- * per note. `tempoAt`, {@link millisecondsAt} and {@link dateAtMilliseconds} all take the result
+ * Exported because it is worth calling once per span and then evaluating many times: a walk
+ * over a score asks about the same span once per note. `tempoAt`, {@link millisecondsAt} and {@link dateAtMilliseconds} all take the result
  * rather than the options record.
  *
- * `@bpm` and `@transition.to` go across as text because that is what `resolveTempo` resolves
- * from: a style-relative name (`"Allegro"`) is as legal an `@bpm` as a number. `String(x)`
- * round-trips a double exactly, so a numeric one is unchanged.
- *
  * No style is in scope here, because an options record is a bare set of attributes with no
- * `<tempoDef>` collection behind it: an unresolvable name therefore lands on meico's default of
- * 100.0 rather than on the `NaN` arithmetic a string would otherwise give. A caller holding a
- * real document should use `TempoMap.getTempoDataOf`, which scans backwards for the `<style>` in
- * scope and passes it.
+ * `<tempoDef>` collection behind it: `@bpm` and `@transition.to` resolve as {@link unstyledLevel}
+ * reads them. A caller holding a real document should read its tempo map with
+ * `readTempoInstructions`, which resolves a level under the `<style>` in scope.
  */
 export const resolveSpan = (tempo: TempoWithEndDate): ResolvedTempo =>
   resolveTempo(
@@ -88,11 +105,19 @@ export const resolveSpan = (tempo: TempoWithEndDate): ResolvedTempo =>
       endDate: tempo.endDate,
       beatLength: tempo.beatLength,
     },
-    String(tempo.bpm),
-    tempo.transitionTo === undefined ? null : String(tempo.transitionTo),
-    tempo.meanTempoAt === undefined ? null : String(tempo.meanTempoAt),
-    null,
+    unstyledLevel(tempo.bpm),
+    tempo.transitionTo === undefined ? null : unstyledLevel(tempo.transitionTo),
+    tempo.meanTempoAt ?? null,
   );
+
+/**
+ * A tempo level with no style to name it: a number as it is, a name as `parseFloat` reads it,
+ * and meico's default of 100 for one that reads as no number.
+ */
+function unstyledLevel(level: number | string): TempoLevel {
+  const value = typeof level === 'number' ? level : parseFloat(level);
+  return { text: String(level), value: Number.isNaN(value) ? 100.0 : value };
+}
 
 /**
  * The instantaneous tempo of an already-resolved span at `date`, clamped to the span's own ends.
@@ -129,14 +154,15 @@ const msForConstantTempo = (
  *
  * ## Outside the span
  *
- * The renderer never evaluates a `<tempo>` outside its own span — the neighbouring instructions
- * take over there — so neither end of `tempoAt` is defined beyond it: past `endDate` the progress
- * term rises above 1 and the curve runs away from both of its endpoints, and before `startDate`
- * it goes negative and the power is `NaN`. A tool that measures or edits *does* ask, at both
- * ends. {@link dateAtMilliseconds} inverts this function and has to be able to walk a guess
- * outside the span to get back into it; an ornament's frame reaches backwards from its anchor,
- * so a roll on the first beat asks about a negative time; and a note released after the last
- * modelled moment of the piece asks about one past the end.
+ * Neither end of `tempoAt` is defined beyond the span: past `endDate` the progress term rises
+ * above 1 and the curve runs away from both of its endpoints, and before `startDate` it goes
+ * negative and the power is `NaN`. The renderer never asks before `startDate`, and past `endDate`
+ * only for an onset that rubato or an ornament moved there, as meico does (PARITY.md §1). A tool
+ * that measures or edits *does* ask, at both ends. {@link dateAtMilliseconds} inverts this
+ * function and has to be able to walk a guess outside the span to get back into it; an
+ * ornament's frame reaches backwards from its anchor, so a roll on the first beat asks about a
+ * negative time; and a note released after the last modelled moment of the piece asks about one
+ * past the end.
  *
  * So outside the span the answer is a continuation at the boundary tempo — the one the transition
  * arrives at, or the one it departs from. That is the honest reading (the neighbouring
@@ -155,7 +181,7 @@ const msForConstantTempo = (
 export const millisecondsAt = (date: number, tempo: ResolvedTempo, ppq: number): number => {
   // Already linear in `date` over the whole real line, and the renderer's own formula for it.
   if (tempo.kind === 'constant') {
-    return TempoMap.computeDiffTiming(date, ppq, tempo);
+    return computeDiffTiming(date, ppq, tempo);
   }
 
   if (date < tempo.startDate) {
@@ -168,14 +194,14 @@ export const millisecondsAt = (date: number, tempo: ResolvedTempo, ppq: number):
   }
 
   if (date > tempo.endDate) {
-    const toEnd = TempoMap.computeDiffTiming(tempo.endDate, ppq, tempo);
+    const toEnd = computeDiffTiming(tempo.endDate, ppq, tempo);
     return (
       toEnd +
       msForConstantTempo(date - tempo.endDate, tempoAtClamped(tempo, tempo.endDate), tempo, ppq)
     );
   }
 
-  return TempoMap.computeDiffTiming(date, ppq, tempo);
+  return computeDiffTiming(date, ppq, tempo);
 };
 
 /**
@@ -241,7 +267,7 @@ export const computeElapsedMs = (
  */
 export const ticksForConstantTempo = (
   milliseconds: number,
-  tempo: Pick<AddTempoOptions, 'bpm' | 'beatLength'>,
+  tempo: Pick<TempoAttributes, 'bpm' | 'beatLength'>,
   ppq: number,
 ): number => (milliseconds * Number(tempo.bpm) * tempo.beatLength * ppq) / 15000.0;
 

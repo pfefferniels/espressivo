@@ -6,13 +6,13 @@ import importPlugin from 'eslint-plugin-import';
 /**
  * Flat ESLint config for meico-ts.
  *
- * Baseline: typescript-eslint `strict` + `stylistic` (non-type-checked presets), plus the
- * three type-aware rules ARCHITECTURE.md RULE N6 names, over `src/` only. The presets stay
- * non-type-checked because N6 rejects `recommendedTypeChecked`: hundreds of findings over
+ * Baseline: typescript-eslint `strict` + `stylistic` (non-type-checked presets), plus
+ * type-aware rules enabled one by one, over `src/` only (ARCHITECTURE.md RULE N6). The presets
+ * stay non-type-checked because N6 rejects the type-checked presets: hundreds of findings over
  * parity-frozen code would drown the gate.
  *
- * ARCHITECTURE.md §1.2 is enforced at the bottom of this file: `import/no-cycle` for the cycle
- * ban, and per-layer `no-restricted-imports` zones for RULE M1's dependency directions. Both
+ * ARCHITECTURE.md RULE M1 is enforced at the bottom of this file: `import/no-cycle` for the
+ * cycle ban, and per-layer `no-restricted-imports` zones for the dependency directions. Both
  * sit at zero violations and exist so the tree cannot drift back.
  *
  * Formatting is Prettier's job alone; `prettierConfig` must stay last so it can
@@ -21,22 +21,26 @@ import importPlugin from 'eslint-plugin-import';
 
 /**
  * RULE M1's table, as data. Each entry says: files under `layer` may not import from any
- * of `forbidden`. `typeOk` marks the one direction §1.2 permits as `import type` — the MSM
- * layer names `Performance` in `Msm.exportExpressiveMidi`'s signature, and a type import is
- * erased before it can become a module edge.
+ * of `forbidden`, a type import included.
  *
  * Globs match the import *specifier*, which is always relative here, so `**` has to absorb
  * the leading `../`. `src/mei/**` is the top interior layer of the renderer, so everything
  * below it is fair game for the converter; its only entry is the reverse guard below.
  *
  * An `expression` glob appears in every renderer zone for the REVERSE direction: the expression
- * transform sits above the whole renderer and reads raw XML, so no renderer module may reach up
- * into it. Fencing only the downward direction would leave the new layer half-enforced — the
+ * transform sits above the whole renderer and reads the MPM record, so no renderer module may
+ * reach up into it. Fencing only the downward direction would leave the new layer half-enforced — the
  * edge count is zero today, and these entries are what keeps it there.
  *
  * A `comparison` glob appears in every zone below it for the same reason, the `expression` zone
  * included: the comparison module sits above the expression
  * transform, which it reads for the forward scale-space maps and nothing else.
+ *
+ * `src/mpm/record/**` and six modules of `src/mpm/read/**` are what expression and comparison
+ * may import under `src/mpm/`: the MPM record and the value rules of the raw, non-mutating MPM
+ * readers. The `read` and `record` zones come after the `mpm` zone, so that for their files they
+ * replace the `mpm` zone's rule rather than adding to it, and let them import leaves,
+ * `src/mpm/names.ts` and, for the record, the raw readers only.
  */
 const LAYER_ZONES = [
   {
@@ -44,6 +48,7 @@ const LAYER_ZONES = [
     files: [
       'src/prelude/**/*.ts',
       'src/xml/**/*.ts',
+      'src/fields/**/*.ts',
       'src/music/**/*.ts',
       'src/supplementary/**/*.ts',
       'src/version.ts',
@@ -76,14 +81,107 @@ const LAYER_ZONES = [
     layer: 'msm',
     files: ['src/msm/**/*.ts'],
     forbidden: ['**/mpm/**', '**/mei/**', '**/musicxml/**', '**/expression/**', '**/comparison/**'],
-    typeOk: true,
-    why: 'src/msm/** is L3: MPM, MEI, the expression transform and the comparison module are above it, so only `import type` may cross (RULE M1).',
+    why: 'src/msm/** is L3: MPM, MEI, the expression transform and the comparison module are above it (RULE M1).',
+  },
+  {
+    layer: 'msmRecord',
+    files: ['src/msm/record/**/*.ts'],
+    // The MSM record and its XML adapter sit on the leaves alone, by the `record` zone's
+    // gitignore idiom: `../*` is the rest of `src/msm/`, `!../..` re-includes the source root.
+    // Verified by negative control: `../midi.js`, `../../midi/Midi.js` and
+    // `../../mpm/names.js` error while `../../xml/XomTypes.js` and `../../fields/fields.js` pass.
+    forbidden: [
+      '../*',
+      '!../record',
+      '!../record/*',
+      '!../..',
+      '**/api/**',
+      '**/midi/**',
+      '**/mpm/**',
+      '**/mei/**',
+      '**/musicxml/**',
+      '**/expression/**',
+      '**/comparison/**',
+    ],
+    why:
+      'src/msm/record/** is the MSM record and its XML adapter, shared by the renderer, the ' +
+      'MIDI export and the facades: it imports the leaves and nothing else (ARCHITECTURE.md ' +
+      'RULE M1).',
   },
   {
     layer: 'mpm',
     files: ['src/mpm/**/*.ts'],
     forbidden: ['**/mei/**', '**/musicxml/**', '**/expression/**', '**/comparison/**'],
     why: 'src/mpm/** is L4 and must not import the MEI layer or the two document layers above it (RULE M1/M2).',
+  },
+  {
+    layer: 'read',
+    files: ['src/mpm/read/**/*.ts'],
+    // The specifiers are relative to `src/mpm/read/`, so `../*` is everything one level up — the
+    // renderer's `render/`, `data/` and the rest of `src/mpm/` — and it also
+    // excludes `../..`, the source root, as a directory. The negations re-include `names.ts` and
+    // the source root, and the globs after them re-exclude every non-leaf directory under it.
+    // gitignore semantics, as in the `comparison` zone below: a file under an excluded directory
+    // cannot be re-included, which is why `!../..` comes before the per-layer exclusions.
+    // Verified by negative control: `../render/perform.js`, `../data/tempo.js`,
+    // `../../midi/Midi.js` and `../../expression/edits.js` error while `../names.js`,
+    // `../../xml/tree.js` and `../../prelude/index.js` pass.
+    forbidden: [
+      '../*',
+      '!../names.js',
+      '!../..',
+      '**/api/**',
+      '**/midi/**',
+      '**/msm/**',
+      '**/mei/**',
+      '**/musicxml/**',
+      '**/expression/**',
+      '**/comparison/**',
+      '**/mpm/**',
+      '!**/mpm/names.js',
+      '!**/mpm/read',
+      '!**/mpm/read/*',
+      '!**/msm/record',
+      '!**/msm/record/*',
+    ],
+    why:
+      'src/mpm/read/** is the raw MPM reader layer shared by the renderer, the expression ' +
+      'transform and the comparison: it may import the leaves, the MPM name constants and the ' +
+      'MSM record, and nothing else. The renderer here would bring the MSM and MIDI layers into ' +
+      'every reader above it (ARCHITECTURE.md RULE M1).',
+  },
+  {
+    layer: 'record',
+    files: ['src/mpm/record/**/*.ts'],
+    // The MPM record and its XML adapter sit on the raw readers: the zone is the `read` zone's,
+    // with `read/` itself re-included, by the same gitignore idiom. Verified by negative
+    // control: `../render/perform.js`, `../data/tempo.js` and `../../expression/edits.js` error
+    // while `../read/temporalValue.js`, `../names.js` and `../../xml/attributeTable.js` pass.
+    forbidden: [
+      '../*',
+      '!../names.js',
+      '!../read',
+      '!../read/*',
+      '!../..',
+      '**/api/**',
+      '**/midi/**',
+      '**/msm/**',
+      '**/mei/**',
+      '**/musicxml/**',
+      '**/expression/**',
+      '**/comparison/**',
+      '**/mpm/**',
+      '!**/mpm/names.js',
+      '!**/mpm/read',
+      '!**/mpm/read/*',
+      '!**/mpm/record',
+      '!**/mpm/record/*',
+    ],
+    why:
+      'src/mpm/record/** is the MPM record and its XML adapter, shared by the renderer, the ' +
+      'expression transform and the comparison: it may import the leaves, the MPM name ' +
+      'constants and the raw readers in src/mpm/read/**, and nothing else (ARCHITECTURE.md ' +
+      'RULE M1).',
   },
   {
     layer: 'mei',
@@ -94,25 +192,45 @@ const LAYER_ZONES = [
   {
     layer: 'expression',
     files: ['src/expression/**/*.ts'],
-    // Negated last, gitignore-style: everything under `src/mpm/` is forbidden EXCEPT
-    // `names.ts`, which is the MPM vocabulary — the namespace URI plus the six style-collection
-    // and thirteen map local names. That module is a documented leaf that imports nothing (it
-    // exists precisely to break the `Mpm` ⇄ element-module cycle), so depending on it is
-    // depending on the format's spelling, not on the renderer.
+    // Negated last, gitignore-style, by the comparison zone's staircase: everything under
+    // `src/mpm/` is forbidden EXCEPT `names.ts`, the MPM vocabulary, a documented leaf that
+    // imports nothing; `record/`, the MPM record the transform reads and amends; and the six
+    // modules of `read/` that hold rules over values and texts (`articulation`, `frame`,
+    // `ornament`, `temporalValue`) and the MSM facts and part identities (`msmFacts`, `parts`),
+    // which read the MSM record. With `src/xml/` and `src/msm/` closed, but for the XML errors,
+    // the transform holds no element to hand any reader: it reads and writes records only, the
+    // facade reading the MSM text into its facts. Verified by negative control:
+    // `../xml/XomTypes.js`, `../xml/tree.js`, `../msm/record/xml.js` and
+    // `../mpm/read/ornamentPool.js` error while `../mpm/record/view.js`, `../mpm/read/frame.js`
+    // and `../xml/errors.js` pass.
     forbidden: [
+      '**/api/**',
       '**/midi/**',
       '**/msm/**',
       '**/mei/**',
       '**/musicxml/**',
-      '**/mpm/**',
       '**/comparison/**',
+      '**/xml/**',
+      '!**/xml/errors.js',
+      '**/mpm/**',
       '!**/mpm/names.js',
+      '!**/mpm/record',
+      '!**/mpm/record/*',
+      '!**/mpm/read',
+      '**/mpm/read/*',
+      '!**/mpm/read/articulation.js',
+      '!**/mpm/read/frame.js',
+      '!**/mpm/read/msmFacts.js',
+      '!**/mpm/read/ornament.js',
+      '!**/mpm/read/parts.js',
+      '!**/mpm/read/temporalValue.js',
     ],
     why:
-      'src/expression/** is a document transform over raw MPM XML: it may use src/xml/**, ' +
-      'src/supplementary/** and the MPM name constants, and nothing else. Importing a renderer ' +
-      'class would reintroduce exactly what this layering forbids — `new Mpm(text)` runs the ' +
-      'mutating def parsers in its CONSTRUCTOR, so merely parsing a document rewrites it.',
+      'src/expression/** is a transform over the MPM record: it may use src/xml/errors.ts, ' +
+      'src/supplementary/**, the MPM name constants, the MPM record in src/mpm/record/** and ' +
+      'the value rules of six raw readers in src/mpm/read/**, and nothing else: no element and ' +
+      'no XML tree. The renderer would bring the MSM and MIDI layers into a transform over ' +
+      'records, and an element would let it rewrite its input.',
   },
   {
     layer: 'comparison',
@@ -122,53 +240,63 @@ const LAYER_ZONES = [
     // scale-space maps `T` live in `expression/transforms.ts` so they sit beside the closed
     // forms they are property-tested against, and comparison is their only consumer.
     //
-    // Two carve-outs, both narrow, both measured:
+    // Three carve-outs, all narrow, all measured:
     //   - `mpm/names.js`, exactly as the expression zone carves it out — the format's
     //     spelling, from a leaf that imports nothing.
-    //   - `mpm/elements/maps/data/bezier.js`, the ideal-curve math §5.3 compares against
-    //     rather than transliterating a fourth copy of. Safe for the same reason: it imports
-    //     nothing, so it drags in neither `Mpm.js` nor the map modules whose
-    //     `registerMapFactory` side effects exist. And it is outside `package.json`'s
-    //     `sideEffects` list — that glob is `./dist/mpm/elements/maps/*.js` and the compiled
-    //     module is one directory deeper, so bundlers are told it is side-effect-free.
+    //   - `mpm/record/*`, the MPM record the comparison reads, and its XML adapter.
+    //   - seven modules of `mpm/read/`, for what they hold besides their element readers: rules
+    //     over values and texts (`articulation`, `frame`, `ornament`, `temporalValue`), the MSM
+    //     facts and part identities (`msmFacts`, `parts`), which read the MSM record, and
+    //     `bezier`, the ideal-curve math the dynamics and pedal comparisons measure against
+    //     rather than transliterating another copy of. With `src/xml/` and `src/msm/` closed, but
+    //     for the XML errors, the comparison holds no element to hand any reader: it reads
+    //     records only, the facade reading the MSM text into its facts.
     //
     // The staircase of alternating negations is required, not decorative. This rule matches
     // with gitignore semantics (`no-restricted-imports.js:311`), and gitignore cannot
-    // re-include a file whose parent directory is excluded: the single negation DESIGN §9.7
-    // writes, `!**/mpm/elements/maps/data/bezier.js`, is silently inert under `**/mpm/**`.
-    // Re-including each ancestor and re-excluding its contents is gitignore's own idiom for
-    // "everything under here except this one file". Verified by negative control: the bezier
-    // import is allowed while `mpm/Mpm.js`, `mpm/elements/GenericMap.js`,
-    // `mpm/elements/maps/TempoMap.js` and `mpm/elements/maps/data/TempoData.js` still error.
+    // re-include a file whose parent directory is excluded: a single negation,
+    // `!**/mpm/read/bezier.js`, is silently inert under `**/mpm/**`. Re-including the directory
+    // and re-excluding its contents is gitignore's own idiom for "everything under here except
+    // these files". Verified by negative control: `mpm/read/bezier.js`, `mpm/record/view.js`,
+    // `mpm/read/frame.js` and `xml/errors.js` are allowed while `mpm/data/tempo.js`,
+    // `mpm/render/perform.js`, `mpm/read/ornamentPool.js`, `msm/record/xml.js` and
+    // `xml/XomTypes.js` error.
     forbidden: [
       '**/api/**',
       '**/midi/**',
       '**/msm/**',
       '**/mei/**',
       '**/musicxml/**',
+      '**/xml/**',
+      '!**/xml/errors.js',
       // Named here as well as in the `why` below: a zone that is stated but not enforced
       // drifts silently, since nothing catches it until an import turns it into a defect.
       '**/music/**',
       '**/units.js',
       '**/mpm/**',
       '!**/mpm/names.js',
-      '!**/mpm/elements',
-      '**/mpm/elements/*',
-      '!**/mpm/elements/maps',
-      '**/mpm/elements/maps/*',
-      '!**/mpm/elements/maps/data',
-      '**/mpm/elements/maps/data/*',
-      '!**/mpm/elements/maps/data/bezier.js',
+      '!**/mpm/record',
+      '!**/mpm/record/*',
+      '!**/mpm/read',
+      '**/mpm/read/*',
+      '!**/mpm/read/articulation.js',
+      '!**/mpm/read/bezier.js',
+      '!**/mpm/read/frame.js',
+      '!**/mpm/read/msmFacts.js',
+      '!**/mpm/read/ornament.js',
+      '!**/mpm/read/parts.js',
+      '!**/mpm/read/temporalValue.js',
     ],
     why:
-      'src/comparison/** reads two MPM documents and writes none: it may use src/xml/**, ' +
-      'src/supplementary/**, src/expression/** (the forward scale-space maps), ' +
-      'the MPM name constants and the dependency-free Bézier math, and nothing else. The ban ' +
-      'on the renderer classes is the same one the expression zone carries and for the same ' +
-      'reason — `new Mpm(text)` runs the mutating def parsers in its CONSTRUCTOR, so merely ' +
-      'parsing a document rewrites it, and a comparison that mutates its input is not one. ' +
-      '`**/api/**` is banned for the same reason at one remove: src/api/index.ts ' +
-      'transitively reaches Mpm.js, and it is an upward import besides.',
+      'src/comparison/** reads the records of two MPM documents and writes none: it may use ' +
+      'src/xml/errors.ts, src/supplementary/**, src/expression/** (the forward scale-space ' +
+      'maps), the MPM name constants, the MPM record in src/mpm/record/**, the value rules of ' +
+      'six raw readers in src/mpm/read/** and its dependency-free Bézier math, and nothing ' +
+      'else: no element and no XML tree. The ban ' +
+      'on the renderer is the same one the expression zone carries and for the same reason, ' +
+      'and a comparison that could rewrite its input is not one. `**/api/**` is banned for the ' +
+      'same reason at one remove: src/api/index.ts transitively reaches the renderer and the ' +
+      'document classes, and it is an upward import besides.',
   },
 ];
 export default tseslint.config(
@@ -249,13 +377,13 @@ export default tseslint.config(
     },
   },
 
-  // --- Type-aware linting (T21; ARCHITECTURE.md RULE N6) ---
+  // --- Type-aware linting (ARCHITECTURE.md RULE N6) ---
   //
-  // Three named rules, no preset, `src/` only. The preset was rejected by name in N6: over
-  // parity-frozen code it adds hundreds of findings to a gate that is deliberately not part
-  // of `npm run verify`. These three each pay for themselves — `prefer-readonly` is the only
-  // way to measure RULE I4 at all, and the other two are the safety net for the null policy
-  // (N2b's `?? []` guards and N3's `!`s become *provably* dead here rather than by argument).
+  // Named rules, no preset, `src/` only. A type-checked preset over parity-frozen code adds
+  // hundreds of findings at once; each rule here was measured before it was turned on. The
+  // first three are the base: `prefer-readonly` is the only way to measure RULE I4 at all, and
+  // the other two are the safety net for the null policy (N2b's `?? []` guards and `!`s
+  // become *provably* dead here rather than by argument).
   //
   // `projectService` is what makes them work and what makes them slow, so it is scoped to
   // `src/**` exactly as N6 requires; `tests/**` keeps the cheap syntactic parse.
@@ -274,9 +402,10 @@ export default tseslint.config(
 
       // --- The functional turn ---
       //
-      // A sum type is only worth having if every arm is handled. `src/` has 68 `switch`
-      // statements against 29 exhaustiveness checks, and that gap is where the next arm gets
-      // dropped silently. Type-aware, so it lives in this block rather than the syntactic one.
+      // A sum type is only worth having if every arm is handled, and a `switch` without an
+      // exhaustiveness check is where the next arm gets dropped silently.
+      // `switch-exhaustiveness-check` is type-aware, so it lives in this block rather than the
+      // syntactic one.
       // Each measured against the tree before being turned on; all but the first were
       // already at zero, so they cost nothing and stop the tree drifting back.
       //
@@ -313,37 +442,15 @@ export default tseslint.config(
 
   // --- A library does not narrate to stdout ---
   //
-  // `console.log` is progress, and progress is the host's business, not a library's. The
-  // six directories below reached zero of them when the factories stopped printing their
-  // failures: nine narration lines in `Mei.ts` ("Resolving copyofs and sameas's:", " done"),
-  // four in `Performance.perform`, two conversion banners, and four sites that were
-  // *diagnostics* filed under `log` and now sit on `error` beside their own neighbours. The
-  // ban is what stops the count going back up.
-  //
-  // Scoped to these six and not to `src/**` for one reason: `src/msm/**` (11) and
-  // `src/midi/**` (20) still have theirs, and they belong to other people's work. Widen the
-  // glob when they are done.
-  //
-  // `console.error` is deliberately NOT banned. ~55 sites remain in `src/mpm` and they are a
-  // different species from the ones converted to `Result`: "this value is out of range,
-  // here is the clamped one", not "this element cannot be read". Converting a warn-and-repair
-  // site to a `Result` means changing what the function returns on the SUCCESS path too, and
-  // that is a larger and separately-argued change.
+  // RULE E5: nothing in `src/` prints; a repair or skip goes to a `Report` sink.
   {
-    files: [
-      'src/mpm/**/*.ts',
-      'src/mei/**/*.ts',
-      'src/xml/**/*.ts',
-      'src/music/**/*.ts',
-      'src/expression/**/*.ts',
-      'src/prelude/**/*.ts',
-    ],
+    files: ['src/**/*.ts'],
     rules: {
-      'no-console': ['error', { allow: ['error'] }],
+      'no-console': 'error',
     },
   },
 
-  // --- Architecture enforcement (ARCHITECTURE.md §1.2, RULES M1/M3/M4) ---
+  // --- Architecture enforcement (ARCHITECTURE.md RULE M1, RULE M3, RULE M4) ---
 
   {
     files: ['src/**/*.ts'],
@@ -351,13 +458,17 @@ export default tseslint.config(
     settings: {
       // Both of these are load-bearing, and their failure mode is a SILENT PASS — the rule
       // reports nothing because it never sees a graph, not because the graph is acyclic.
-      // If you change either, re-run the negative control: re-point any
-      // `src/mpm/elements/**` module's `names.js` import at `Mpm.js` and confirm
+      // If you change either, re-run the negative control: import `perform` from
+      // `./perform.js` in `src/mpm/render/scope.ts`, which `perform.ts` imports, and confirm
       // `import/no-cycle` fires.
       //   - resolver: sources import each other with `.js` specifiers naming `.ts` files.
       //   - parsers:  no-cycle walks the graph by re-parsing each *dependency*, and
       //               without this mapping it hands `.ts` files to espree, which cannot
       //               read them, so every dependency looks import-free.
+      //               [knowledge] The plugin requires the parser by name from the top of
+      //               `node_modules`, so `@typescript-eslint/parser` is a devDependency of
+      //               its own: installed only under `typescript-eslint`, it is not found,
+      //               and every dependency looks import-free the same way.
       'import/parsers': { '@typescript-eslint/parser': ['.ts'] },
       'import/resolver': {
         typescript: { alwaysTryTypes: true, project: 'tsconfig.json' },
@@ -365,24 +476,23 @@ export default tseslint.config(
     },
     rules: {
       /**
-       * Zero cycles, and the rule is what keeps it that way: deep-importing any
-       * `mpm/elements/**` module used to throw, through cycles that all ran via `Mpm.ts`.
+       * Zero cycles, and the rule is what keeps it that way: a runtime cycle makes a module
+       * that is deep-imported first see its dependencies' bindings uninitialised.
        *
        * `no-cycle` ignores `import type` edges by construction (they are erased by tsc and
        * cannot deadlock module evaluation), which is exactly the notion of "cycle" that
-       * matters here — `Msm` ⇄ `Performance` and `Global` ⇄ `Dated` are type-only closures
-       * that §1.2 deliberately permits, and this rule correctly stays quiet about them.
+       * matters here.
        */
       'import/no-cycle': ['error', { maxDepth: Infinity, ignoreExternal: true }],
     },
   },
 
-  ...LAYER_ZONES.map(({ files, forbidden, typeOk, why }) => ({
+  ...LAYER_ZONES.map(({ files, forbidden, why }) => ({
     files,
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { patterns: [{ group: forbidden, allowTypeImports: typeOk ?? false, message: why }] },
+        { patterns: [{ group: forbidden, allowTypeImports: false, message: why }] },
       ],
     },
   })),

@@ -886,3 +886,36 @@ describe('the surface', () => {
     expect(JSON.stringify(corpus(items, { k: 1 }))).toBe(JSON.stringify(corpus(items, { k: 1 })));
   });
 });
+
+describe('the first error a corpus raises is its first item’s own', () => {
+  const NS = 'http://www.cemfi.de/mpm/ns/1.0';
+  /** A one-map document on `ppq` whose second tempo, at tick 1440, is `bpm`. */
+  const tempos = (ppq: number, bpm: number) =>
+    (`<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="${String(ppq)}"><global>` +
+      '<header/><dated><tempoMap><tempo date="0.0" bpm="80" beatLength="0.25"/>' +
+      `<tempo date="1440.0" bpm="${String(bpm)}" beatLength="0.25"/></tempoMap></dated>` +
+      '</global></performance></mpm>') as XmlText;
+  const run = (docs: readonly XmlText[]) => () =>
+    compareMpmCorpus({ items: docs.map((mpm, index) => ({ mpm, label: `i${String(index)}` })) });
+  /** The error the item's comparison with itself raises: document a, at its own tick. */
+  const OWN = /^MPM a: document a resolves a tempo of -30 quarter-BPM at tick 1440;/;
+
+  it('names document a at the item’s own tick wherever the item sits', () => {
+    // A pair would name the bad item as b here, and at the pair's tick 2880 or 4320: the
+    // corpus checks each item as its self-comparison does before it pairs anything.
+    expect(run([tempos(720, 90), tempos(720, 100), tempos(480, -30)])).toThrow(OWN);
+    expect(run([tempos(720, 90), tempos(480, -30)])).toThrow(OWN);
+    expect(run([tempos(480, -30), tempos(720, 90)])).toThrow(OWN);
+  });
+
+  it('raises it for a corpus of one, which pairs nothing', () => {
+    expect(run([tempos(480, -30)])).toThrow(InvalidOptionError);
+    expect(run([tempos(480, -30)])).toThrow(OWN);
+  });
+
+  it('raises the earlier item’s error first, whichever kind it is', () => {
+    const unnamed = `<mpm xmlns="${NS}"/>` as XmlText;
+    expect(run([tempos(720, -30), unnamed])).toThrow(OWN);
+    expect(run([unnamed, tempos(720, -30)])).toThrow(/^MPM a: document a has no performance/);
+  });
+});

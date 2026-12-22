@@ -108,7 +108,7 @@ export type MidiMessageKind = MidiMessage['kind'];
  * seven bits. A tuple union rather than `readonly number[]`, so the arity the MIDI
  * specification allows is the arity the type allows.
  */
-export type ShortMessageData = readonly [] | readonly [number] | readonly [number, number];
+type ShortMessageData = readonly [] | readonly [number] | readonly [number, number];
 
 /**
  * A short (channel or system) MIDI message — the `javax.sound.midi.ShortMessage`
@@ -419,8 +419,8 @@ export class Track {
    * rule matter:
    *
    * - sorted by tick, ascending;
-   * - events sharing a tick keep the order they were added in. `Msm.exportMidi` depends
-   *   on that — it emits a text event, then the noteOn, then later the noteOff, all
+   * - events sharing a tick keep the order they were added in. The MIDI export of an MSM
+   *   depends on that — it emits a text event, then the noteOn, then later the noteOff, all
    *   possibly at the same date, and the file must come out in that order.
    *
    * The event goes in where a stable sort would have put it, which is the *upper bound* of

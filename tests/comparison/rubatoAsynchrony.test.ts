@@ -7,7 +7,7 @@
  * behaviours a reader is most likely to get backwards.
  */
 import { describe, it, expect } from 'vitest';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument, ComparisonPair } from '../../src/comparison/document.js';
 import {
   RUBATO_FRAME_BOUNDARY_CAP,
@@ -37,7 +37,7 @@ const rubatoCurveOf = (pair: ComparisonPair, side: 'a' | 'b'): RubatoCurve => {
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return readRubatoSegments(
-    readScopeMapViews(scope).get('rubatoMap') ?? null,
+    scope.views.get('rubatoMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -51,10 +51,7 @@ const asynchronyCurveOf = (pair: ComparisonPair, side: 'a' | 'b'): AsynchronyCur
   const document: ComparisonDocument = pair[side];
   const scope = document.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
-  return readAsynchronySegments(
-    readScopeMapViews(scope).get('asynchronyMap') ?? null,
-    document.scaleFactor,
-  );
+  return readAsynchronySegments(scope.views.get('asynchronyMap') ?? null, document.scaleFactor);
 };
 
 const asynchronyFor = (body: string): AsynchronyCurve =>
@@ -143,7 +140,7 @@ describe('rubato: the neutral parametrization is EXACTLY zero', () => {
   });
 });
 
-describe('rubato: clamps run before evaluation (RubatoMap.ts:136-141)', () => {
+describe('rubato: clamps run before evaluation (resolveRubato)', () => {
   it('resets an inverted window to the full frame, performing no warp', () => {
     // The bounds must NOT sum to 1: with ls=0.8/ee=0.2 the unclamped warp is
     // 0.5*L*(ee + ls - 1) = 0 at the midpoint, so a probe there passes whether or not the reset

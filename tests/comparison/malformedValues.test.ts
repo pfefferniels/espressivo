@@ -23,7 +23,7 @@
 import { describe, it, expect } from 'vitest';
 import { performMsm } from '../../src/api/pipeline.js';
 import { compareMpm } from '../../src/api/index.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import { readDynamicsSegments, volumeAt } from '../../src/comparison/dynamicsCurve.js';
 import {
   isRubatoBottomAt,
@@ -67,7 +67,7 @@ const scopeOf = (mpm: string, container: string) => {
   const scope = pair.a.scopes.find((candidate) => candidate.scope === 'global');
   if (scope === undefined) throw new Error('no global scope');
   return {
-    view: readScopeMapViews(scope).get(container) ?? null,
+    view: scope.views.get(container) ?? null,
     scaleFactor: pair.a.scaleFactor,
     environment: scope.environment,
     global: pair.a.performance.global,
@@ -163,7 +163,7 @@ const rubatoCurveFor = (dated: string, header = '') => {
 describe('MINOR-4 row 2: a present-but-unusable @intensity is NOT inherited from the def', () => {
   it('performs the def’s warp when the attribute is absent, and NaN when it is unusable', () => {
     const inherited = performed(withStyle('<rubato date="0.0" name.ref="D"/>'), RUBATO_STYLES);
-    expect(inherited.map((note) => note.date)).toEqual(['0', '720.0', '1440.0', '2160.0']);
+    expect(inherited.map((note) => note.date)).toEqual(['0', '720', '1440', '2160']);
 
     // `getRubatoDataOf` tests the attribute's PRESENCE: a present-but-unusable value keeps its
     // NaN and the def is never consulted for it.
@@ -172,7 +172,7 @@ describe('MINOR-4 row 2: a present-but-unusable @intensity is NOT inherited from
       RUBATO_STYLES,
     );
     // Only the FIRST FRAME is warped — `@loop` defaults false — so only the note inside it dies.
-    expect(poisoned.map((note) => note.date)).toEqual(['NaN', '720.0', '1440.0', '2160.0']);
+    expect(poisoned.map((note) => note.date)).toEqual(['NaN', '720', '1440', '2160']);
   });
 
   it('reads ⊥ over the warped frame and nothing after it', () => {
@@ -211,7 +211,7 @@ describe('MINOR-4 row 3: @frameLength that the renderer cannot use', () => {
 
   it('poisons nothing when it is 0 and @loop is off — the guard breaks on the first note', () => {
     const zero = rubatoMap('<rubato date="0.0" frameLength="0.0" intensity="2.0"/>');
-    expect(performed(zero).map((note) => note.date)).toEqual(['0.0', '720.0', '1440.0', '2160.0']);
+    expect(performed(zero).map((note) => note.date)).toEqual(['0', '720', '1440', '2160']);
     expect(rubatoBottomSpans(rubatoCurveFor(zero))).toEqual([]);
   });
 

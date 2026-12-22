@@ -10,7 +10,7 @@
  * 1. Spans end on any entry, and a foreign entry opens a `⊥` span.
  *    `renderAsynchronyToMap` takes `this.elements[asynIndex + 1].key` with no
  *    local-name test, and `GenericMap` indexes every dated child including `<style>`. Contrast
- *    `TempoMap.getEndDate`, which does test the local name.
+ *    `GenericMap.nextDateOfType`, which does test the local name.
  *
  *    The missing test does more than end the span. `asynIndex` iterates over every entry,
  *    including the `<style>`, and reads
@@ -34,28 +34,30 @@
  * need note data, which this dimension does not have — the enumerated non-goals.
  */
 import { withNext } from '../prelude/index.js';
-import type { Element } from '../xml/XomTypes.js';
-import { readAttributeValue } from '../expression/attributes.js';
+import { parsedNumber } from '../fields/read.js';
+import { localNameOf } from '../mpm/record/view.js';
 import { bottom, valued, type Valued } from './values.js';
 import { ASYNCHRONY_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
-import type { OrderedMapView } from './document.js';
+import type { OrderedMapView } from './mapView.js';
+import { coveringSegmentAt } from './segments.js';
 
 /** One constant-offset span. `offset` is `⊥` where the renderer would emit NaN. */
-export interface AsynchronySegment {
+interface AsynchronySegment {
   readonly startTicks: number;
   readonly endTicks: number;
   /** Milliseconds. `⊥` for a `<asynchrony>` with no usable `@milliseconds.offset`. */
   readonly offset: Valued<number>;
 }
 
-export interface AsynchronyCurveNote {
+interface AsynchronyCurveNote {
   readonly kind: 'renderer-error';
   readonly dateTicks: number;
   readonly detail: string;
 }
 
 export interface AsynchronyCurve {
+  /** Ascending by `startTicks` and non-overlapping. */
   readonly segments: readonly AsynchronySegment[];
   readonly breakpointsTicks: readonly number[];
   readonly notes: readonly AsynchronyCurveNote[];
@@ -85,7 +87,7 @@ export function readAsynchronySegments(
   // at each of the three places the span walk reads a date.
   const entries = view.entries
     .map((entry, index) => ({
-      element: entry.element,
+      instruction: entry.instruction,
       ticks: entry.date * (view.entryResolutions?.[index]?.scaleFactor ?? scaleFactor),
       date: entry.date,
     }))
@@ -100,7 +102,7 @@ export function readAsynchronySegments(
   // runs to the end of time.
   for (const [entry, next] of withNext(entries)) {
     const endTicks = next?.ticks ?? Number.POSITIVE_INFINITY;
-    const element: Element = entry.element;
+    const instruction = entry.instruction;
     const startTicks = entry.ticks;
 
     breakpoints.add(startTicks);
@@ -108,9 +110,8 @@ export function readAsynchronySegments(
     // A non-<asynchrony> entry (a <style>, say) is read for an offset it does not have, so the
     // renderer NaN-poisons its whole span — the missing-@milliseconds.offset condition reached
     // through a different element.
-    const isAsynchrony = element.getLocalName() === 'asynchrony';
-    const raw = isAsynchrony ? readAttributeValue(element, 'milliseconds.offset') : null;
-    const parsed = raw === null ? NaN : parseFloat(raw);
+    const isAsynchrony = instruction.kind === 'asynchrony';
+    const parsed = (isAsynchrony ? parsedNumber(instruction.millisecondsOffset) : null) ?? NaN;
 
     if (!Number.isFinite(parsed)) {
       segments.push({ startTicks, endTicks, offset: bottom('renderer-error') });
@@ -120,7 +121,7 @@ export function readAsynchronySegments(
         detail: isAsynchrony
           ? 'no usable @milliseconds.offset: the renderer computes NaN and every note in the ' +
             'span vanishes from the MIDI export, so the span is ⊥ rather than 0'
-          : `<${element.getLocalName()}> in an asynchronyMap: the map reads an offset off it ` +
+          : `<${localNameOf(instruction)}> in an asynchronyMap: the map reads an offset off it ` +
             'with no local-name test, gets NaN, and every note in the span vanishes from the ' +
             'MIDI export — the NaN condition through a foreign element',
       });
@@ -138,15 +139,11 @@ export function readAsynchronySegments(
 }
 
 /**
- * The offset in force at `ticks`, right-continuous.
+ * The offset in force at `ticks`, right-continuous. O(log n).
  *
  * Outside every segment the answer is a *value* of 0, not `⊥`: no asynchrony in force is a
  * perfectly well-defined performance, while a broken instruction is not.
  */
 export function offsetAt(curve: AsynchronyCurve, ticks: number): Valued<number> {
-  for (const segment of curve.segments) {
-    if (ticks < segment.startTicks) break;
-    if (ticks < segment.endTicks) return segment.offset;
-  }
-  return valued(0);
+  return coveringSegmentAt(curve.segments, ticks)?.offset ?? valued(0);
 }

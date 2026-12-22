@@ -47,7 +47,7 @@ import { COMPARISON_DIMENSIONS } from './registry.js';
 /** the ceiling on `scape.bins`: `256` bins is `32 896` cells, which a report can carry. */
 export const SCAPE_MAX_BINS = 256;
 
-export interface Scape {
+interface Scape {
   readonly bins: number;
   /** `B(B+1)/2` values in JND·quarters, laid out as the module doc describes. */
   readonly cells: readonly number[];

@@ -1,21 +1,22 @@
 /**
- * The facade produces exactly what the class API produces — and, because the facade serializes
- * and re-parses between stages while the class API does not, this is at the same time
- * ARCHITECTURE.md the required RULE F2 round-trip gate: `convert → serialize → re-parse →
+ * The facade produces exactly what the interior produces — the converter's MSM record, written
+ * by `writeMsm`, and the record path of `tests/support/perform.ts` — and, because the facade
+ * serializes and re-parses between stages while the converter does not, this is at the same time
+ * the round-trip gate ARCHITECTURE.md RULE F2 requires: `convert → serialize → re-parse →
  * perform` must be byte-identical to `convert → perform`.
  *
- * This is not a Java-equivalence test — `tests/integration/**` owns that, still through the
- * class API — and it deliberately compares against the classic path rather than the fixtures,
- * so it stays a facade gate and cannot be satisfied by weakening ground truth.
+ * This is not a Java-equivalence test — `tests/integration/**` owns that — and it deliberately
+ * compares against the interior rather than the fixtures, so it stays a facade gate and cannot
+ * be satisfied by weakening ground truth.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Mpm } from '../../src/mpm/Mpm.js';
 import { Mei } from '../../src/mei/Mei.js';
-import { Mei2MsmConverter } from '../../src/mei/Mei2MsmConverter.js';
-import { Msm } from '../../src/msm/Msm.js';
+import { convertMei } from '../../src/mei/Mei2MsmConverter.js';
+import { exportMidi } from '../../src/msm/midi.js';
+import { writeMsm, type MsmRead } from '../../src/msm/record/xml.js';
 import {
   convertMeiToMsm,
   performMsm,
@@ -25,6 +26,10 @@ import {
 
 import { elementAt } from '../../src/prelude/index.js';
 import type { MovementDocuments } from '../../src/api/index.js';
+import { msmReadOf, performedMidi, performedText } from '../support/perform.js';
+
+/** The text of a converted MSM, as `writeMsm` writes it. */
+const textOf = ({ record, layout }: MsmRead): string => writeMsm(record, layout);
 
 /** Movement `index` of a conversion, checked — as `pipeline.test.ts` reads it. */
 const movementAt = (movements: readonly MovementDocuments[], index = 0): MovementDocuments =>
@@ -98,33 +103,32 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
       // --- classic: objects all the way through, no serialization in between
       const mei = Mei.fromXml(meiText);
       mei.setFile(`${fixture}.mei`);
-      const converted = new Mei2MsmConverter(720, true, false, true).convert(mei);
-      const classicMsm = elementAt(converted, 0, 'the classic converter’s MSMs');
+      const converted = convertMei(mei);
+      const classicText = textOf(elementAt(converted, 0, 'the classic converter’s MSMs').msm);
       // The performance is the Java reference's own: the converter derives none (PARITY.md §9).
-      const classicMpm = new Mpm(readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8'));
-      const classicPerformance = elementAt(
-        classicMpm.getAllPerformances(),
-        0,
-        'the reference MPM’s performances',
-      );
+      const mpmText = readFileSync(join(REF_DIR, `${fixture}.mpm`), 'utf-8');
 
       // --- facade: XML text at every boundary
       const movements = convertMeiToMsm(meiText, { sourceName: `${fixture}.mei` });
 
       expect(movements).toHaveLength(converted.length);
       const first = movementAt(movements);
-      expect(canonicalise(first.msm)).toBe(canonicalise(classicMsm.getRootElement()!.toXML()));
-      expect(movements.map((m) => m.title)).toEqual(converted.map((m) => m.getTitle()));
+      expect(canonicalise(first.msm)).toBe(canonicalise(classicText));
+      expect(movements.map((m) => m.title)).toEqual(converted.map((m) => m.title));
 
-      const mpmText = classicMpm.getRootElement()!.toXML();
       expect(canonicalise(performMsm({ msm: first.msm, mpm: mpmText }))).toBe(
-        canonicalise(classicPerformance.perform(classicMsm).getRootElement()!.toXML()),
+        canonicalise(performedText(classicText, mpmText)),
       );
       expect(hex(renderExpressiveMidi({ msm: first.msm, mpm: mpmText }))).toBe(
-        hex(classicMsm.exportExpressiveMidi(classicPerformance, true)!.exportMidi()),
+        hex(performedMidi(classicText, mpmText).exportMidi()),
       );
       expect(hex(renderMidi({ msm: first.msm }))).toBe(
-        hex(classicMsm.exportMidi(120, true)!.exportMidi()),
+        hex(
+          exportMidi(msmReadOf(classicText).record, {
+            bpm: 120,
+            generateProgramChanges: true,
+          }).exportMidi(),
+        ),
       );
     });
   }
@@ -155,10 +159,10 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
 
   it('reproduces the file-less converter branch when sourceName is omitted', () => {
     const meiText = readFileSync(join(MEI_DIR, 'dynamics.mei'), 'utf-8');
-    const classic = new Mei2MsmConverter(720, true, false, true).convert(Mei.fromXml(meiText));
+    const classic = convertMei(Mei.fromXml(meiText)).map(({ msm }) => textOf(msm));
 
     expect(canonicalise(movementAt(convertMeiToMsm(meiText)).msm)).toBe(
-      canonicalise(elementAt(classic, 0, 'the classic converter’s MSMs').getRootElement()!.toXML()),
+      canonicalise(elementAt(classic, 0, 'the classic converter’s MSMs')),
     );
   });
 
@@ -176,7 +180,10 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
     ] as [Parameters<typeof convertMeiToMsm>[1], [number, boolean, boolean, boolean]][]) {
       const mei = Mei.fromXml(meiText);
       mei.setFile('repeats_endings.mei');
-      const classic = new Mei2MsmConverter(...args).convert(mei);
+      const [ppq, dontUseChannel10, ignoreExpansions, cleanup] = args;
+      const classic = convertMei(mei, { ppq, dontUseChannel10, ignoreExpansions, cleanup }).map(
+        ({ msm }) => textOf(msm),
+      );
 
       expect(
         canonicalise(
@@ -184,11 +191,7 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
             .msm,
         ),
         `option ${JSON.stringify(options)}`,
-      ).toBe(
-        canonicalise(
-          elementAt(classic, 0, 'the classic converter’s MSMs').getRootElement()!.toXML(),
-        ),
-      );
+      ).toBe(canonicalise(elementAt(classic, 0, 'the classic converter’s MSMs')));
     }
   });
 
@@ -199,14 +202,7 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
       const msmText = readFileSync(join(MAPS_DIR, `${fixture}.msm`), 'utf-8');
       const mpmText = readFileSync(join(MAPS_DIR, `${fixture}.mpm`), 'utf-8');
 
-      const classic = elementAt(
-        new Mpm(mpmText).getAllPerformances(),
-        0,
-        'the classic MPM’s performances',
-      )
-        .perform(new Msm(msmText))
-        .getRootElement()!
-        .toXML();
+      const classic = performedText(msmText, mpmText);
       const facade = performMsm({ msm: msmText, mpm: mpmText });
 
       // The charter forbids byte comparison of imprecision output; it is random per run.
@@ -214,11 +210,7 @@ describe('facade == classic class API (RULE F2 round trip)', () => {
       else {
         expect(canonicalise(facade)).toBe(canonicalise(classic));
         expect(hex(renderExpressiveMidi({ msm: msmText, mpm: mpmText }))).toBe(
-          hex(
-            new Msm(msmText)
-              .exportExpressiveMidi(new Mpm(mpmText).getAllPerformances()[0], true)!
-              .exportMidi(),
-          ),
+          hex(performedMidi(msmText, mpmText).exportMidi()),
         );
       }
     });

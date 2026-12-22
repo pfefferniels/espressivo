@@ -233,7 +233,7 @@ export function applyInvariance(
  * and the window it is derived over is piece-derived or corpus-shared.
  * Neither is this type's to enforce; the facade stamps them.
  */
-export interface CurveCanonicalization {
+interface CurveCanonicalization {
   /** Subtracted first, in T-space units. */
   readonly shift: number;
   /** Applied after the shift; dimensionless. */
@@ -241,7 +241,7 @@ export interface CurveCanonicalization {
 }
 
 /** `'none'`: the transform that changes nothing. */
-export const IDENTITY_CANONICALIZATION: CurveCanonicalization = { shift: 0, scale: 1 };
+const IDENTITY_CANONICALIZATION: CurveCanonicalization = { shift: 0, scale: 1 };
 
 /** One canonicalization per document — what a distance module needs to see both sides. */
 export interface CanonicalPair {

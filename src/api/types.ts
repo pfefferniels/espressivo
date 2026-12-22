@@ -1,5 +1,5 @@
 /**
- * The facade's data types (ARCHITECTURE.md §2.2).
+ * The facade's data types (ARCHITECTURE.md RULE F1, RULE N4).
  *
  * **Everything here is plain data (RULE F1).** The permitted types are `string`, `number`,
  * `boolean`, `null`, `Uint8Array`, plain object literals and arrays of those — so every value
@@ -23,6 +23,8 @@ import type { Midi7Bit, Milliseconds, Ticks } from '../units.js';
 import type { CenterOverrides, ExaggerationScope, VelocityRange } from '../expression/options.js';
 import type { ExaggerationFactors, ExpressionDimension } from '../expression/registry.js';
 import type { ExaggerationReport } from '../expression/report.js';
+import type { MpmRead } from '../mpm/record/xml.js';
+import type { MsmRecord } from '../msm/record/document.js';
 
 /**
  * The expression engine's vocabulary, re-exported unchanged (RULE F1).
@@ -187,6 +189,18 @@ export interface MidiOptions {
   readonly generateProgramChanges?: boolean;
 }
 
+/** The options {@link ExaggerateOptions} and {@link ExaggerateRecordOptions} share: all but the score. */
+export type ExaggerateOptionsBase = Omit<ExaggerateOptions, 'msm'>;
+
+/**
+ * The option bag for {@link module:api/expression.exaggerateMpmRecord}: those of
+ * {@link ExaggerateOptions}, the score given as its record.
+ */
+export interface ExaggerateRecordOptions extends ExaggerateOptionsBase {
+  /** A score, read only to fill in the report's estimates, as {@link ExaggerateOptions.msm}. */
+  readonly msm?: MsmRecord;
+}
+
 /** The option bag for {@link module:api/expression.exaggerateMpm}. */
 export interface ExaggerateOptions {
   /**
@@ -225,7 +239,10 @@ export interface ExaggerateOptions {
   readonly center?: CenterOverrides;
   /** the musical bound on dynamics *level* attributes. Default `{min: 1, max: 127}`. */
   readonly velocityRange?: VelocityRange;
-  /** the IEEE saturation guard on the rubato window, in (0,1). Default `1e-6`. */
+  /**
+   * The IEEE saturation guard on the rubato window, in `[2⁻⁵⁰, 1)`. Default `1e-6`. Below `2⁻⁵⁰`
+   * the guarded window can round to a crossed pair, so such a value is refused.
+   */
   readonly minRubatoWindow?: number;
   /**
    * A score, read **only** to fill in the report's `estimates`.
@@ -246,6 +263,18 @@ export interface ExaggerationResult {
   readonly report: ExaggerationReport;
 }
 
+/**
+ * The transformed record with its layout, and what happened to it: the result of
+ * {@link module:api/expression.exaggerateMpmRecord}. The layout is the one given, which the
+ * transform leaves valid because it changes attribute values only, or, where the record held a
+ * node it added, the layout of the text it writes.
+ */
+export interface RecordExaggerationResult {
+  readonly mpm: MpmRead;
+  /** the contract: `report.totalWrites === 0` means this sample is a no-op. */
+  readonly report: ExaggerationReport;
+}
+
 /** The option bag for {@link module:api/expression.spotlightMpm}. */
 export interface SpotlightOptions {
   /**
@@ -257,6 +286,8 @@ export interface SpotlightOptions {
    * `asynchrony`, `movement`, and a `distribution.*` under a timing, dynamics or toneduration
    * imprecision map). Anything else — a `<style>` switch, a def, a score id, a distribution in
    * the inert tuning domain — is a {@link SelectionNotFoundError} naming every offender.
+   * With {@link SpotlightOptions.performance} given, an id is looked up only inside the
+   * selected performance, so an id from another performance is an offender too.
    */
   readonly ids: readonly string[];
   /**
@@ -301,6 +332,15 @@ export interface SpotlightResult {
   readonly spared: readonly ExpressionDimension[];
   /** One entry per distinct id, in first-mention order. */
   readonly resolvedIds: readonly SpotlightSelection[];
+}
+
+/**
+ * The spotlit record with its layout, as {@link RecordExaggerationResult} holds it, and the rest
+ * of a {@link SpotlightResult}:
+ * the result of {@link module:api/expression.spotlightMpmRecord}.
+ */
+export interface RecordSpotlightResult extends Omit<SpotlightResult, 'mpm'> {
+  readonly mpm: MpmRead;
 }
 
 export interface PerformedNote {

@@ -7,7 +7,8 @@
 > Back to the [README](../README.md).
 
 The port's correctness criterion is not "passes its tests", it is **"produces what meico
-produces"** — over the part of meico espressivo ports. One large piece is deliberately not
+produces"** — over the part of meico espressivo ports: the same XML by value and the same MIDI
+bytes. One large piece is deliberately not
 ported: the converter derives no MPM from an MEI, because a performance comes from outside
 ([PARITY.md §9](../PARITY.md)). So the claim is now two claims, gated separately:
 
@@ -28,14 +29,14 @@ Both are enforced mechanically:
   rubato, asynchrony, metrical accentuation, movement, imprecision and a combined case. These
   files are **immutable** — regenerating them is a governed act with its own provenance record.
 - **Six equivalence suites** compare against them: MEI ⇒ MSM cross-validation, full XML
-  equivalence of the augmented MSM, performance equivalence, per-map equivalence, MIDI **byte**
+  equivalence of the augmented MSM, performance equivalence, per-map equivalence, MIDI
   equivalence event by event, and the MIDI export pipeline. They auto-discover every fixture, so
-  a missing reference is a **failure, not a skip**. `cross-validation` canonicalizes generated
-  `meico_<uuid>` identifiers by first-occurrence order — which keeps `goto` → `marker` wiring
-  verifiable rather than deleting it; the render suites need no such step, both sides now
-  carrying the reference's ids.
-- **6197 tests across 145 files**, run as a gate (`npm run verify` = clean build + typecheck of the
-  test sources + the full suite) before every single commit.
+  a missing reference is a **failure, not a skip**. `cross-validation` and `full-xml-equivalence`
+  canonicalize generated `meico_<uuid>` identifiers by first-occurrence order — which keeps
+  `goto` → `marker` wiring verifiable rather than deleting it.
+- **The full suite**, run as a gate (`npm run verify` = clean build, typecheck of the test
+  sources, the strict and lint ratchets, the format check and the full suite) before every single
+  commit.
 - **Byte probes for every refactor.** Beyond the suite, each structural change was proven with a
   pipeline probe: all fixtures pushed through MSM, MPM, augmented MSM, raw MIDI and expressive
   MIDI on both the old and the new tree, hashed, and compared — plus emitted-JavaScript diffs to
@@ -48,7 +49,7 @@ Both are enforced mechanically:
 
 ## Running the gate
 
-The whole byte surface is four suites, and they run in **about 2.5 seconds**:
+The gate is four suites, and they run in **about 2.5 seconds**:
 
 ```sh
 npm run gate
@@ -56,52 +57,43 @@ npm run gate
 
 That is `cross-validation` (MEI ⇒ MSM), `full-xml-equivalence` (the augmented MSM),
 `midi-byte-equivalence` (event by event, `tickTolerance = 0`) and `all-maps-equivalence` (the 40
-programmatic per-map fixtures) — 105 tests covering MSM text, augmented MSM, raw MIDI and
-expressive MIDI, from both MEI input and programmatic MSM+MPM input. Their comparison strengths
-differ and the difference matters: **`cross-validation` is the only strict string-equality
-suite**, so it is the one that catches numeric formatting; the others compare per-attribute
-with a tolerance, or event by event.
-
-**Attribute order and extra attributes are checked on all four** as of 2026-08-20. They were
-not before: `full-xml-equivalence` and `all-maps-equivalence` loaded each side's attributes
-into a `Map` keyed on name and iterated the reference's, so reversing the attribute order on
-every `<note>` of a reference file left both green, and so did adding an attribute Java does
-not have — `full-xml-equivalence` had an extra-attribute loop with an empty body. Closing it
-cost nothing: 24 fixtures, 0 mismatches. It matters because on this corpus **attribute order
-encodes which render passes touched a note** — `RubatoMap` adds `date.end.perf` before tempo
-runs, so a note under a rubato instruction carries it earlier in the list than one that is
-not, and seven distinct note attribute orders appear across the rendered corpus.
+programmatic per-map fixtures), covering MSM text, augmented MSM, raw MIDI and
+expressive MIDI, from both MEI input and programmatic MSM+MPM input. The three XML suites compare
+by value, through one comparator (`tests/support/xmlByValue.ts`) that reports the first
+difference: its path, the attribute, and both values. Values are compared exactly: there is no
+numeric tolerance, and a missing or an extra attribute is a difference.
 
 Use it to iterate. It is not a substitute for `npm run verify` (clean build, typecheck of the
-test sources, all 6141 tests), which stays the gate before every commit — and note that
-`verify` does **not** run the formatter, so `npx prettier --check .` is a separate step.
+test sources, the strict and lint ratchets, `prettier --check` and the full suite), which stays
+the gate before every commit.
 
-There is deliberately no separate pipeline-probe script in the repo: the byte gate _is_ the
+There is deliberately no separate pipeline-probe script in the repo: the gate _is_ the
 suite, which is why the suites auto-discover their fixtures and treat a missing reference as a
 failure rather than a skip.
 
-## The one accepted difference in generated output
+## What "the same" means
 
-Java's `Double.toString` writes `720.0` where JavaScript's `String(number)` writes `720`, so
-every numeric attribute this port generates differs from the reference by a trailing `.0` —
-1488 occurrences across the corpus, mostly `@date`, `@midi.pitch`, `@duration`, `@octave` and
-`@accidentals`.
+XML is compared by value: the same element tree (names, namespaces, child order, text) and, on
+each element, the same set of attributes, each value equal as text or, where both sides read as
+numbers, as the same number. Two things a byte comparison would see are not part of it, by the
+repository owner's decision: a number's spelling (Java's `Double.toString` writes `720.0` and
+`1.0E-4`, JavaScript's `String` writes `720` and `0.0001`), and the order of an element's
+attributes. Both are artefacts of the Java implementation that no reader of an MSM or MPM can
+observe, and espressivo writes neither as meico does: its numbers are written as `String` writes
+them and its attributes in the order its own code adds them ([PARITY.md](../PARITY.md), "Numbers
+and attribute order are written as JavaScript writes them"). MIDI is compared exactly.
 
-**This is accepted, not outstanding.** The two spellings parse to the same double, nothing
-downstream distinguishes them, and the shorter one is better; reproducing Java's would mean a
-formatting layer over the whole output path. The equivalence suite normalises it, and that is
-the _only_ normaliser in `cross-validation` that forgives a real difference — the other two
-cover generated UUIDs and file paths, which are genuinely incomparable. Three further
-normalisers were deleted in August 2026 once it turned out they were hiding defects rather than
-forgiving differences: a repeated `xmlns`, a hardcoded `encoding="UTF-8"`, and a metadata
-comment that did not actually differ.
+Beyond that, the suites forgive two things, both genuinely incomparable: generated UUIDs,
+canonicalised by first occurrence, and, in `cross-validation`, file paths. The imprecision fixtures of
+`all-maps-equivalence` compare the attributes an imprecision map draws by presence alone, since
+Java and this port draw from different generators.
 
-So "produces what meico produces" means, precisely: **byte-identical apart from the trailing
-`.0` on whole numbers, generated identifiers, and file paths.**
+So "produces what meico produces" means, precisely: **the same XML by value and the same MIDI,
+apart from generated identifiers, file paths and random draws.**
 
 ## What this does not claim
 
-Imprecision output is nondeterministic by design and is never byte-compared (see
+Imprecision output is nondeterministic by design and its draws are never compared (see
 [PARITY.md §4](../PARITY.md)); a short list of behaviours on malformed or unreachable input still
 differs from the reference — those are enumerated in [PARITY.md §2](../PARITY.md) rather than
 fixed; and the four features listed in the README as additions are outside the claim entirely,
@@ -119,7 +111,7 @@ removed that; §9.4 records the loss.
 ## Where this deliberately differs from Java
 
 The reference is the specification, so its bugs are reproduced rather than corrected. The
-exception is an **obvious** bug, which is fixed provided the fix is proven not to move the bytes of
+exception is an **obvious** bug, which is fixed provided the fix is proven not to move the output of
 any reference fixture:
 
 1. **The articulation hang is fixed.** `ArticulationData.articulateNote`'s
@@ -129,9 +121,9 @@ any reference fixture:
    were regenerated from it.
 3. **`Msm.getMinimalPPQ` was repaired toward Java**, which uses integer division where the port
    had used float division.
-4. **Both spellings of the two `Mpm.isInNamespace` typos are accepted** — the corrections as well
-   as Java's `'accentuation '` and `'dynamcisGradient'`, so the vocabulary is a superset of the
-   reference's.
+4. **Both spellings of the two `Mpm.isInNamespace` typos are accepted** by `isMpmElementName` —
+   the corrections as well as Java's `'accentuation '` and `'dynamcisGradient'`, so the
+   vocabulary is a superset of the reference's.
 5. **Malformed numeric attributes skip the def** instead of yielding one whose value is `NaN`,
    matching what `Double.parseDouble` plus Java's factory `catch` already did.
 6. **A movement that cannot inherit a position is skipped**, where Java throws a
@@ -141,8 +133,9 @@ any reference fixture:
 8. **The default namespace is declared once, not on every element.** `Element.toXML` emitted
    `xmlns` for every namespaced element where Java emits it only where the namespace changes,
    inflating a 2185-byte MPM to 3527. The equivalence suite had a normaliser that hid it, so
-   this fix also **deleted the normaliser** — the suite now compares raw bytes on that
-   question, and reinstating the defect turns 80 tests red.
+   this fix also **deleted the normaliser**. A namespace declaration is not part of XML by value,
+   so `tests/integration/xml-round-trip.test.ts`, which counts declarations in the serialized
+   text, is the suite that goes red when the defect is reinstated.
 
 9. **`AccentuationPatternDef.getAccentuationAt` ramps each segment to the next accentuation**,
    where a guard that can never hold (`i > size - 1`) made every segment ramp to the end of the

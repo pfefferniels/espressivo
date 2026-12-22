@@ -29,6 +29,24 @@ const brought = spotlightMpm(mpmText, { ids: ['t2', 'dyn4'], attenuation: 0.25 }
 // brought.spared === ['tempo', 'tempoShape', 'dynamics', 'dynamicsShape']
 ```
 
+A caller that holds the record, `readMpm`'s record and layout, calls `exaggerateMpmRecord` and
+`spotlightMpmRecord` instead: the same options, checks and errors, and the transformed record with
+its layout, which `writeMpm` writes as the text form's output byte for byte. A chain of steps then
+reads once and writes once rather than at every step. A step on a record holding nodes added since
+it was read, by `insertDef` or `insertInstruction`, reads that record again from its text first,
+because the transform addresses every node by its ref. The score for the report's estimates is
+then an MSM record.
+
+```ts
+import { exaggerateMpmRecord, readMpm, spotlightMpmRecord, writeMpm } from 'espressivo';
+
+const read = readMpm(mpmText);
+if (!read.ok) throw new Error(read.error.message);
+const spotlit = spotlightMpmRecord(read.value, { ids: ['t2'], attenuation: 0.25 }).mpm;
+const { mpm: result } = exaggerateMpmRecord(spotlit, { factors: { tempo: 1.6 } });
+const text = writeMpm(result.record, result.layout);
+```
+
 ## Options
 
 The first field of each is **required**:
@@ -38,9 +56,11 @@ The first field of each is **required**:
   levels around a performance-wide centre so a piecewise-constant map grows section contrast;
   `'gesture'` scales each transition pair around its own mean and leaves constants alone),
   `center`, `velocityRange` (default `{ min: 1, max: 127 }` — the floor is 1 because velocity 0 is
-  a note-off), `minRubatoWindow`, and `msm`, which fills in the report's estimates and reaches
-  nothing else.
-- **`SpotlightOptions`** — `ids` and `attenuation` (both required), plus `performance`. There is no
+  a note-off), `minRubatoWindow` (default `1e-6`, at least `2⁻⁵⁰`: below that the guarded rubato
+  window can round to a crossed pair), and `msm`, which fills in the report's estimates and
+  reaches nothing else.
+- **`SpotlightOptions`** — `ids` and `attenuation` (both required), plus `performance`. With
+  `performance` given, `ids` are looked up only inside the selected performance. There is no
   `scope`: spotlight is always `'gesture'`, because under `'global'` damping a background level
   pulls it _toward_ the centre and re-levels quiet material louder.
 
@@ -63,10 +83,11 @@ are generating training data:
   `@date` is ever written, no element and no attribute is added or removed. Only numeric attribute
   values change; the report says which dimensions were written and how many writes each made, and
   names every site it refused, clamped, skipped or found inert. Compare against
-  `canonicalMpm(input)` and not against your own bytes — parsing and re-serializing re-emits an
-  `xmlns` declaration on every namespaced element, which inflates a real 2444-byte fixture to 3972
-  bytes before the transform touches anything. That is why `canonicalMpm` is exported: it is the
-  baseline any byte comparison has to be made against, and the identity transform returns it
+  `canonicalMpm(input)` and not against your own bytes: the result is written from the document's
+  record, every value the record models in its canonical spelling (`String(n)`, so `bpm="120.0"`
+  comes back `bpm="120"`) and every attribute in its element's table order, so even an untouched
+  document differs from the text it was read from. That is why `canonicalMpm` is exported: it is
+  the baseline any byte comparison has to be made against, and the identity transform returns it
   exactly.
 - **Symbolic (R5b), qualified.** Performing the result against the same MSM yields the same notes —
   same **symbolic** dates, durations and pitches, and the same ids for the notes the score already
@@ -82,7 +103,10 @@ are generating training data:
 Every run returns a report beside the document: which dimensions were transformed, skipped or
 inert, which sites were clamped, the computed centers (pass one back to make composition exact),
 and per-document sampling bounds. `report.totalWrites === 0` is the exact test for "this sample is
-a no-op". The transform is deterministic — no RNG anywhere — and never writes a non-finite value.
+a no-op". A write is a change of value: a site the transform maps onto its own value counts no
+write, however the input spelled it, so `curvature="0.0"` at any factor and a level that is its
+own center are not writes, though the result spells them canonically as it does every value. The transform is deterministic — no RNG anywhere — and never writes a non-finite
+value.
 
 ## Cookbook: one slider of your own
 
@@ -129,9 +153,10 @@ A weight above 1 can drive a factor negative below `s = 1` — `weightedFactors(
 is about −0.05 — and `exaggerateMpm` rejects that, naming the dimension. Keeping the slider inside
 the admissible range is the caller's job.
 
-Rendering per tick: hold the parsed `Msm` and call `msmObj.exportExpressiveMidi(performance, ...)`
-instead of re-parsing through `renderExpressiveMidi` — ~1.2x here, since the MPM itself is fresh
-every tick either way.
+Rendering per tick: read the MSM once (`readMsm`) and, each tick, render the fresh MPM's
+performance with `perform` (`readMpm`, `renderedPerformancesOf`) and export it with
+`exportExpressiveMidi`, instead of re-parsing the MSM through `renderExpressiveMidi`; the MPM
+itself is fresh every tick either way.
 
 ## The full model
 

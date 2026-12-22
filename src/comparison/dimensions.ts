@@ -35,16 +35,13 @@ import { pairwise } from '../prelude/index.js';
 
 import { accentuationDistance, accentuationSampler } from './accentuationDistance.js';
 import {
-  readAccentuationSegments,
   rendererDefaultBeatGrid,
   type AccentuationCurve,
   type BeatGrid,
 } from './accentuationCurve.js';
 import { articulationDistance, defaultArticulationDistance } from './articulationDistance.js';
-import { readArticulationAtoms, type ArticulationAtoms } from './articulationAtoms.js';
-import { readDefaultArticulation, type DefaultArticulationCurve } from './articulationDefault.js';
 import { asynchronyDistance } from './asynchronyDistance.js';
-import { offsetAt, readAsynchronySegments, type AsynchronyCurve } from './asynchronyCurve.js';
+import { offsetAt, type AsynchronyCurve } from './asynchronyCurve.js';
 import {
   canonicalizationFor,
   curveMoments,
@@ -57,29 +54,37 @@ import {
   type InvarianceMode,
   type SampledCurve,
 } from './decomposition.js';
-import {
-  readScopeMapViews,
-  type ComparisonDocument,
-  type EntryResolution,
-  type OrderedMapView,
-} from './document.js';
+import type { ComparisonDocument } from './document.js';
+import type { EntryResolution, OrderedMapView } from './mapView.js';
 import { dynamicsDistance } from './dynamicsDistance.js';
 import { editScript, type EditScriptResult } from './editScript.js';
 import { affectedTicks, editInstructionsOf, editView, type EditInstruction } from './editState.js';
-import { readDynamicsSegments, volumeAt, type DynamicsCurve } from './dynamicsCurve.js';
+import { dynamicsBottomSpans, volumeAt, type DynamicsCurve } from './dynamicsCurve.js';
 import type { EventAtomMass } from './eventAlignment.js';
 import { imprecisionDistance, type ImprecisionDecomposition } from './imprecisionDistance.js';
-import {
-  readImprecisionSpans,
-  IMPRECISION_DOMAINS,
-  type ImprecisionDomain,
-  type ImprecisionReading,
-} from './imprecisionLaws.js';
+import type { ImprecisionDomain, ImprecisionReading } from './imprecisionLaws.js';
 import { ornamentationDistance } from './ornamentationDistance.js';
-import { readOrnamentAtoms, type OrnamentAtoms } from './ornamentAtoms.js';
+import type { OrnamentAtoms } from './ornamentAtoms.js';
 import { pedalDistance, pedalSampler } from './pedalDistance.js';
-import { DEFAULT_CONTROLLER, readMovementSegments, type PedalCurve } from './pedalCurve.js';
+import { DEFAULT_CONTROLLER, type PedalCurve } from './pedalCurve.js';
 import type { ComparisonScope } from './parts.js';
+import {
+  containerOf,
+  ornamentationScopeOf,
+  readAccentuation,
+  readArticulation,
+  readAsynchrony,
+  readDynamics,
+  readImprecision,
+  readOrnamentation,
+  readPedal,
+  readRubato,
+  readScope,
+  readTempo,
+  timeSignatureSourceOf,
+  type ArticulationReading,
+  type ScopeReading,
+} from './reading.js';
 import { CompensatedSum, gaussLegendre10 } from './quadrature.js';
 import {
   comparisonRowFor,
@@ -89,18 +94,14 @@ import {
   type ComparisonUnit,
   type JndOverrides,
 } from './registry.js';
-import {
-  displacementTicksAt,
-  readRubatoSegments,
-  rubatoBottomSpans,
-  type RubatoCurve,
-} from './rubatoCurve.js';
+import { displacementTicksAt, rubatoBottomSpans, type RubatoCurve } from './rubatoCurve.js';
 import { rubatoDistance } from './rubatoDistance.js';
-import { readTempoSegments, quarterBpmAt, type TempoCurve } from './tempoCurve.js';
+import { quarterBpmAt, type TempoCurve } from './tempoCurve.js';
+import type { TimeSignatureSource } from './report.js';
 import { tempoDistance } from './tempoDistance.js';
 import { isBottom } from './values.js';
 import { NonPositiveTempoError } from './errors.js';
-import type { ComparisonWindow } from './window.js';
+import { gridTicks, type ComparisonWindow } from './window.js';
 
 // ---------------------------------------------------------------------------
 // The uniform shape
@@ -125,7 +126,7 @@ export interface RawNote {
  * dimension with no pointwise density; `ComparisonReport.cellQuantizedDimensions` names one when
  * it appears, and is empty on every document the engine can produce today.
  */
-export interface EvaluationCell {
+interface EvaluationCell {
   readonly startQuarters: number;
   readonly endQuarters: number;
   readonly mass: number;
@@ -176,7 +177,7 @@ export interface DimensionEvaluation {
 }
 
 /** the four fields plus the signed level and the closing check (the `Decomposition`). */
-export interface EvaluationDecomposition {
+interface EvaluationDecomposition {
   readonly level: number;
   readonly levelSigned: number;
   readonly gain: number;
@@ -204,14 +205,29 @@ export interface ScopeSide {
   readonly scope: ComparisonScope;
 }
 
-/** The map view of one container in one scope, or null where the scope has none. */
-function viewOf(side: ScopeSide, container: string) {
-  return readScopeMapViews(side.scope).get(container) ?? null;
+/**
+ * A scope side with its reading at the pair's tick scale — what {@link evaluateDimension}
+ * compares. The reading must be `side.scope`'s, read at `side.document.scaleFactor` with the
+ * time-signature source of the settings it is evaluated under; the driver checks both.
+ */
+export interface ReadScopeSide extends ScopeSide {
+  readonly reading: ScopeReading;
 }
 
-/** Whether the resolved map came from the PART's own environment — `OrnamentationMap`'s branch. */
-function mapIsPartLocal(side: ScopeSide, container: string): boolean {
-  return side.scope.scope === 'part' && side.scope.environment.maps.has(container);
+/**
+ * `side` with its scope read where it stands: at its document's scale factor, the accentuation
+ * curve stamped with `timeSignatureSource`. O(the scope's entries), {@link readScope}'s cost.
+ */
+export function readScopeSide(
+  side: ScopeSide,
+  timeSignatureSource: TimeSignatureSource,
+): ReadScopeSide {
+  return { ...side, reading: readScope(side.scope, resolutionOf(side), timeSignatureSource) };
+}
+
+/** The map view of one container in one scope, or null where the scope has none. */
+function viewOf(side: ScopeSide, container: string): OrderedMapView | null {
+  return side.scope.views.get(container) ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -242,18 +258,6 @@ function coveredLength(
   return total;
 }
 
-/** One document's own breakpoints inside the window — the grid its moments are taken on. */
-function documentGrid(
-  breakpointsTicks: readonly number[],
-  startTicks: number,
-  endTicks: number,
-): readonly number[] {
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of breakpointsTicks)
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-  return [...points].sort((x, y) => x - y);
-}
-
 /** `∫ g dt / L` over a grid, in the grid's own abscissa. */
 function meanOverGrid(g: SampledCurve, grid: readonly number[]): number | null {
   const length = isNonEmpty(grid) ? last(grid) - head(grid) : 0;
@@ -276,15 +280,19 @@ interface CurvePlan<C> {
   readonly container: string;
   readonly jndKey: ComparisonJndKey;
   /**
-   * Read a VIEW rather than a side, so the edit states go through the same reader. `resolution`
-   * is the fallback for a view whose entries carry none — every ordinary single-document view; a
-   * mixed edit view carries one per entry and never consults it (`document.ts`'s `resolutionAt`).
+   * Read a VIEW rather than a side, so the edit states go through the reader `reading.ts` reads
+   * a scope with. `resolution` is the fallback for a view whose entries carry none — every
+   * ordinary single-document view; a mixed edit view carries one per entry and never consults it
+   * (`mapView.ts`'s `resolutionAt`).
    */
-  readonly readView: (
-    view: OrderedMapView | null,
-    resolution: EntryResolution,
-    role: 'a' | 'b',
-  ) => C;
+  readonly read: (view: OrderedMapView | null, resolution: EntryResolution) => C;
+  /** This dimension's curve in a scope reading — what {@link read} returns for the scope's map. */
+  readonly select: (reading: ScopeReading) => C;
+  /**
+   * The domain check a curve must pass before it is compared, throwing a typed error naming
+   * `role`; absent where the reader's own notes are the whole check.
+   */
+  readonly validate?: (curve: C, role: 'a' | 'b') => void;
   readonly breakpoints: (curve: C) => readonly number[];
   /**
    * The T-space curve, or null where the window carries a `⊥` span — the design takes moments and
@@ -328,23 +336,25 @@ function resolutionOf(side: ScopeSide): EntryResolution {
   };
 }
 
-/** One side's curve: its own map, read through its own resolution. */
-function readCurve<C>(plan: CurvePlan<C>, side: ScopeSide): C {
-  return plan.readView(viewOf(side, plan.container), resolutionOf(side), side.role);
+/** One side's curve, taken from its reading and checked. */
+function curveOf<C>(plan: CurvePlan<C>, side: ReadScopeSide): C {
+  const curve = plan.select(side.reading);
+  plan.validate?.(curve, side.role);
+  return curve;
 }
 
 function evaluateCurve<C>(
   plan: CurvePlan<C>,
-  a: ScopeSide,
-  b: ScopeSide,
+  a: ReadScopeSide,
+  b: ReadScopeSide,
   settings: DimensionSettings,
 ): DimensionEvaluation {
   const ticksPerQuarter = settings.ticksPerQuarter;
   const startTicks = settings.window.startQuarters * ticksPerQuarter;
   const endTicks = settings.window.endQuarters * ticksPerQuarter;
 
-  const curveA = readCurve(plan, a);
-  const curveB = readCurve(plan, b);
+  const curveA = curveOf(plan, a);
+  const curveB = curveOf(plan, b);
   const row = comparisonRowWith(plan.jndKey, settings.jnd);
 
   // Moments are taken on each document's OWN breakpoints, which is what makes the
@@ -352,8 +362,8 @@ function evaluateCurve<C>(
   // quadrature exactness (the transform is per DOCUMENT and never pair-dependent).
   const samplerA = plan.sampler(curveA, startTicks, endTicks);
   const samplerB = plan.sampler(curveB, startTicks, endTicks);
-  const gridA = documentGrid(plan.breakpoints(curveA), startTicks, endTicks);
-  const gridB = documentGrid(plan.breakpoints(curveB), startTicks, endTicks);
+  const gridA = gridTicks([plan.breakpoints(curveA)], startTicks, endTicks);
+  const gridB = gridTicks([plan.breakpoints(curveB)], startTicks, endTicks);
   const momentsA = samplerA === null ? null : curveMoments(samplerA, gridA);
   const momentsB = samplerB === null ? null : curveMoments(samplerB, gridB);
 
@@ -396,8 +406,8 @@ function evaluateCurve<C>(
   const canonicalB =
     samplerB === null ? null : (ticks: number) => canonicalApply(canonical.b, samplerB(ticks));
 
-  const pairGrid = documentGrid(
-    [...plan.breakpoints(curveA), ...plan.breakpoints(curveB)],
+  const pairGrid = gridTicks(
+    [plan.breakpoints(curveA), plan.breakpoints(curveB)],
     startTicks,
     endTicks,
   );
@@ -507,10 +517,18 @@ function noteFrom(
 // The eleven
 // ---------------------------------------------------------------------------
 
+/**
+ * `dimension` compared over one scope pair: `d_k`, its cells or atoms, and its companions.
+ *
+ * Precondition: each side's reading is its scope's at its document's scale factor, with the
+ * time-signature source of `settings.beatGrid` ({@link ReadScopeSide}). Throws
+ * `NonPositiveTempoError` naming the side whose tempo reading resolves a `qbpm ≤ 0`, `a` first.
+ * Reads no map: every curve comes from the readings.
+ */
 export function evaluateDimension(
   dimension: ComparisonDimension,
-  a: ScopeSide,
-  b: ScopeSide,
+  a: ReadScopeSide,
+  b: ReadScopeSide,
   settings: DimensionSettings,
 ): DimensionEvaluation {
   switch (dimension) {
@@ -583,7 +601,7 @@ export function editScriptForDimension(
 }
 
 /** Knobs the edit path takes; the default is the shipped behaviour in every case. */
-export interface EditScriptOptions {
+interface EditScriptOptions {
   /**
    * Integrate each transition over the interval it can change rather than over the window.
    *
@@ -652,9 +670,6 @@ function stateEditScript<S>(
 ): DimensionEditScript {
   const viewA = viewOf(a, plan.container);
   const viewB = viewOf(b, plan.container);
-  // The view's `element` is its map, which no reader consults; either document's will do, and a
-  // state with no instruction at all reads as the absent map it performs like.
-  const fallback = viewA?.element ?? viewB?.element ?? null;
 
   const ticksPerQuarter = settings.ticksPerQuarter;
   const normWindow = (
@@ -678,7 +693,7 @@ function stateEditScript<S>(
   const instructionsB = editInstructionsOf('b', viewB, resolutionOf(b));
   const represent = (state: readonly EditInstruction[]): S =>
     plan.represent(
-      editView(plan.container, state, fallback),
+      editView(plan.container, state),
       state.some((instruction) => instruction.side === 'a'),
     );
   const localizable =
@@ -710,7 +725,11 @@ function curveEditScript<C>(
     {
       dimension: plan.dimension,
       container: plan.container,
-      represent: (view) => plan.readView(view, resolutionOf(a), 'a'),
+      represent: (view) => {
+        const curve = plan.read(view, resolutionOf(a));
+        plan.validate?.(curve, 'a');
+        return curve;
+      },
       norm: (x, y, window) => plan.distance(x, y, jnd, IDENTITY_CANONICAL_PAIR, window).distance,
       localize: () => plan.dimension !== 'pedal',
     },
@@ -732,25 +751,12 @@ function curveEditScript<C>(
 function articulationEditPlan(
   a: ScopeSide,
   settings: DimensionSettings,
-): EditPlan<{ readonly atoms: ArticulationAtoms; readonly steps: DefaultArticulationCurve }> {
+): EditPlan<ArticulationReading> {
   const resolution = resolutionOf(a);
   return {
     dimension: 'articulation',
-    container: ARTICULATION_MAP,
-    represent: (view) => ({
-      atoms: readArticulationAtoms(
-        view,
-        resolution.scaleFactor,
-        resolution.environment,
-        resolution.globalEnvironment,
-      ),
-      steps: readDefaultArticulation(
-        view,
-        resolution.scaleFactor,
-        resolution.environment,
-        resolution.globalEnvironment,
-      ),
-    }),
+    container: containerOf('articulation'),
+    represent: (view) => readArticulation(view, resolution),
     norm: (x, y, window) =>
       articulationDistance(
         x.atoms,
@@ -774,7 +780,7 @@ function articulationEditPlan(
 /**
  * the atoms, with the map SCOPE decided so that both endpoints stay exact.
  *
- * `OrnamentationMap.apply` branches on whether a local header exists (the defect 8: in a
+ * `readOrnamentationInstructions` branches on whether its map is a part's (the defect 8: in a
  * global map every `<style>` after the first successful one is ignored outright), so the scope is
  * a property of the MAP rather than of an entry — and a state holding instructions from both
  * documents has no single one. A state carrying any A instruction takes A's scope and one
@@ -787,19 +793,11 @@ function ornamentationEditPlan(
   settings: DimensionSettings,
 ): EditPlan<OrnamentAtoms> {
   const resolution = resolutionOf(a);
-  const scopeOf = (side: ScopeSide) =>
-    mapIsPartLocal(side, ORNAMENTATION_MAP) ? ('part' as const) : ('global' as const);
   return {
     dimension: 'ornamentation',
-    container: ORNAMENTATION_MAP,
+    container: containerOf('ornamentation'),
     represent: (view, containsA) =>
-      readOrnamentAtoms(
-        view,
-        resolution.scaleFactor,
-        resolution.environment,
-        resolution.globalEnvironment,
-        containsA ? scopeOf(a) : scopeOf(b),
-      ),
+      readOrnamentation(view, resolution, ornamentationScopeOf(containsA ? a.scope : b.scope)),
     norm: (x, y, window) =>
       ornamentationDistance(
         x,
@@ -822,38 +820,22 @@ function imprecisionEditPlan(
   const resolution = resolutionOf(a);
   return {
     dimension,
-    container: IMPRECISION_DOMAINS[dimension],
-    represent: (view) => readImprecisionSpans(view, dimension, resolution.scaleFactor),
+    container: containerOf(dimension),
+    represent: (view) => readImprecision(view, resolution, dimension),
     norm: (x, y, window) =>
       imprecisionDistance(x, y, window, settings.ticksPerQuarter, 'none', settings.jnd).distance,
     localize: () => true,
   };
 }
 
-const TEMPO_MAP = 'tempoMap';
-const DYNAMICS_MAP = 'dynamicsMap';
-const RUBATO_MAP = 'rubatoMap';
-const ASYNCHRONY_MAP = 'asynchronyMap';
-const ACCENTUATION_MAP = 'metricalAccentuationMap';
-const MOVEMENT_MAP = 'movementMap';
-const ARTICULATION_MAP = 'articulationMap';
-const ORNAMENTATION_MAP = 'ornamentationMap';
-
 function tempoPlan(settings: DimensionSettings): CurvePlan<TempoCurve> {
   return {
     dimension: 'tempo',
-    container: TEMPO_MAP,
+    container: containerOf('tempo'),
     jndKey: 'tempo/tempo@bpm',
-    readView: (view, resolution, role) => {
-      const curve = readTempoSegments(
-        view,
-        resolution.scaleFactor,
-        resolution.environment,
-        resolution.globalEnvironment,
-      );
-      requirePositiveTempo(curve, role);
-      return curve;
-    },
+    read: readTempo,
+    select: (reading) => reading.tempo,
+    validate: requirePositiveTempo,
     breakpoints: (curve) => curve.breakpointsTicks,
     sampler: (curve) => (ticks) => Math.log(quarterBpmAt(curve, ticks)),
     // tempo cannot reach `⊥` — an unresolvable level performs the renderer's own 100.0.
@@ -863,6 +845,15 @@ function tempoPlan(settings: DimensionSettings): CurvePlan<TempoCurve> {
     notes: (curve, role) =>
       curve.notes.map((note) => noteFrom('tempo', role, settings.ticksPerQuarter, note)),
   };
+}
+
+/**
+ * The tempo check {@link evaluateDimension} makes of `side` before it compares anything: throws
+ * `NonPositiveTempoError` naming `side.role` where the side's tempo reading resolves a
+ * `qbpm ≤ 0`. O(tempo segments).
+ */
+export function requirePositiveTempoOf(side: ReadScopeSide): void {
+  requirePositiveTempo(side.reading.tempo, side.role);
 }
 
 /**
@@ -883,18 +874,18 @@ function requirePositiveTempo(curve: TempoCurve, role: 'a' | 'b'): void {
 function dynamicsPlan(settings: DimensionSettings): CurvePlan<DynamicsCurve> {
   return {
     dimension: 'dynamics',
-    container: DYNAMICS_MAP,
+    container: containerOf('dynamics'),
     jndKey: 'dynamics/dynamics@volume',
-    readView: (view, resolution) =>
-      readDynamicsSegments(
-        view,
-        resolution.scaleFactor,
-        resolution.environment,
-        resolution.globalEnvironment,
-      ),
+    read: readDynamics,
+    select: (reading) => reading.dynamics,
     breakpoints: (curve) => curve.breakpointsTicks,
-    sampler: (curve) => (ticks) => Math.log(volumeAt(curve, ticks)),
-    bottomSpans: () => [],
+    sampler: (curve, startTicks, endTicks) =>
+      dynamicsBottomSpans(curve).some(
+        (span) => span.startTicks < endTicks && span.endTicks > startTicks,
+      )
+        ? null
+        : (ticks: number) => Math.log(volumeAt(curve, ticks)),
+    bottomSpans: (curve) => dynamicsBottomSpans(curve),
     distance: (curveA, curveB, jnd, canonical, window) =>
       dynamicsDistance(curveA, curveB, window, settings.ticksPerQuarter, jnd, canonical),
     notes: (curve, role) =>
@@ -905,15 +896,10 @@ function dynamicsPlan(settings: DimensionSettings): CurvePlan<DynamicsCurve> {
 function rubatoPlan(settings: DimensionSettings): CurvePlan<RubatoCurve> {
   return {
     dimension: 'rubato',
-    container: RUBATO_MAP,
+    container: containerOf('rubato'),
     jndKey: 'rubato/rubato@frameLength',
-    readView: (view, resolution) =>
-      readRubatoSegments(
-        view,
-        resolution.scaleFactor,
-        resolution.environment,
-        resolution.globalEnvironment,
-      ),
+    read: readRubato,
+    select: (reading) => reading.rubato,
     breakpoints: (curve) => curve.breakpointsTicks,
     sampler: (curve, startTicks, endTicks) =>
       rubatoBottomSpans(curve).some(
@@ -932,9 +918,10 @@ function rubatoPlan(settings: DimensionSettings): CurvePlan<RubatoCurve> {
 function asynchronyPlan(settings: DimensionSettings): CurvePlan<AsynchronyCurve> {
   return {
     dimension: 'asynchrony',
-    container: ASYNCHRONY_MAP,
+    container: containerOf('asynchrony'),
     jndKey: 'asynchrony/asynchrony@milliseconds.offset',
-    readView: (view, resolution) => readAsynchronySegments(view, resolution.scaleFactor),
+    read: readAsynchrony,
+    select: (reading) => reading.asynchrony,
     breakpoints: (curve) => curve.breakpointsTicks,
     sampler: (curve, startTicks, endTicks) => {
       const hasBottom = curve.segments.some(
@@ -959,18 +946,13 @@ function asynchronyPlan(settings: DimensionSettings): CurvePlan<AsynchronyCurve>
 
 function accentuationPlan(settings: DimensionSettings): CurvePlan<AccentuationCurve> {
   const grid = settings.beatGrid ?? rendererDefaultBeatGrid();
+  const source = timeSignatureSourceOf(settings.beatGrid);
   return {
     dimension: 'accentuation',
-    container: ACCENTUATION_MAP,
+    container: containerOf('accentuation'),
     jndKey: 'accentuation/accentuationPattern@scale',
-    readView: (view, resolution) =>
-      readAccentuationSegments(
-        view,
-        resolution.scaleFactor,
-        resolution.environment,
-        resolution.globalEnvironment,
-        grid,
-      ),
+    read: (view, resolution) => readAccentuation(view, resolution, source),
+    select: (reading) => reading.accentuation,
     breakpoints: (curve) => curve.breakpointsTicks,
     sampler: (curve) => accentuationSampler(curve, settings.window, settings.ticksPerQuarter, grid),
     bottomSpans: (curve) => curve.segments.filter((segment) => segment.pattern.kind === 'bottom'),
@@ -985,9 +967,10 @@ function accentuationPlan(settings: DimensionSettings): CurvePlan<AccentuationCu
 function pedalPlan(settings: DimensionSettings): CurvePlan<PedalCurve> {
   return {
     dimension: 'pedal',
-    container: MOVEMENT_MAP,
+    container: containerOf('pedal'),
     jndKey: 'pedal/movement@position',
-    readView: (view, resolution) => readMovementSegments(view, resolution.scaleFactor),
+    read: readPedal,
+    select: (reading) => reading.pedal,
     breakpoints: (curve) => curve.breakpointsTicks,
     sampler: (curve) => pedalSampler(curve, settings.window, settings.ticksPerQuarter),
     bottomSpans: (curve) => curve.segments.filter((segment) => segment.shape.kind === 'bottom'),
@@ -1105,26 +1088,12 @@ function eventEvaluation(
 }
 
 function evaluateArticulation(
-  a: ScopeSide,
-  b: ScopeSide,
+  a: ReadScopeSide,
+  b: ReadScopeSide,
   settings: DimensionSettings,
 ): DimensionEvaluation {
-  const read = (side: ScopeSide): ArticulationAtoms =>
-    readArticulationAtoms(
-      viewOf(side, ARTICULATION_MAP),
-      side.document.scaleFactor,
-      side.scope.environment,
-      side.document.performance.global,
-    );
-  const readDefault = (side: ScopeSide): DefaultArticulationCurve =>
-    readDefaultArticulation(
-      viewOf(side, ARTICULATION_MAP),
-      side.document.scaleFactor,
-      side.scope.environment,
-      side.document.performance.global,
-    );
-  const atomsA = read(a);
-  const atomsB = read(b);
+  const atomsA = a.reading.articulation.atoms;
+  const atomsB = b.reading.articulation.atoms;
   const result = articulationDistance(
     atomsA,
     atomsB,
@@ -1136,8 +1105,8 @@ function evaluateArticulation(
 
   // the second component: `<style>@defaultArticulation` governs every note that carries
   // no atom of its own, so it is a step function over score time and it is priced as one.
-  const defaultA = readDefault(a);
-  const defaultB = readDefault(b);
+  const defaultA = a.reading.articulation.steps;
+  const defaultB = b.reading.articulation.steps;
   const step = defaultArticulationDistance(
     defaultA,
     defaultB,
@@ -1215,20 +1184,12 @@ function evaluateArticulation(
 }
 
 function evaluateOrnamentation(
-  a: ScopeSide,
-  b: ScopeSide,
+  a: ReadScopeSide,
+  b: ReadScopeSide,
   settings: DimensionSettings,
 ): DimensionEvaluation {
-  const read = (side: ScopeSide): OrnamentAtoms =>
-    readOrnamentAtoms(
-      viewOf(side, ORNAMENTATION_MAP),
-      side.document.scaleFactor,
-      side.scope.environment,
-      side.document.performance.global,
-      mapIsPartLocal(side, ORNAMENTATION_MAP) ? 'part' : 'global',
-    );
-  const atomsA = read(a);
-  const atomsB = read(b);
+  const atomsA = a.reading.ornamentation;
+  const atomsB = b.reading.ornamentation;
   const result = ornamentationDistance(
     atomsA,
     atomsB,
@@ -1268,15 +1229,12 @@ function evaluateOrnamentation(
 
 function evaluateImprecision(
   dimension: ImprecisionDomain,
-  a: ScopeSide,
-  b: ScopeSide,
+  a: ReadScopeSide,
+  b: ReadScopeSide,
   settings: DimensionSettings,
 ): DimensionEvaluation {
-  const container = IMPRECISION_DOMAINS[dimension];
-  const read = (side: ScopeSide): ImprecisionReading =>
-    readImprecisionSpans(viewOf(side, container), dimension, side.document.scaleFactor);
-  const readingA = read(a);
-  const readingB = read(b);
+  const readingA: ImprecisionReading = a.reading.imprecision[dimension];
+  const readingB: ImprecisionReading = b.reading.imprecision[dimension];
 
   const result = imprecisionDistance(
     readingA,
@@ -1369,34 +1327,6 @@ function imprecisionDecomposition(
     shapeless: decomposition.shapeless,
     l2Squared: decomposition.w2 * decomposition.w2,
   };
-}
-
-/** The map container each dimension reads — the correspondence, as a lookup. */
-export function containerOf(dimension: ComparisonDimension): string {
-  switch (dimension) {
-    case 'tempo':
-      return TEMPO_MAP;
-    case 'dynamics':
-      return DYNAMICS_MAP;
-    case 'rubato':
-      return RUBATO_MAP;
-    case 'asynchrony':
-      return ASYNCHRONY_MAP;
-    case 'accentuation':
-      return ACCENTUATION_MAP;
-    case 'pedal':
-      return MOVEMENT_MAP;
-    case 'articulation':
-      return ARTICULATION_MAP;
-    case 'ornamentation':
-      return ORNAMENTATION_MAP;
-    // Named rather than defaulted, as in `evaluateDimension`; `IMPRECISION_DOMAINS` is keyed by
-    // exactly these three, so naming them here also makes that index total.
-    case 'imprecisionTiming':
-    case 'imprecisionDynamics':
-    case 'imprecisionDuration':
-      return IMPRECISION_DOMAINS[dimension];
-  }
 }
 
 /** Whether a scope carries any entry at all in a dimension's map — the `both-neutral`. */

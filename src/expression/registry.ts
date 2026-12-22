@@ -43,7 +43,7 @@ import {
   type ScaleSpace,
   type ScaleSpaceTag,
 } from './transforms.js';
-import type { LevelDomain } from './styleScope.js';
+import type { LevelDomain } from '../mpm/record/view.js';
 
 /**
  * the fifteen user-facing dimensions (the v2 set), and the vocabulary the validator
@@ -85,10 +85,10 @@ export type ExaggerationFactors = Partial<Readonly<Record<ExpressionDimension, n
  * cliff. The applier never branches on it; it is reported so that a caller sampling `s` knows
  * which rows are a reliable dial.
  */
-export type P5rVerdict = 'holds' | 'saturates' | 'non-monotone' | 'cliff';
+type P5rVerdict = 'holds' | 'saturates' | 'non-monotone' | 'cliff';
 
 /** Where a row's attribute physically lives. */
-export interface RegistrySite {
+interface RegistrySite {
   /** `instruction` = a child of a map; `def` = a child of (or under) a `<styleDef>`. */
   readonly kind: 'instruction' | 'def';
   /** The map's local name, or the style collection's — whichever contains the element. */
@@ -97,7 +97,7 @@ export interface RegistrySite {
 }
 
 /** `instruction`, `def`, or `both` — the "site discipline" column, derived from the sites. */
-export type SiteKinds = 'instruction' | 'def' | 'both';
+type SiteKinds = 'instruction' | 'def' | 'both';
 
 /**
  * A row's scale space with everything that is known statically bound.
@@ -874,14 +874,6 @@ export const IMPRECISION_DIMENSION_MAPS: Readonly<Partial<Record<ExpressionDimen
 export const TEMPO_BEAT_LENGTH_ATTRIBUTE = 'beatLength';
 
 /**
- * the degree-1 partner of the gradient endpoints, excluded so that one factor
- * cannot apply s². Read because every term of the rendered contribution carries it, so `@scale`
- * absent or 0 makes the whole gradient inert — which is reported rather than answered with a
- * silently generated identity document.
- */
-export const ORNAMENT_SCALE_ATTRIBUTE = 'scale';
-
-/**
  * sampling grain, not a magnitude. Read because an ABSENT one is derived
  * from exactly the attributes being scaled, which re-indexes the random sequence: the
  * distribution is still scaled and the report carries the flag.
@@ -890,34 +882,6 @@ export const TIMING_BASIS_ATTRIBUTE = 'milliseconds.timingBasis';
 
 /** the imprecision domain nothing in this codebase reads. Reported inert. */
 export const INERT_IMPRECISION_MAP = IMPRECISION_MAP_TUNING;
-
-/**
- * the enum that decides whether a `<temporalSpread>` frame is measured in
- * PPQ-relative ticks or in absolute milliseconds.
- *
- * Excluded as an enum, but load-bearing for the FACTOR: the `ornamentSpread` row makes the
- * caller's admissible `s` depend on it ("in the milliseconds frame domain the same s is
- * absolute rather than tempo-relative — halve it, or sample against the value"), and a caller
- * cannot judge that from a document it has not parsed, so every transformed spread reports
- * which regime it was in.
- *
- * v3's spec deletes the attribute; its reader does not. A suffix-less v3 value still falls back
- * to a sibling `@time.unit` before defaulting to ticks (`temporalValue.ts`'s
- * `resolveTemporalDomain`), and suffix-less is what the format's own sample corpus writes, so
- * the read-it obligation survives into v3 — the report just names the value's own domain there
- * instead of the enum.
- */
-export const FRAME_TIME_UNIT_ATTRIBUTE = 'time.unit';
-
-/**
- * The two spellings of the ornament frame's offset and the one spelling of its length. Named
- * because the applier's generation detection is keyed on them structurally rather than on a row
- * lookup: `@frame.offset`'s mere PRESENCE is what makes a `<temporalSpread>` v3, and
- * `@frame.start` is both the v2 name and the alias v3 still reads it under.
- */
-export const FRAME_OFFSET_ATTRIBUTE = 'frame.offset';
-export const FRAME_START_ATTRIBUTE = 'frame.start';
-export const FRAME_LENGTH_ATTRIBUTE = 'frameLength';
 
 /**
  * the enum that decides which attribute absorbs the scaled offset, and which can
@@ -968,18 +932,6 @@ export const EXCLUDED_ARTICULATION_LEVERS: readonly string[] = [
   'detuneHz',
 ];
 
-/**
- * on an INLINE `<articulation>` the original duration is read once up front, so the
- * tick-duration attributes do not compose: the last non-neutral one wins, with precedence
- * `absoluteDurationChange > relativeDuration > absoluteDuration`. On `<articulationDef>` they
- * DO compose, so this rule is keyed on the element, never on the attribute name.
- */
-export const INLINE_DURATION_PRECEDENCE: readonly string[] = [
-  'absoluteDurationChange',
-  'relativeDuration',
-  'absoluteDuration',
-];
-
 /** The style collection each level domain's defs live in — the def side. */
 export const LEVEL_STYLE_COLLECTIONS: Readonly<Record<LevelDomain, string>> = {
   tempo: TEMPO_STYLE,
@@ -991,7 +943,7 @@ export const LEVEL_MAPS: Readonly<Record<LevelDomain, string>> = {
   dynamics: DYNAMICS_MAP,
 };
 
-export const LEVEL_ELEMENTS: Readonly<Record<LevelDomain, string>> = {
+export const LEVEL_ELEMENTS: Readonly<Record<LevelDomain, 'tempo' | 'dynamics'>> = {
   tempo: 'tempo',
   dynamics: 'dynamics',
 };
@@ -1013,7 +965,6 @@ export const LEVEL_DIMENSIONS: Readonly<Record<LevelDomain, ExpressionDimension>
 /** Where `accentuationPattern@scale`'s velocity estimate reads its anchors. */
 export const ACCENTUATION_STYLE_COLLECTION = METRICAL_ACCENTUATION_STYLE;
 export const ACCENTUATION_DEF_ELEMENT = 'accentuationPatternDef';
-export const ACCENTUATION_ANCHOR_ELEMENT = 'accentuation';
 
 /** Where the ornament dimensions' defs live, and which `<ornament>` map references them. */
 export const ORNAMENT_STYLE_COLLECTION = ORNAMENTATION_STYLE;

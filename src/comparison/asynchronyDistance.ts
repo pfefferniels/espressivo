@@ -15,56 +15,15 @@
  * The `step` role is what `localDistance` was built for: curve dimensions integrate and
  * consume only the row's `jnd`; step and event rows use the capped attribute metric.
  */
-import { pairwise } from '../prelude/index.js';
-import { comparisonRowFor } from './registry.js';
-import { CompensatedSum } from './quadrature.js';
-import { canonicalLocalDistance } from './registry.js';
+import { canonicalLocalDistance, comparisonRowFor } from './registry.js';
+import { constantCell, integrateDifference, type CurveDistance } from './piecewise.js';
 import { offsetAt, type AsynchronyCurve } from './asynchronyCurve.js';
-import type { ComparisonWindow } from './window.js';
+import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, type CanonicalPair } from './decomposition.js';
 
-export interface AsynchronyCell {
-  readonly startTicks: number;
-  readonly endTicks: number;
-  readonly startQuarters: number;
-  readonly endQuarters: number;
-  readonly mass: number;
-  /** True where the cap bound this cell — reported through the `capped` note kind. */
-  readonly capped: boolean;
-  /**
-   * `p_asynchrony(t)` in JND per quarter, at a position in quarters.
-   *
-   * The integrand this cell's mass was computed from, exposed so the caller can refine segment
-   * boundaries to the roots of `p_D − τ_D`. `mass` stays the authority — see `DensityCell`.
-   */
-  readonly densityAt: (quarters: number) => number;
-}
-
-export interface AsynchronyDistance {
-  readonly distance: number;
-  readonly mean: number | null;
-  readonly cells: readonly AsynchronyCell[];
+/** `d_asynchrony` in JND·quarters, cell by cell, each cell at the capped local metric. */
+interface AsynchronyDistance extends CurveDistance {
   readonly jnd: number;
-  /** True when any cell was capped, i.e. a `⊥` span or a difference past `2·δ_row`. */
-  readonly capped: boolean;
-}
-
-/** The sorted, deduplicated union of both curves' breakpoints, clipped to the window. */
-export function asynchronyGridTicks(
-  a: AsynchronyCurve,
-  b: AsynchronyCurve,
-  window: ComparisonWindow,
-  ticksPerQuarter: number,
-): readonly number[] {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  if (!(endTicks > startTicks)) return [];
-
-  const points = new Set<number>([startTicks, endTicks]);
-  for (const breakpoint of [...a.breakpointsTicks, ...b.breakpointsTicks])
-    if (breakpoint > startTicks && breakpoint < endTicks) points.add(breakpoint);
-
-  return [...points].sort((x, y) => x - y);
 }
 
 /**
@@ -84,42 +43,16 @@ export function asynchronyDistance(
 ): AsynchronyDistance {
   const registryRow = comparisonRowFor('asynchrony/asynchrony@milliseconds.offset');
   const row = jndOverride === undefined ? registryRow : { ...registryRow, jnd: jndOverride };
-  const grid = asynchronyGridTicks(a, b, window, ticksPerQuarter);
+  const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
-  const cells: AsynchronyCell[] = [];
-  const total = new CompensatedSum();
-  let anyCapped = false;
-
-  for (const [cellStart, cellEnd] of pairwise(grid)) {
-    const local = canonicalLocalDistance(
-      row,
-      offsetAt(a, cellStart),
-      offsetAt(b, cellStart),
-      canonical,
-    );
-    const lengthQuarters = (cellEnd - cellStart) / ticksPerQuarter;
-    const mass = local.distance * lengthQuarters;
-
-    if (local.capped) anyCapped = true;
-    total.add(mass);
-    cells.push({
-      startTicks: cellStart,
-      endTicks: cellEnd,
-      startQuarters: cellStart / ticksPerQuarter,
-      endQuarters: cellEnd / ticksPerQuarter,
-      mass,
-      capped: local.capped,
-      // Constant across the cell — see this function's note on the left-edge probe.
-      densityAt: () => local.distance,
-    });
-  }
-
-  const length = window.endQuarters - window.startQuarters;
-  return {
-    distance: total.total,
-    mean: length > 0 ? total.total / length : null,
-    cells,
-    jnd: row.jnd,
-    capped: anyCapped,
-  };
+  // Constant across each cell — see this function's note on the left-edge probe.
+  const distance = integrateDifference(grid, window, ticksPerQuarter, (cellStart, cellEnd) =>
+    constantCell(
+      canonicalLocalDistance(row, offsetAt(a, cellStart), offsetAt(b, cellStart), canonical),
+      cellStart,
+      cellEnd,
+      ticksPerQuarter,
+    ),
+  );
+  return { ...distance, jnd: row.jnd };
 }

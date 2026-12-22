@@ -9,18 +9,16 @@
  * misspells the key gets an identity document and no way to notice.
  *
  * These functions answer with a `Result` carrying the sentence, which the facade turns into
- * `InvalidOptionError` (W3); this layer has no typed-error vocabulary of its own, since
- * `src/expression/**` imports only `src/xml/**`, the prelude and the MPM name constants. Every
+ * `InvalidOptionError`; this layer has no typed-error vocabulary of its own, since
+ * `src/expression/**` imports only the leaves, the MPM name constants and the raw readers. Every
  * message names the offender, which is the part the facade cannot reconstruct.
- * `applyExaggeration` throws instead, being the interior's own entry point, whose callers have
- * no facade to translate for them.
  *
- * The two numeric defaults are the only numbers the engine needs that no document supplies
- *, and both are echoed in the report when they bite:
+ * The two numeric defaults are the only numbers the engine needs that no document supplies,
+ * and both are echoed in the report when they bite:
  *
- * - `velocityRange` `{min: 1, max: 127}` — a musical bound. The floor is 1, not mlign's
- *   stated 0, because MIDI velocity 0 is a note-off: clamping a level to 0 would silence notes
- *   rather than quieten them. mlign was notified of the narrowing.
+ * - `velocityRange` `{min: 1, max: 127}` — a musical bound. The floor is 1, not 0, because
+ *   MIDI velocity 0 is a note-off: clamping a level to 0 would silence notes rather than
+ *   quieten them.
  * - `minRubatoWindow` `1e-6` — an IEEE saturation guard, not a musical bound. Once
  *   `(1−t)^s < 2⁻⁵⁴` the joint trim's `1 − (1−t)^s` rounds to exactly 1.0 and the renderer's
  *   inclusive `lateStart >= earlyEnd` test resets the window to (0,1): no rubato at all,
@@ -58,7 +56,7 @@ export interface CenterOverrides {
   readonly dynamics?: number;
 }
 
-/** The engine's options, minus `factors` (which {@link applyExaggeration} takes separately). */
+/** The engine's options, minus `factors` (which {@link resolveRun} takes separately). */
 export interface ExaggerateOptions {
   /** Omitted ⇒ ALL performances. A string selects by `@name`, a number by index. */
   readonly performance?: string | number;
@@ -76,10 +74,21 @@ export const DEFAULT_VELOCITY_RANGE: VelocityRange = { min: 1, max: 127 };
 
 /**
  * Not a musical bound — the smallest total rubato window the guard will leave standing,
- * chosen far below any audible window and far above the ~2⁻⁵³ at which the split's own
- * rounding would decide the answer.
+ * chosen far below any audible window and far above {@link MIN_HONOURED_RUBATO_WINDOW}.
  */
 export const DEFAULT_MIN_RUBATO_WINDOW = 1e-6;
+
+/**
+ * The smallest `minRubatoWindow` the engine can honour: `2⁻⁵⁰`.
+ *
+ * [knowledge] The guard clamps the total trim to `1 − minRubatoWindow` and splits it into two
+ * bounds rounded independently, so the window that survives is `minRubatoWindow` to within a
+ * few units of `2⁻⁵³`. A window of about 5 such units or less can round to a crossed pair,
+ * which the renderer answers by resetting the window to (0,1). Measured over 2·10⁶ random
+ * windows and factors: crossings at `2⁻⁵³` and `2⁻⁵²`, none from `2⁻⁵¹` up. `2⁻⁵⁰` keeps a
+ * factor of two in hand.
+ */
+const MIN_HONOURED_RUBATO_WINDOW = 2 ** -50;
 
 /** `global`, because the alternative is a no-op on the corpus this engine exists for. */
 export const DEFAULT_SCOPE: ExaggerationScope = 'global';
@@ -87,7 +96,7 @@ export const DEFAULT_SCOPE: ExaggerationScope = 'global';
 /** a missing key means 1 means identity. */
 export const IDENTITY_FACTOR = 1;
 
-/** Every option filled in: what the applier reads. */
+/** Every option filled in: what the planner reads. */
 export interface ResolvedOptions {
   readonly performance: string | number | null;
   readonly scope: ExaggerationScope;
@@ -100,7 +109,7 @@ export interface ResolvedOptions {
  * A refusal, as the sentence the facade will carry. A bare string rather than a structured
  * type: the only consumer is a message, and any other field would be write-only.
  */
-export type OptionRefusal = string;
+type OptionRefusal = string;
 
 /** Validate and default the options. Refuses a programmer error; never a document. */
 export function resolveOptions(
@@ -135,6 +144,12 @@ export function resolveOptions(
   const minRubatoWindow = options.minRubatoWindow ?? DEFAULT_MIN_RUBATO_WINDOW;
   if (!Number.isFinite(minRubatoWindow) || minRubatoWindow <= 0 || minRubatoWindow >= 1) {
     return err(`minRubatoWindow must lie in (0,1), got ${minRubatoWindow}`);
+  }
+  if (minRubatoWindow < MIN_HONOURED_RUBATO_WINDOW) {
+    return err(
+      `minRubatoWindow must be at least 2^-50 (${MIN_HONOURED_RUBATO_WINDOW}): below that the ` +
+        `rubato window it guards can round to a crossed pair, got ${minRubatoWindow}`,
+    );
   }
 
   // Before the performance check: which of two faults a bag is told about is observable, so

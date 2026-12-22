@@ -131,7 +131,7 @@ export type ComparisonUnit =
  * read, consequential, and never folded into a distance — a mechanism switch or an encoding
  * mismatch, reported as a finding.
  */
-export type ComparisonRole =
+type ComparisonRole =
   | 'curve-level'
   | 'curve-shape'
   | 'step'
@@ -146,10 +146,10 @@ export type ComparisonRole =
  * The conditional form names the element and states the rule in prose, because a predicate here
  * could not see the map position an the rule needs.
  */
-export type ComparisonLiveness = 'always' | { readonly element: string; readonly rule: string };
+type ComparisonLiveness = 'always' | { readonly element: string; readonly rule: string };
 
 /** Where a comparison row's attribute physically lives — the shape of expression's site. */
-export interface ComparisonSite {
+interface ComparisonSite {
   /** `instruction` = a child of a map; `def` = a child of (or under) a `<styleDef>`. */
   readonly kind: 'instruction' | 'def';
   /** The map's local name, or the style collection's — whichever contains the element. */
@@ -186,7 +186,7 @@ export interface ComparisonRegistryRow {
   /**
    * Whether a *resolved* value is comparable at all.
    *
-   * Resolved is the load-bearing word: def inheritance (the `styleScope` route) and any
+   * Resolved is the load-bearing word: def inheritance (the record view's `findStyleDef`) and any
    * renderer clamp the dimension section names — the `lateStart`/`earlyEnd` floor and cap,
    * for one — are applied before this predicate runs, so a document the renderer repairs
    * compares as what the renderer performs. A value that still fails has no comparable
@@ -273,7 +273,7 @@ export const ASYNCHRONY_JND_MS = 30;
  * The JND of the rubato curve, `|δ_A − δ_B|` in quarters. `@frameLength` reuses it because it is
  * the one other row whose value is a duration in that unit, and for no stronger reason.
  */
-export const RUBATO_DISPLACEMENT_JND_QUARTERS = 1 / 16;
+const RUBATO_DISPLACEMENT_JND_QUARTERS = 1 / 16;
 
 /**
  * The JND of a row for which no literature and no convention exists yet: 1, i.e. the row is
@@ -288,7 +288,7 @@ export const RUBATO_DISPLACEMENT_JND_QUARTERS = 1 / 16;
  * These rows are shape knobs and gates: none carries its dimension's curve, so this constant
  * never enters a density. It is read by the edit path's per-attribute `deltaJnd`.
  */
-export const UNNORMALIZED_JND = 1;
+const UNNORMALIZED_JND = 1;
 
 /**
  * MIDI velocity: 3 units [convention] — the `velocity` row, and there is only one.
@@ -301,7 +301,7 @@ export const UNNORMALIZED_JND = 1;
  * full range. [convention] for {@link DYNAMICS_JND_NEPERS}'s reason; no study measures the
  * discriminability of a metrical accent as such.
  */
-export const VELOCITY_JND = 3;
+const VELOCITY_JND = 3;
 
 /**
  * Note duration as a RATIO: `ln(1.10)` — a 10 % change in a note's sounding length
@@ -314,7 +314,7 @@ export const VELOCITY_JND = 3;
  * a duration difference as three times more salient than the evidence supports. A declared
  * choice, as {@link DYNAMICS_JND_NEPERS} is.
  */
-export const ARTICULATION_DURATION_JND_NEPERS = Math.log(1.1);
+const ARTICULATION_DURATION_JND_NEPERS = Math.log(1.1);
 
 /**
  * Pedal position, in fractions of full travel: 0.1 [convention].
@@ -327,7 +327,7 @@ export const ARTICULATION_DURATION_JND_NEPERS = Math.log(1.1);
  * `D = Σ ω_k d_k` on the strength of its own scale.
  *
  * Performability floor, stated because this is the row it bears on: the rendered value is
- * `Math.round(position · 127)` (`Msm.ts:1441`), so a position difference below `1/127` of
+ * `Math.round(position · 127)` (`Msm.parsePositionMap`), so a position difference below `1/127` of
  * travel — 0.079 JND here — is not performed at all. No clamp or snap is applied, because the
  * *defined* object is the ideal curve (the rule 3) and quantization belongs to the replay;
  * it is an obligation on the docs, as the ms-domain floor is on the asynchrony row.
@@ -556,7 +556,7 @@ const TEMPO_LOG: ScaleSpace = { kind: 'log-around-1' };
 const trailingTransitionRule = (element: string, map: string): ComparisonLiveness => ({
   element,
   rule:
-    `inert on the last <${element}> of a ${map}: getEndDate returns ` +
+    `inert on the last <${element}> of a ${map}: nextDateOfType returns ` +
     'Number.MAX_VALUE with no successor, so u ≈ 0 for every date in any real window and the ' +
     'span performs as a constant at the instruction’s own level. A difference here is an ' +
     'inert-difference note, never curve shape.',
@@ -682,7 +682,7 @@ const TEMPO_ROWS: readonly ComparisonRegistryRow[] = [
     notes:
       'the def spelling of a level, which is the MEI norm for named tempi. It is ' +
       'the same quantity as @bpm once resolved, and resolution MUST route through ' +
-      'styleScope.findStyleDef: a part header declaring styleDef name="A" hides the global ' +
+      'the record view’s findStyleDef: a part header declaring styleDef name="A" hides the global ' +
       '"A" entirely, defs and all, while leaving "B" visible. An unresolvable ' +
       'name has no tempo default — unlike dynamics’ velocity 100 — so the instruction is a ' +
       'skip. ln(1.025) [literature].',
@@ -719,7 +719,7 @@ const RUBATO_ROWS: readonly ComparisonRegistryRow[] = [
     notes:
       'the frame period, and the one attribute without which there is nothing to ' +
       'warp: absent on both element and def, getRubatoDataOf returns null and the ' +
-      'instruction is skipped, though getEndDate still ends the PRECEDING span, so the gap ' +
+      'instruction is skipped, though nextDateOfType still ends the PRECEDING span, so the gap ' +
       'is unwarped and carries a grid breakpoint. ppqSensitive: rescaled by the ' +
       'lcm factor and reported in quarters. The domain is positive, narrower than ' +
       'expression’s [0,∞): a write-side setter clamps at 0, but a resolved 0 divides in ' +
@@ -830,7 +830,7 @@ const DYNAMICS_LOG: ScaleSpace = { kind: 'log-around-1' };
 const dynamicsShapeLiveness: ComparisonLiveness = {
   element: 'dynamics',
   rule:
-    'read only in the transition branch (DynamicsMap.ts:170-181), i.e. where ' +
+    'read only in the transition branch (DynamicsMap.getDynamicsDataOf), i.e. where ' +
     '@transition.to is present and the instruction has a successor; on a constant ' +
     'span it is inert. Defaults to 0.0 for <dynamics> — <movement> defaults to 0.4, so the ' +
     'shared Bézier machinery must not share a default.',
@@ -878,7 +878,7 @@ const DYNAMICS_ROWS: readonly ComparisonRegistryRow[] = [
     liveness: trailingTransitionRule('dynamics', 'dynamicsMap'),
     ppqSensitive: false,
     notes:
-      'the Bézier’s target level. DynamicsMap.getEndDate:187-193 has the same ' +
+      'the Bézier’s target level. GenericMap.nextDateOfType has the same ' +
       'MAX_VALUE shape as tempo’s, and executed, a trailing volume=40 transition.to=100 ' +
       'performs a flat 40; all_maps.mpm ends its dynamics map with volume=80 ' +
       'transition.to=110 against a reference rendering scattered around 80. ln(1.10) ' +
@@ -968,8 +968,8 @@ const DYNAMICS_ROWS: readonly ComparisonRegistryRow[] = [
     ppqSensitive: false,
     notes:
       'the def spelling of a level, and the one that matters: name-valued ' +
-      'volumes are the MEI norm. Resolution routes through styleScope (levels.ts:38-46 ' +
-      'documents the trap verbatim); unresolvable names are performed at velocity 100.0 and ' +
+      'volumes are the MEI norm. Resolution routes through the record view’s findStyleDef, ' +
+      'which takes a part styleDef whole; unresolvable names are performed at velocity 100.0 and ' +
       'reported, never skipped. ln(1.10) [convention], as the level row.',
   },
 ];
@@ -1026,7 +1026,7 @@ const ACCENTUATION_ROWS: readonly ComparisonRegistryRow[] = [
     notes:
       'a BOOLEAN with a row, on the same argument as rubato’s. It defaults to ' +
       'FALSE, and with it off the renderer breaks out of the span one pattern length in ' +
-      '(MetricalAccentuationMap.ts:157-161), so the contribution is the pattern once and then ' +
+      '(accentuate, render/velocity.ts), so the contribution is the pattern once and then ' +
       '0 for the rest of the span — the identical one-frame-then-identity shape as rubato’s. Its ' +
       'difference is priced through the curve it opens, so the space, unit and jnd here are ' +
       'carriers for the {0,1} encoding and the edit path. jnd 1 [convention].',
@@ -1049,7 +1049,7 @@ const ACCENTUATION_ROWS: readonly ComparisonRegistryRow[] = [
     notes:
       'the second boolean, and the one whose default is TRUE rather than false: the ' +
       'modulus is taken against the MEASURE unless the attribute reads "false", in which case ' +
-      'it is taken against the pattern length (MetricalAccentuationMap.ts:162-165). In a ' +
+      'it is taken against the pattern length (accentuate, render/velocity.ts). In a ' +
       'measure whose length differs from the pattern’s the two cycles drift apart, so this ' +
       'flag changes the whole phase structure of the span rather than a value in it. jnd 1 ' +
       '[convention].',
@@ -1571,7 +1571,7 @@ const ORNAMENT_ROWS: readonly ComparisonRegistryRow[] = [
       rule:
         'the repeat group plays `repetitions + 1` times (D9), and `-1` is meico’s documented ' +
         '"fill the frame" extension. Its PRESENCE is separately load-bearing and is NOT this ' +
-        'row: `generatesNotes` fires on the attribute existing at all, whatever it says, which ' +
+        'row: `generatesNotesOf` fires on the attribute existing at all, whatever it says, which ' +
         'moves the whole ornament onto the v3 engine — and that engine SKIPS an ornament with ' +
         'no @note.order. Executed: adding repetitions="0", the schema default, takes an ' +
         'ornament from 80/100/120 to 100/100/100. The reader models the gate as a shape, so ' +
@@ -1583,7 +1583,7 @@ const ORNAMENT_ROWS: readonly ComparisonRegistryRow[] = [
       '[convention]: "one more turn of the figure" is the smallest difference there is, and no ' +
       'perceptual constant exists for it. `-1` is admitted by the domain predicate as the ' +
       'documented extension rather than rejected as a negative count; any other unusable value ' +
-      'is logged by `parseOrnamentRepetitions` and falls back to 0, which the reader ' +
+      'is reported by `parseOrnamentRepetitions` and falls back to 0, which the reader ' +
       'reproduces rather than propagating a NaN.',
   },
   {
@@ -1604,7 +1604,7 @@ const ORNAMENT_ROWS: readonly ComparisonRegistryRow[] = [
       rule:
         'read as the ramp’s START, and performed only where the ornamented pool holds MORE ' +
         'THAN ONE chord: a single-note pool takes @transition.to instead, not this value and ' +
-        'not a midpoint (DynamicsGradient.ts:47-49, executed). Scaled by @scale, which ' +
+        'not a midpoint (DynamicsGradient.apply, executed). Scaled by @scale, which ' +
         'defaults to 0 and zeroes the whole gradient.',
     },
     ppqSensitive: false,
@@ -1677,9 +1677,9 @@ const ORNAMENT_ROWS: readonly ComparisonRegistryRow[] = [
     ppqSensitive: true,
     notes:
       'the v3 spelling of @frame.start, and a v3 STRUCTURAL MARKER: its mere ' +
-      'presence makes the whole <temporalSpread> v3 (TemporalSpread.ts:113), which changes how ' +
-      'the frame is parsed. Its own row because a document may carry either spelling and the ' +
-      'report must name which. 1/16 quarter [convention].',
+      'presence makes the whole <temporalSpread> v3 (performedFrameOf in src/mpm/record/ornament.ts), ' +
+      'which changes how the frame is parsed. Its own row because a document may carry ' +
+      'either spelling and the report must name which. 1/16 quarter [convention].',
   },
   {
     key: 'ornamentation/temporalSpread@frameLength',
@@ -1779,12 +1779,12 @@ const ASYNCHRONY_ROWS: readonly ComparisonRegistryRow[] = [
  * Its own rule rather than a reuse of {@link trailingTransitionRule}: a trailing `<tempo>` or
  * `<dynamics>` still has a span and performs flat at its own value, while a trailing
  * `<movement>` has no span at all. And the guard is conditional in a way neither of those is: put any entry after the last `<movement>` — a trailing `<style>` — and the movement
- * renders after all, with `getEndDate = Number.MAX_VALUE`.
+ * renders after all, with `nextDateOfType = Number.MAX_VALUE`.
  */
 const movementEntryIndexRule: ComparisonLiveness = {
   element: 'movement',
   rule:
-    'rendered unless the movement is the map’s LAST ENTRY (renderMovementToMap:173-183 guards ' +
+    'rendered unless the movement is the map’s LAST ENTRY (renderMovementToMap guards ' +
     'on `movementIndex < this.size() - 1`, and size() counts <style> switches too), or its ' +
     'date is negative. An entry after the last <movement> resurrects it with an ' +
     'unbounded span, which over any real window performs flat at @position.',
@@ -1820,11 +1820,12 @@ const PEDAL_ROWS: readonly ComparisonRegistryRow[] = [
       'THE pedal curve: this row’s jnd is jnd_pedal. A gain on [0,1] rather than a ' +
       'logit, because 0.0 and 1.0 are the canonical authored values and a logit sends them to ' +
       '±∞. Out-of-range values are CLAMPED by the MIDI export rather than refused ' +
-      '(EventMaker.ts:536), so the span performs at the bound and compares as performed. A ' +
-      '<movement> with no @position inherits the previous one’s @transition.to, that scan ' +
-      'stepping over any entry that is not a <movement> and yielding 0 where none precedes it. ' +
-      'A movement whose predecessor carries no @transition.to is skipped entirely and the ' +
-      'previous value holds. 0.1 of full travel [convention] — see the constant.',
+      '(EventMaker.createControlChange), so the span performs at the bound and compares as ' +
+      'performed. A <movement> with no @position inherits the previous one’s ' +
+      '@transition.to, that scan stepping over any entry that is not a <movement> and ' +
+      'yielding 0 where none precedes it. A movement whose predecessor carries no ' +
+      '@transition.to is skipped entirely and the previous value holds. 0.1 of full travel ' +
+      '[convention] — see the constant.',
   },
   {
     key: 'pedal/movement@transition.to',
@@ -1844,7 +1845,7 @@ const PEDAL_ROWS: readonly ComparisonRegistryRow[] = [
     notes:
       'the Bézier’s target position, and the value that HOLDS after the span: the MIDI ' +
       'export emits one control change per sampled point and a control change persists until ' +
-      'the next one (Msm.ts:1422-1454), so the last event of a span governs until the next ' +
+      'the next one (Msm.parsePositionMap), so the last event of a span governs until the next ' +
       'span emits. Absent, the movement is CONSTANT — isConstantMovement tests for null, so an ' +
       'unparseable value is a transition towards NaN and reads ⊥, not a constant. 0.1 of full ' +
       'travel [convention], as the position row.',
@@ -2137,9 +2138,9 @@ const IMPRECISION_ROWS: readonly ComparisonRegistryRow[] = [
  *
  * There is no `@controller` row: the metric is on numbers and the value is a NAME, so a
  * mismatch is reported through the structural channel (`pedalDistance.controllerFindings`) as
- * the design asks. The name matters — `Msm.ts:1445` maps only `sustain` and `soft`, and every other
- * name falls through to controller number 0, which is BANK SELECT rather than a pedal — but
- * none of that is a distance.
+ * the design asks. The name matters — `Msm.parsePositionMap` maps only `sustain` and `soft`,
+ * and every other name falls through to controller number 0, which is BANK SELECT rather than a
+ * pedal — but none of that is a distance.
  */
 export const COMPARISON_REGISTRY_ROWS: readonly ComparisonRegistryRow[] = Object.freeze([
   ...TEMPO_ROWS,
@@ -2225,7 +2226,7 @@ export function comparisonRowAt(
 // --- the capped local metric ------------------------------------------------------------
 
 /** {@link localDistance}'s result: the distance, and whether the cap bound it. */
-export interface LocalDistance {
+interface LocalDistance {
   /** In JND units of the row. Always finite, always ≤ `2·δ_row`. */
   readonly distance: number;
   /** True where the cap bound the value — reported through the `capped` note kind. */

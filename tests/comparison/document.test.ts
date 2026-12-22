@@ -12,19 +12,16 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseMpmRoot } from '../../src/expression/mpmDocument.js';
-import { readPerformances } from '../../src/expression/mpmTree.js';
-import {
-  documentDateToQuarters,
-  readComparisonPair,
-  readScopeMapViews,
-} from '../../src/comparison/document.js';
+import { performancesOf } from '../../src/mpm/record/view.js';
+import { mpmReadOf } from '../support/documents.js';
+import { documentDateToQuarters, readComparisonPair } from '../../src/comparison/document.js';
 import {
   PerformanceSelectionAmbiguousError,
   PerformanceSelectionNotFoundError,
   PerformanceSelectorInvalidError,
 } from '../../src/comparison/errors.js';
-import { DEFAULT_PPQ, normalizePpq, readPpq } from '../../src/comparison/ppq.js';
+import { normalizePpq, readPpq } from '../../src/comparison/ppq.js';
+import { DEFAULT_PULSES_PER_QUARTER } from '../../src/mpm/record/view.js';
 import { matchScopes, readScopes } from '../../src/comparison/parts.js';
 import { spanEndRuleOf } from '../../src/comparison/spanEnds.js';
 import { computeWindow } from '../../src/comparison/window.js';
@@ -39,7 +36,7 @@ import { elementAt } from '../../src/prelude/index.js';
 
 /** The sole performance of a hand-built document, checked. */
 const solePerformance = (text: string) =>
-  elementAt(readPerformances(parseMpmRoot(text)), 0, 'the document’s performances');
+  elementAt(performancesOf(mpmReadOf(text).record), 0, 'the document’s performances');
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const fixture = (name: string) => readFileSync(join(FIXTURES, `${name}.mpm`), 'utf-8');
@@ -57,7 +54,7 @@ const globalDoc = (dated: string, ppq = '720') =>
 describe('ppq normalization', () => {
   it('reads a declared grid and reports it as declared', () => {
     const performance = solePerformance(globalDoc(''));
-    expect(readPpq(performance.element)).toEqual({
+    expect(readPpq(performance.performance)).toEqual({
       value: 720,
       declared: true,
       unusableDeclaration: null,
@@ -68,8 +65,8 @@ describe('ppq normalization', () => {
     const text =
       '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p"><global/></performance></mpm>';
     const performance = solePerformance(text);
-    expect(readPpq(performance.element)).toEqual({
-      value: DEFAULT_PPQ,
+    expect(readPpq(performance.performance)).toEqual({
+      value: DEFAULT_PULSES_PER_QUARTER,
       declared: false,
       unusableDeclaration: null,
     });
@@ -79,11 +76,18 @@ describe('ppq normalization', () => {
     // fallbackUsed means exactly "declared none". A document that wrote something
     // unusable did declare one, so it must not be reported as silent.
     const performance = solePerformance(globalDoc('', 'lots'));
-    expect(readPpq(performance.element)).toEqual({
-      value: DEFAULT_PPQ,
+    expect(readPpq(performance.performance)).toEqual({
+      value: DEFAULT_PULSES_PER_QUARTER,
       declared: true,
       unusableDeclaration: 'lots',
     });
+  });
+
+  it('carries a well-formed unusable declaration in its integer’s spelling', () => {
+    const unusable = (ppq: string) =>
+      readPpq(solePerformance(globalDoc('', ppq)).performance).unusableDeclaration;
+    expect(unusable('-0')).toBe('0');
+    expect(unusable('-5')).toBe('-5');
   });
 
   it('computes the lcm grid with integer factors on the real 720/480 pair', () => {
@@ -132,7 +136,7 @@ describe('ppq normalization', () => {
     const declared = { value: 720, declared: true, unusableDeclaration: null } as const;
     const assumed = { value: 720, declared: false, unusableDeclaration: null } as const;
     expect(normalizePpq(declared, assumed).fallbackUsed).toBe(true);
-    expect(normalizePpq(assumed, declared).assumed).toBe(DEFAULT_PPQ);
+    expect(normalizePpq(assumed, declared).assumed).toBe(DEFAULT_PULSES_PER_QUARTER);
     expect(normalizePpq(declared, declared).assumed).toBeNull();
   });
 });
@@ -320,7 +324,7 @@ describe('scopes, matching and map resolution', () => {
 
     // Destructured and checked rather than indexed: `tests/` runs with
     // `noUncheckedIndexedAccess`, under which `[0]` is an error.
-    const [performance] = readPerformances(parseMpmRoot(unnumbered));
+    const [performance] = performancesOf(mpmReadOf(unnumbered).record);
     if (performance === undefined) throw new Error('no performance');
 
     const scopes = readScopes(performance);
@@ -362,8 +366,22 @@ describe('scopes, matching and map resolution', () => {
     const resolved = part?.maps.get('dynamicsMap');
     expect(resolved).toBeDefined();
     // The part's own empty element, not the global one with an instruction in it.
-    expect(readScopeMapViews(part!).get('dynamicsMap')?.entries).toHaveLength(0);
-    expect(resolved?.getChildElements().size()).toBe(0);
+    expect(part!.views.get('dynamicsMap')?.entries).toHaveLength(0);
+    expect(resolved?.entries).toHaveLength(0);
+  });
+
+  it('reads a map nested in another map as a map of its own, as the renderer does', () => {
+    const text =
+      '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+      '<global><header/><dated><tempoMap><tempo date="0.0" bpm="90" beatLength="0.25"/>' +
+      '<dynamicsMap><dynamics date="0.0" volume="40"/></dynamicsMap></tempoMap>' +
+      '</dated></global></performance></mpm>';
+
+    const scopes = readScopes(solePerformance(text));
+    const global = elementAt(scopes, 0, 'the document’s scopes');
+    expect([...global.maps.keys()]).toEqual(['tempoMap', 'dynamicsMap']);
+    expect(global.views.get('tempoMap')?.entries).toHaveLength(1);
+    expect(global.views.get('dynamicsMap')?.entries).toHaveLength(1);
   });
 
   it('inherits the global map wholesale where the part declares none', () => {
@@ -377,7 +395,7 @@ describe('scopes, matching and map resolution', () => {
 
     const scopes = readScopes(solePerformance(text));
     const part = scopes.find((scope) => scope.scope === 'part');
-    expect(readScopeMapViews(part!).get('tempoMap')?.entries).toHaveLength(1);
+    expect(part!.views.get('tempoMap')?.entries).toHaveLength(1);
   });
 
   it('reads maps of the real three-performance fixture per performance', () => {
@@ -388,7 +406,7 @@ describe('scopes, matching and map resolution', () => {
     });
     const global = pair.a.scopes.find((scope) => scope.scope === 'global');
     expect(global?.maps.has('tempoMap')).toBe(true);
-    expect(readScopeMapViews(global!).get('tempoMap')?.entries.length).toBeGreaterThan(0);
+    expect(global!.views.get('tempoMap')?.entries.length).toBeGreaterThan(0);
     expect(pair.comparability.instructionCountA).toBeGreaterThan(0);
     expect(pair.comparability.instructionCountB).toBeGreaterThan(0);
   });
@@ -403,7 +421,7 @@ describe('ordered instruction views', () => {
         '</tempoMap>',
     );
     const scopes = readScopes(solePerformance(text));
-    const view = readScopeMapViews(elementAt(scopes, 0, 'the document’s scopes')).get('tempoMap');
+    const view = elementAt(scopes, 0, 'the document’s scopes').views.get('tempoMap');
     expect(view?.entries.map((entry) => entry.date)).toEqual([0, 960]);
     // documentIndex survives, so the site locator still points into the untouched tree
     expect(view?.entries.map((entry) => entry.documentIndex)).toEqual([1, 0]);
@@ -420,9 +438,7 @@ describe('ordered instruction views', () => {
         '</dynamicsMap>',
     );
     const scopes = readScopes(solePerformance(text));
-    const view = readScopeMapViews(elementAt(scopes, 0, 'the document’s scopes')).get(
-      'dynamicsMap',
-    );
+    const view = elementAt(scopes, 0, 'the document’s scopes').views.get('dynamicsMap');
     expect(view?.styleNames).toEqual([null, 'MEI export', 'MEI export']);
   });
 });
@@ -548,7 +564,7 @@ describe('renderer-default level resolution', () => {
       `<global><header>${header}</header><dated>${dated}</dated></global></performance></mpm>`;
     const performance = solePerformance(text);
     const scopes = readScopes(performance);
-    const styleName = readScopeMapViews(elementAt(scopes, 0, 'the document’s scopes')).get(
+    const styleName = elementAt(scopes, 0, 'the document’s scopes').views.get(
       domain === 'tempo' ? 'tempoMap' : 'dynamicsMap',
     )?.styleNames[0];
     return resolveComparisonLevel(
@@ -583,7 +599,7 @@ describe('renderer-default level resolution', () => {
   });
 
   it('performs an UNRESOLVABLE tempo level at the renderer default of 100, not as a gap', () => {
-    // styleScope refuses to invent a level, which is right for a write transform and
+    // resolveLevel refuses to invent a level, which is right for a write transform and
     // wrong for a read of what is performed.
     const resolved = resolveIn(
       '<tempoMap><tempo date="0.0" bpm="Allegrissimo" beatLength="0.25"/></tempoMap>',
@@ -623,7 +639,7 @@ describe('renderer-default level resolution', () => {
     expect(unresolvable.value).toBe(literal.value);
   });
 
-  it('honours per-name styleDef shadowing through styleScope, not a header scan', () => {
+  it('honours per-name styleDef shadowing through findStyleDef, not a header scan', () => {
     // A part styleDef "T" hides the global "T" entirely, defs and all, so resolving "Andante"
     // under it finds no def and falls through to the renderer default.
     const text =

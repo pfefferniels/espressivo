@@ -1,6 +1,6 @@
 /**
  * Behavioural probe for the navigation primitives that were rewritten for speed
- * (ARCHITECTURE.md RULE M2a, §9).
+ * (ARCHITECTURE.md RULE M2a).
  *
  * Five functions on the MSM/MPM ⇒ MIDI path used to be written in a shape that is
  * quadratic in the size of the document — three of them by routing a structural query
@@ -28,11 +28,8 @@ import {
   firstChildElementOf,
   getNextSiblingElement,
   getPreviousSiblingElement,
-  reverseDescendantElements,
 } from '../../src/xml/tree.js';
-import { addToMap } from '../../src/msm/dateMap.js';
-import { Msm } from '../../src/msm/Msm.js';
-import { Mpm } from '../../src/mpm/Mpm.js';
+import { rootOf } from '../support/xom.js';
 import { bestGrowthRatio } from '../support/growthGuard.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -52,10 +49,7 @@ for (const [dir, ext] of [
   [REFERENCE, '.mpm'],
 ] as const) {
   for (const file of readdirSync(dir).filter((f) => f.endsWith(ext))) {
-    const text = readFileSync(join(dir, file), 'utf-8');
-    const doc = ext === '.msm' ? new Msm(text) : new Mpm(text);
-    const root = doc.getRootElement();
-    if (root !== null) documents.push({ name: `${file}`, root });
+    documents.push({ name: file, root: rootOf(readFileSync(join(dir, file), 'utf-8')) });
   }
 }
 
@@ -143,107 +137,6 @@ describe('descendantElements agrees with the XPath descendant axis', () => {
       tip = next;
     }
     expect(descendantElements(root, () => true).length).toBe(50_000);
-  });
-});
-
-describe('reverseDescendantElements is descendantElements read backwards, lazily', () => {
-  /**
-   * The claim is exactly this: same elements, reversed. Both call sites — `addToMap` and
-   * the converter's tie handling — used to build the array and index down from its end,
-   * so anything else here is a behaviour change.
-   */
-  const predicates: { readonly what: string; readonly predicate: (e: Element) => boolean }[] = [
-    { what: 'every element', predicate: () => true },
-    { what: 'dated elements', predicate: (e) => e.getAttribute('date') !== null },
-    { what: 'notes with a tie', predicate: (e) => e.getLocalName() === 'note' },
-    { what: 'nothing at all', predicate: () => false },
-  ];
-
-  for (const { what, predicate } of predicates) {
-    it(`${what} — same identities, exactly reversed`, () => {
-      for (const { name, root } of documents) {
-        const forwards = descendantElements(root, predicate);
-        const backwards = [...reverseDescendantElements(root, predicate)];
-        expect(backwards.length, `${name}: count`).toBe(forwards.length);
-        for (let i = 0; i < forwards.length; ++i)
-          expect(backwards[i] === forwards[forwards.length - 1 - i], `${name}: node ${i}`).toBe(
-            true,
-          );
-      }
-    });
-  }
-
-  it('excludes the context node itself, as `descendant::` does', () => {
-    const root = new Element('scoreMap');
-    const child = new Element('scoreMap');
-    root.appendChild(child);
-    expect([...reverseDescendantElements(root, () => true)]).toEqual([child]);
-  });
-
-  it('is reverse pre-order: a later subtree comes out before an earlier one, child before parent', () => {
-    const root = new Element('root');
-    const a = new Element('a');
-    const aChild = new Element('a-child');
-    const b = new Element('b');
-    a.appendChild(aChild);
-    root.appendChild(a);
-    root.appendChild(b);
-    expect([...reverseDescendantElements(root, () => true)].map((e) => e.getLocalName())).toEqual([
-      'b',
-      'a-child',
-      'a',
-    ]);
-  });
-
-  it('searches below a match too, so nested maps are all reported', () => {
-    const outer = new Element('outerMap');
-    const inner = new Element('innerMap');
-    const deepest = new Element('deepestMap');
-    inner.appendChild(deepest);
-    outer.appendChild(inner);
-    expect([...reverseDescendantElements(outer, (e) => e.getLocalName().includes('Map'))]).toEqual([
-      deepest,
-      inner,
-    ]);
-  });
-
-  it('survives a document deep enough to overflow a recursive walk', () => {
-    const root = new Element('root');
-    let tip = root;
-    for (let i = 0; i < 50_000; ++i) {
-      const next = new Element('level');
-      tip.appendChild(next);
-      tip = next;
-    }
-    expect([...reverseDescendantElements(root, () => true)].length).toBe(50_000);
-  });
-
-  it('skips text children, and yields nothing for a childless element', () => {
-    const root = new Element('root');
-    root.appendChild('some text');
-    expect([...reverseDescendantElements(root, () => true)]).toEqual([]);
-  });
-
-  /**
-   * The whole point of the rewrite, stated exactly rather than as a timing: a caller that
-   * wants only the last element must not pay for the other 9999. This is the property
-   * `addToMap` depends on for its linearity, and a counted predicate proves it without a
-   * clock.
-   */
-  it('touches only the last element when the caller asks for only the last element', () => {
-    const score = new Element('score');
-    for (let i = 0; i < 10_000; ++i) score.appendChild(new Element('note'));
-
-    let tested = 0;
-    const walk = reverseDescendantElements(score, () => {
-      tested++;
-      return true;
-    });
-    const first = walk.next();
-
-    expect(first.done).toBe(false);
-    expect(first.value === score.getChild(9_999)).toBe(true);
-    expect(tested).toBe(1);
   });
 });
 
@@ -450,81 +343,6 @@ describe('the memoised indexOf tracks every child mutation', () => {
   });
 });
 
-describe('reorderChildren produces what the remove-and-insert loop produced', () => {
-  /** `GenericMap.sortXml` as it was written before the rewrite. */
-  function byRemoveInsertLoop(parent: Element, order: readonly XomNode[]): void {
-    for (let i = 0; i < order.length; ++i) {
-      parent.removeChild(order[i]);
-      parent.insertChild(order[i], i);
-    }
-  }
-
-  /** A parent holding `n` elements with text nodes wedged between them. */
-  function build(n: number): { parent: Element; children: Element[] } {
-    const parent = new Element('someMap');
-    const children: Element[] = [];
-    for (let i = 0; i < n; ++i) {
-      const e = new Element(`e${i}`);
-      children.push(e);
-      parent.appendChild(e);
-      parent.appendChild('\n  ');
-    }
-    return { parent, children };
-  }
-
-  const shapes: { readonly what: string; readonly pick: (c: Element[]) => Element[] }[] = [
-    { what: 'a full reversal', pick: (c) => [...c].reverse() },
-    { what: 'the identity', pick: (c) => [...c] },
-    { what: 'a rotation', pick: (c) => [...c.slice(3), ...c.slice(0, 3)] },
-    { what: 'a subset, leaving the rest to drift', pick: (c) => c.filter((_, i) => i % 3 === 0) },
-    { what: 'nothing at all', pick: () => [] },
-  ];
-
-  for (const { what, pick } of shapes) {
-    it(`${what}: same children, same order`, () => {
-      const fast = build(9);
-      const slow = build(9);
-      fast.parent.reorderChildren(pick(fast.children));
-      byRemoveInsertLoop(slow.parent, pick(slow.children));
-      expect(fast.parent.toXML()).toBe(slow.parent.toXML());
-      expect(fast.parent.getChildCount()).toBe(slow.parent.getChildCount());
-    });
-  }
-
-  it('adopts a node that is not yet a child, exactly as the loop did', () => {
-    const fast = build(4);
-    const slow = build(4);
-    const adoptFast = new Element('adopted');
-    const adoptSlow = new Element('adopted');
-    fast.parent.reorderChildren([adoptFast, ...fast.children]);
-    byRemoveInsertLoop(slow.parent, [adoptSlow, ...slow.children]);
-    expect(fast.parent.toXML()).toBe(slow.parent.toXML());
-    expect(adoptFast.getParent()).toBe(fast.parent);
-  });
-
-  it('hands a duplicated entry back to the loop rather than duplicating the child', () => {
-    const fast = build(3);
-    const slow = build(3);
-    const dup = (c: Element[]): Element[] => [c[0], c[1], c[0]];
-    fast.parent.reorderChildren(dup(fast.children));
-    byRemoveInsertLoop(slow.parent, dup(slow.children));
-    expect(fast.parent.toXML()).toBe(slow.parent.toXML());
-  });
-
-  it('leaves every reordered child parented to the element', () => {
-    const { parent, children } = build(5);
-    parent.reorderChildren([...children].reverse());
-    for (const child of children) expect(child.getParent()).toBe(parent);
-  });
-
-  it('keeps indexOf correct afterwards', () => {
-    const { parent, children } = build(5);
-    const order = [...children].reverse();
-    parent.reorderChildren(order);
-    for (let i = 0; i < order.length; ++i) expect(parent.indexOf(order[i])).toBe(i);
-  });
-});
-
 describe('the rewritten primitives are linear in the size of the document', () => {
   /** Build a map of `n` dated children, the shape a `<score>` has. */
   function scoreOf(n: number): Element {
@@ -614,45 +432,6 @@ describe('the rewritten primitives are linear in the size of the document', () =
         growth((score) => {
           descendantElements(score, (e) => e.getAttribute('date') !== null);
         }, 400),
-      THRESHOLD,
-    );
-    expect(ratio).toBeLessThan(THRESHOLD);
-  });
-
-  it('reordering a whole score', () => {
-    const ratio = bestGrowthRatio(
-      () =>
-        growth((score) => {
-          score.reorderChildren([...allChildElements(score)].reverse());
-        }, 400),
-      THRESHOLD,
-    );
-    expect(ratio).toBeLessThan(THRESHOLD);
-  });
-
-  /**
-   * Filling a map with `addToMap`, which is how the converter builds every `<score>`.
-   *
-   * This one cannot use {@link growth}: `addToMap` mutates, so each measured call has to
-   * start from an empty map and build its own notes rather than reuse a prebuilt score.
-   * The normalisation is the same — one "call" processes the whole score, so linear work
-   * lands at {@link STEP} and the array-building formulation this replaced, which scanned
-   * the whole map per insertion, lands near `STEP²`.
-   */
-  it('filling a score note by note with addToMap', () => {
-    const fill = (n: number) => {
-      const map = new Element('score');
-      for (let i = 0; i < n; ++i) {
-        const note = new Element('note');
-        note.addAttribute(new Attribute('date', `${i * 360}.0`));
-        addToMap(note, map);
-      }
-      expect(map.getChildCount()).toBe(n);
-    };
-    fill(400); // warm the shapes before either measurement
-    fill(400 * STEP);
-    const ratio = bestGrowthRatio(
-      () => perOperation(() => fill(400 * STEP)) / perOperation(() => fill(400)),
       THRESHOLD,
     );
     expect(ratio).toBeLessThan(THRESHOLD);

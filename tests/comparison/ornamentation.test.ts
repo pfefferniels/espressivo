@@ -1,7 +1,7 @@
 /**
  * Ornamentation.
  *
- * Every renderer claim here is measured through `Performance.perform`: "the
+ * Every renderer claim here is measured through the facade's `performMsm`: "the
  * renderer determines it" means the PIPELINE, not the nearest method — a map-level probe once
  * produced a false "global maps perform nothing" claim. The harness performs a real MSM against
  * a real MPM and reads the notes back, and the reader is asserted against those notes rather
@@ -9,17 +9,16 @@
  */
 import { describe, it, expect } from 'vitest';
 import { performMsm } from '../../src/api/pipeline.js';
-import { parseTemporalValueLenient } from '../../src/mpm/elements/styles/defs/TemporalValue.js';
-import { readComparisonPair, readScopeMapViews } from '../../src/comparison/document.js';
+import { readComparisonPair } from '../../src/comparison/document.js';
 import type { ComparisonDocument } from '../../src/comparison/document.js';
 import {
-  parseFrameValue,
   readOrnamentAtoms,
   type OrnamentAtom,
   type OrnamentAtoms,
 } from '../../src/comparison/ornamentAtoms.js';
 import {
   ornamentationDistance,
+  ornamentDistance,
   deviationFromNeutral,
   composeAnchors,
 } from '../../src/comparison/ornamentationDistance.js';
@@ -96,7 +95,7 @@ const atomsOf = (defs: string, map: string, where: 'part' | 'global' = 'part'): 
   const scope = document.scopes.find((candidate) => candidate.scope === where);
   if (scope === undefined) throw new Error(`no ${where} scope`);
   return readOrnamentAtoms(
-    readScopeMapViews(scope).get('ornamentationMap') ?? null,
+    scope.views.get('ornamentationMap') ?? null,
     document.scaleFactor,
     scope.environment,
     document.performance.global,
@@ -290,6 +289,44 @@ describe('the v3 SHAPE gate (@repetitions)', () => {
   });
 });
 
+describe('the pool and the repeat count, read by the renderer’s own reader', () => {
+  it.each([
+    ['a pool note with no xml:id', '<note midi.pitch="62"/>'],
+    ['a pool note whose pitch is no number', '<note xml:id="a" midi.pitch="abc"/>'],
+    ['a pool note whose pitch Java does not read', '<note xml:id="a" midi.pitch="0x10"/>'],
+  ])('leaves an ornament whose pool holds only %s v2-shaped', (_label, note) => {
+    const map = `${STYLE0}<ornament date="0.0" name.ref="g" scale="1.0">${note}</ornament>`;
+    expect(chordVelocities(GRAD, map)).toEqual([80, 100, 120]);
+    const read = atomsOf(GRAD, map);
+    expect(read.atoms).toHaveLength(1);
+    expect(ornamentAt(read).shape).toBe('v2');
+    expect(ornamentAt(read).gradient).toEqual({ kind: 'value', value: { from: -20, to: 20 } });
+  });
+
+  const repeated = (repetitions: string): string =>
+    `${STYLE0}<ornament date="0.0" name.ref="g" scale="1.0" noteid="#n1" note.order="|: #a :|" ` +
+    `repetitions="${repetitions}"><note xml:id="a" interval.chromatic="1"/></ornament>`;
+
+  it.each(['2abc', '0x10'])(
+    'reads repetitions=%j as the renderer does: unusable, so 0, and says so',
+    (repetitions) => {
+      const performedNotes = (r: string) => perform(GRAD, repeated(r)).length;
+      expect(performedNotes(repetitions)).toBe(performedNotes('0'));
+      expect(performedNotes('2')).toBeGreaterThan(performedNotes('0'));
+      const read = atomsOf(GRAD, repeated(repetitions));
+      expect(ornamentAt(read).repetitions).toBe(0);
+      expect(read.notes.map((note) => note.kind)).toContain('repetitions-unusable');
+    },
+  );
+
+  it('quotes a well-formed unusable repeat count in its number’s spelling', () => {
+    const read = atomsOf(GRAD, repeated('-2.0'));
+    expect(ornamentAt(read).repetitions).toBe(0);
+    const note = read.notes.find((candidate) => candidate.kind === 'repetitions-unusable');
+    expect(note?.detail).toMatch(/^repetitions="-2" /);
+  });
+});
+
 describe('@note.order', () => {
   it('the two orderings genuinely swap which note gets which step', () => {
     expect(chordVelocities(GRAD, `${STYLE0}${ORN(' note.order="ascending pitch"')}`)).toEqual([
@@ -369,6 +406,7 @@ describe('a one-note pool collapses both families', () => {
       frameLength: 0,
       intensity: 1,
       domain: 'ticks',
+      startDomain: 'ticks',
       source: 'v2',
     });
   });
@@ -443,42 +481,255 @@ describe('the style is CARRIED, and a failed switch differs by scope', () => {
   });
 });
 
-describe('the v3 temporal-value grammar, against the real parser', () => {
-  it('agrees with parseTemporalValueLenient over a shared corpus', () => {
-    const corpus = [
-      '0',
-      '-0',
-      '22',
-      '-22',
-      '22.5',
-      '-22.5',
-      '100%',
-      '-100%',
-      '22ms',
-      '-22.5ms',
-      '0ticks',
-      '360ticks',
-      '.5',
-      '1e3',
-      '+22',
-      ' 22',
-      '22 ',
-      'abc',
-      '',
-      '22th',
-      '22?',
-      'Infinity',
-      '-0.0ticks',
-    ];
-    for (const text of corpus) {
-      const mine = parseFrameValue(text);
-      const theirs = parseTemporalValueLenient(text);
-      expect(mine === null).toBe(theirs === null);
-      if (mine !== null && theirs !== null) {
-        expect(mine.value).toBe(theirs.value);
-        expect(mine.domain).toBe(theirs.domain);
-      }
+describe('the transformer a def performs, and its frame, read as the renderer reads them', () => {
+  const def = (children: string): string => `<ornamentDef name="g">${children}</ornamentDef>`;
+  const spreadOf = (defs: string) => ornamentAt(atomsOf(defs, `${STYLE0}${ORN()}`)).spread;
+
+  it('reads the LAST of two <temporalSpread> children, the one the renderer performs', () => {
+    const twice = def(
+      '<temporalSpread frame.start="-22.0" frameLength="44.0"/>' +
+        '<temporalSpread frame.start="-100.0" frameLength="200.0"/>',
+    );
+    expect(chordOnsets(twice, `${STYLE0}${ORN()}`)).toEqual([-100, 0, 100]);
+    expect(spreadOf(twice)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: -100,
+        frameLength: 200,
+        intensity: 1,
+        domain: 'ticks',
+        startDomain: 'ticks',
+        source: 'v2',
+      },
+    });
+  });
+
+  it('reads a later v3 spread over an earlier v2 one, in the later one’s generation', () => {
+    const mixed = def(
+      '<temporalSpread frame.start="-22.0" frameLength="44.0"/>' +
+        '<temporalSpread frameLength="50%"/>',
+    );
+    expect(chordOnsets(mixed, `${STYLE0}${ORN()}`)).toEqual([0, 180, 360]);
+    expect(spreadOf(mixed)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: 0,
+        frameLength: 50,
+        intensity: 1,
+        domain: 'relative',
+        startDomain: 'ticks',
+        source: 'v3',
+      },
+    });
+  });
+
+  it('reads the LAST of two <dynamicsGradient> children, the one the renderer performs', () => {
+    const twice = def(
+      '<dynamicsGradient transition.from="-30.0" transition.to="30.0"/>' +
+        '<dynamicsGradient transition.from="-10.0" transition.to="10.0"/>',
+    );
+    expect(chordVelocities(twice, `${STYLE0}${ORN()}`)).toEqual([90, 100, 110]);
+    expect(ornamentAt(atomsOf(twice, `${STYLE0}${ORN()}`)).gradient).toEqual({
+      kind: 'value',
+      value: { from: -10, to: 10 },
+    });
+  });
+
+  it('clamps a v2 @frameLength of -Infinity to 0, a rigid shift and not ⊥', () => {
+    const negative = def('<temporalSpread frame.start="-22.0" frameLength="-Infinity"/>');
+    expect(chordOnsets(negative, `${STYLE0}${ORN()}`)).toEqual([-22, -22, -22]);
+    expect(spreadOf(negative)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: -22,
+        frameLength: 0,
+        intensity: 1,
+        domain: 'ticks',
+        startDomain: 'ticks',
+        source: 'v2',
+      },
+    });
+  });
+});
+
+describe('a v3 frame offset, used or dropped as the renderer resolves it', () => {
+  const v3 = (attributes: string): string =>
+    `<ornamentDef name="g"><temporalSpread ${attributes}/></ornamentDef>`;
+  const map = `${STYLE0}${ORN()}`;
+  const spreadOf = (defs: string, at = map) => ornamentAt(atomsOf(defs, at)).spread;
+  const performed = (defs: string): string =>
+    performMsm({ msm: MSM, mpm: mpmDoc(defs, map) }).replace(/xml:id="[^"]*"/g, '');
+
+  it('drops a millisecond offset on a tick frame, which performs as no offset', () => {
+    const ms = v3('frame.offset="100ms" frameLength="360ticks"');
+    const none = v3('frame.offset="0ticks" frameLength="360ticks"');
+    expect(chordOnsets(ms, map)).toEqual([0, 180, 360]);
+    expect(performed(ms)).toBe(performed(none));
+    expect(spreadOf(ms)).toEqual(spreadOf(none));
+    expect(distance(atomsOf(ms, map), atomsOf(none, map))).toBe(0);
+  });
+
+  it('drops a tick offset on a millisecond frame, which performs as no offset', () => {
+    const ticks = v3('frame.offset="100ticks" frameLength="200ms"');
+    const none = v3('frame.offset="0ms" frameLength="200ms"');
+    expect(performed(ticks)).toBe(performed(none));
+    expect(distance(atomsOf(ticks, map), atomsOf(none, map))).toBe(0);
+    expect(spreadOf(ticks)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: 0,
+        frameLength: 200,
+        intensity: 1,
+        domain: 'milliseconds',
+        startDomain: 'milliseconds',
+        source: 'v3',
+      },
+    });
+  });
+
+  it('uses a tick offset on a % frame, and prices it in ticks', () => {
+    const offset = v3('frame.offset="100ticks" frameLength="50%"');
+    expect(chordOnsets(offset, map)).toEqual([100, 280, 460]);
+    // The same 100-tick shift costs the same over a % length as over a tick length.
+    const zero = v3('frame.offset="0ticks" frameLength="50%"');
+    const tickFrame = v3('frame.offset="100ticks" frameLength="360ticks"');
+    const tickZero = v3('frame.offset="0ticks" frameLength="360ticks"');
+    expect(distance(atomsOf(offset, map), atomsOf(zero, map))).toBe(
+      distance(atomsOf(tickFrame, map), atomsOf(tickZero, map)),
+    );
+    expect(spreadOf(offset)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: 100,
+        frameLength: 50,
+        intensity: 1,
+        domain: 'relative',
+        startDomain: 'ticks',
+        source: 'v3',
+      },
+    });
+  });
+
+  it('keeps a % offset and a tick offset apart, since only the principal relates them', () => {
+    const percent = v3('frame.offset="10%" frameLength="50%"');
+    const ticks = v3('frame.offset="72ticks" frameLength="50%"');
+    // Equal on this 720-tick principal only.
+    expect(chordOnsets(percent, map)).toEqual([72, 252, 432]);
+    expect(chordOnsets(ticks, map)).toEqual([72, 252, 432]);
+    // Incomparable: the price does not depend on how far apart the two numbers are.
+    const a = ornamentAt(atomsOf(percent, map));
+    const priceAgainst = (offset: string): number =>
+      ornamentDistance(
+        a,
+        ornamentAt(atomsOf(v3(`frame.offset="${offset}" frameLength="50%"`), map)),
+        PPQ,
+      );
+    expect(priceAgainst('11ticks')).toBe(priceAgainst('72ticks'));
+    expect(priceAgainst('11ticks')).toBeGreaterThan(0);
+  });
+
+  it('places a lone chord at a tick offset plus a % length without adding the two', () => {
+    const lone = `${STYLE0}${ORN(' note.order="#n2"')}`;
+    const offset = v3('frame.offset="100ticks" frameLength="50%" intensity="3"');
+    expect(perform(offset, lone).find((note) => note.id === 'n2')!.datePerf).toBe(460);
+    expect(spreadOf(offset, lone)).toMatchObject({
+      value: { frameStart: 100, frameLength: 50, domain: 'relative' },
+    });
+    expect(spreadOf(offset, lone)).toEqual({
+      kind: 'value',
+      value: {
+        frameStart: 100,
+        frameLength: 50,
+        intensity: 1,
+        domain: 'relative',
+        startDomain: 'ticks',
+        source: 'v3',
+      },
+    });
+  });
+});
+
+describe('@scale, the gradient, @intensity and @note.order, read as the renderer reads them', () => {
+  const map = (extra = ''): string => `${STYLE0}${ORN(extra)}`;
+  const findingsOf = (a: OrnamentAtoms, b: OrnamentAtoms) =>
+    ornamentationDistance(a, b, { startQuarters: 0, endQuarters: 8 } as never, PPQ).findings.map(
+      (finding) => finding.kind,
+    );
+  const velocityOf = (defs: string, at: string, id: string): number =>
+    perform(defs, at).find((note) => note.id === id)!.velocity;
+
+  it('reads "#n1 #n3" and "n1 n3" as one pool, which they are', () => {
+    expect(chordVelocities(GRAD, map(' note.order="#n1 #n3"'))).toEqual([80, 100, 120]);
+    expect(chordVelocities(GRAD, map(' note.order="n1 n3"'))).toEqual([80, 100, 120]);
+    const hashed = atomsOf(GRAD, map(' note.order="#n1 #n3"'));
+    const bare = atomsOf(GRAD, map(' note.order="n1 n3"'));
+    expect(findingsOf(hashed, bare)).not.toContain('note-order-ids');
+    expect(distance(hashed, bare)).toBe(0);
+    expect(ornamentAt(hashed).noteOrderIds).toEqual(['n1', 'n3']);
+  });
+
+  it('strikes an id written twice once, so "n1 n1" is a one-note pool', () => {
+    const twice = map(' note.order="n1 n1"');
+    expect(velocityOf(GRAD, twice, 'n1')).toBe(120);
+    const atom = ornamentAt(atomsOf(GRAD, twice));
+    expect(atom.poolBound).toBe(1);
+    expect(atom.gradient).toEqual({ kind: 'value', value: { from: 20, to: 20 } });
+  });
+
+  it('reads an empty @note.order as a list naming no note, not as the date’s notes', () => {
+    expect(chordVelocities(GRAD, map(' note.order=""'))).toEqual([100, 100, 100]);
+    expect(chordVelocities(GRAD, map(' note.order="#"'))).toEqual([100, 100, 100]);
+    const atom = ornamentAt(atomsOf(GRAD, map(' note.order=""')));
+    expect(atom.noteOrderKind).toBe('id-list');
+    expect(atom.noteOrderIds).toEqual(['']);
+    expect(atom.poolBound).toBe(1);
+  });
+
+  it('reads @note.order in a foreign namespace, which the renderer orders the pool by', () => {
+    const foreign = map(' xmlns:x="urn:example" x:note.order="n1"');
+    expect(velocityOf(GRAD, foreign, 'n1')).toBe(120);
+    const atom = ornamentAt(atomsOf(GRAD, foreign));
+    expect(atom.gradient).toEqual({ kind: 'value', value: { from: 20, to: 20 } });
+    expect(atom.noteOrderIds).toEqual(['n1']);
+  });
+
+  it('prices a gradient whose @transition.from is no number on a one-note pool, which ignores it', () => {
+    const lone = map(' note.order="#n2"');
+    for (const from of ['abc', 'Infinity']) {
+      const defs = `<ornamentDef name="g"><dynamicsGradient transition.from="${from}" transition.to="10"/></ornamentDef>`;
+      expect(velocityOf(defs, lone, 'n2')).toBe(110);
+      expect(ornamentAt(atomsOf(defs, lone)).gradient).toEqual({
+        kind: 'value',
+        value: { from: 10, to: 10 },
+      });
     }
+    // Over the date's three notes the same gradient poisons every velocity.
+    const poisoned =
+      '<ornamentDef name="g"><dynamicsGradient transition.from="abc" transition.to="10"/></ornamentDef>';
+    expect(chordVelocities(poisoned, map()).every(Number.isNaN)).toBe(true);
+    expect(isBottom(ornamentAt(atomsOf(poisoned, map())).gradient!)).toBe(true);
+  });
+
+  it('reads @intensity as the renderer spaces the chords with it', () => {
+    const spread = (intensity: string): string =>
+      `<ornamentDef name="g"><temporalSpread frame.start="0.0" frameLength="100.0" intensity="${intensity}"/></ornamentDef>`;
+    // An infinite exponent puts every chord but the last at the frame's start.
+    expect(chordOnsets(spread('Infinity'), map())).toEqual([0, 0, 100]);
+    expect(ornamentAt(atomsOf(spread('Infinity'), map())).spread).toMatchObject({
+      kind: 'value',
+      value: { intensity: Infinity },
+    });
+    // A negative one writes an infinite onset for the first chord.
+    expect(chordOnsets(spread('-1'), map()).every(Number.isFinite)).toBe(false);
+    expect(isBottom(ornamentAt(atomsOf(spread('-1'), map())).spread!)).toBe(true);
+    // A lone chord never reads it.
+    const lone = map(' note.order="#n2"');
+    expect(velocityOf(spread('abc'), lone, 'n2')).toBe(100);
+    expect(perform(spread('abc'), lone).find((note) => note.id === 'n2')!.datePerf).toBe(100);
+    expect(ornamentAt(atomsOf(spread('abc'), lone)).spread).toMatchObject({
+      kind: 'value',
+      value: { frameStart: 100, frameLength: 0, intensity: 1 },
+    });
   });
 });
 
