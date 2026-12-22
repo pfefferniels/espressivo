@@ -88,6 +88,14 @@ then its fields, in table order. Its output is the same XML by value as meico's 
 MIDI bytes (`docs/equivalence.md`): the same element tree, the same attributes on each element in
 any order, each value equal as text or, where both read as numbers, as the same number.
 
+A frame bound of the MPM v3 temporal grammar (`@frame.offset`, `@frame.start`, `@frameLength`)
+is the one number not written as `String` writes it where that is an exponent form, below 1e-6
+or from 1e21: the grammar has no exponent, so `positionalNumber` writes the same digits in
+positional notation (`-0.0000008ticks`), which reads back to the same value. Java's
+`Double.toString` writes `-8.0E-7ticks` there, which meico's own grammar does not read. Guard
+tests: `tests/mpm/read/temporalGrammar.test.ts`, "positionalNumber", and
+`tests/mpm/record/xml.test.ts`, "a temporal value of an exponent magnitude".
+
 The XML declaration is of the same kind: `<?xml version="1.0"?>` states XML's defaults, so a
 document reads alike with it or without it. A caller writing a file that must match one meico
 wrote prepends it and a final newline.

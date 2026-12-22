@@ -722,3 +722,53 @@ describe('writeMpm with no layout', () => {
     },
   );
 });
+
+describe('a temporal value of an exponent magnitude', () => {
+  it('is written as the grammar reads it, and reads back to the same value', () => {
+    const { record, layout } = read(
+      `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="720"><global><header>` +
+        '<ornamentationStyles><styleDef name="s"><ornamentDef name="o">' +
+        '<temporalSpread frame.offset="-1ticks" frameLength="100ticks"/>' +
+        '</ornamentDef></styleDef></ornamentationStyles></header></global></performance></mpm>',
+    );
+    const offset = { value: -8.000000000000001e-7, suffix: 'ticks' } as const;
+    const spread = (node: MpmRecord) =>
+      node.performances[0]!.global!.header!.styleCollections[0]!.styleDefs[0]!.defs[0]! as {
+        temporalSpreads: readonly { frameOffset: unknown }[];
+      };
+    const def = spread(record);
+    const edited = {
+      ...record,
+      performances: [
+        {
+          ...record.performances[0]!,
+          global: {
+            ...record.performances[0]!.global!,
+            header: {
+              ...record.performances[0]!.global!.header!,
+              styleCollections: [
+                {
+                  ...record.performances[0]!.global!.header!.styleCollections[0]!,
+                  styleDefs: [
+                    {
+                      ...record.performances[0]!.global!.header!.styleCollections[0]!.styleDefs[0]!,
+                      defs: [
+                        {
+                          ...def,
+                          temporalSpreads: [{ ...def.temporalSpreads[0]!, frameOffset: offset }],
+                        } as never,
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      ],
+    } as MpmRecord;
+    const text = writeMpm(edited, layout);
+    expect(text).toContain('frame.offset="-0.0000008000000000000001ticks"');
+    expect(spread(read(text).record).temporalSpreads[0]!.frameOffset).toEqual(offset);
+  });
+});

@@ -4,6 +4,7 @@ import {
   formatTemporalValue,
   parseTemporalValueLenient,
   parseTemporalValueStrict,
+  positionalNumber,
   type TemporalDomain,
   type TemporalValue,
 } from '../../../src/mpm/read/temporalValue.js';
@@ -249,11 +250,13 @@ describe('formatTemporalValue', () => {
     expect(formatTemporalValue({ value: -0, domain: 'ticks' })).toBe('0ticks');
   });
 
-  it('falls out of the schema-valid range where ToString switches to exponent form', () => {
-    // Documented limitation, not a guard: no musical frame reaches 1e21 ticks, and
-    // clamping here would only move the problem to the caller.
-    expect(formatTemporalValue({ value: 1e21, domain: 'ticks' })).toBe('1e+21ticks');
-    expect(parseTemporalValueStrict('1e+21ticks')).toBeNull();
+  it('stays in the grammar where ToString switches to exponent form', () => {
+    // An exaggeration that scales a small offset down reaches the small end in practice.
+    expect(formatTemporalValue({ value: 1e21, domain: 'ticks' })).toBe(
+      '1000000000000000000000ticks',
+    );
+    expect(formatTemporalValue({ value: -8e-7, domain: 'ticks' })).toBe('-0.0000008ticks');
+    expect(parseTemporalValueStrict('-0.0000008ticks')).toEqual({ value: -8e-7, domain: 'ticks' });
   });
 
   it('writes a non-finite value out verbatim, which no reader takes back', () => {
@@ -314,5 +317,33 @@ describe('round trip', () => {
     expect(formatTemporalValue({ value: lenient!.value, domain: lenient!.domain ?? 'ticks' })).toBe(
       '-22ticks',
     );
+  });
+});
+
+describe('positionalNumber', () => {
+  it('writes an exponent form in positional notation with the same digits', () => {
+    expect(positionalNumber(-8.000000000000001e-7)).toBe('-0.0000008000000000000001');
+    expect(positionalNumber(1e-7)).toBe('0.0000001');
+    expect(positionalNumber(1.5e-10)).toBe('0.00000000015');
+    expect(positionalNumber(1e21)).toBe('1000000000000000000000');
+    expect(positionalNumber(1.2345e22)).toBe('12345000000000000000000');
+  });
+
+  it('writes every other finite number as String writes it', () => {
+    for (const x of [0, 720, -100, 0.5, 0.000001, 123.456, 1e20])
+      expect(positionalNumber(x)).toBe(String(x));
+  });
+
+  it('writes a text the grammar reads back to the same number, at every magnitude', () => {
+    const values = [-24, -12, -7, -6, -1, 0, 1, 6, 12, 20, 21, 25].flatMap((exponent) =>
+      [1, 8 * (1 + Number.EPSILON), Math.PI, 9.999999999999998].flatMap((mantissa) => [
+        mantissa * 10 ** exponent,
+        -mantissa * 10 ** exponent,
+      ]),
+    );
+    for (const value of values) {
+      const text = formatTemporalValue({ value, domain: 'ticks' });
+      expect(parseTemporalValueStrict(text), text).toEqual({ value, domain: 'ticks' });
+    }
   });
 });

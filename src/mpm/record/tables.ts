@@ -20,7 +20,7 @@ import {
 } from '../../xml/attributeTable.js';
 import { discard, identity, type Report } from '../../prelude/index.js';
 import type { Normalized } from '../../units.js';
-import { parseTemporalText, type TemporalText } from '../read/temporalValue.js';
+import { parseTemporalText, positionalNumber, type TemporalText } from '../read/temporalValue.js';
 
 /** A `date` row: the tick an instruction is keyed by, always written. */
 const DATE = { name: 'date', codec: NUMBER_CODEC } as const;
@@ -539,7 +539,7 @@ export const ORNAMENT_DEF_TABLE = {
  * bound by different rules (`performedFrameOf`), so the codec has no reading of its own for one.
  */
 const TEMPORAL_CODEC: AttributeCodec<TemporalText> = {
-  encode: (temporal) => `${String(temporal.value)}${temporal.suffix}`,
+  encode: (temporal) => `${positionalNumber(temporal.value)}${temporal.suffix}`,
   decode: (text) => {
     const temporal = parseTemporalText(text);
     if (temporal === null) throw new Error(`decode of a malformed temporal value: ${text}`);

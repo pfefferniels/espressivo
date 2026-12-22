@@ -169,8 +169,9 @@ export function parseTemporalValueLenient(text: string): UnresolvedTemporalValue
  * written `720`, not `720.0`".
  *
  * The round trip preserves value and domain, not the source text: `"0.0ticks"` comes back out
- * as `"0ticks"`. For magnitudes where `ToString` switches to exponent form (≥ 1e21, or a very
- * small fraction) the output is no longer schema-valid; no musical frame reaches that range.
+ * as `"0ticks"`. Where `ToString` switches to exponent form (≥ 1e21, or below 1e-6) the number is
+ * written in positional notation with the same digits ({@link positionalNumber}), which the
+ * grammar reads back to the same double.
  *
  * The same holds, more sharply, for a non-finite value: `NaN` and `±Infinity` serialize as
  * `"NaNticks"` / `"Infinityticks"`, which no reader — including
@@ -180,7 +181,29 @@ export function parseTemporalValueLenient(text: string): UnresolvedTemporalValue
  * owns the attribute, not to a formatter that must stay total.
  */
 export function formatTemporalValue(temporal: TemporalValue): string {
-  return `${temporal.value}${TEMPORAL_DOMAIN_SUFFIX[temporal.domain]}`;
+  return `${positionalNumber(temporal.value)}${TEMPORAL_DOMAIN_SUFFIX[temporal.domain]}`;
+}
+
+/**
+ * `x` as `String` writes it, but in positional notation where `String` writes an exponent: the
+ * same significant digits, the point moved and zeros filled in, so `-8.000000000000001e-7` is
+ * `-0.0000008000000000000001` and `1e+21` is `1000000000000000000000`. The temporal grammar has
+ * no exponent, and the text reads back to `x` because it is the same decimal. A non-finite `x`
+ * is written as `String` writes it. O(digits + |exponent|).
+ */
+export function positionalNumber(x: number): string {
+  const text = String(x);
+  const e = text.indexOf('e');
+  if (e < 0) return text;
+  const sign = text.startsWith('-') ? '-' : '';
+  const mantissa = text.slice(sign.length, e);
+  const dot = mantissa.indexOf('.');
+  const whole = dot < 0 ? mantissa : mantissa.slice(0, dot);
+  const digits = dot < 0 ? mantissa : whole + mantissa.slice(dot + 1);
+  const point = whole.length + Number(text.slice(e + 1));
+  if (point <= 0) return `${sign}0.${'0'.repeat(-point)}${digits}`;
+  if (point >= digits.length) return `${sign}${digits}${'0'.repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 /** The domain a unit suffix names. */
