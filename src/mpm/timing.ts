@@ -154,14 +154,15 @@ const msForConstantTempo = (
  *
  * ## Outside the span
  *
- * The renderer never evaluates a `<tempo>` outside its own span — the neighbouring instructions
- * take over there — so neither end of `tempoAt` is defined beyond it: past `endDate` the progress
- * term rises above 1 and the curve runs away from both of its endpoints, and before `startDate`
- * it goes negative and the power is `NaN`. A tool that measures or edits *does* ask, at both
- * ends. {@link dateAtMilliseconds} inverts this function and has to be able to walk a guess
- * outside the span to get back into it; an ornament's frame reaches backwards from its anchor,
- * so a roll on the first beat asks about a negative time; and a note released after the last
- * modelled moment of the piece asks about one past the end.
+ * Neither end of `tempoAt` is defined beyond the span: past `endDate` the progress term rises
+ * above 1 and the curve runs away from both of its endpoints, and before `startDate` it goes
+ * negative and the power is `NaN`. The renderer never asks before `startDate`, and past `endDate`
+ * only for an onset that rubato or an ornament moved there, as meico does (PARITY.md §1). A tool
+ * that measures or edits *does* ask, at both ends. {@link dateAtMilliseconds} inverts this
+ * function and has to be able to walk a guess outside the span to get back into it; an
+ * ornament's frame reaches backwards from its anchor, so a roll on the first beat asks about a
+ * negative time; and a note released after the last modelled moment of the piece asks about one
+ * past the end.
  *
  * So outside the span the answer is a continuation at the boundary tempo — the one the transition
  * arrives at, or the one it departs from. That is the honest reading (the neighbouring

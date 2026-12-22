@@ -14,6 +14,7 @@ import {
 import type { ConstantTempo, Tempo, TransitioningTempo } from '../../../src/mpm/data/tempo.js';
 import { discard, type Report } from '../../../src/prelude/index.js';
 import { mapReadingOf } from '../../support/documents.js';
+import { msmReadOf, performanceOf, performedRead } from '../../support/perform.js';
 import { entryRow } from '../../support/msmMaps.js';
 
 const PPQ = 720;
@@ -100,6 +101,90 @@ describe('renderTempo', () => {
     const before = { ...row };
     renderTempo([row], PPQ, tempoMap({ date: 0, bpm: '100' }));
     expect(row).toEqual(before);
+  });
+});
+
+/** `row` as rubato or an ornament leaves it: its performed onset moved to `datePerf`. */
+function moved(row: PerformedNote, datePerf: number): PerformedNote {
+  return { ...row, datePerf };
+}
+
+/**
+ * A performed date an earlier pass moved out of the span its symbolic date falls in (PARITY.md
+ * §1, "An onset rolled back before a tempo curve is timed under the tempo in force there").
+ */
+describe('renderTempo, a performed date moved out of its instruction', () => {
+  // 60 bpm in quarters at 720 ppq up to 720, a curve from 60 to 120 up to 1440, then 120
+  const CURVE_TEMPI =
+    '<tempo date="0" bpm="60" beatLength="0.25"/>' +
+    '<tempo date="720" bpm="60" transition.to="120" meanTempoAt="0.3" beatLength="0.25"/>' +
+    '<tempo date="1440" bpm="120" beatLength="0.25"/>';
+  const CURVE = `<tempoMap>${CURVE_TEMPI}</tempoMap>`;
+  const { map, scope } = mapReadingOf(CURVE);
+  const curve = readTempoInstructions(map, scope);
+  const timed = (rows: PerformedNote[]): PerformedNotes => renderTempo(rows, PPQ, curve);
+  /** 600 ticks at 60 bpm: 1000 ms a quarter. */
+  const AT_600 = 2500 / 3;
+
+  it('times an onset moved back before its instruction under the one whose span holds it', () => {
+    // under the curve, 600 is the curve's power of a negative fraction: NaN
+    const [unmoved, back] = timed([seeded(600), moved(seeded(1080), 600)]);
+    expect(back?.millisecondsDate).toBeCloseTo(AT_600, 9);
+    expect(back?.millisecondsDate).toBe(unmoved?.millisecondsDate);
+  });
+
+  it('carries a curve on to an onset moved past its end, as meico does', () => {
+    // 1440 belongs to the curve's span, which starts 1000 ms in, and rubato's lateStart delays
+    // such notes in ordinary scores: the curve carried on, not the 120 bpm after it
+    const [past, unmoved] = timed([moved(seeded(1440), 1500), seeded(1500)]);
+    const along = 1000 + computeDiffTiming(1500, PPQ, tempoOf(CURVE_TEMPI, 1));
+    expect(past?.millisecondsDate).toBe(along);
+    expect(past?.millisecondsDate).not.toBe(unmoved?.millisecondsDate);
+  });
+
+  it('carries a constant tempo on to an onset moved out of its span, as meico does', () => {
+    // 720 belongs to the first 60 bpm, 1500 to the last 120 bpm; the curve holds 800 and 1400
+    const [at1440] = timed([seeded(1440)]);
+    const [late, early] = timed([moved(seeded(720), 800), moved(seeded(1500), 1400)]);
+    expect(late?.millisecondsDate).toBeCloseTo((1000 * 800) / 720, 9);
+    expect(early?.millisecondsDate).toBeCloseTo(Number(at1440?.millisecondsDate) - 250 / 9, 9);
+  });
+
+  it('times an end before its instruction under the one whose span holds it', () => {
+    // an onset dated under the curve, moved to 400, ending at 600: not at 100 bpm from tick 0
+    const [early] = timed([moved(seeded(1080, { duration: '200' }), 400)]);
+    expect(early?.millisecondsDateEnd).toBeCloseTo(AT_600, 9);
+    expect(early?.millisecondsDate).toBeCloseTo(AT_600 * (400 / 600), 9);
+  });
+
+  it('times an onset dated at the first instruction at 100 bpm, wherever it moved', () => {
+    // meico's, and the Java reference's on all-maps-reference/ornamentation: 22 ticks, 18.3 ms
+    const [ahead] = renderTempo([moved(seeded(0), 22)], PPQ, tempoMap({ date: 0, bpm: '120' }));
+    expect(ahead?.millisecondsDate).toBe((600 * 22) / PPQ);
+  });
+
+  it('times a chord rolled back across the start of a curve in the order it is rolled', () => {
+    // the chord at 1080 rolled over the 480 ticks before it, its lowest note at 600
+    const notes = ['60', '64', '67']
+      .map((pitch) => `<note date="1080" duration="720" midi.pitch="${pitch}"/>`)
+      .join('');
+    const msm =
+      '<msm title="t" pulsesPerQuarter="720"><global><dated/></global>' +
+      `<part name="P" number="1" midi.channel="0" midi.port="0"><dated><score>${notes}</score>` +
+      '</dated></part></msm>';
+    const mpm =
+      '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+      '<global><header><ornamentationStyles><styleDef name="os"><ornamentDef name="roll">' +
+      '<temporalSpread frame.start="-480" frameLength="480"/></ornamentDef></styleDef>' +
+      `</ornamentationStyles></header><dated>${CURVE}<ornamentationMap>` +
+      '<style date="0" name.ref="os"/><ornament date="1080" name.ref="roll"/></ornamentationMap>' +
+      '</dated></global></performance></mpm>';
+    const part = at(performedRead(msmReadOf(msm), performanceOf(mpm)).record.parts, 0, 'part');
+    const rows = at(part.dated?.maps ?? [], 0, 'score').entries;
+    expect(rows.map((n) => n.datePerf)).toEqual([600, 840, 1080]);
+    const onsets = rows.map((n) => n.millisecondsDate);
+    expect(at(onsets, 0)).toBeCloseTo(AT_600, 9);
+    expect(onsets).toEqual(onsets.toSorted((x, y) => Number(x) - Number(y)));
   });
 });
 

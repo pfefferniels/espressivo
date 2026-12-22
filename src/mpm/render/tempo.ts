@@ -6,6 +6,7 @@
  */
 import {
   elementAt,
+  lowerBoundBy,
   optionAt,
   replay,
   reporting,
@@ -98,6 +99,12 @@ export function readTempoInstructions(map: MapRecord, scope: RenderScope): Tempo
   };
 }
 
+/** A tempo instruction the pass has read, and the milliseconds at its start. */
+interface TimedTempo {
+  readonly tempo: Tempo;
+  readonly startDateMilliseconds: number;
+}
+
 /** A note waiting for the instruction its end falls under. */
 interface PendingEnd {
   readonly row: number;
@@ -174,17 +181,58 @@ function untimed(timed: Revision): Revision {
   return timed.set('dateEndPerf', dateEnd).set('millisecondsDateEnd', dateEnd);
 }
 
+/** Milliseconds of `date` along `timed` from its start, its tempo carried on outside its span. */
+function millisecondsAlong(date: number, ppq: number, timed: TimedTempo): number {
+  return computeDiffTiming(date, ppq, timed.tempo) + timed.startDateMilliseconds;
+}
+
+/**
+ * Milliseconds of performed date `date` under the first of `read` whose span ends at or after
+ * it: along that instruction, or at 100 bpm from tick 0 where `date` is not after its start
+ * (before the first instruction, or past one that does not read).
+ *
+ * Precondition: `read` is non-empty, in map order, and `date` is not after its last one's span.
+ * O(log read + sixteenths spanned).
+ */
+function millisecondsAt(date: number, ppq: number, read: readonly TimedTempo[]): number {
+  const timed = elementAt(
+    read,
+    lowerBoundBy(read, (t) => t.tempo.endDate, date),
+    'tempo in force',
+  );
+  return date <= timed.tempo.startDate
+    ? computeDiffTiming(date, ppq, null)
+    : millisecondsAlong(date, ppq, timed);
+}
+
 /**
  * `notes` timed under `tempo`: each row's `millisecondsDate`, and its `millisecondsDateEnd`
- * where it has a performed end or duration, under the instruction in force at its symbolic
- * date; with no tempo map, one tick a millisecond, and with a map of no entries, 100 bpm.
+ * where it has a performed end or duration; with no tempo map, one tick a millisecond, and with
+ * a map of no entries, 100 bpm.
+ *
+ * An onset is timed as meico times it, by the instruction its symbolic date falls in: dated at or
+ * before that instruction's start, at 100 bpm from tick 0 wherever it was moved; otherwise along
+ * it, its tempo carried on where rubato or an ornament moved the onset out of its span, except
+ * before the start of a transition, where the onset is timed by {@link millisecondsAt}. An end
+ * is timed by {@link millisecondsAt}, under the instruction whose span reaches it.
  *
  * The instructions are read in order only until every row is timed, and each one read reports
  * its reading to `report`, so a table that ends early hears only the instructions it reached.
  *
  * Precondition: `notes` is in symbolic date order. Postcondition: the rows of `notes`, in order.
- * O(rows + instructions read + sixteenths spanned).
+ * O(rows × log instructions read + instructions read + sixteenths spanned).
  */
+// [knowledge] meico times an onset along the instruction its symbolic date falls in, wherever
+// rubato or an ornament moved it, and an end at or before that instruction's start at 100 bpm
+// from tick 0. Before its start a transition's curve is the `pow` of a negative fraction, NaN, so a
+// chord rolled back across the start of a tempo curve came out with a NaN onset, read downstream
+// as a note at its tick, seconds off its chord, ending before it starts (PARITY.md §1); such an
+// onset, and every end, goes to the instruction whose span holds it. Past its end the curve is
+// carried on as meico carries it, as is a constant tempo either way: a note on a tempo change
+// that rubato's `lateStart` delays takes the old tempo, curve or not, over the delay in ordinary
+// scores (bach-bwv1007-minuet2 in tests/comparison/fixtures), and the instruction holding it would
+// move their MIDI bytes. The onset dated at or before its instruction's start keeps meico's 100
+// bpm: the Java reference times all-maps-reference/ornamentation's `n3` so.
 export function renderTempo(
   notes: PerformedNotes,
   ppq: number,
@@ -198,20 +246,22 @@ export function renderTempo(
   // still copied once.
   const out = notes.map(revise);
   let row = 0;
-  let previous: { readonly tempo: Tempo; readonly startDateMilliseconds: number } | null = null;
+  const read: TimedTempo[] = [];
   const pending: PendingEnd[] = [];
 
   for (const reading of tempo.tempos) {
     const td = replay(reading, report);
     if (td === null) continue;
 
-    // The `: number` is for the compiler: `previous` is reassigned from this very value one
-    // line down, so inferring the type here would be circular.
-    const startDateMilliseconds: number =
-      previous === null
-        ? computeDiffTiming(td.startDate, ppq, null)
-        : computeDiffTiming(td.startDate, ppq, previous.tempo) + previous.startDateMilliseconds;
-    previous = { tempo: td, startDateMilliseconds };
+    const previous = read.at(-1);
+    const timed: TimedTempo = {
+      tempo: td,
+      startDateMilliseconds:
+        previous === undefined
+          ? computeDiffTiming(td.startDate, ppq, null)
+          : millisecondsAlong(td.startDate, ppq, previous),
+    };
+    read.push(timed);
 
     for (; row < out.length; ++row) {
       const revision = elementAt(out, row, 'performed note');
@@ -219,11 +269,13 @@ export function renderTempo(
       if (note.date > td.endDate) break;
 
       const date = performedOnset(note);
-      const milliseconds =
-        note.date <= td.startDate
-          ? computeDiffTiming(date, ppq, null)
-          : computeDiffTiming(date, ppq, td) + startDateMilliseconds;
-      revision.set('millisecondsDate', milliseconds);
+      if (note.date <= td.startDate) {
+        revision.set('millisecondsDate', computeDiffTiming(date, ppq, null));
+      } else if (td.kind === 'transitioning' && date < td.startDate) {
+        revision.set('millisecondsDate', millisecondsAt(date, ppq, read));
+      } else {
+        revision.set('millisecondsDate', millisecondsAlong(date, ppq, timed));
+      }
 
       if (note.dateEndPerf !== null) {
         pending.push({ row, endDate: note.dateEndPerf });
@@ -241,16 +293,14 @@ export function renderTempo(
     // this span may sit in front of one ending inside it.
     let kept = 0;
     for (const pd of pending) {
-      const { endDate } = pd;
-      if (endDate > td.endDate) {
+      if (pd.endDate > td.endDate) {
         pending[kept++] = pd;
         continue;
       }
-      const milliseconds =
-        endDate <= td.startDate
-          ? computeDiffTiming(endDate, ppq, null)
-          : computeDiffTiming(endDate, ppq, td) + startDateMilliseconds;
-      elementAt(out, pd.row, 'performed note').set('millisecondsDateEnd', milliseconds);
+      elementAt(out, pd.row, 'performed note').set(
+        'millisecondsDateEnd',
+        millisecondsAt(pd.endDate, ppq, read),
+      );
     }
     pending.length = kept;
 
