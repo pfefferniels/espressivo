@@ -365,3 +365,34 @@ describe('the root xml:id', () => {
     expect(writeMsm({ ...made, xmlId: null })).not.toContain('xml:id');
   });
 });
+
+/** `value` with every `ref` it holds, at any depth, null. */
+function refsCleared(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(refsCleared);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [key, key === 'ref' ? null : refsCleared(field)]),
+  );
+}
+
+describe('writeMsm with no layout', () => {
+  it.each(msmFilesUnder('tests'))(
+    'writes %s, read with its refs, as a new document of the same record',
+    (path) => {
+      const { record } = read(readFileSync(path, 'utf8'));
+      expect(refsCleared(read(writeMsm(record)).record)).toEqual(refsCleared(record));
+    },
+  );
+
+  it('writes a copy of a read entry as a new entry of its own fields', () => {
+    const { record } = read(PRETTY);
+    const first = scoreOf(record).entries[0]!;
+    const copy = { ...first, ref: null, copyOf: first.ref, xmlId: 'n3', date: 1440 };
+    const written = writeMsm(withScore(record, [...scoreOf(record).entries, copy]));
+    expect(scoreOf(read(written).record).entries.map((note) => note.xmlId)).toEqual([
+      'n1',
+      'n2',
+      'n3',
+    ]);
+  });
+});

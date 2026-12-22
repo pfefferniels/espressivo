@@ -79,7 +79,15 @@ import type {
   TemporalSpreadRecord,
   UnmodelledRecord,
 } from './document.js';
-import { entryKindOf, schemaOf, slotNodes, type ErasedRow, type NodeProperties } from './schema.js';
+import {
+  entryKindOf,
+  fresh,
+  schemaOf,
+  slotNodes,
+  withChildRefs,
+  type ErasedRow,
+  type NodeProperties,
+} from './schema.js';
 import { localNameOf, partIdentityOf } from './view.js';
 
 /** The values meico's `Part.fromValues` creates a part with, its number aside. */
@@ -465,28 +473,6 @@ function subtreeAsWritten(node: NodeProperties): Result<NodeProperties, Authorin
     );
     return mapOk(slots, (read) => ({ ...fields, ...Object.fromEntries(read) }));
   });
-}
-
-/**
- * `node` with the ref `refOf` answers on every node under it, `node`'s own as it is. O(subtree).
- */
-function withChildRefs(
-  node: NodeProperties,
-  refOf: (child: NodeProperties) => NodeRef | null,
-): NodeProperties {
-  const slots = schemaOf(node).slots.map((slot) => {
-    const children = slotNodes(node, slot).map((child) => ({
-      ...withChildRefs(child, refOf),
-      ref: refOf(child),
-    }));
-    return [slot.key, slot.single ? (children.at(0) ?? null) : children] as const;
-  });
-  return { ...node, ...Object.fromEntries(slots) };
-}
-
-/** `node` as a new node: its ref and every ref under it null. O(subtree). */
-function fresh(node: NodeProperties): NodeProperties {
-  return { ...withChildRefs(node, () => null), ref: null };
 }
 
 /**

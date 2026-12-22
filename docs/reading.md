@@ -89,7 +89,8 @@ elements, the text between elements — as it was read. `applyEdits` changes val
 path copy, which is how the expression transform writes. A document is authored as a record of plain
 object literals, each node with `ref: null` and a field per row of its table, `null` where the
 attribute is absent, and `writeMpm(record)` writes it with no layout, every element as meico writes
-a new one of its kind.
+a new one of its kind. A record that was read writes the same way with no layout: its refs are
+passed over, and what only the layout holds is left out.
 
 ## The shape of a document
 

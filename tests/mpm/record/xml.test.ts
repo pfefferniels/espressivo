@@ -639,6 +639,16 @@ const AUTHORED: PerformanceRecord = {
 };
 
 describe('writeMpm with no layout', () => {
+  it.each(mpmFilesUnder('tests'))(
+    'writes %s, read with its refs, as a new document of the same record',
+    (path) => {
+      const { record } = read(readFileSync(path, 'utf8'));
+      const back = readMpmRecord(writeMpm(record));
+      if (!back.ok) throw new Error(back.error.message);
+      expect(refsCleared(back.value)).toEqual(withWriteDefaults(refsCleared(record)));
+    },
+  );
+
   it('writes a record built from literals as a new document, each element as meico writes it', () => {
     const record: MpmRecord = {
       kind: 'mpm',

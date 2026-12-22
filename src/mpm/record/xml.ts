@@ -63,6 +63,7 @@ import type {
 import {
   ROOT,
   SCHEMA_OF_KIND,
+  fresh,
   schemaOf,
   slotNodes,
   type ErasedRow,
@@ -546,11 +547,12 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
  * the nodes a slot held as read, a longest run the record keeps in the document's order stays in
  * place, so a node moved alone is the only element that moves.
  *
- * With no layout, every node is a new one: the document is the root element alone, in the MPM
- * namespace, every element written as meico writes a new element of its kind.
+ * With no layout, every node is written as a new one, whatever ref it carries: the document is the
+ * root element alone, in the MPM namespace, every element written as meico writes a new element of
+ * its kind.
  *
- * Preconditions: every ref in `record` is one the layout read, on a node of the kind read, and
- * none occurs twice; with no layout, every ref is null. No node the record keeps was read inside
+ * Preconditions: with a layout, every ref in `record` is one the layout read, on a node of the
+ * kind read, and none occurs twice. No node the record keeps was read inside
  * the element of one it removes, as a map nested in an entry of another is. A new distribution
  * carries only the fields of its own family's table.
  * Postcondition: read again, the text reads as `record`, refs aside, where each field holds a
@@ -561,7 +563,7 @@ function writeNode(element: Element, schema: Schema, node: NodeProperties, fill:
 export function writeMpm(record: MpmRecord, layout?: MpmLayout): string {
   // Sound: a record is a tree of nodes, as `writtenTree` states.
   if (layout === undefined)
-    return createElement(record as unknown as NodeProperties, ROOT, NEW_DOCUMENT).toXML();
+    return createElement(fresh(record as unknown as NodeProperties), ROOT, NEW_DOCUMENT).toXML();
   return writtenTree(record, layout).root.toXML();
 }
 

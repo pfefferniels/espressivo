@@ -353,6 +353,28 @@ export function slotNodes(node: NodeProperties, slot: Slot): readonly NodeProper
   return held as readonly NodeProperties[];
 }
 
+/**
+ * `node` with the ref `refOf` answers on every node under it, `node`'s own as it is. O(subtree).
+ */
+export function withChildRefs(
+  node: NodeProperties,
+  refOf: (child: NodeProperties) => NodeRef | null,
+): NodeProperties {
+  const slots = schemaOf(node).slots.map((slot) => {
+    const children = slotNodes(node, slot).map((child) => ({
+      ...withChildRefs(child, refOf),
+      ref: refOf(child),
+    }));
+    return [slot.key, slot.single ? (children.at(0) ?? null) : children] as const;
+  });
+  return { ...node, ...Object.fromEntries(slots) };
+}
+
+/** `node` as a new node: its ref and every ref under it null. O(subtree). */
+export function fresh(node: NodeProperties): NodeProperties {
+  return { ...withChildRefs(node, () => null), ref: null };
+}
+
 /** The schema a node of the record is written with. */
 export function schemaOf(node: NodeProperties): Schema {
   const schema = SCHEMA_OF_KIND.get(node.kind);

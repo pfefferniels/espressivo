@@ -924,12 +924,40 @@ export function madeMsm(root: MadeTree): MsmRead {
   };
 }
 
+/** `record` with every ref and `copyOf` in it null: each node a new one. O(nodes). */
+function unplaced(record: MsmRecord): MsmRecord {
+  const entry = (node: MsmEntryRecord): MsmEntryRecord => ({
+    ...node,
+    ref: null,
+    copyOf: null,
+    children: node.children.map(entry),
+  });
+  const dated = (node: MsmDatedRecord | null): MsmDatedRecord | null =>
+    node === null
+      ? null
+      : {
+          ...node,
+          ref: null,
+          maps: node.maps.map((map) => ({ ...map, ref: null, entries: map.entries.map(entry) })),
+        };
+  return {
+    ...record,
+    ref: null,
+    global:
+      record.global === null
+        ? null
+        : { ...record.global, ref: null, dated: dated(record.global.dated) },
+    parts: record.parts.map((part) => ({ ...part, ref: null, dated: dated(part.dated) })),
+  };
+}
+
 /** The layout of a document with no element read: every node of a record written with it is new. */
 const NO_LAYOUT: MsmLayout = { [LAYOUT]: { elements: [], names: new Map(), ordered: new Map() } };
 
 /**
  * Write `record` as text through `layout`, the layout {@link readMsm} or {@link madeMsm} returned
- * with the record this one was edited from; with no layout, every node is new.
+ * with the record this one was edited from; with no layout, every node is new, whatever ref or
+ * `copyOf` it carries.
  *
  * Every field is written from the record, in its codec's spelling (`writtenText`), after the
  * element's unmodelled attributes and in table order, under the name it was read under; a null
@@ -943,14 +971,14 @@ const NO_LAYOUT: MsmLayout = { [LAYOUT]: { elements: [], names: new Map(), order
  * then the copy's fields, under the names the copied element has them; a child of the copy that
  * copies a child of that element takes the child's place.
  *
- * Preconditions: every ref and every `copyOf` in `record` is one the layout read, on a node of
- * the kind read, and no ref occurs twice; with no layout, every ref and `copyOf` is null.
+ * Preconditions: with a layout, every ref and every `copyOf` in `record` is one the layout read,
+ * on a node of the kind read, and no ref occurs twice.
  * Postcondition: read again, the text reads as `record`, refs and `copyOf` aside, where each field
  * holds a value its codec decodes from its own encoding. O(text + nodes × fields).
  */
-export function writeMsm(record: MsmRecord, layout: MsmLayout = NO_LAYOUT): string {
-  const { elements, names, ordered } = layout[LAYOUT];
-  return nodeText(record, '', {
+export function writeMsm(record: MsmRecord, layout?: MsmLayout): string {
+  const { elements, names, ordered } = (layout ?? NO_LAYOUT)[LAYOUT];
+  return nodeText(layout === undefined ? unplaced(record) : record, '', {
     elements,
     names,
     ordered,
