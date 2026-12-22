@@ -156,8 +156,8 @@ const msForConstantTempo = (
  *
  * Neither end of `tempoAt` is defined beyond the span: past `endDate` the progress term rises
  * above 1 and the curve runs away from both of its endpoints, and before `startDate` it goes
- * negative and the power is `NaN`. The renderer asks about neither: a date moved out of a
- * transition's span is timed under the instruction that holds it (PARITY.md §1). A tool
+ * negative and the power is `NaN`. The renderer never asks before `startDate`, and past `endDate`
+ * only for an onset that rubato or an ornament moved there, as meico does (PARITY.md §1). A tool
  * that measures or edits *does* ask, at both ends. {@link dateAtMilliseconds} inverts this
  * function and has to be able to walk a guess outside the span to get back into it; an
  * ornament's frame reaches backwards from its anchor, so a roll on the first beat asks about a

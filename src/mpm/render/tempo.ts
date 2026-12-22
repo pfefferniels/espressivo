@@ -105,11 +105,10 @@ interface TimedTempo {
   readonly startDateMilliseconds: number;
 }
 
-/** A performed date of a note waiting for the instruction whose span reaches it. */
-interface PendingDate {
+/** A note waiting for the instruction its end falls under. */
+interface PendingEnd {
   readonly row: number;
-  readonly field: 'millisecondsDate' | 'millisecondsDateEnd';
-  readonly date: number;
+  readonly endDate: number;
 }
 
 // [knowledge] meico reads a performed onset with `parseFloat` of the attribute's value, and the
@@ -211,11 +210,11 @@ function millisecondsAt(date: number, ppq: number, read: readonly TimedTempo[]):
  * where it has a performed end or duration; with no tempo map, one tick a millisecond, and with
  * a map of no entries, 100 bpm.
  *
- * An onset is timed by the instruction its symbolic date falls in: dated at or before that
- * instruction's start, at 100 bpm from tick 0 wherever it was moved; otherwise along it, a constant
- * tempo carried on where rubato or an ornament moved the onset out of its span. An onset moved out
- * of a transition's span, before its start or past its end, and every end, are timed by
- * {@link millisecondsAt}, under the instruction whose span reaches them.
+ * An onset is timed as meico times it, by the instruction its symbolic date falls in: dated at or
+ * before that instruction's start, at 100 bpm from tick 0 wherever it was moved; otherwise along
+ * it, its tempo carried on where rubato or an ornament moved the onset out of its span, except
+ * before the start of a transition, where the onset is timed by {@link millisecondsAt}. An end
+ * is timed by {@link millisecondsAt}, under the instruction whose span reaches it.
  *
  * The instructions are read in order only until every row is timed, and each one read reports
  * its reading to `report`, so a table that ends early hears only the instructions it reached.
@@ -223,14 +222,20 @@ function millisecondsAt(date: number, ppq: number, read: readonly TimedTempo[]):
  * Precondition: `notes` is in symbolic date order. Postcondition: the rows of `notes`, in order.
  * O(rows × log instructions read + instructions read + sixteenths spanned).
  */
-// [knowledge] A transition's curve holds only over its span: before its start it is the `pow` of a
-// negative fraction, NaN, and past its end it keeps falling or rising, so an onset rubato or an
-// ornament moves out of the span goes to the instruction whose span holds it, as every end does
-// (PARITY.md §1). meico times the onset along the curve its symbolic date falls in, which under
-// strong exaggeration put a rolled chord seconds apart, or a note after its own end. A constant
-// tempo carried past either end of its span is the tempo in force until the next one, so its
-// onsets stay along it, as meico times them. The onset dated at or before its instruction's start
-// keeps meico's 100 bpm: the Java reference times all-maps-reference/ornamentation's `n3` so.
+// [knowledge] meico times an onset along the instruction its symbolic date falls in, wherever
+// rubato or an ornament moved it, and an end at or before that instruction's start at 100 bpm
+// from tick 0. Before its start a transition's curve is the `pow` of a negative fraction, NaN, so a
+// chord rolled back across the start of a tempo curve came out with a NaN onset, read downstream
+// as a note at its tick, seconds off its chord, ending before it starts (PARITY.md §1); such an
+// onset, and every end, goes to the instruction whose span holds it. Past its end the curve is
+// carried on as meico carries it, as is a constant tempo either way: a note on a tempo change
+// that rubato's `lateStart` delays takes the old tempo, curve or not, over the delay in ordinary
+// scores (bach-bwv1007-minuet2 in tests/comparison/fixtures), and the instruction holding it would
+// move their MIDI bytes. Performances are fitted against that timing: timing such onsets under the
+// instruction holding them moved 24 onsets of welte225.org's Träumerei as published, by up to
+// 43 ms, mostly away from the recording it was fitted to. The onset dated at or before its
+// instruction's start keeps meico's 100 bpm: the Java reference times
+// all-maps-reference/ornamentation's `n3` so.
 export function renderTempo(
   notes: PerformedNotes,
   ppq: number,
@@ -245,7 +250,7 @@ export function renderTempo(
   const out = notes.map(revise);
   let row = 0;
   const read: TimedTempo[] = [];
-  const pending: PendingDate[] = [];
+  const pending: PendingEnd[] = [];
 
   for (const reading of tempo.tempos) {
     const td = replay(reading, report);
@@ -269,33 +274,36 @@ export function renderTempo(
       const date = performedOnset(note);
       if (note.date <= td.startDate) {
         revision.set('millisecondsDate', computeDiffTiming(date, ppq, null));
-      } else if (td.kind === 'transitioning' && (date < td.startDate || date > td.endDate)) {
-        pending.push({ row, field: 'millisecondsDate', date });
+      } else if (td.kind === 'transitioning' && date < td.startDate) {
+        revision.set('millisecondsDate', millisecondsAt(date, ppq, read));
       } else {
         revision.set('millisecondsDate', millisecondsAlong(date, ppq, timed));
       }
 
       if (note.dateEndPerf !== null) {
-        pending.push({ row, field: 'millisecondsDateEnd', date: note.dateEndPerf });
+        pending.push({ row, endDate: note.dateEndPerf });
       } else if (note.durationPerf !== null) {
         const endDate = date + note.durationPerf;
         revision.set('dateEndPerf', endDate);
-        pending.push({ row, field: 'millisecondsDateEnd', date: endDate });
+        pending.push({ row, endDate });
       }
     }
 
-    // Resolve the pending dates that fall under this tempo instruction, packing the rest back
+    // Resolve the pending ends that fall under this tempo instruction, packing the rest back
     // down to the front of the array in their old order.
     //
-    // NOT a prefix drain like rubato's: every entry is examined, because a date past this span
-    // may sit in front of one inside it.
+    // NOT a prefix drain like rubato's: every entry is examined, because a note ending past
+    // this span may sit in front of one ending inside it.
     let kept = 0;
     for (const pd of pending) {
-      if (pd.date > td.endDate) {
+      if (pd.endDate > td.endDate) {
         pending[kept++] = pd;
         continue;
       }
-      elementAt(out, pd.row, 'performed note').set(pd.field, millisecondsAt(pd.date, ppq, read));
+      elementAt(out, pd.row, 'performed note').set(
+        'millisecondsDateEnd',
+        millisecondsAt(pd.endDate, ppq, read),
+      );
     }
     pending.length = kept;
 
