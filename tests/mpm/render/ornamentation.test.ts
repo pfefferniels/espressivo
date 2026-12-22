@@ -49,6 +49,20 @@ describe('ornamentNotes', () => {
     expect(row.dateEndPerf).toEqual(470);
   });
 
+  it('shifts the end with an onset the offset would carry to or past it', () => {
+    // dated 360: a carried end at 400 and an offset of 50, and a duration of 30 and one of 40
+    const carried = ornamented({ 'date.end': '400', 'ornament.date.offset': '50' });
+    expect(carried.datePerf).toEqual(410);
+    expect(carried.dateEndPerf).toEqual(450);
+    const short = ornamented({ duration: '30', 'ornament.date.offset': '50' });
+    expect(short.datePerf).toEqual(410);
+    expect(short.durationPerf).toEqual(30);
+    const reached = ornamented({ duration: '40', 'ornament.date.offset': '40' });
+    expect(reached.durationPerf).toEqual(40);
+    const kept = ornamented({ duration: '41', 'ornament.date.offset': '40' });
+    expect(kept.durationPerf).toEqual(1);
+  });
+
   it('shifts the end with the onset under a note-off shift, else shortens the duration', () => {
     const shifted = ornamented({
       'date.end': '720',

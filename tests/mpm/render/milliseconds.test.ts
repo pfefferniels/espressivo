@@ -77,6 +77,19 @@ describe('ornamentMilliseconds', () => {
     expect(out.millisecondsDateEnd).toEqual(220);
   });
 
+  it('shifts the end with an onset the offset would carry to or past it, else keeps it', () => {
+    const shiftedBy = (offset: string): PerformedNote =>
+      ornamented({
+        'milliseconds.date': '100',
+        'milliseconds.date.end': '150',
+        'ornament.milliseconds.date.offset': offset,
+      });
+    expect(shiftedBy('49').millisecondsDateEnd).toEqual(150);
+    expect(shiftedBy('50').millisecondsDateEnd).toEqual(200);
+    expect(shiftedBy('80').millisecondsDate).toEqual(180);
+    expect(shiftedBy('80').millisecondsDateEnd).toEqual(230);
+  });
+
   it('places the onset from the end, and shifts the end by what that moved under a note-off shift', () => {
     const out = ornamented({
       'milliseconds.date': '1000',

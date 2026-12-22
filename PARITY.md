@@ -949,6 +949,34 @@ past it, with the minuet's MIDI bytes:
 On the Träumerei, at s = 2 to 3, no onset is NaN or far from its chord, and no note of a chord rolled past a curve
 starts after it ends.
 
+### An ornament delay that reaches a note's end shifts the end
+
+|                           |                                                                                                                                                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | fixed 2026-12-22, reported from welte225.org                                                                                                                                                                     |
+| Java                      | `OrnamentationMap.renderAllNonmillisecondsModifiersToMap` and `renderMillisecondsModifiersToMap`: without `ornament.noteoff.shift`, the onset shifts by the offset and the end stays, however far the onset goes |
+| TypeScript                | `src/mpm/render/ornamentation.ts`, `ornamentNote`, `endOf` and `ornamentInMilliseconds`                                                                                                                          |
+| Guard tests               | `tests/mpm/render/ornamentation.test.ts`, "shifts the end with an onset the offset would carry to or past it"; `tests/mpm/render/milliseconds.test.ts`, the same in milliseconds                                 |
+| Reachable from a fixture? | Not from a reference or comparison fixture; four of the facade's synthetic cases move, below                                                                                                                     |
+
+Without `noteoff.shift` an ornament delays a note's onset and keeps its end, so the notes of a
+rolled chord release together. A delay as long as what is left of the note leaves a note that
+ends before it starts, which meico renders as such. An arpeggio spread wider than a short note
+reaches it: welte225.org strikes held chords again on a grid, one ornament for each, and from
+`weightedFactors(1.5, {})` on notes such as `nusg357-r1` in its piece on sixteenths ended
+before they started, the delay of 167 ticks plus rubato's 24 past the end of a note of 180.
+
+**Fixed.** Where the shifted onset would reach the end, the end shifts with it, as under
+`noteoff.shift`, so the note keeps the length it had. A delay short of the end is meico's.
+
+**Evidence.** The gate passes unchanged, and the comparison fixtures' output does not move. The
+tick-domain rule moves nothing in the facade's cases. The millisecond rule moves 13 values in
+`orn-global`, `orn-part-all`, `global-everything` and `all-part`, whose millisecond ornament
+offsets outrun notes at 720: `orn-global`'s `c`, which meico ends 17.7 ms before its onset, now
+lasts 22.3 ms. In the cases that also run imprecision, other notes move as well, because its
+draws are keyed by millisecond position; there `all-part`'s `c` still ends before it starts,
+by imprecision's own offsets.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can

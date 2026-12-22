@@ -2,6 +2,7 @@ import {
   doneAll,
   revise,
   type OrnamentMarkers,
+  type PerformedNote,
   type PerformedNotes,
   type Revision,
 } from './performedNotes.js';
@@ -25,7 +26,9 @@ import {
  * - `ornament.date.offset` shifts a `date.perf` the note has. Then an `ornament.duration` sets
  *   `duration.perf` to it and `date.end.perf` to the shifted onset plus it, whether or not the note
  *   has them. Without one, `ornament.noteoff.shift` shifts a `date.end.perf` the note has by the
- *   offset, and its absence shortens a `duration.perf` the note has by it.
+ *   offset, and its absence shortens a `duration.perf` the note has by it, keeping the end, unless
+ *   the shifted onset would reach that end ({@link endOf}): then the end shifts as under
+ *   `ornament.noteoff.shift`, so the note keeps the length it had.
  *
  * Postcondition: no edit where the row has no markers or none applies; otherwise edits of only
  * those slots. O(slots).
@@ -44,12 +47,27 @@ function ornamentNote(out: Revision, markers: OrnamentMarkers): Revision {
   const { duration } = markers;
   if (duration !== null)
     return out.set('durationPerf', duration).set('dateEndPerf', datePerf + offset + duration);
-  if (markers.noteoffShift) {
+  const end = endOf(note, datePerf);
+  if (markers.noteoffShift || (end !== null && datePerf + offset >= end)) {
     if (note.dateEndPerf !== null) out.set('dateEndPerf', note.dateEndPerf + offset);
     return out;
   }
   if (note.durationPerf !== null) out.set('durationPerf', note.durationPerf - offset);
   return out;
+}
+
+/**
+ * The performed end of `note`, whose onset is `datePerf`: its `date.end.perf`, else its onset plus
+ * its `duration.perf`, as the tempo pass reads it; null where it has neither.
+ */
+// [knowledge] Without `noteoff.shift` an ornament delays a note's onset and keeps its end, so the
+// note releases with its chord. A delay that reaches the end leaves a note that ends before it
+// starts, which meico renders as such: an arpeggio spread wider than a short note, struck again
+// in a figure or exaggerated, plus rubato's own delay, reaches it. Such a note keeps its length
+// instead, the end shifting as under `noteoff.shift` (PARITY.md §1).
+function endOf(note: PerformedNote, datePerf: number): number | null {
+  if (note.dateEndPerf !== null) return note.dateEndPerf;
+  return note.durationPerf === null ? null : datePerf + note.durationPerf;
 }
 
 /**
@@ -78,7 +96,8 @@ export function ornamentNotes(notes: PerformedNotes): PerformedNotes {
  * is the offset from then on. Then an `ornament.milliseconds.duration` sets the end to the
  * original onset plus the offset plus it, whether or not the note has an end; without one,
  * `ornament.noteoff.shift` shifts an end the note has by the offset, and its absence leaves the
- * end so the duration absorbs the shift.
+ * end so the duration absorbs the shift, unless the shifted onset would reach that end: then the
+ * end shifts too, as in the tick domain ({@link endOf}).
  *
  * RENDERING MATH. Mirrors meico's `OrnamentationMap.renderMillisecondsModifiersToMap` statement for
  * statement: the onset is read before anything writes it, the end before the v3 branch writes the
@@ -106,7 +125,8 @@ function ornamentInMilliseconds(out: Revision, markers: OrnamentMarkers): Revisi
 
   if (markers.millisecondsDuration !== null)
     return out.set('millisecondsDateEnd', millisecondsDate + offset + markers.millisecondsDuration);
-  if (markers.noteoffShift && end !== null) out.set('millisecondsDateEnd', end + offset);
+  if (end !== null && (markers.noteoffShift || millisecondsDate + offset >= end))
+    out.set('millisecondsDateEnd', end + offset);
   return out;
 }
 
