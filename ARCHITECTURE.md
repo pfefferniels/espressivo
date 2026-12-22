@@ -160,6 +160,13 @@ RULE F2a (one serializer). The facade writes document text from records, an MSM 
 and an MPM with `writeMpm`, never with a document class's `toXML()`, so every document it returns
 has the one declaration-free form. Inputs may carry an XML declaration or not.
 
+RULE F2b (record forms). `exaggerateMpmRecord` and `spotlightMpmRecord` are the expression
+facade's operations for a caller that holds the record: they take a record with its layout and
+return the edited record with that layout, under the same option checks and typed errors as
+`exaggerateMpm` and `spotlightMpm`. Writing their result gives the text form's output byte for
+byte. They are the one exception to RULE F1 and RULE F2: a record and its layout are not plain
+data. They save a caller who edits in steps a write and a read at each step.
+
 RULE F3 (MIDI is bytes). MIDI leaves the facade as a `Uint8Array`, which is structured-clone safe
 but not JSON safe; a caller that needs JSON base64-encodes it.
 

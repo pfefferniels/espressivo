@@ -35,7 +35,7 @@ import { applyEdits, type EngineFault } from '../expression/edits.js';
 import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
 import type { MpmRecord } from '../mpm/record/document.js';
 import type { PerformanceView } from '../mpm/record/view.js';
-import { documentElements, writeMpm } from '../mpm/record/xml.js';
+import { documentElements, writeMpm, type MpmRead } from '../mpm/record/xml.js';
 import {
   IDENTITY_FACTOR,
   resolveRun,
@@ -70,7 +70,11 @@ import {
 } from './validate.js';
 import type {
   ExaggerateOptions,
+  ExaggerateOptionsBase,
+  ExaggerateRecordOptions,
   ExaggerationResult,
+  RecordExaggerationResult,
+  RecordSpotlightResult,
   SpotlightOptions,
   SpotlightResult,
   XmlText,
@@ -120,7 +124,7 @@ export function canonicalMpm(mpm: XmlText): XmlText {
  * makes the carve-out structural rather than documentary. A spread of `options` would pass
  * the MSM into the engine and rely on it to ignore it.
  */
-function toEngineOptions(options: ExaggerateOptions): EngineOptions {
+function toEngineOptions(options: ExaggerateOptionsBase): EngineOptions {
   return {
     performance: options.performance,
     scope: options.scope,
@@ -143,7 +147,7 @@ function toEngineOptions(options: ExaggerateOptions): EngineOptions {
  * discarding it: {@link resolveRun}'s value goes straight to {@link planExaggeration}, so the
  * engine resolves nothing a second time.
  */
-function resolveExaggerateOptions(options: ExaggerateOptions): Result<ResolvedRun, string> {
+function resolveExaggerateOptions(options: ExaggerateOptionsBase): Result<ResolvedRun, string> {
   // Two bags, so two readability rows before any domain row (RULE E4): `resolveRun` walks
   // `factors` key by key, and `Object.keys` faults rather than reporting.
   return andThen(
@@ -243,14 +247,50 @@ export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): Exagger
   // the facade's own two guards have to spell absence the same way or one bag would carry two
   // meanings for one value (ARCHITECTURE RULE N5; `eqeqeq` blesses the idiom for null).
   const facts = options.msm == null ? null : readMsmFactsText(options.msm);
-  const performances = requireSelectedPerformances(read.record, run.options.performance);
+  const { record, report } = exaggerated(read, run, facts);
+  return { mpm: writeMpm(record, read.layout), report };
+}
 
+/**
+ * {@link exaggerateMpm} for a caller that holds the record: `mpm` is a record with the layout it
+ * is written through, such as `readMpm` returns, and the result is the transformed record with
+ * that layout, which the transform leaves valid because it changes attribute values only.
+ *
+ * Precondition: `mpm.record` and `mpm.layout` meet `writeMpm`'s preconditions with a layout.
+ * Postcondition: `writeMpm` of the result is `exaggerateMpm` of `writeMpm(mpm.record,
+ * mpm.layout)` with the same options, the score given as its text, and the report is the same.
+ * The result is not plain data (RULE F2b). O(text + elements × dimensions), without the text.
+ *
+ * @throws {InvalidOptionError} as {@link exaggerateMpm}
+ * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
+ * @throws {EngineInvariantError} as {@link exaggerateMpm}
+ */
+export function exaggerateMpmRecord(
+  mpm: MpmRead,
+  options: ExaggerateRecordOptions,
+): RecordExaggerationResult {
+  const run = orInvalidOption(resolveExaggerateOptions(options));
+  const facts = options.msm == null ? null : readMsmFacts(options.msm);
+  const { record, report } = exaggerated(mpm, run, facts);
+  return { mpm: { record, layout: mpm.layout }, report };
+}
+
+/**
+ * The record `read` holds, exaggerated under `run`, and the report, its zeros normalized; `facts`
+ * fill in the report's estimates where given.
+ */
+function exaggerated(
+  read: MpmRead,
+  run: ResolvedRun,
+  facts: MsmFacts | null,
+): { readonly record: MpmRecord; readonly report: ExaggerationReport } {
+  const performances = requireSelectedPerformances(read.record, run.options.performance);
   const document = expressionDocument(read.record, documentElements(read.record, read.layout));
   const { record, report } = commit(
     read.record,
     planExaggeration(document, performances, run, facts),
   );
-  return { mpm: writeMpm(record, read.layout), report: normalizeZeros(report) };
+  return { record, report: normalizeZeros(report) };
 }
 
 /**
@@ -352,8 +392,41 @@ function requireSelectedPerformances(
  */
 export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): SpotlightResult {
   const attenuation = orInvalidOption(checkSpotlightOptions(options));
-
   const read = readMpmText('MPM', mpm);
+  const { record, ...rest } = spotlit(read, options, attenuation);
+  return { mpm: writeMpm(record, read.layout), ...rest };
+}
+
+/**
+ * {@link spotlightMpm} for a caller that holds the record, as {@link exaggerateMpmRecord} is for
+ * {@link exaggerateMpm}: `mpm` is a record with its layout, and the result holds the spotlit
+ * record with that layout.
+ *
+ * Precondition: `mpm.record` and `mpm.layout` meet `writeMpm`'s preconditions with a layout.
+ * Postcondition: `writeMpm` of the result is `spotlightMpm` of `writeMpm(mpm.record,
+ * mpm.layout)` with the same options, and the report, `spared` and `resolvedIds` are the same.
+ * The result is not plain data (RULE F2b). O(text + elements × dimensions), without the text.
+ *
+ * @throws {InvalidOptionError} as {@link spotlightMpm}
+ * @throws {PerformanceNotFoundError} `options.performance` names or indexes nothing
+ * @throws {SelectionNotFoundError} as {@link spotlightMpm}
+ * @throws {EngineInvariantError} as {@link spotlightMpm}
+ */
+export function spotlightMpmRecord(mpm: MpmRead, options: SpotlightOptions): RecordSpotlightResult {
+  const attenuation = orInvalidOption(checkSpotlightOptions(options));
+  const { record, ...rest } = spotlit(mpm, options, attenuation);
+  return { mpm: { record, layout: mpm.layout }, ...rest };
+}
+
+/**
+ * The record `read` holds with everything `options.ids` does not select damped by
+ * `attenuation`, the report, its zeros normalized, and what the selection resolved to.
+ */
+function spotlit(
+  read: MpmRead,
+  options: SpotlightOptions,
+  attenuation: number,
+): Omit<SpotlightResult, 'mpm'> & { readonly record: MpmRecord } {
   const selector = options.performance ?? null;
   const performances = requireSelectedPerformances(read.record, selector);
   const elements = documentElements(read.record, read.layout);
@@ -382,7 +455,7 @@ export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): Spotlight
   );
 
   return {
-    mpm: writeMpm(record, read.layout),
+    record,
     report: normalizeZeros(report),
     spared: selection.spared,
     // Copied out of the interior's own array — a facade output is freshly created, never a

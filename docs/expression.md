@@ -29,6 +29,22 @@ const brought = spotlightMpm(mpmText, { ids: ['t2', 'dyn4'], attenuation: 0.25 }
 // brought.spared === ['tempo', 'tempoShape', 'dynamics', 'dynamicsShape']
 ```
 
+A caller that holds the record, `readMpm`'s record and layout, calls `exaggerateMpmRecord` and
+`spotlightMpmRecord` instead: the same options, checks and errors, and the transformed record with
+the layout it came with, which `writeMpm` writes as the text form's output byte for byte. A chain of
+steps then reads once and writes once rather than at every step. The score for the report's
+estimates is then an MSM record.
+
+```ts
+import { exaggerateMpmRecord, readMpm, spotlightMpmRecord, writeMpm } from 'espressivo';
+
+const read = readMpm(mpmText);
+if (!read.ok) throw new Error(read.error.message);
+const spotlit = spotlightMpmRecord(read.value, { ids: ['t2'], attenuation: 0.25 }).mpm;
+const { mpm: result } = exaggerateMpmRecord(spotlit, { factors: { tempo: 1.6 } });
+const text = writeMpm(result.record, result.layout);
+```
+
 ## Options
 
 The first field of each is **required**:
