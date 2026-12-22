@@ -35,7 +35,14 @@ import { applyEdits, type EngineFault } from '../expression/edits.js';
 import { readMsmFacts, type MsmFacts } from '../mpm/read/msmFacts.js';
 import type { MpmRecord } from '../mpm/record/document.js';
 import type { PerformanceView } from '../mpm/record/view.js';
-import { documentElements, writeMpm, type MpmRead } from '../mpm/record/xml.js';
+import { holdsNewNode } from '../mpm/record/schema.js';
+import {
+  documentElements,
+  readMpm,
+  writeMpm,
+  type MpmLayout,
+  type MpmRead,
+} from '../mpm/record/xml.js';
 import {
   IDENTITY_FACTOR,
   resolveRun,
@@ -247,14 +254,19 @@ export function exaggerateMpm(mpm: XmlText, options: ExaggerateOptions): Exagger
   // the facade's own two guards have to spell absence the same way or one bag would carry two
   // meanings for one value (ARCHITECTURE RULE N5; `eqeqeq` blesses the idiom for null).
   const facts = options.msm == null ? null : readMsmFactsText(options.msm);
-  const { record, report } = exaggerated(read, run, facts);
-  return { mpm: writeMpm(record, read.layout), report };
+  const exaggeration = exaggerated(read, run, facts);
+  return {
+    mpm: writeMpm(exaggeration.record, exaggeration.read.layout),
+    report: exaggeration.report,
+  };
 }
 
 /**
  * {@link exaggerateMpm} for a caller that holds the record: `mpm` is a record with the layout it
- * is written through, such as `readMpm` returns, and the result is the transformed record with
- * that layout, which the transform leaves valid because it changes attribute values only.
+ * is written through, such as `readMpm` returns, nodes the record added since included, and the
+ * result is the transformed record with its layout: `mpm.layout`, which the transform leaves valid
+ * because it changes attribute values only, or, where the record holds a node it added, the
+ * layout of the text it writes, read again so that the node has a ref the engine can address.
  *
  * Precondition: `mpm.record` and `mpm.layout` meet `writeMpm`'s preconditions with a layout.
  * Postcondition: `writeMpm` of the result is `exaggerateMpm` of `writeMpm(mpm.record,
@@ -271,8 +283,8 @@ export function exaggerateMpmRecord(
 ): RecordExaggerationResult {
   const run = orInvalidOption(resolveExaggerateOptions(options));
   const facts = options.msm == null ? null : readMsmFacts(options.msm);
-  const { record, report } = exaggerated(mpm, run, facts);
-  return { mpm: { record, layout: mpm.layout }, report };
+  const { read, record, report } = exaggerated(mpm, run, facts);
+  return { mpm: { record, layout: read.layout }, report };
 }
 
 /**
@@ -280,17 +292,34 @@ export function exaggerateMpmRecord(
  * fill in the report's estimates where given.
  */
 function exaggerated(
-  read: MpmRead,
+  given: MpmRead,
   run: ResolvedRun,
   facts: MsmFacts | null,
-): { readonly record: MpmRecord; readonly report: ExaggerationReport } {
+): { readonly read: MpmRead; readonly record: MpmRecord; readonly report: ExaggerationReport } {
+  const read = placed(given);
   const performances = requireSelectedPerformances(read.record, run.options.performance);
   const document = expressionDocument(read.record, documentElements(read.record, read.layout));
   const { record, report } = commit(
     read.record,
     planExaggeration(document, performances, run, facts),
   );
-  return { record, report: normalizeZeros(report) };
+  return { read, record, report: normalizeZeros(report) };
+}
+
+/**
+ * `read` with a ref on every node: as it is where every node has one, and otherwise as the text it
+ * writes reads, which gives a node the record added a ref of the new layout, as the text forms
+ * read it. The engine addresses every edit and every selected element by ref. O(nodes), and
+ * O(text) where a node is new.
+ */
+function placed(read: MpmRead): MpmRead {
+  if (!holdsNewNode(read.record)) return read;
+  const again = readMpm(writeMpm(read.record, read.layout));
+  if (!again.ok)
+    throw new EngineInvariantError(
+      `MPM: a record written through its layout does not read back — ${again.error.message}`,
+    );
+  return again.value;
 }
 
 /**
@@ -393,14 +422,14 @@ function requireSelectedPerformances(
 export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): SpotlightResult {
   const attenuation = orInvalidOption(checkSpotlightOptions(options));
   const read = readMpmText('MPM', mpm);
-  const { record, ...rest } = spotlit(read, options, attenuation);
-  return { mpm: writeMpm(record, read.layout), ...rest };
+  const { record, layout, ...rest } = spotlit(read, options, attenuation);
+  return { mpm: writeMpm(record, layout), ...rest };
 }
 
 /**
  * {@link spotlightMpm} for a caller that holds the record, as {@link exaggerateMpmRecord} is for
  * {@link exaggerateMpm}: `mpm` is a record with its layout, and the result holds the spotlit
- * record with that layout.
+ * record with its layout, as {@link exaggerateMpmRecord} returns it.
  *
  * Precondition: `mpm.record` and `mpm.layout` meet `writeMpm`'s preconditions with a layout.
  * Postcondition: `writeMpm` of the result is `spotlightMpm` of `writeMpm(mpm.record,
@@ -414,8 +443,8 @@ export function spotlightMpm(mpm: XmlText, options: SpotlightOptions): Spotlight
  */
 export function spotlightMpmRecord(mpm: MpmRead, options: SpotlightOptions): RecordSpotlightResult {
   const attenuation = orInvalidOption(checkSpotlightOptions(options));
-  const { record, ...rest } = spotlit(mpm, options, attenuation);
-  return { mpm: { record, layout: mpm.layout }, ...rest };
+  const { record, layout, ...rest } = spotlit(mpm, options, attenuation);
+  return { mpm: { record, layout }, ...rest };
 }
 
 /**
@@ -423,10 +452,11 @@ export function spotlightMpmRecord(mpm: MpmRead, options: SpotlightOptions): Rec
  * `attenuation`, the report, its zeros normalized, and what the selection resolved to.
  */
 function spotlit(
-  read: MpmRead,
+  given: MpmRead,
   options: SpotlightOptions,
   attenuation: number,
-): Omit<SpotlightResult, 'mpm'> & { readonly record: MpmRecord } {
+): Omit<SpotlightResult, 'mpm'> & { readonly record: MpmRecord; readonly layout: MpmLayout } {
+  const read = placed(given);
   const selector = options.performance ?? null;
   const performances = requireSelectedPerformances(read.record, selector);
   const elements = documentElements(read.record, read.layout);
@@ -456,6 +486,7 @@ function spotlit(
 
   return {
     record,
+    layout: read.layout,
     report: normalizeZeros(report),
     spared: selection.spared,
     // Copied out of the interior's own array — a facade output is freshly created, never a

@@ -425,6 +425,15 @@ export function attributeText(node: RecordNode, attribute: string): string | nul
   return writtenText(row.codec, properties[key] as never) ?? null;
 }
 
+/** Whether `node` or a node under it has no ref: one a record added since it was read. O(nodes). */
+export function holdsNewNode(node: RecordNode): boolean {
+  const visit = (properties: NodeProperties): boolean =>
+    properties.ref === null ||
+    schemaOf(properties).slots.some((slot) => slotNodes(properties, slot).some(visit));
+  // Sound: as in `attributeField`.
+  return visit(node as unknown as NodeProperties);
+}
+
 /** Every node under `node` that carries a ref, `node` included, by its ref. O(nodes). */
 export function nodesByRef(node: RecordNode): ReadonlyMap<NodeRef, RecordNode> {
   const found = new Map<NodeRef, RecordNode>();

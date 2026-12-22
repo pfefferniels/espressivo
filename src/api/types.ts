@@ -264,9 +264,10 @@ export interface ExaggerationResult {
 }
 
 /**
- * The transformed record, with the layout it was read with, and what happened to it: the result
- * of {@link module:api/expression.exaggerateMpmRecord}. The transform changes attribute values
- * only, so the layout stays the record's.
+ * The transformed record with its layout, and what happened to it: the result of
+ * {@link module:api/expression.exaggerateMpmRecord}. The layout is the one given, which the
+ * transform leaves valid because it changes attribute values only, or, where the record held a
+ * node it added, the layout of the text it writes.
  */
 export interface RecordExaggerationResult {
   readonly mpm: MpmRead;
@@ -334,7 +335,8 @@ export interface SpotlightResult {
 }
 
 /**
- * The spotlit record with the layout it was read with, and the rest of a {@link SpotlightResult}:
+ * The spotlit record with its layout, as {@link RecordExaggerationResult} holds it, and the rest
+ * of a {@link SpotlightResult}:
  * the result of {@link module:api/expression.spotlightMpmRecord}.
  */
 export interface RecordSpotlightResult extends Omit<SpotlightResult, 'mpm'> {

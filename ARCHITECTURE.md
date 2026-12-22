@@ -163,7 +163,9 @@ has the one declaration-free form. Inputs may carry an XML declaration or not.
 RULE F2b (record forms). `exaggerateMpmRecord` and `spotlightMpmRecord` are the expression
 facade's operations for a caller that holds the record: they take a record with its layout and
 return the edited record with that layout, under the same option checks and typed errors as
-`exaggerateMpm` and `spotlightMpm`. Writing their result gives the text form's output byte for
+`exaggerateMpm` and `spotlightMpm`. The engine addresses nodes by ref, so a record holding a node
+it added since it was read is first read again from the text it writes, as the text forms read it,
+and the result carries that layout. Writing their result gives the text form's output byte for
 byte. They are the one exception to RULE F1 and RULE F2: a record and its layout are not plain
 data. They save a caller who edits in steps a write and a read at each step.
 

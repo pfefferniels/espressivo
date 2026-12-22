@@ -9,6 +9,9 @@ import { describe, expect, it } from 'vitest';
 import {
   exaggerateMpm,
   exaggerateMpmRecord,
+  insertDef,
+  insertInstruction,
+  mpmNode,
   readMpm,
   readMsm,
   spotlightMpm,
@@ -129,5 +132,61 @@ describe('spotlightMpmRecord', () => {
     expect(() => spotlightMpmRecord(input, { ids: ['nowhere'], attenuation: 0.5 })).toThrow(
       SelectionNotFoundError,
     );
+  });
+});
+
+/**
+ * A document with an ornament named `o` and no definition of it, read, and then given that
+ * definition and a tempo with the id `added` by the authoring functions, so that both carry no
+ * ref.
+ */
+function withAddedNodes(): MpmRead {
+  const { record, layout } = read(
+    '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
+      '<global><header><ornamentationStyles><styleDef name="s"/></ornamentationStyles></header>' +
+      '<dated><ornamentationMap><style date="0" name.ref="s"/>' +
+      '<ornament date="0" name.ref="o" scale="1"/></ornamentationMap>' +
+      '<tempoMap><tempo date="0" bpm="100" beatLength="0.25"/></tempoMap></dated></global>' +
+      '</performance></mpm>',
+  );
+  const global = { performance: 0, environment: 'global' } as const;
+  const def = mpmNode('ornamentDef', {
+    name: 'o',
+    temporalSpreads: [
+      mpmNode('temporalSpread', {
+        frameOffset: { value: -100, suffix: 'ticks' },
+        frameLength: { value: 100, suffix: 'ticks' },
+      }),
+    ],
+  });
+  const tempo = mpmNode('tempo', {
+    date: 720,
+    bpm: 80,
+    transitionTo: 120,
+    beatLength: 0.25,
+    id: 'added',
+  });
+  const withDef = okValue(insertDef(record, global, 'ornamentationStyles', 's', def));
+  return { record: okValue(insertInstruction(withDef, global, 'tempoMap', tempo)), layout };
+}
+
+describe('the record forms on a record with nodes it added', () => {
+  it('exaggerates as the text form exaggerates the text the record writes', () => {
+    const input = withAddedNodes();
+    const options = { factors: { ornamentSpread: 2, tempo: 1.5, tempoShape: 2 } };
+    const byRecord = exaggerateMpmRecord(input, options);
+    const byText = exaggerateMpm(written(input) as XmlText, options);
+    expect(written(byRecord.mpm)).toBe(byText.mpm);
+    expect(byRecord.report).toEqual(byText.report);
+    expect(byRecord.report.totalWrites).toBeGreaterThan(0);
+  });
+
+  it('spotlights an added instruction as the text form does', () => {
+    const input = withAddedNodes();
+    const options = { ids: ['added'], attenuation: 0.5 };
+    const { mpm, ...rest } = spotlightMpmRecord(input, options);
+    const { mpm: text, ...textRest } = spotlightMpm(written(input) as XmlText, options);
+    expect(written(mpm)).toBe(text);
+    expect(rest).toEqual(textRest);
   });
 });

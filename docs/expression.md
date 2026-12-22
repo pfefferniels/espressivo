@@ -31,9 +31,11 @@ const brought = spotlightMpm(mpmText, { ids: ['t2', 'dyn4'], attenuation: 0.25 }
 
 A caller that holds the record, `readMpm`'s record and layout, calls `exaggerateMpmRecord` and
 `spotlightMpmRecord` instead: the same options, checks and errors, and the transformed record with
-the layout it came with, which `writeMpm` writes as the text form's output byte for byte. A chain of
-steps then reads once and writes once rather than at every step. The score for the report's
-estimates is then an MSM record.
+its layout, which `writeMpm` writes as the text form's output byte for byte. A chain of steps then
+reads once and writes once rather than at every step. A step on a record holding nodes added since
+it was read, by `insertDef` or `insertInstruction`, reads that record again from its text first,
+because the transform addresses every node by its ref. The score for the report's estimates is
+then an MSM record.
 
 ```ts
 import { exaggerateMpmRecord, readMpm, spotlightMpmRecord, writeMpm } from 'espressivo';
