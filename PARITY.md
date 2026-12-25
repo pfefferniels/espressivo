@@ -290,6 +290,8 @@ hand-written decoder and no tool in this ecosystem emits one. Conversely `Number
 accepted `0x10`, `0b101` and `0o17`, which Java rejects; the grammar check keeps those out. Both
 directions are pinned by tests. `NaN` and `Infinity` spelled out as words are accepted, because
 Java accepts them too — rejecting them would be a new divergence rather than a repair.
+The one place that passes over a NaN it reads is an accentuation's beat, by which a pattern is
+sorted (below, "An accentuation pattern is read in beat order").
 
 Every fixture is well-formed, so the probe hash is unchanged.
 
@@ -1013,6 +1015,37 @@ one named `b`. XOM 1.3.8, run on `a:b:c`, `a::b`, `:b`, `a:` and `:`, refuses ea
 attribute and an element; here each throws a `MeicoError` that quotes the name. XOM also refuses
 the empty name, a prefix without a namespace and a character no name may hold; those are not
 checked here.
+
+### An accentuation pattern is read in beat order, without its NaN beats
+
+|                           |                                                                                                                                                                      |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | GH issue #8                                                                                                                                                          |
+| Java                      | `AccentuationPatternDef.addAccentuationToArrayList`                                                                                                                  |
+| TypeScript                | `accentuationPatternOf` in `src/mpm/record/definitions.ts`                                                                                                           |
+| Guard tests               | `tests/mpm/record/definitions.test.ts`, "sorts by beat, keeping equal beats in document order" and "passes over an accentuation at beat NaN, and says so"            |
+| Reachable from a fixture? | No: every fixture pattern states its accentuations in beat order. Reachable from any pattern that does not, and from `beat="NaN"`, which Java reads as a number (P1) |
+
+`getAccentuationAt` reads the pattern as sorted by beat. meico inserts each accentuation after
+the last one at or before its beat, and one before them all it appends, where its comment says
+"add it at the beginning": the pattern is then out of order, and accents are lost. A NaN beat is
+at or after nothing and nothing is at or after it, so it leaves the order broken wherever it
+stands. Here the accentuations are sorted by beat, equal beats in document order, and one at beat
+NaN is reported and passed over, as one without a `@beat` is and as the comparison layer reads it
+(`readAccentuationPattern`). A pattern of NaN beats alone has no accentuation, and fails a render
+as an empty one does; meico gives every note under it a NaN velocity.
+
+The accents at beats 1, 1.5, 2 and 3 of a pattern of length 4 whose accentuations are worth 0.1,
+0.2 and 0.3 in document order, from both programs:
+
+| Beats, in document order | meico              | Here               |
+| ------------------------ | ------------------ | ------------------ |
+| `1 2 3`                  | 0.1, 0.1, 0.2, 0.3 | 0.1, 0.1, 0.2, 0.3 |
+| `2 3 1`                  | 0, 0, 0.3, 0.3     | 0.3, 0.3, 0.1, 0.2 |
+| `3 NaN 1.5`              | 0, 0, 0, 0.3       | 0, 0.3, 0.3, 0.1   |
+
+The order an MPM is written in is not this one: `writeMpm` writes a pattern's accentuations as
+the record holds them, in document order.
 
 ## 2. Frozen divergences
 
