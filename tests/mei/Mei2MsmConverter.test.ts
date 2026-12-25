@@ -944,3 +944,26 @@ describe('Mei2MsmConverter – the staff an octave line without @staff is for', 
     ]);
   });
 });
+
+describe('Mei2MsmConverter – the key signature of a scoreDef or staffDef', () => {
+  const F = '<note pname="f" oct="4" dur="1"/>';
+  const keyed = (scoreDef: string, staffDef = ''): (string | null)[] =>
+    pitchesOf(
+      fourFour(
+        `<staffDef n="1" lines="5" ${staffDef}/>`,
+        `<section>${oneLayer(1, F)}</section>`,
+        scoreDef,
+      ),
+    );
+
+  it('is its @keysig (MEI 5) or its @key.sig (MEI 3 and 4)', () => {
+    expect(keyed('')).toEqual(['65']);
+    expect(keyed('keysig="1s"')).toEqual(['66']);
+    expect(keyed('key.sig="1s"')).toEqual(['66']);
+    expect(keyed('', 'keysig="1s"')).toEqual(['66']);
+  });
+
+  it('is its @keysig where it states both', () => {
+    expect(keyed('keysig="0" key.sig="1s"')).toEqual(['65']);
+  });
+});

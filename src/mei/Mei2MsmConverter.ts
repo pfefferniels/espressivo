@@ -2037,8 +2037,11 @@ export class Mei2MsmConverter {
     let mixed = '';
 
     if (meiSource.getLocalName() === 'scoreDef' || meiSource.getLocalName() === 'staffDef') {
-      // `key.sig` decides whether there is a key signature at all
-      const keySig = meiSource.getAttributeValue('key.sig');
+      // `@keysig` since MEI 5, `@key.sig` before; it decides whether there is a key signature at all
+      const keySig = firstPresent(
+        meiSource.getAttributeValue('keysig'),
+        meiSource.getAttributeValue('key.sig'),
+      );
       if (keySig === null) return null;
       sig = keySig;
       mixed = orDefault(meiSource.getAttributeValue('key.sig.mixed'), '');
@@ -2106,7 +2109,7 @@ export class Mei2MsmConverter {
           default:
             accidCount = 0;
             this.report(
-              `Unknown sig or key.sig attribute value in ${meiSource.toXML()}. Assume 0 in the further processing.`,
+              `Unknown sig, keysig or key.sig attribute value in ${meiSource.toXML()}. Assume 0 in the further processing.`,
             );
         }
         // The first `|accidCount|` entries of the circle in the matching direction are exactly
