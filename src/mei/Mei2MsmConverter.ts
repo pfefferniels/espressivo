@@ -3117,8 +3117,9 @@ export class Mei2MsmConverter {
    * MEI's `pname.ges`, `oct.ges` and `accid.ges` are the gestural (sounding) values; the
    * unsuffixed ones are what is written on the page. Wherever both exist the gestural one wins,
    * and a gestural value also suppresses the work that would have derived it: `accid.ges`
-   * clears `checkKeySign`, and having both `pname.ges` and `oct.ges` skips the entire
-   * transposition section, because a gestural pitch is already transposed by definition.
+   * clears `checkKeySign`, having both `pname.ges` and `oct.ges` skips the entire
+   * transposition section, because a gestural pitch is already transposed by definition, and
+   * `oct.ges` alone skips the octave lines: the octave it states has them in it.
    *
    * ### Where each component comes from
    *
@@ -3267,18 +3268,19 @@ export class Mei2MsmConverter {
       }
     }
 
-    // A gestural pitch is already transposed. Global before part-local, `transposition` before
-    // `addTransposition`: the order the reference accumulates them in.
-    if (ofThis.getAttribute('pname.ges') === null || ofThis.getAttribute('oct.ges') === null) {
+    // A gestural pitch is already transposed, and a gestural octave already has the octave lines
+    // in it. Global before part-local, `transposition` before `addTransposition`: the order the
+    // reference accumulates them in.
+    if (ofThis.getAttribute('pname.ges') === null || octGes === null) {
       const now = this.getMidiTime(ctx);
-      const globalMisc = requireGlobalDatedMap(ctx, 'miscMap');
-      trans = addTranspositionInForce(trans, globalMisc, now, layerId);
-      trans = addStackedTranspositions(trans, globalMisc, now, layerId);
-      if (ctx.part !== null) {
-        const partMisc = requirePartDatedMap(ctx, 'miscMap');
-        trans = addTranspositionInForce(trans, partMisc, now, layerId);
-        trans = addStackedTranspositions(trans, partMisc, now, layerId);
-      }
+      const maps = [requireGlobalDatedMap(ctx, 'miscMap')];
+      if (ctx.part !== null) maps.push(requirePartDatedMap(ctx, 'miscMap'));
+      trans = foldl(maps, trans, (sum, miscMap) => {
+        const transposed = addTranspositionInForce(sum, miscMap, now, layerId);
+        return octGes === null
+          ? addStackedTranspositions(transposed, miscMap, now, layerId)
+          : transposed;
+      });
     }
 
     let pitch = pname2midi(pname);

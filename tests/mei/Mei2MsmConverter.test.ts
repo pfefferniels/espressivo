@@ -868,3 +868,31 @@ describe('Mei2MsmConverter – how long a transposition holds', () => {
     expect(reports).toEqual([expect.stringContaining('trans.semi="two"')]);
   });
 });
+
+describe('Mei2MsmConverter – an octave line', () => {
+  const EIGHT_UP = '<octave tstamp="1" tstamp2="0m+4" staff="1" dis="8" dis.place="above"/>';
+  /** The pitch of a whole note c4 under an octave line, with `attributes`. */
+  const underLine = (attributes: string, staffDef = '<staffDef n="1" lines="5"/>') =>
+    pitchesOf(
+      fourFour(
+        staffDef,
+        `<section>${oneLayer(1, `<note pname="c" oct="4" dur="1" ${attributes}/>`).replace('</measure>', `${EIGHT_UP}</measure>`)}</section>`,
+      ),
+    );
+
+  it('moves a note whose sounding octave is not stated', () => {
+    expect(underLine('')).toEqual(['72']);
+  });
+
+  it('is already in a stated @oct.ges', () => {
+    expect(underLine('oct.ges="5"')).toEqual(['72']);
+    expect(underLine('oct.ges="5" pname.ges="c"')).toEqual(['72']);
+  });
+
+  it("leaves the instrument's transposition to a note that states @oct.ges alone", () => {
+    const horn = '<staffDef n="1" lines="5" trans.semi="-7"/>';
+    expect(underLine('', horn)).toEqual(['65']);
+    expect(underLine('oct.ges="5"', horn)).toEqual(['65']);
+    expect(underLine('oct.ges="4" pname.ges="f"', horn)).toEqual(['65']);
+  });
+});

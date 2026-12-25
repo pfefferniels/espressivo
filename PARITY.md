@@ -1149,6 +1149,20 @@ a horn in F plays at written pitch from its next clef change on. Here a definiti
 transposition only by stating one, 0 included. One that is no number is reported and changes
 nothing.
 
+### A stated sounding octave has the octave lines in it
+
+|                           |                                                                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | review of 2026-12, finding 3                                                                                                        |
+| Java                      | `Mei2MsmMpmConverter.computePitch`                                                                                                  |
+| TypeScript                | `computePitch` in `src/mei/Mei2MsmConverter.ts`                                                                                     |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "is already in a stated @oct.ges"                                                             |
+| Reachable from a fixture? | No. Reachable from any note under an `<octave>` that states `oct.ges` and no `pname.ges`, as the example of the MEI guidelines does |
+
+meico leaves a note's transpositions out only where it states both `pname.ges` and `oct.ges`, so a
+c4 with `oct.ges="5"` under an 8va plays as c6. Here `oct.ges` alone leaves the octave lines out
+and keeps the instrument's transposition, which concerns the pitch name too.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
