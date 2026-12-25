@@ -896,3 +896,51 @@ describe('Mei2MsmConverter – an octave line', () => {
     expect(underLine('oct.ges="4" pname.ges="f"', horn)).toEqual(['65']);
   });
 });
+
+describe('Mei2MsmConverter – the staff an octave line without @staff is for', () => {
+  /** The pitches of the two staves, each a c4 in quarters `r1 r2` (staff 1) and `l1 l2` (staff 2). */
+  const twoStaves = (octave: string): (string | null)[] => {
+    const quarters = (id: string): string =>
+      [1, 2].map((n) => `<note xml:id="${id}${n}" pname="c" oct="4" dur="4"/>`).join('');
+    const staff = (n: number, id: string): string =>
+      `<staff n="${n}"><layer n="1">${quarters(id)}</layer></staff>`;
+    return pitchesOf(
+      fourFour(
+        '<staffDef n="1" lines="5"/><staffDef n="2" lines="5"/>',
+        `<section><measure n="1">${staff(1, 'r')}${staff(2, 'l')}${octave}</measure></section>`,
+      ),
+    );
+  };
+  const line = (where: string): string => `<octave dis="8" dis.place="above" ${where}/>`;
+
+  it.each([
+    ['its start note stands in', 'startid="#l2" endid="#l2"', ['60', '60', '60', '72']],
+    [
+      'its start note stands in, dated by a @tstamp',
+      'startid="#l1" tstamp="1" tstamp2="2.5"',
+      ['60', '60', '72', '72'],
+    ],
+    ['the first note of its @plist stands in', 'plist="#l1 #l2"', ['60', '60', '72', '72']],
+  ])('is the one %s', (_, where, pitches) => {
+    expect(twoStaves(line(where))).toEqual(pitches);
+  });
+
+  it('is every staff where it names no start, and where it says %all', () => {
+    expect(twoStaves(line('tstamp="2"'))).toEqual(['60', '72', '60', '72']);
+    expect(twoStaves(line('tstamp="2" staff="%all" startid="#l2"'))).toEqual([
+      '60',
+      '72',
+      '60',
+      '72',
+    ]);
+  });
+
+  it('is the staff it names, whatever staff it starts in', () => {
+    expect(twoStaves(line('startid="#r2" endid="#l2" staff="2"'))).toEqual([
+      '60',
+      '60',
+      '60',
+      '72',
+    ]);
+  });
+});

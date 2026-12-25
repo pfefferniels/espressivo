@@ -1163,6 +1163,19 @@ meico leaves a note's transpositions out only where it states both `pname.ges` a
 c4 with `oct.ges="5"` under an 8va plays as c6. Here `oct.ges` alone leaves the octave lines out
 and keeps the instrument's transposition, which concerns the pitch name too.
 
+### An octave line without `staff` is for the staff it starts in
+
+|                           |                                                                                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | review of 2026-12, finding 14                                                                                                      |
+| Java                      | `Mei2MsmMpmConverter.processOctave`                                                                                                |
+| TypeScript                | `partsOf` and `processOctave` in `src/mei/Mei2MsmConverter.ts`                                                                     |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "the staff an octave line without @staff is for"                                             |
+| Reachable from a fixture? | No. Reachable from any `<octave>` without `staff` and `part` in a score of several staves, as the example of the MEI guidelines is |
+
+meico moves every staff by it. Here it moves the staff its `startid`, else the first entry of its
+`plist`, stands in, and every staff only with `%all` or where it names no start.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can

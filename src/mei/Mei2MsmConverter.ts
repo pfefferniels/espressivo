@@ -218,6 +218,25 @@ function notesAndChordsById(mdiv: Element): Map<string, Element> {
 }
 
 /**
+ * The note or chord the control event `event` starts at: the one its `@startid` names, else the
+ * first its `@plist` does; null where it states neither or no note or chord has that id.
+ * O(references).
+ */
+function startOf(event: Element, ctx: WalkContext): Element | null {
+  const stated = firstPresent(event.getAttributeValue('startid'), event.getAttributeValue('plist'));
+  if (stated === null) return null;
+  // A `split` always yields at least one part, so index 0 is in range for any string.
+  const references = stated.trim().replace(/#/g, '').split(/\s+/);
+  const id = elementAt(references, 0, 'a startid/plist reference list');
+  return requireMovement(ctx).notesAndChords.get(id) ?? null;
+}
+
+/** What a `staff` names its part by: `@def`, else `@n`; the empty string where it states neither. */
+function staffReferenceOf(staff: Element): string {
+  return firstPresent(staff.getAttributeValue('def'), staff.getAttributeValue('n')) ?? '';
+}
+
+/**
  * Where in the MEI the walk currently is: the movement being filled, plus the part, layer,
  * measure and chord enclosing the element being converted. Threaded down
  * {@link Mei2MsmConverter.convertElement}, so a method that takes `ctx` reads its enclosing
@@ -1271,9 +1290,7 @@ export class Mei2MsmConverter {
    * {@link MovementContext.accidentals} is emptied on the way out — see {@link processLayer}.
    */
   private processStaff(staff: Element, ctx: WalkContext): void {
-    let ref = staff.getAttribute('def');
-    if (ref === null) ref = staff.getAttribute('n');
-    const s = this.getPart(ref === null ? '' : ref.getValue(), ctx);
+    const s = this.getPart(staffReferenceOf(staff), ctx);
 
     let part: Draft;
     if (s !== null) {
@@ -2485,6 +2502,37 @@ export class Mei2MsmConverter {
     this.processRest(space, ctx);
   }
 
+  /**
+   * The parts the control event `event` is for: those its `@part`, else its `@staff`, lists, in
+   * that order, or `'all'` for `%all`. One that lists none is for the part the walk is in, which
+   * is that of its start note where {@link computeControlEventTiming} moved it there, else for the
+   * part of the staff its `@startid`, else its first `@plist` entry, stands in. Null where that
+   * finds no part either. O(parts named × parts).
+   */
+  private partsOf(event: Element, ctx: WalkContext): readonly Draft[] | 'all' | null {
+    const listed = firstPresent(
+      event.getAttributeValue('part'),
+      event.getAttributeValue('staff'),
+    )?.trim();
+    if (listed === '%all') return 'all';
+    if (listed !== undefined && listed !== '') {
+      const { parts } = requireMovement(ctx).msm;
+      return listed
+        .split(/\s+/)
+        .flatMap((number) => parts.filter((part) => valueNamed(part, 'number') === number));
+    }
+    return mapPresent(ctx.part ?? this.partOfStart(event, ctx), (part) => [part]);
+  }
+
+  /** The part of the staff the element `event` starts at stands in; null where neither is found. */
+  private partOfStart(event: Element, ctx: WalkContext): Draft | null {
+    const start = startOf(event, ctx);
+    if (start === null) return null;
+    for (let e = parentElement(start); e !== null; e = parentElement(e))
+      if (e.getLocalName() === 'staff') return this.getPart(staffReferenceOf(e), ctx);
+    return null;
+  }
+
   private processOctave(octave: Element, ctx: WalkContext): void {
     if (octave.getAttribute('dis') === null || octave.getAttribute('dis.place') === null) {
       this.report(
@@ -2527,9 +2575,8 @@ export class Mei2MsmConverter {
     if (timing === null) return;
     const date = timing.date;
 
-    let att = octave.getAttribute('part');
-    if (att === null) att = octave.getAttribute('staff');
-    if (att === null || att.getValue() === '' || att.getValue() === '%all') {
+    const parts = this.partsOf(octave, ctx);
+    if (parts === null || parts === 'all') {
       const trans = newDraft('addTransposition');
       setAttribute(trans, 'date', String(date));
       setAttribute(trans, 'semi', String(result));
@@ -2538,26 +2585,19 @@ export class Mei2MsmConverter {
       const miscMap = requireGlobalDatedMap(ctx, 'miscMap');
       addToMap(trans, miscMap);
     } else {
-      const staffString = att.getValue();
-      const staffs = staffString.split(/\s+/);
       let multiIDs = false;
-      const parts = requireMovement(ctx).msm.parts;
-      for (const staff of staffs) {
-        for (const part of parts) {
-          if (valueNamed(part, 'number') !== staff) continue;
-          const trans = newDraft('addTransposition');
-          setAttribute(trans, 'date', String(date));
-          setAttribute(trans, 'semi', String(result));
-          copyIdInto(octave, trans);
-          const transId = xmlIdOf(trans);
-          if (transId !== null)
-            transId.value = transId.value + (multiIDs ? `_meico_${uuidv4()}` : '');
-          this.closeSpan(trans, timing.end, ctx);
-          const miscMap = requireDatedMap(part, 'miscMap');
-          addToMap(trans, miscMap);
-          this.addLayerAttribute(trans, ctx);
-          multiIDs = true;
-        }
+      for (const part of parts) {
+        const trans = newDraft('addTransposition');
+        setAttribute(trans, 'date', String(date));
+        setAttribute(trans, 'semi', String(result));
+        copyIdInto(octave, trans);
+        const transId = xmlIdOf(trans);
+        if (transId !== null)
+          transId.value = transId.value + (multiIDs ? `_meico_${uuidv4()}` : '');
+        this.closeSpan(trans, timing.end, ctx);
+        addToMap(trans, requireDatedMap(part, 'miscMap'));
+        this.addLayerAttribute(trans, ctx);
+        multiIDs = true;
       }
     }
   }
@@ -2914,23 +2954,13 @@ export class Mei2MsmConverter {
     if (att === null) {
       att = event.getAttribute('tstamp');
       if (att === null && event.getAttribute('dontRepositionMeAgain') === null) {
-        let startidAtt = event.getAttribute('startid');
-        if (startidAtt === null) {
-          startidAtt = event.getAttribute('plist');
-        }
-        if (startidAtt !== null) {
-          // `plist` may name several elements; only the first decides where the event goes.
-          // A `split` always yields at least one part, so index 0 is in range for any string.
-          const references = startidAtt.getValue().trim().replace(/#/g, '').split(/\s+/);
-          const startid = elementAt(references, 0, 'a startid/plist reference list').trim();
-          const node = requireMovement(ctx).notesAndChords.get(startid);
-          if (node !== undefined) {
-            const parent = requireParentElement(node);
-            event.detach();
-            parent.insertChild(event, parent.indexOf(node));
-            event.addAttribute(new Attribute('dontRepositionMeAgain', 'true'));
-            return null;
-          }
+        const node = startOf(event, ctx);
+        if (node !== null) {
+          const parent = requireParentElement(node);
+          event.detach();
+          parent.insertChild(event, parent.indexOf(node));
+          event.addAttribute(new Attribute('dontRepositionMeAgain', 'true'));
+          return null;
         }
       }
     }
