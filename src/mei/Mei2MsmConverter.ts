@@ -175,6 +175,11 @@ interface MovementContext {
   readonly events: ReadonlyMap<string, Element>;
   /** each MSM part's running clock, in ticks */
   readonly clocks: Map<Draft, number>;
+  /**
+   * the tick each bar met so far starts at. A `measure` that stands for several bars, as one with
+   * a `multiRest`, `mRpt2` or `multiRpt` does, has the start of each
+   */
+  readonly barStarts: Set<number>;
   /** the tick each walked MEI `layer` ended at; see {@link Mei2MsmConverter.processLayer} */
   readonly layerEnds: Map<Element, number>;
   /**
@@ -1165,6 +1170,7 @@ export class Mei2MsmConverter {
       work,
       events: eventsById(mdiv),
       clocks: new Map(),
+      barStarts: new Set(),
       layerEnds: new Map(),
       pendingElementEnds: new Map(),
       pendingMeasureEnds: [],
@@ -1640,6 +1646,7 @@ export class Mei2MsmConverter {
     const inMeasure: WalkContext = { ...ctx, measureStart: startDate };
 
     const movement = requireMovement(ctx);
+    movement.barStarts.add(startDate);
     const stillPending = filterMap(movement.pendingMeasureEnds, (pending) => {
       const measures = pending.measures - 1;
       if (measures > 0) return { ...pending, measures };
@@ -2402,18 +2409,35 @@ export class Mei2MsmConverter {
     this.processRepeat(this.getOneMeasureLength(ctx.part, ctx), ctx);
   }
 
-  private processMRpt2(_mRpt2: Element, ctx: WalkContext): void {
-    const timeframe = this.getOneMeasureLength(ctx.part, ctx);
-    // Simplified -- full implementation handles time signature changes across measures
-    this.processRepeat(timeframe, ctx);
+  /** `mRpt2`: the two bars before now again, in the one `measure` that stands for both. */
+  private processMRpt2(mRpt2: Element, ctx: WalkContext): void {
+    this.repeatBars(2, mRpt2, ctx);
   }
 
+  /** `multiRpt`: the `@num` bars before now again, one where it states none. */
   private processMultiRpt(multiRpt: Element, ctx: WalkContext): void {
-    // Simplified -- full implementation handles time signature changes
     const num = multiRpt.getAttributeValue('num');
-    const numMeasures = num === null ? 1 : parseInt(num);
-    const measureLength = this.getOneMeasureLength(ctx.part, ctx);
-    this.processRepeat(measureLength * numMeasures, ctx);
+    this.repeatBars(num === null ? 1 : numberIn(num), multiRpt, ctx);
+  }
+
+  /**
+   * Replay the `count` bars before now, each as long as it is, whatever meter it is in. A `count`
+   * that is no whole number of bars, or of more than there are, is reported and repeats nothing.
+   * O(bars met + entries repeated).
+   */
+  private repeatBars(count: number | null, sign: Element, ctx: WalkContext): void {
+    if (ctx.part === null) return;
+    const { barStarts } = requireMovement(ctx);
+    const now = partClock(ctx, ctx.part);
+    const before = [...barStarts].filter((start) => start < now).sort((a, b) => a - b);
+    const from = count === null || count < 1 ? undefined : before[before.length - count];
+    if (from === undefined) {
+      this.report(`There are no such bars to repeat before ${sign.toXML()}; it repeats nothing.`);
+      return;
+    }
+    const timeframe = now - from;
+    for (const start of before) if (start >= from) barStarts.add(start + timeframe);
+    this.processRepeat(timeframe, ctx);
   }
 
   private processHalfmRpt(_halfmRpt: Element, ctx: WalkContext): void {
@@ -2512,7 +2536,10 @@ export class Mei2MsmConverter {
     // The rest's own `duration`, read through one handle: `makeMeasureRest` always writes it,
     // and it is both multiplied in place here and added to the part's clock below.
     const duration = requireAttribute(rest, 'duration');
-    if (num > 1) duration.value = String(parseFloat(duration.value) * num);
+    const barLength = parseFloat(duration.value);
+    const now = partClock(ctx, ctx.part);
+    for (let bar = 1; bar < num; ++bar) requireMovement(ctx).barStarts.add(now + bar * barLength);
+    if (num > 1) duration.value = String(barLength * num);
     advancePartClock(ctx, ctx.part, parseFloat(duration.value));
   }
 
