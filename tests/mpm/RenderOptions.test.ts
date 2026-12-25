@@ -184,11 +184,7 @@ describe('RenderOptions', () => {
      * Reseeding a provider clears its series, and for the two correlated families that series
      * is the walk's current value, while for a list it is the list. A seed applied after the
      * provider is built leaves nothing to draw from, and every note renders
-     * `milliseconds.date="NaN"`.
-     *
-     * `@seed` in the MPM still does exactly that, deliberately: PARITY.md IMP1 freezes it
-     * against the reference, and `tests/comparison/imprecisionLaws.test.ts` pins it as a ⊥
-     * route. `options.seed` has no reference behaviour to be faithful to.
+     * `milliseconds.date="NaN"`. The same holds for a `@seed` in the MPM (PARITY.md IMP1).
      */
     describe('reaches every distribution family without poisoning it', () => {
       const families = {
@@ -221,6 +217,12 @@ describe('RenderOptions', () => {
           const seeded = performed(distribution, { seed: 1234 });
           expect(seeded).not.toContain('NaN');
           expect(seeded).toBe(performed(distribution, { seed: 1234 }));
+        });
+
+        it(`renders ${name} with a @seed to finite numbers, reproducibly`, () => {
+          const seeded = performed(distribution.replace(' date=', ' seed="99" date='));
+          expect(seeded).not.toContain('NaN');
+          expect(seeded).toBe(performed(distribution.replace(' date=', ' seed="99" date=')));
         });
       }
 

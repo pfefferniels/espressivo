@@ -2059,8 +2059,7 @@ const IMPRECISION_ROWS: readonly ComparisonRegistryRow[] = [
       '(measured: KS 0.0058 against U(−15, 15) for limits ±30, from 20 000 independent ' +
       'chains). stepWidth.max and milliseconds.timingBasis are the PROCESS and are priced ' +
       'separately: absent stepWidth.max freezes the walk at its start value, which is a ' +
-      'correlation of 1 rather than a smaller spread. @seed makes the span ⊥ — setSeed clears ' +
-      'the series doHandover had just seeded.',
+      'correlation of 1 rather than a smaller spread.',
   ),
   ...imprecisionRowsFor(
     'distribution.correlated.compensatingTriangle',
@@ -2077,7 +2076,7 @@ const IMPRECISION_ROWS: readonly ComparisonRegistryRow[] = [
       'and EXPANDS to 20.76 with atoms at both limits at 0.5. Declared law is again the ' +
       'index-0 one — the middle half of the limits, CLIPPED, which is why clip-less is δ₀. ' +
       'Without a degreeOfCorrelation, or with 0, the step divides by zero, so the renderer skips ' +
-      'the distribution. @seed makes the span ⊥ as it does for brownianNoise.',
+      'the distribution.',
   ),
   // `@milliseconds.timingBasis` on the four I.I.D. elements — role `inert`.
   //

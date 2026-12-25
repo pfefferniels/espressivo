@@ -291,10 +291,9 @@ export class RandomNumberProvider {
     const wholeIndex = Math.floor(clampedIndex);
 
     if (this.distributionType === RandomNumberProvider.DISTRIBUTION_LIST)
-      // An EMPTY list makes this `index % 0`, i.e. NaN, so the read is out of range and the answer
-      // is NaN, where Java's `index % series.size()` on an `int` throws ArithmeticException. The
-      // renderer draws from no such list (`lackedBy`) but one that `setSeed` emptied (PARITY.md
-      // IMP1), which the comparison models as bottom.
+      // An empty list makes this `index % 0`, i.e. NaN, so the read is out of range and the answer
+      // is NaN. The renderer draws from no such list: a list without a measurement is skipped
+      // (`lackedBy`), and one with some is never seeded, which would empty it.
       return this.series[wholeIndex % this.series.length] ?? Number.NaN;
 
     // In range by construction — the loop fills the series up to `wholeIndex` — but the
@@ -379,10 +378,8 @@ export class RandomNumberProvider {
   }
 
   private compensatingTriangleDistribution(): number {
-    // NOT non-empty by construction, though the factories do push a first value: `setSeed`
-    // clears `series`, so any document that puts a `@seed` on a correlated distribution
-    // reaches this with an empty series. NaN then propagates through the whole performance,
-    // which `imprecisionLaws.test.ts` pins as a bottom route.
+    // Empty only between `setSeed`, which clears the series, and the `setInitialValue` that has
+    // to follow it; a draw in between has no previous value and answers NaN.
     const prevRandomNum = this.series[this.series.length - 1] ?? Number.NaN;
     const newLowerLimit =
       prevRandomNum - (prevRandomNum - this.lowerLimit) / this.degreeOfCorrelation;

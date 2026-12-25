@@ -1090,13 +1090,28 @@ quarters where that states none, as meico does where `Integer.parseInt` throws. 
 where meico takes it for none, and a denominator of 0 is none, where meico writes a tempo of zero
 microseconds.
 
+### `IMP1` — a `@seed` on a correlated distribution picks its numbers
+
+|                           |                                                                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | `IMP1`                                                                                                                                                                          |
+| Java                      | `RandomNumberProvider.setSeed` (`:163-166`), called after `doHandover` (`ImprecisionMap.java:601-620`)                                                                          |
+| TypeScript                | `providerFor` in `src/mpm/render/imprecision.ts`                                                                                                                                |
+| Guard tests               | `tests/mpm/RenderOptions.test.ts`, "with a @seed to finite numbers, reproducibly"; `tests/comparison/imprecisionLaws.test.ts`, "@seed picks the numbers of a %s, not their law" |
+| Reachable from a fixture? | No: no fixture puts a `@seed` on one of the three families                                                                                                                      |
+
+The MPM guidelines promise the same numbers in every render for a `@seed`. meico aborts on one at a
+`brownianNoise`, a `compensatingTriangle` or a `<distribution.list>`: `setSeed` clears the series,
+which by then holds the walk's start value, or the list itself. Here the seed comes first and the
+start value off the seeded stream. A list draws no random number, so a seed changes nothing in it.
+The numbers of the three uncorrelated families are the same as with the seed applied last.
+
 ## 2. Frozen divergences
 
-Known, journaled, and deliberately **not** repaired. Three are reachable on input a caller can
-supply: `IMP1`, from defective imprecision input, where both sides destroy the performance by
-different means, `XB1`, from any source text that is not well-formed XML, where this port
+Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
+supply: `XB1`, from any source text that is not well-formed XML, where this port
 throws and Java hands back an empty document, and `ID1`, from a part name equally near two
-names of the instruments dictionary. `TS1` was the fourth, and the only plain defect
+names of the instruments dictionary. `TS1` was the third, and the only plain defect
 among them; §9 removed the code that produced it, so its entry below is a record of the ruling
 rather than a live divergence. The first bullet comes from a capability gap in the XML layer
 rather than from a choice; the second is benign by construction.
@@ -1178,58 +1193,6 @@ answers `undefined`, so that a guard silently stops guarding. That class is held
 by the lint ratchet in `npm run verify`. `src/` reports zero findings for it; the negative control
 is a `Map.get(…) !== null` in a throwaway `src/` file, which the rule flags as "types have no
 overlap". The typed block is `src/**`-only by RULE N6, so `tests/**` is not swept.
-
-### `IMP1` — an imprecision map the reference CRASHES on renders NaN-poisoned output here
-
-| Item                      | `IMP1`                                                                                                                       |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Java                      | `RandomNumberProvider.java:163-166` (`setSeed` clears `series`), `:262-272` (`getValue`), `:370-398` (both correlated draws) |
-| TypeScript                | `src/supplementary/RandomNumberProvider.ts:186-190`, `:272-284`, `:355-381`                                                  |
-| Guard tests               | `tests/comparison/imprecisionLaws.test.ts` — the `⊥ routes` block                                                            |
-| Reachable from a fixture? | No fixture; reachable from any document that writes `@seed` on a correlated distribution or on a `<distribution.list>`       |
-
-**Failure-mode divergence.** A `@seed` on a correlated distribution or on a list makes the reference
-throw and makes this port emit `NaN`. Both outcomes destroy the performance; neither side is
-"right", which is why this is frozen rather than queued.
-
-`setSeed` clears `series` in both codebases, and `series` is not a cache:
-
-- For `brownianNoise` and `compensatingTriangle` it holds the walk's current value.
-  `ImprecisionMap` seeds it through `doHandover` and calls `setSeed` **afterwards**
-  (`ImprecisionMap.java:601-620`, ported as `handoverValue` and `applyHandover` in
-  `src/mpm/render/imprecision.ts`), so the next draw
-  reads the last element of an empty list. Java's `ArrayList.get(-1)` throws
-  `IndexOutOfBoundsException`; JavaScript's `series[-1]` is `undefined`, and
-  `undefined + step` is `NaN`.
-- For `distribution.list`, `series` **is the list** (`rand.series = list`, ported as
-  `[...list]`), so clearing it leaves an empty one. Java computes `index % series.size()` on
-  `int`s and throws `ArithmeticException: / by zero`; JavaScript's `index % 0` is `NaN` and
-  `series[NaN]` is `undefined`.
-
-Measured end to end through `performMsm`: a `brownianNoise` carrying `seed="99"` gives
-`milliseconds.date="NaN"` on every note, while the same document without the seed performs
-ordinary numbers; a `<distribution.list>` behaves identically.
-
-**Why it is frozen.** Repairing it means choosing a behaviour neither codebase has. Reordering
-`setSeed` before `doHandover` would change every seeded correlated rendering — the numbers, not
-just the failure — and `RandomNumberProvider`'s own class doc records that the count and order
-of draws is part of the output. Throwing to match Java would turn a NaN into an exception on
-the same defective input without making either document renderable. The comparison module needs
-neither: it prices such a span `⊥` (§5.9, AD-1/R24 — the renderer has no performed value), which
-is correct against both codebases.
-
-**`options.seed` takes the other route** (fixed 2026-08-22). RULE F7's caller-supplied seed used
-to reach the provider through the same post-construction `setSeed`, so `{ seed: 1234 }` turned a
-perfectly ordinary `brownianNoise`, `compensatingTriangle` or `distribution.list` document into
-`milliseconds.date="NaN"` on every note — a defect of this port's own option, with nothing in the
-reference to be faithful to. It is now applied inside `providerFor`, before the series exists;
-a list is left unseeded, since it indexes its measurements and draws no random number. The
-correlated fresh-start value, `Math.random()` in the reference, comes off the seeded stream when
-`options.seed` is in force, because every later value of the walk derives from it. Nothing here
-touches the `@seed` path above, and nothing touches the unseeded path: measured, the three
-uncorrelated families render byte-identical numbers at the same seed as before the change, and
-`tests/mpm/RenderOptions.test.ts` reds on four of its assertions against the old code while the
-uncorrelated three and the unseeded control stay green.
 
 ### `ID1` — a name equally near two instruments takes the one listed first
 
