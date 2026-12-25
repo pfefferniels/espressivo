@@ -1189,6 +1189,23 @@ meico moves every staff by it. Here it moves the staff its `startid`, else the f
 MEI 5 renamed the `key.sig` of a `<scoreDef>` and a `<staffDef>` to `keysig`; meico plays such a
 score without its key signature. Where both stand, `keysig` counts.
 
+### An `<instrDef>` picks the instrument
+
+|                           |                                                                          |
+| ------------------------- | ------------------------------------------------------------------------ |
+| Item                      | review of 2026-12, finding 13                                            |
+| Java                      | `Mei2MsmMpmConverter.makePart` (`:1648-1690`)                            |
+| TypeScript                | `programOf` in `src/mei/Mei2MsmConverter.ts`                             |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "the instrument an instrDef names" |
+| Reachable from a fixture? | No: no fixture has an `<instrDef>`                                       |
+
+A port bug fixed _toward_ Java: the port left the `<programChangeMap>` out that meico writes for the
+`midi.instrnum`, else the `midi.instrname`, of a `<staffDef>`'s first `<instrDef>`, so the MIDI
+export guessed the program from the staff's label. Two things go beyond meico, both by the MEI
+guidelines: a `midi.instrnum` with a trailing `o` counts from 1, where meico reports it as invalid,
+and an `<instrDef>` of a `<staffGrp>` is for each staff in it that has none, where meico passes it
+over.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can

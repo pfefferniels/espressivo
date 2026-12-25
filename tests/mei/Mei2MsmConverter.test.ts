@@ -967,3 +967,64 @@ describe('Mei2MsmConverter – the key signature of a scoreDef or staffDef', () 
     expect(keyed('keysig="0" key.sig="1s"')).toEqual(['65']);
   });
 });
+
+describe('Mei2MsmConverter – the instrument an instrDef names', () => {
+  const NOTE = `<section>${oneLayer(1, '<note pname="c" oct="4" dur="1"/>')}</section>`;
+  const staffDef = (content: string): string => `<staffDef n="1" lines="5">${content}</staffDef>`;
+  /** The `[date, value]` of the program changes of a one-staff score, and what is reported. */
+  const programs = (staves: string) => {
+    const reports: string[] = [];
+    const [movement] = convertMei(Mei.fromXml(fourFour(staves, NOTE)), {}, collectInto(reports));
+    if (movement === undefined) throw new Error('no movement');
+    const changes = descendants(rootOf(movement.msm), 'programChange').map((change) => [
+      change.getAttributeValue('date'),
+      change.getAttributeValue('value'),
+    ]);
+    return { changes, reports };
+  };
+
+  it.each([
+    ['midi.instrnum="0"', '0'],
+    ['midi.instrnum="127"', '127'],
+    ['midi.instrnum="1o"', '0'],
+    ['midi.instrnum="128o"', '127'],
+    ['midi.instrname="Church_Organ"', '19'],
+    ['midi.instrnum="40" midi.instrname="Church_Organ"', '40'],
+  ])('plays <instrDef %s/> as program %s from the start', (attributes, program) => {
+    expect(programs(staffDef(`<instrDef ${attributes}/>`))).toEqual({
+      changes: [['0', program]],
+      reports: [],
+    });
+  });
+
+  it('writes none where no instrDef states one', () => {
+    expect(programs(staffDef(''))).toEqual({ changes: [], reports: [] });
+    expect(programs(staffDef('<instrDef midi.volume="50"/>'))).toEqual({
+      changes: [],
+      reports: [],
+    });
+  });
+
+  it.each(['128', '-1', '0o', '129o', '3.5', 'flute', ''])(
+    'reports midi.instrnum="%s" and falls back on the name, if there is one',
+    (number) => {
+      const report = [expect.stringContaining(`midi.instrnum="${number}"`)];
+      expect(programs(staffDef(`<instrDef midi.instrnum="${number}"/>`))).toEqual({
+        changes: [],
+        reports: report,
+      });
+      expect(
+        programs(staffDef(`<instrDef midi.instrnum="${number}" midi.instrname="Flute"/>`)),
+      ).toEqual({ changes: [['0', '73']], reports: report });
+    },
+  );
+
+  it("takes the nearest staffGrp's where the staffDef has none", () => {
+    const grouped = (inner: string): string =>
+      `<staffGrp><instrDef midi.instrnum="1"/><staffGrp><instrDef midi.instrnum="2"/>${inner}</staffGrp></staffGrp>`;
+    expect(programs(grouped(staffDef(''))).changes).toEqual([['0', '2']]);
+    expect(programs(grouped(staffDef('<instrDef midi.instrnum="3"/>'))).changes).toEqual([
+      ['0', '3'],
+    ]);
+  });
+});
