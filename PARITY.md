@@ -979,6 +979,25 @@ lasts 22.3 ms. In the cases that also run imprecision, other notes move as well,
 draws are keyed by millisecond position; there `all-part`'s `c` still ends before it starts,
 by imprecision's own offsets.
 
+### A set-tempo event slower than 7.15 BPM reads as the tempo it states
+
+|                           |                                                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Item                      | GH issue #5                                                                                                                                      |
+| Java                      | `Midi.getTempoMap` (`Midi.java:311`), through `EventMaker.byteArrayToInt` (`EventMaker.java:353`)                                                |
+| TypeScript                | `microsecondsPerQuarterOf` in `src/midi/MidiTypes.ts`, read by `Midi.getTempoData` and `Sequence.getMicrosecondLength`                           |
+| Guard tests               | `tests/midi/MidiTypes.test.ts`, "microsecondsPerQuarterOf"; `tests/midi/Midi.test.ts`, "reads a tempo slower than 7.15 BPM as the tempo written" |
+| Reachable from a fixture? | No: the suites write MIDI and compare it, and read no tempo back                                                                                 |
+
+A set-tempo payload is an unsigned 24-bit count of microseconds per quarter. meico reads it with
+`new BigInteger(bytes).intValue()`, which is signed, so a payload from `0x800000` on, a tempo of
+7.15 BPM or slower, reads as a negative tempo. The JDK's own `Sequence.getMicrosecondLength`
+reads the same payload unsigned, and so does this port. A set-tempo event with fewer than three
+bytes is passed over, where meico reads the bytes there are and throws for none.
+
+`EventMaker.byteArrayToInt` is not a tempo reader and reads as meico's does, signed; its expected
+values in `tests/midi/EventMaker.test.ts` are the ones Java answers.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can

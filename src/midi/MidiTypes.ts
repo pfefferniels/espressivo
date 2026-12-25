@@ -295,6 +295,15 @@ export function messageBytes(message: MidiMessage): Uint8Array {
 }
 
 /**
+ * The microseconds per quarter `message` sets, its first three payload bytes as a big-endian
+ * unsigned integer, or null where it is no set-tempo event or carries fewer than three bytes.
+ */
+export function microsecondsPerQuarterOf(message: MidiMessage): number | null {
+  if (message.kind !== 'meta' || message.type !== 0x51 || message.payload.length < 3) return null;
+  return foldl(message.payload.subarray(0, 3), 0, (value, byte) => (value << 8) | byte);
+}
+
+/**
  * The status byte. 0 for a sysex message with no bytes at all, where the JDK would throw;
  * the other two arms always have one.
  */
@@ -605,17 +614,8 @@ export class Sequence {
     const tempoEvents: { tick: number; mpq: number }[] = [];
     for (const track of this.tracks) {
       for (const event of track) {
-        const msg = event.getMessage();
-        if (msg.kind === 'meta' && msg.type === 0x51) {
-          const data = msg.payload;
-          if (data.length >= 3) {
-            // The set-tempo payload is a 24-bit big-endian microseconds-per-quarter,
-            // i.e. `(d0 << 16) | (d1 << 8) | d2`, over the three bytes the guard above has
-            // just established are there.
-            const mpq = foldl(data.subarray(0, 3), 0, (acc, byte) => (acc << 8) | byte);
-            tempoEvents.push({ tick: event.getTick(), mpq });
-          }
-        }
+        const mpq = microsecondsPerQuarterOf(event.getMessage());
+        if (mpq !== null) tempoEvents.push({ tick: event.getTick(), mpq });
       }
     }
 

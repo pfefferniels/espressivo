@@ -321,6 +321,24 @@ describe('EventMaker', () => {
       const restored = EventMaker.byteArrayToInt(tempoBytes);
       expect(restored).toBe(mpq);
     });
+
+    // Every expected value is what Java's `new BigInteger(bytes).intValue()` answers.
+    it.each([
+      [[0x7f, 0xff, 0xff], 8388607],
+      [[0x80, 0x00, 0x00], -8388608],
+      [[0xff, 0xff, 0xff], -1],
+      [[0xff], -1],
+      [[0x00, 0xff], 255],
+      [[0x80, 0x00, 0x00, 0x00], -2147483648],
+      [[0x01, 0x02, 0x03, 0x04, 0x05], 33752069],
+      [[0xff, 0x02, 0x03, 0x04, 0x05], 33752069],
+    ])('reads %j as the signed integer %i', (bytes, value) => {
+      expect(EventMaker.byteArrayToInt(new Uint8Array(bytes))).toBe(value);
+    });
+
+    it('inverts intToByteArray for a negative value', () => {
+      expect(EventMaker.byteArrayToInt(EventMaker.intToByteArray(-500000, false))).toBe(-500000);
+    });
   });
 
   describe('shortToByteArray', () => {
