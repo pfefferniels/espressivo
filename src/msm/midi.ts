@@ -21,7 +21,7 @@ import * as EventMaker from '../midi/EventMaker.js';
 import { MissingNodeError } from '../xml/errors.js';
 import { discard, type Report } from '../prelude/index.js';
 import type { Field } from '../fields/fields.js';
-import { parsedInteger, parsedNumber } from '../fields/read.js';
+import { javaInteger, parsedInteger, parsedNumber } from '../fields/read.js';
 import type {
   MsmDatedRecord,
   MsmEntryRecord,
@@ -95,17 +95,17 @@ function dateOf(entry: MsmEntryRecord, clock: Clock): number {
 }
 
 /**
- * The single tempo event of a plain export, at date 0. A beat is one unit of the first global
- * time signature's denominator, a quarter where there is no such time signature; a time
- * signature without a denominator gives a NaN beat, as in meico.
+ * Adds the single tempo event of a plain export, at date 0. A beat is one unit of the first
+ * global time signature's denominator, and a quarter where there is no such time signature or
+ * its denominator is no Java `int`, as in meico.
  */
 function initialTempo(msm: MsmRecord, bpm: number, track: Track): void {
   const timeSignature = entriesOf(
     mapOf(msm.global?.dated ?? null, 'timeSignatureMap'),
     'timeSignature',
   )[0];
-  const beatLength =
-    timeSignature === undefined ? 0.25 : 1.0 / integerOf(timeSignature.denominator);
+  const denominator = timeSignature === undefined ? null : javaInteger(timeSignature.denominator);
+  const beatLength = denominator === null ? 0.25 : 1.0 / denominator;
   track.add(EventMaker.createTempo(0, bpm, beatLength));
 }
 

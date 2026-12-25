@@ -314,16 +314,13 @@ describe('the tempo of a plain export', () => {
     expect(tempo(undated)).toEqual(mpq(500000));
   });
 
-  /*
-   * A divergence from Java, pinned. `Msm.java:932` catches `NumberFormatException`, so Java beats
-   * in quarters for a denominator that is absent or no int literal; here the beat is NaN, and so
-   * is the tempo, which `intToByteArray` truncates to zero.
-   */
-  it('is zero for a timeSignature without an integer denominator, where Java beats in quarters', () => {
-    expect(tempo(signatures('<timeSignature date="0" numerator="4"/>'))).toEqual([0, 0, 0]);
-    expect(
-      tempo(signatures('<timeSignature date="0" numerator="4" denominator="crotchet"/>')),
-    ).toEqual([0, 0, 0]);
+  // `Msm.java:932` catches the `NumberFormatException` of `Integer.parseInt` (PARITY.md §1).
+  it('beats in quarters for a timeSignature whose denominator is absent or no Java int', () => {
+    expect(tempo(signatures('<timeSignature date="0" numerator="4"/>'))).toEqual(mpq(500000));
+    for (const denominator of ['crotchet', '', '8.0', ' 8', '8abc', '2147483648'])
+      expect(
+        tempo(signatures(`<timeSignature date="0" numerator="4" denominator="${denominator}"/>`)),
+      ).toEqual(mpq(500000));
   });
 });
 

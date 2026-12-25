@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { InstructionRecord } from '../../../src/mpm/record/document.js';
 import {
   javaDouble,
+  javaInteger,
   levelText,
   numberText,
   parsedInteger,
@@ -114,6 +115,17 @@ describe('the lenient field readings', () => {
     expect(javaDouble({ malformed: ' 7 ' })).toBe(7);
     expect(javaDouble({ malformed: '12abc' })).toBeNull();
     expect(javaDouble(null)).toBeNull();
+  });
+
+  it('read an integer field as Java does, and null where Java throws', () => {
+    expect(javaInteger(8)).toBe(8);
+    expect(javaInteger(-2147483648)).toBe(-2147483648);
+    expect(javaInteger(2147483647)).toBe(2147483647);
+    expect(javaInteger(2147483648)).toBeNull();
+    expect(javaInteger(NaN)).toBeNull();
+    expect(javaInteger({ malformed: '8.0' })).toBeNull();
+    expect(javaInteger({ malformed: ' 8' })).toBeNull();
+    expect(javaInteger(null)).toBeNull();
   });
 
   it('spell a numeric field as its text', () => {
