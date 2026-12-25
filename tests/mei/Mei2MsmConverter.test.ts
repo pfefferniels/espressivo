@@ -1199,3 +1199,120 @@ describe('Mei2MsmConverter – the bars mRpt2 and multiRpt repeat', () => {
     });
   });
 });
+
+describe('Mei2MsmConverter – an accidental and the other voices of its staff', () => {
+  /** The `midi.pitch` of each note of one staff, by its id: each element of `bars` a bar's layers. */
+  const voices = (bars: string[][], staffDef = '<staffDef n="1" lines="5"/>') => {
+    const measures = bars.map(
+      (layers, n) =>
+        `<measure n="${n}"><staff n="1">${layers.map((layer, l) => `<layer n="${l + 1}">${layer}</layer>`).join('')}</staff></measure>`,
+    );
+    const msm = convertToMsm(fourFour(staffDef, `<section>${measures.join('')}</section>`));
+    return Object.fromEntries(
+      descendants(msm, 'note').map((n) => [
+        (n.getAttributeValue('xml:id') ?? '').replace(/^meico_repeats_(.*)_[^_]*$/, 'again $1'),
+        n.getAttributeValue('midi.pitch'),
+      ]),
+    );
+  };
+  const f = (id: string, attributes = '', dur = 4): string =>
+    `<note xml:id="${id}" pname="f" oct="4" dur="${dur}" ${attributes}/>`;
+  const SHARP = 'accid="s"';
+  const REST = '<rest dur="4"/>';
+
+  it('reaches a note at its date or after it, in a voice before or after its own', () => {
+    expect(voices([[f('a') + f('b') + f('c'), REST + f('sharp', SHARP)]])).toEqual({
+      a: '65',
+      b: '66',
+      c: '66',
+      sharp: '66',
+    });
+    expect(voices([[REST + f('sharp', SHARP), f('a') + f('b') + f('c')]])).toEqual({
+      a: '65',
+      b: '66',
+      c: '66',
+      sharp: '66',
+    });
+  });
+
+  it('reaches its own line or space only, and ends with the bar', () => {
+    const f5 = '<note xml:id="f5" pname="f" oct="5" dur="4"/>';
+    expect(
+      voices([
+        [f('sharp', SHARP), REST + f5 + f('b')],
+        [f('next'), f('next2')],
+      ]),
+    ).toEqual({
+      sharp: '66',
+      f5: '77',
+      b: '66',
+      next: '65',
+      next2: '65',
+    });
+  });
+
+  it('goes by the written octave of a note that states its sounding one too', () => {
+    const under8va = (id: string): string =>
+      `<note xml:id="${id}" pname="f" oct="4" oct.ges="5" dur="4"/>`;
+    const sharp5 = '<note xml:id="sharp5" pname="f" oct="5" dur="4" accid="s"/>';
+    expect(voices([[f('sharp', SHARP), REST + under8va('a')]])).toEqual({ sharp: '66', a: '78' });
+    expect(voices([[sharp5, REST + under8va('a')]])).toEqual({ sharp5: '78', a: '77' });
+  });
+
+  it('gives way to a later one, of whichever voice', () => {
+    const first = f('sharp', SHARP) + f('a') + f('natural', 'accid="n"') + f('b');
+    const second = f('c') + f('d') + f('e') + f('flat', 'accid="f"');
+    expect(voices([[first, second]])).toEqual({
+      sharp: '66',
+      a: '66',
+      natural: '65',
+      b: '64',
+      c: '66',
+      d: '66',
+      e: '65',
+      flat: '64',
+    });
+  });
+
+  it('leaves a note that states its own as it is', () => {
+    expect(
+      voices([[f('sharp', SHARP, 1), f('a', 'accid.ges="n"') + f('b', 'accid="n"') + f('c')]]),
+    ).toEqual({ sharp: '66', a: '65', b: '65', c: '65' });
+  });
+
+  it('is written before the key signature and under the transposition of the instrument', () => {
+    const horn = '<staffDef n="1" lines="5" key.sig="1s" trans.semi="-7"/>';
+    expect(voices([[f('natural', 'accid="n"'), REST + f('a')], [f('next')]], horn)).toEqual({
+      natural: '58',
+      a: '58',
+      next: '59',
+    });
+  });
+
+  it('reaches what a beatRpt repeats of a note as it does the note', () => {
+    expect(voices([[`${f('a')}<beatRpt/>`, f('sharp', SHARP, 2)]])).toEqual({
+      a: '66',
+      'again a': '66',
+      sharp: '66',
+    });
+  });
+
+  it('leaves a note tied over the barline held', () => {
+    const held = (tie: string): string => f(tie, `tie="${tie}"`, 1);
+    expect(voices([[held('i'), f('sharp', SHARP)], [held('t')]])).toEqual({ i: '66', sharp: '66' });
+  });
+
+  it('reaches the grace notes of the other voice', () => {
+    const grace =
+      '<graceGrp><note xml:id="g" pname="f" oct="4" dur="8" grace="acc"/></graceGrp>' +
+      '<note xml:id="g4" pname="g" oct="4" dur="4"/>';
+    const xml = fourFour(
+      '<staffDef n="1" lines="5"/>',
+      `<section><measure n="1"><staff n="1"><layer n="1">${REST}${grace}</layer><layer n="2">${f('sharp', SHARP)}</layer></staff></measure></section>`,
+    );
+    const [movement] = convertMei(Mei.fromXml(xml), {});
+    expect(movement?.graces[0]?.notes).toEqual([
+      { id: 'g', pitch: 66, pitchname: 'f', accidentals: 1, octave: 3, slot: 0 },
+    ]);
+  });
+});

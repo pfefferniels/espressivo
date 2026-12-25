@@ -1221,8 +1221,8 @@ note values. Here it is for the staff its `startid`, else the first entry of its
 and is reported and passed over where it names no start.
 
 The start may be a rest, as in the example of the guidelines. That holds for every span dated by its
-start: a slur, a pedal or an octave line that starts on a rest starts there, where meico, which finds
-notes and chords only, starts it at the beginning of the measure.
+start: a slur, a pedal or an octave line that starts on a rest starts there, where meico, which
+finds notes and chords only, starts it at the beginning of the measure.
 
 ### A two-bar repeat repeats two bars
 
@@ -1240,6 +1240,24 @@ time signature starts within them, and one bar otherwise. Here it repeats the tw
 rests. The measure with the sign is one long measure in the MSM, as it is with a `<multiRest>`; the
 time signatures within the repeated bars are not written again, which meico does. A sign with too
 few bars before it, or a `num` that is no number of bars, is reported and repeats nothing.
+
+### An accidental reaches the other voices of its staff
+
+|                           |                                                                                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | review of 2026-12, finding 8                                                                                                                                |
+| Java                      | `Mei2MsmMpmConverter.processLayer`, which empties the list of accidentals after each layer                                                                  |
+| TypeScript                | `shareAccidentals` in `src/mei/Mei2MsmConverter.ts`                                                                                                         |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "an accidental and the other voices of its staff"                                                                     |
+| Reachable from a fixture? | No. Reachable from any staff of two layers with a written accidental and, later in the bar in the other layer, a note on its line or space that states none |
+
+An accidental holds for its line or space to the end of the bar, whichever voice it is written in.
+meico keeps to the layer it stands in. Here a note that states no accidental takes the last one
+written at or before its date in any layer of the staff; so do the grace notes a conversion reports
+and the notes a repeat sign repeats.
+
+A note that takes its accidental from another layer is held through a tie over the barline, as in
+meico.
 
 ## 2. Frozen divergences
 
