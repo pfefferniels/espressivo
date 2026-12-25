@@ -22,7 +22,6 @@ import {
   neutralImprecisionReading,
   processParametersAt,
   readImprecisionSpans,
-  seedPoisonsSpan,
   timingBasisIsInert,
   type ImprecisionDomain,
   type ImprecisionReading,
@@ -265,39 +264,27 @@ describe('what has no law, and what reads ⊥', () => {
     expect(isBottomAt(negative)).toBe(false);
   });
 
-  it('the design calls @seed inert; on a CORRELATED family it destroys the performance', () => {
-    const seeded =
-      '<distribution.correlated.brownianNoise date="0.0" seed="99" stepWidth.max="3" limit.lower="-30" limit.upper="30" milliseconds.timingBasis="300"/>';
-    const unseeded =
-      '<distribution.correlated.brownianNoise date="0.0" stepWidth.max="3" limit.lower="-30" limit.upper="30" milliseconds.timingBasis="300"/>';
-    expect(performedDates(seeded)).toEqual(['NaN', 'NaN', 'NaN', 'NaN']);
-    // The control: without the seed the same document performs perfectly ordinary numbers.
-    expect(performedDates(unseeded).every((value) => Number.isFinite(Number(value)))).toBe(true);
-    expect(isBottomAt(seeded)).toBe(true);
-    expect(isBottomAt(unseeded)).toBe(false);
-
-    // …and on uniform / gaussian / triangular @seed really IS inert, which is the other half.
-    expect(seedPoisonsSpan('distribution.uniform', true)).toBe(false);
-    expect(seedPoisonsSpan('distribution.gaussian', true)).toBe(false);
-    expect(seedPoisonsSpan('distribution.triangular', true)).toBe(false);
-    expect(seedPoisonsSpan('distribution.correlated.brownianNoise', true)).toBe(true);
-    expect(seedPoisonsSpan('distribution.correlated.compensatingTriangle', true)).toBe(true);
-    expect(seedPoisonsSpan('distribution.list', true)).toBe(true);
-    expect(seedPoisonsSpan('distribution.correlated.brownianNoise', false)).toBe(false);
-    expect(lawOf(UNIFORM('limit.lower="-30" limit.upper="30"'))).toEqual(
-      lawOf('<distribution.uniform date="0.0" limit.lower="-30" limit.upper="30"/>'),
-    );
-  });
-
-  it('@seed destroys a distribution.list too — setSeed clears the list itself', () => {
-    // `series` is not a cache for a list provider, it IS the list, and setSeed empties it.
-    const values = '<measurement value="-40"/><measurement value="0"/><measurement value="40"/>';
-    const seeded = `<distribution.list date="0.0" seed="99" milliseconds.timingBasis="300">${values}</distribution.list>`;
-    const plain = `<distribution.list date="0.0" milliseconds.timingBasis="300">${values}</distribution.list>`;
-    expect(performedDates(seeded)).toEqual(['NaN', 'NaN', 'NaN', 'NaN']);
-    expect(performedDates(plain).every((value) => Number.isFinite(Number(value)))).toBe(true);
-    expect(isBottomAt(seeded)).toBe(true);
-    expect(isBottomAt(plain)).toBe(false);
+  it.each([
+    [
+      'brownianNoise',
+      (seed: string) =>
+        `<distribution.correlated.brownianNoise date="0.0"${seed} stepWidth.max="3" limit.lower="-30" limit.upper="30" milliseconds.timingBasis="300"/>`,
+    ],
+    [
+      'compensatingTriangle',
+      (seed: string) =>
+        `<distribution.correlated.compensatingTriangle date="0.0"${seed} degreeOfCorrelation="2" limit.lower="-30" limit.upper="30" clip.lower="-30" clip.upper="30" milliseconds.timingBasis="300"/>`,
+    ],
+    [
+      'list',
+      (seed: string) =>
+        `<distribution.list date="0.0"${seed} milliseconds.timingBasis="300"><measurement value="-40"/><measurement value="0"/><measurement value="40"/></distribution.list>`,
+    ],
+  ])('@seed picks the numbers of a %s, not their law', (_, written) => {
+    const seeded = written(' seed="99"');
+    expect(performedDates(seeded).every((value) => Number.isFinite(Number(value)))).toBe(true);
+    expect(isBottomAt(seeded)).toBe(false);
+    expect(lawOf(seeded)).toEqual(lawOf(written('')));
   });
 
   it('reads the list’s @value attributes themselves, dropping only what will not parse', () => {

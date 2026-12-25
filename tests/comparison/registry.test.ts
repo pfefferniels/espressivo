@@ -858,15 +858,11 @@ describe('superset of the expression registry — at this wave’s coverage', ()
    * `*.ref` is not here: the two def-naming attributes are filed under
    * {@link RESOLVED_ATTRIBUTES}.
    *
-   * `@seed` is the exclusion and stays one, but its stated RATIONALE is wrong for two of
-   * the six families: "changes no distribution law" holds for the four i.i.d. ones and fails for
-   * `brownianNoise` and `compensatingTriangle`, where `setSeed` clears the series `doHandover`
-   * had just seeded and every note in the span vanishes (measured). The reader prices those
-   * spans `⊥`; the DESIGN sentence is the conductor's to amend.
+   * `@seed` picks which numbers a distribution draws and changes no law, so it is excluded too.
    */
   const EXCLUDED_ATTRIBUTES: ReadonlyMap<string, string> = new Map([
     ['controller', 'name-valued: the structural finding channel'],
-    ['seed', 'not a magnitude — but see the note above on the correlated families'],
+    ['seed', 'picks the numbers drawn, not the law they are drawn from'],
     ['detuneUnit', 'the tuning domain is inert: nothing reads tuning.offset back'],
     ['midi.pitch', 'names WHICH note an ornament generates — an identity claim'],
     ['interval.chromatic', 'the same, as an interval'],
@@ -1059,12 +1055,10 @@ describe('superset of the expression registry — at this wave’s coverage', ()
     },
     // --- excluded -----------------------------------------------------------------------
     {
-      // `setSeed` clears the series `doHandover` seeded, so the span reads ⊥ and the cap binds:
-      // the exclusion is real (the seed is not a magnitude) and the effect is priced anyway.
       attribute: 'seed',
-      channel: 'priced',
+      channel: 'out-of-scope',
       a: brownian('seed="99"'),
-      b: brownian(''),
+      b: brownian('seed="100"'),
     },
     {
       attribute: 'controller',
@@ -1131,11 +1125,10 @@ describe('superset of the expression registry — at this wave’s coverage', ()
         expect(perform(probe.a)).toBe(perform(probe.b));
         return;
       }
-      const pitches = (source: XmlText) => perform(source).match(/midi\.pitch="[^"]*"/g) ?? [];
-      expect(pitches(probe.a)).not.toEqual(pitches(probe.b));
-      expect(perform(probe.a).replace(/midi\.pitch="[^"]*"/g, '')).toBe(
-        perform(probe.b).replace(/midi\.pitch="[^"]*"/g, ''),
-      );
+      const moved =
+        probe.attribute === 'seed' ? /milliseconds\.date(\.end)?="[^"]*"/g : /midi\.pitch="[^"]*"/g;
+      expect(perform(probe.a).match(moved)).not.toEqual(perform(probe.b).match(moved));
+      expect(perform(probe.a).replace(moved, '')).toBe(perform(probe.b).replace(moved, ''));
     });
 });
 

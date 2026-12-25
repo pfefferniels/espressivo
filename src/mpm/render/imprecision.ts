@@ -132,17 +132,17 @@ function asProviderParameter(value: number | null): number {
  * own provider exists — the position of that draw is part of the output sequence (see the
  * class's randomness contract).
  *
- * `seed` is the derived `options.seed` (RULE F7), null when the caller supplied none. It is
- * applied **here**, before the series holds anything, because `setSeed` clears the series and
- * for the two correlated families and a list the series is the values themselves — see
- * {@link ImprecisionMap.renderImprecision}. A list is left unseeded: it indexes its
- * measurements and draws no random number at all.
+ * `seed` is the one RULE F7 picks, null where neither the document nor the caller states one. A
+ * list is left unseeded: it indexes its measurements and draws no random number.
  *
  * Exported for the tests rather than for callers: six transcriptions of six positional factory
  * signatures can be wrong in a way no end-to-end assertion notices — swapping a triangular's
  * `mode` and `clip.lower` still renders plausible numbers — so the suite reads the parameters
  * back off the provider.
  */
+// [knowledge] The seed is applied before the series holds anything. `setSeed` clears the series,
+// which for the two correlated families is the walk's current value and for a list the list
+// itself, so a seed applied later leaves nothing to draw from.
 export function providerFor(
   distribution: Distribution,
   randomPrev: RandomNumberProvider | null,
@@ -271,9 +271,9 @@ function shakeDraws(ctx: RenderContext | undefined, ordinal: number): ShakeDraws
  * offset), so a fresh sequence does not begin pinned to a limit.
  *
  * Unseeded, the fallback uses `Math.random()`, not the provider — this is one of the places
- * the class doc's "nondeterministic by design" caveat comes from. Under `options.seed` it
- * draws from the provider instead: every later value of a correlated walk derives from this
- * one, so leaving it on `Math.random()` would make a seeded render irreproducible.
+ * the class doc's "nondeterministic by design" caveat comes from. Seeded, it draws from the
+ * provider: every later value of a correlated walk derives from this one, so a start from
+ * `Math.random()` would make a seeded render irreproducible.
  */
 function applyHandover(value: number | null, random: RandomNumberProvider, seeded: boolean): void {
   if (value !== null) {
@@ -455,16 +455,8 @@ export function renderImprecision(
     // the MPM supplies none. With neither, the provider keeps its constructor's
     // Math.random() seed.
     const optionSeed =
-      distribution.seed === null && ctx?.options.seed !== undefined
-        ? deriveSeed(ctx.options.seed, ordinal, impIndex)
-        : null;
-
-    random = providerFor(distribution, random, predecessor, optionSeed);
-
-    // Don't move `optionSeed` down here. `setSeed` CLEARS the series, and for a correlated
-    // family or a list that is the values themselves, so a seed applied this late renders
-    // NaN. `@seed` keeps that behaviour deliberately — PARITY.md IMP1.
-    if (distribution.seed !== null) random.setSeed(distribution.seed);
+      ctx?.options.seed === undefined ? null : deriveSeed(ctx.options.seed, ordinal, impIndex);
+    random = providerFor(distribution, random, predecessor, distribution.seed ?? optionSeed);
 
     const timingBasisMs = resolveTimingBasis(distribution, domain === TIMING);
 
