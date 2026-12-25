@@ -677,6 +677,7 @@ function stateEditScript<S>(
     next: readonly EditInstruction[],
   ): ComparisonWindow => {
     const affected = affectedTicks(
+      plan.container,
       previous,
       next,
       settings.window.startQuarters * ticksPerQuarter,

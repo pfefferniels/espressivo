@@ -571,6 +571,32 @@ describe('the localized norm is exact, not an approximation', () => {
     expect(whole?.script.scriptCost).toBeGreaterThan(0);
   });
 
+  it.each([
+    [
+      'tempo',
+      'tempoMap',
+      '<tempo date="0.0" bpm="60" beatLength="0.25" transition.to="120"/>',
+      '<tempo date="1440.0" bpm="90" beatLength="0.25"/>',
+      '<tempo date="2880.0" bpm="90" beatLength="0.25"/>',
+    ],
+  ] as const)(
+    'reaches past a <style>, which ends no span of %s',
+    (dimension, map, first, middle, last) => {
+      const NS = 'http://www.cemfi.de/mpm/ns/1.0';
+      const style = (date: number) => `<style date="${String(date)}.0" name.ref="s"/>`;
+      const performance = (name: string, between: string) =>
+        `<performance name="${name}" pulsesPerQuarter="720"><global><dated><${map}>` +
+        `${first}${style(720)}${between}${style(2160)}${last}` +
+        `</${map}></dated></global></performance>`;
+      const document = `<mpm xmlns="${NS}">${performance('long', middle)}${performance('short', '')}</mpm>`;
+      const target = requireBench(document, 'long', 'short', { window: { start: 0, end: 6 } });
+      const scriptOf = (localize: boolean) =>
+        editScriptForDimension(dimension, target.a, target.b, target.settings, { localize }).script;
+      expect(scriptOf(true).scriptCost).toBe(scriptOf(false).scriptCost);
+      expect(scriptOf(true).scriptCost).toBeGreaterThan(0);
+    },
+  );
+
   it('gives bit-identical totals to the whole-window form on the vendored corpus', () => {
     // One pair per document rather than all six: the whole-window reference is the expensive
     // half, and what the pin is about is the maps the three documents differ in carrying.
