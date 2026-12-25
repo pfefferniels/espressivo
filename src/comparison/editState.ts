@@ -99,6 +99,13 @@ export function editView(
   };
 }
 
+/** Whether an instruction of the map ends the span before it, by the map's {@link spanEndRuleOf}. */
+function endsSpans(mapName: string): (instruction: EditInstruction) => boolean {
+  if (spanEndRuleOf(mapName) !== 'same-local-name') return () => true;
+  return ({ entry }) =>
+    entry.instruction.kind !== 'style' && entry.instruction.kind !== 'unmodelled';
+}
+
 /**
  * The interval outside which two states of ONE transition perform identically.
  *
@@ -115,6 +122,10 @@ export function editView(
  *   holds for skip gaps too: a gap runs to the next VALID instruction, which depends only on
  *   what follows.
  *
+ * Only an instruction that ends the span before it bounds the interval ({@link endsSpans}): the
+ * span a `<style>` stands in runs on past it, so what governs on one side of it can change with an
+ * instruction on the other.
+ *
  * {@link editScriptForDimension} ships an unlocalized mode and the suite pins the two forms
  * EQUAL over the vendored corpus and the adversarial family. The one dimension it
  * is NOT applied to is `pedal`, whose `getPreviousPosition` scans BACKWARDS over entry indices
@@ -122,6 +133,7 @@ export function editView(
  * can depend on an instruction before it.
  */
 export function affectedTicks(
+  mapName: string,
   previous: readonly EditInstruction[],
   next: readonly EditInstruction[],
   startTicks: number,
@@ -141,10 +153,11 @@ export function affectedTicks(
   // over it is the 0 the full window would also have produced.
   if (!Number.isFinite(firstChange)) return { startTicks, endTicks: startTicks };
 
+  const ends = endsSpans(mapName);
   let low = startTicks;
   let high = endTicks;
   for (const instruction of previous) {
-    if (!after.has(instruction)) continue;
+    if (!after.has(instruction) || !ends(instruction)) continue;
     if (instruction.dateTicks < firstChange) low = Math.max(low, instruction.dateTicks);
     if (instruction.dateTicks > lastChange) high = Math.min(high, instruction.dateTicks);
   }
