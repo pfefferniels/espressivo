@@ -1176,6 +1176,19 @@ and keeps the instrument's transposition, which concerns the pitch name too.
 meico moves every staff by it. Here it moves the staff its `startid`, else the first entry of its
 `plist`, stands in, and every staff only with `%all` or where it names no start.
 
+### The key signature of MEI 5 is read
+
+|                           |                                                                                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | review of 2026-12, finding 25                                                                                             |
+| Java                      | `Mei2MsmMpmConverter.makeKeySignature`, which reads `key.sig` alone                                                       |
+| TypeScript                | `makeKeySignature` in `src/mei/Mei2MsmConverter.ts`                                                                       |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "the key signature of a scoreDef or staffDef"                                       |
+| Reachable from a fixture? | No: every fixture states `key.sig`. Reachable from any MEI 5 score with a key signature in a `<scoreDef>` or `<staffDef>` |
+
+MEI 5 renamed the `key.sig` of a `<scoreDef>` and a `<staffDef>` to `keysig`; meico plays such a
+score without its key signature. Where both stand, `keysig` counts.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
