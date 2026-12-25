@@ -94,16 +94,14 @@ export class OrnamentScore {
     return this.#indexed.flatMap(({ entry }) => (entry.entry.localName === 'note' ? [entry] : []));
   }
 
-  /**
-   * The indexed entries keyed exactly `date`, plus, when there is none, the first one after it:
-   * what `GenericMap.getAllElementsAt` answers. O(log entries + answer).
-   */
+  /** The indexed entries keyed exactly `date`, in index order. O(log entries + answer). */
+  // [knowledge] `GenericMap.getAllElementsAt` answers a date the map does not carry with the next
+  // entry, so meico spreads a global arpeggio over a later note of a silent part (PARITY.md §1).
   at(date: number): readonly ScoreEntry[] {
     const key = (keyed: Keyed): number => keyed.key;
-    const start = lowerBoundBy(this.#indexed, key, date);
-    if (start === this.#indexed.length) return [];
-    const end = upperBoundBy(this.#indexed, key, date);
-    return this.#indexed.slice(start, Math.max(end, start + 1)).map(({ entry }) => entry);
+    return this.#indexed
+      .slice(lowerBoundBy(this.#indexed, key, date), upperBoundBy(this.#indexed, key, date))
+      .map(({ entry }) => entry);
   }
 
   /**
