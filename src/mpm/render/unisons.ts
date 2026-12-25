@@ -21,10 +21,6 @@ import type { OrnamentScore, ScoreEntry } from './ornamentScore.js';
  * The key a note strikes, as its date and pitch, or null for a note without a readable
  * `midi.pitch` or `date`, which is in unison with nothing: such a note keeps a slot of its own,
  * as in the reference.
- *
- * The date is part of the key because "the notes at the ornament's date" are not always at it:
- * `OrnamentScore.at` answers a date a score does not carry with its next entry, as meico does,
- * so the pool can hold a later note of a part that is silent at the date.
  */
 function keyOf(note: ScoreEntry): string | null {
   const pitch = readable(note.entry.midiPitch);

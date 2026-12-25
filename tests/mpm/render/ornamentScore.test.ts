@@ -56,12 +56,8 @@ describe('OrnamentScore lookups', () => {
     expect(ids(score.at(720))).toEqual(['c', 'r', 'b']);
   });
 
-  it('answers a date it does not carry with the next entry alone', () => {
-    expect(ids(score.at(1000))).toEqual(['d']);
-  });
-
-  it('answers a date after every entry with none', () => {
-    expect(score.at(2000)).toEqual([]);
+  it.each([-1, 1000, 2000])('answers %d, a date no entry is keyed at, with none', (date) => {
+    expect(score.at(date)).toEqual([]);
   });
 
   it('never finds an entry without a date', () => {

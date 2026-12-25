@@ -879,10 +879,7 @@ onset.
 slot, in both branches: the date-pooled chords are grouped before the pitch sort, and an id
 list's named note brings every unison partner in the maps the ornament reaches into its own
 slot, whether the list names it or not — a note named again stays where it was first placed.
-Grouping keys on the date as well as the pitch, because the pool at a date is not always at
-it: `getAllElementsAt` lends the pool a silent part's next note (as Java does), and that note
-keeps a slot of its own. A note without a readable `midi.pitch` or `date` is in unison with
-nothing.
+A note without a readable `midi.pitch` or `date` is in unison with nothing.
 
 Since the spread is spaced over the slots, a chord with a unison is now spaced over one slot
 fewer, which moves its other notes too. That is the point — the frame is spread over the keys
@@ -1121,6 +1118,21 @@ The MPM guidelines apply an `<accentuationPattern>` "repeatedly, starting at" it
 signature's date. A two-measure hemiola written at measure 10 of a 3/4 piece then starts with its
 second half; here it starts with its first. A pattern that sticks to the measures is the same in
 both.
+
+### An ornament spreads the notes at its date and no later one
+
+|                           |                                                                                                                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Item                      | review of 2026-12, finding 5                                                                                                                                                   |
+| Java                      | `GenericMap.getAllElementsAt` (`:275-285`), called at `OrnamentationMap.java:378`                                                                                              |
+| TypeScript                | `OrnamentScore.at` in `src/mpm/render/ornamentScore.ts`                                                                                                                        |
+| Guard tests               | `tests/mpm/render/passOne.test.ts`, "leaves the next note of a part that is silent at its date alone"; `tests/mpm/render/ornamentScore.test.ts`, "a date no entry is keyed at" |
+| Reachable from a fixture? | No. Reachable from a global ornament without a `note.order` id list, or a part's own at a date it rests at                                                                     |
+
+`getAllElementsAt` answers a date the map does not carry with the next entry. A global arpeggio
+over a chord of the left hand then takes in the right hand's next note, however far away: it is
+moved and made louder or softer, and the chord is spaced over one note too many. Here a part with
+no note at the date gives the ornament none.
 
 ## 2. Frozen divergences
 

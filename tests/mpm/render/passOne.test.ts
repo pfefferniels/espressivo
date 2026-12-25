@@ -163,18 +163,6 @@ describe('pass one: unisons share a slot', () => {
     expect(offsets(performed, 'a', 'c', 'b')).toEqual([-22, 0, 22]);
   });
 
-  it('keeps a later note a silent part lends the pool apart from a unison at the date', () => {
-    // A part with no note at 0 contributes its next one, its 60 at 960, to the pool at 0: a key
-    // of its own, as in the reference.
-    const performed = passOne({
-      parts: [note('a1', 0, 60) + note('a2', 0, 64), note('b1', 960, 60)],
-      ornaments: arpeggio(),
-    });
-    const [a1, b1, a2] = offsets(performed, 'a1', 'b1', 'a2');
-    expect(a1).not.toEqual(b1);
-    expect([a1, b1, a2].toSorted((x, y) => (x ?? NaN) - (y ?? NaN))).toEqual([-22, 0, 22]);
-  });
-
   it('leaves each note with no readable pitch a slot of its own', () => {
     const performed = passOne({
       parts: [
@@ -194,6 +182,16 @@ describe('pass one: unisons share a slot', () => {
 });
 
 describe('pass one: the notes an ornament spreads', () => {
+  it('leaves the next note of a part that is silent at its date alone', () => {
+    const performed = passOne({
+      parts: [note('a', 0, 60) + note('b', 0, 64), note('later', 960, 62)],
+      ornaments: arpeggio(),
+    });
+    expect(offsets(performed, 'a', 'b')).toEqual([-22, 22]);
+    expect(offsets(performed, 'later')).toEqual([null]);
+    expect(dynamics(performed, 'later')).toEqual([null]);
+  });
+
   it('follows an id list across dates, over pitch and date', () => {
     const performed = passOne({
       parts: [note('a', 0, 72) + note('b', 960, 60) + note('c', 1920, 64)],
