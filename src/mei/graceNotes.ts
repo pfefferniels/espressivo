@@ -76,9 +76,14 @@ export interface GraceGroup {
   readonly notes: readonly GraceNote[];
 }
 
+/** A pitch and its spelling, as a {@link GraceNote} and an MSM note carry them. */
+export type Spelling = Pick<GraceNote, 'pitch' | 'pitchname' | 'accidentals' | 'octave'>;
+
 /** A grace note before the walk is over: the element is kept, the tie is not known yet. */
-export interface PendingGraceNote extends GraceNote {
+export interface PendingGraceNote extends Pick<GraceNote, 'id' | 'slot'> {
   readonly element: Element;
+  /** Settled when the walk leaves the note's staff: another layer's accidental may change it. */
+  spelling: Spelling;
 }
 
 /** A group recorded during the walk, resolved against the finished movement afterwards. */
@@ -275,12 +280,12 @@ function principalIn(
 
   for (const grace of last) {
     if (!tiedOn(grace.element)) continue;
-    const into = pitched.find((p) => p.pitch === grace.pitch);
+    const into = pitched.find((p) => p.pitch === grace.spelling.pitch);
     if (into !== undefined) return { note: into.note, tied: true };
   }
 
   // the note nearest the last slot's highest pitch; of two as near, the higher, then the first
-  const target = Math.max(...last.map((grace) => grace.pitch));
+  const target = Math.max(...last.map((grace) => grace.spelling.pitch));
   const distance = (p: { pitch: number }): number => Math.abs(p.pitch - target);
   const best = foldl(pitched, head(pitched), (b, p) =>
     distance(p) < distance(b) || (distance(p) === distance(b) && p.pitch > b.pitch) ? p : b,
@@ -330,10 +335,7 @@ export function resolveGraceGroups(
       attach,
       notes: group.notes.map((note) => ({
         id: note.id,
-        pitch: note.pitch,
-        pitchname: note.pitchname,
-        accidentals: note.accidentals,
-        octave: note.octave,
+        ...note.spelling,
         slot: note.slot,
       })),
     };

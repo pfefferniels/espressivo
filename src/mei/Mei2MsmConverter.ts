@@ -70,6 +70,7 @@ import {
   type GraceGroup,
   type PendingGraceGroup,
   type PendingGraceNote,
+  type Spelling,
 } from './graceNotes.js';
 
 /**
@@ -190,16 +191,57 @@ interface MovementContext {
   /** MSM span entries waiting for the measure their `tstamp2` names; counted down per measure */
   readonly pendingMeasureEnds: PendingMeasureEnd[];
   /**
-   * the `accid` elements and `@accid` notes met since the last staff, layer or measure boundary,
-   * which apply to later notes of the same pitch; emptied at each of those boundaries
+   * the accidentals met since the last staff or measure boundary, which apply to later notes on
+   * the same line or space; emptied at each of those boundaries
    */
-  readonly accidentals: Element[];
+  readonly accidentals: BarAccidental[];
+  /**
+   * the MSM and the grace notes met since then that state no accidental of their own, which one of
+   * another layer may still reach; settled and emptied when the walk leaves the staff
+   * ({@link Mei2MsmConverter.shareAccidentals})
+   */
+  readonly unstated: Map<Draft | PendingGraceNote, UnstatedNote>;
+  /**
+   * the `midi.pitch` an MSM note had before an accidental of another layer changed it: what a note
+   * tied to it over the barline, which states no accidental either, has too
+   */
+  readonly pitchBefore: Map<Draft, string>;
   /** the `lyrics` made from the `syl`s met since the last MSM note, which the next one takes */
   readonly lyrics: Draft[];
   /** the grace groups met so far, resolved once the walk of the `mdiv` is over */
   readonly pendingGraces: PendingGraceGroup[];
   /** how many `ending`s have been met so far; it numbers the markers of the next one */
   endingsMet: number;
+}
+
+/** An accidental written in a bar. */
+interface BarAccidental {
+  /** the `accid`, or the note with an `@accid`; its `@pname` and `@oct` are its line or space */
+  readonly element: Element;
+  readonly date: number;
+  /** the layer it stands in, null outside any */
+  readonly layer: Element | null;
+}
+
+/** A note's sounding pitch, and what {@link Mei2MsmConverter.computePitch} took it from. */
+interface PitchReading {
+  readonly spelling: Spelling;
+  readonly pname: string;
+  readonly oct: number;
+  /** the semitones it is transposed by */
+  readonly trans: number;
+  /** whether the note states its accidental itself */
+  readonly stated: boolean;
+  /** the accidental earlier in its layer it takes its alteration from, or null */
+  readonly carried: BarAccidental | null;
+}
+
+/** A note that states no accidental of its own. */
+interface UnstatedNote {
+  readonly element: Element;
+  readonly reading: PitchReading;
+  readonly date: number;
+  readonly layer: Element | null;
 }
 
 /**
@@ -521,6 +563,145 @@ function addStackedTranspositions(
       ? sum + parseFloat(requireValue(t, 'semi'))
       : sum,
   );
+}
+
+/**
+ * The pitch written on `pname` in octave `oct`, altered by `alteration` and transposed by `trans`
+ * semitones, and its spelling, which a transposition respells: with sharps upwards, with flats
+ * downwards. Null where `pname` is no pitch name.
+ */
+function spellingOf(
+  pname: string,
+  oct: number,
+  alteration: number,
+  trans: number,
+): Spelling | null {
+  const initialPitch = pname2midi(pname);
+  if (initialPitch === -1.0) return null;
+  const pitch = initialPitch + 12 * (oct + 1) + alteration + trans;
+
+  const p1 = Math.floor(initialPitch + 12 * oct + trans);
+  const p2 = ((p1 % 12) + 12) % 12;
+  const outputOct = (p1 - p2) / 12 - 1;
+  let outputAcc = alteration;
+  let pitchname = pname;
+  if (trans !== 0) {
+    switch (p2) {
+      case 0:
+        pitchname = 'c';
+        break;
+      case 1:
+        if (trans > 0) {
+          pitchname = 'c';
+          outputAcc += 1;
+        } else {
+          pitchname = 'd';
+          outputAcc -= 1;
+        }
+        break;
+      case 2:
+        pitchname = 'd';
+        break;
+      case 3:
+        if (trans > 0) {
+          pitchname = 'd';
+          outputAcc += 1;
+        } else {
+          pitchname = 'e';
+          outputAcc -= 1;
+        }
+        break;
+      case 4:
+        pitchname = 'e';
+        break;
+      case 5:
+        pitchname = 'f';
+        break;
+      case 6:
+        if (trans > 0) {
+          pitchname = 'f';
+          outputAcc += 1;
+        } else {
+          pitchname = 'g';
+          outputAcc -= 1;
+        }
+        break;
+      case 7:
+        pitchname = 'g';
+        break;
+      case 8:
+        if (trans > 0) {
+          pitchname = 'g';
+          outputAcc += 1;
+        } else {
+          pitchname = 'a';
+          outputAcc -= 1;
+        }
+        break;
+      case 9:
+        pitchname = 'a';
+        break;
+      case 10:
+        if (trans > 0) {
+          pitchname = 'a';
+          outputAcc += 1;
+        } else {
+          pitchname = 'b';
+          outputAcc -= 1;
+        }
+        break;
+      case 11:
+        pitchname = 'b';
+        break;
+    }
+  }
+  return { pitch, pitchname, accidentals: outputAcc, octave: outputOct };
+}
+
+/** Write `spelling` onto the MSM note `note`, over any it has. */
+function writeSpelling(note: Draft, spelling: Spelling): void {
+  setAttribute(note, 'midi.pitch', String(spelling.pitch));
+  setAttribute(note, 'pitchname', spelling.pitchname);
+  setAttribute(note, 'accidentals', String(spelling.accidentals));
+  setAttribute(note, 'octave', String(spelling.octave));
+}
+
+/** Whether the note or `accid` `element` is written on `pname` in octave `oct`. */
+function isAt(element: Element, pname: string, oct: number): boolean {
+  const octave = element.getAttributeValue('oct');
+  return (
+    element.getAttributeValue('pname') === pname && octave !== null && parseFloat(octave) === oct
+  );
+}
+
+/** What the note or `accid` `element` alters by: its `@accid.ges`, else its `@accid`, else ''. */
+function accidentalOf(element: Element): string {
+  return (
+    firstPresent(element.getAttributeValue('accid.ges'), element.getAttributeValue('accid')) ?? ''
+  );
+}
+
+/**
+ * The spelling the accidentals of the other layers give `note`: that of the last one on its line
+ * or space at or before its date, where that is later than the one of its own layer in force. Null
+ * where there is none. O(accidentals).
+ */
+function spellingFromOtherLayers(
+  note: UnstatedNote,
+  accidentals: readonly BarAccidental[],
+): Spelling | null {
+  const { pname, oct, trans, carried } = note.reading;
+  // The line or space is the written octave's, not that of an `@oct.ges`.
+  const written = mapPresent(note.element.getAttributeValue('oct'), parseFloat) ?? oct;
+  const since = carried === null ? Number.NEGATIVE_INFINITY : carried.date;
+  const reaching = accidentals.filter(
+    ({ element, date, layer }) =>
+      layer !== note.layer && date > since && date <= note.date && isAt(element, pname, written),
+  );
+  if (!isNonEmpty(reaching)) return null;
+  const latest = foldl(reaching, head(reaching), (a, b) => (b.date >= a.date ? b : a));
+  const text = accidentalOf(latest.element);
+  return text === '' ? null : spellingOf(pname, oct, accidString2decimal(text), trans);
 }
 
 /**
@@ -1175,6 +1356,8 @@ export class Mei2MsmConverter {
       pendingElementEnds: new Map(),
       pendingMeasureEnds: [],
       accidentals: [],
+      unstated: new Map(),
+      pitchBefore: new Map(),
       lyrics: [],
       pendingGraces: [],
       endingsMet: 0,
@@ -1336,7 +1519,32 @@ export class Mei2MsmConverter {
     }
 
     this.convertElement(staff, { ...ctx, part });
+    this.shareAccidentals(ctx);
     requireMovement(ctx).accidentals.length = 0;
+  }
+
+  /**
+   * Give the notes of the staff just walked the accidentals of its other layers: a note that
+   * states none takes the last one written on its line or space at or before its date, in whichever
+   * layer. The one of its own layer it has already, and keeps where both stand at one date.
+   * O(notes that state none × accidentals of the bar).
+   */
+  // [knowledge] After the staff rather than during the walk: the layers are walked one after the
+  // other, and an accidental late in the first must not reach an early note of the second.
+  private shareAccidentals(ctx: WalkContext): void {
+    const { accidentals, unstated, pitchBefore } = requireMovement(ctx);
+    for (const [target, note] of unstated) {
+      const spelling = spellingFromOtherLayers(note, accidentals);
+      if (spelling === null) continue;
+      if ('spelling' in target) {
+        target.spelling = spelling;
+        continue;
+      }
+      pitchBefore.set(target, requireValue(target, 'midi.pitch'));
+      writeSpelling(target, spelling);
+      note.element.addAttribute(new Attribute('pnum', String(spelling.pitch)));
+    }
+    unstated.clear();
   }
 
   private processLayerDef(layerDef: Element, ctx: WalkContext): void {
@@ -1378,9 +1586,6 @@ export class Mei2MsmConverter {
    * far, which is where the next music begins. Each layer's end is recorded in
    * {@link MovementContext.layerEnds} for exactly that comparison.
    *
-   * {@link MovementContext.accidentals} is emptied per layer as well as per measure: an
-   * accidental in one voice does not carry into another.
-   *
    * The layer reaches only its own subtree: the clock bookkeeping after the descent runs under
    * the enclosing context, so the `layer` attribute it writes is not stamped on it.
    * O(sibling layers) after the descent.
@@ -1392,9 +1597,8 @@ export class Mei2MsmConverter {
     this.convertElement(layer, { ...ctx, layer });
 
     const end = partClock(ctx, part);
-    const { layerEnds, accidentals } = requireMovement(ctx);
+    const { layerEnds } = requireMovement(ctx);
     layerEnds.set(layer, end);
-    accidentals.length = 0;
     if (getNextSiblingElement('layer', layer) !== null) setPartClock(ctx, part, opening);
     else {
       const siblingEnds = filterMap(allChildElements(requireParentElement(layer), 'layer'), (l) =>
@@ -1838,7 +2042,13 @@ export class Mei2MsmConverter {
 
     const layerId = Mei2MsmConverter.layerOf(ctx);
     if (layerId !== null) accid.addAttribute(new Attribute('layer', layerId));
-    requireMovement(ctx).accidentals.push(accid);
+    this.enterAccidental(accid, ctx);
+  }
+
+  /** Enter the accidental `element` writes now, with the layer the walk is in, into the bar's. */
+  private enterAccidental(element: Element, ctx: WalkContext): void {
+    const accidental = { element, date: this.getMidiTime(ctx), layer: ctx.layer };
+    requireMovement(ctx).accidentals.push(accidental);
   }
 
   private processDot(dot: Element): void {
@@ -2103,7 +2313,8 @@ export class Mei2MsmConverter {
     let mixed = '';
 
     if (meiSource.getLocalName() === 'scoreDef' || meiSource.getLocalName() === 'staffDef') {
-      // `@keysig` since MEI 5, `@key.sig` before; it decides whether there is a key signature at all
+      // `@keysig` since MEI 5, `@key.sig` before; it decides whether there is a key signature at
+      // all
       const keySig = firstPresent(
         meiSource.getAttributeValue('keysig'),
         meiSource.getAttributeValue('key.sig'),
@@ -2270,20 +2481,14 @@ export class Mei2MsmConverter {
       let pitched = false;
       for (const note of events) {
         adoptAccidentals(note);
-        const pitchdata: string[] = [];
-        const pitch = this.computePitch(note, pitchdata, ctx, true);
-        if (pitch === -1) continue;
+        const reading = this.computePitch(note, ctx, true);
+        if (reading === null) continue;
         pitched = true;
-        const what = "computePitch's [pitchname, accidental, octave]";
-        notes.push({
-          element: note,
-          id: attribute('id', note)?.getValue() ?? null,
-          pitch,
-          pitchname: elementAt(pitchdata, 0, what),
-          accidentals: parseFloat(elementAt(pitchdata, 1, what)),
-          octave: parseFloat(elementAt(pitchdata, 2, what)),
-          slot,
-        });
+        const { spelling } = reading;
+        const id = attribute('id', note)?.getValue() ?? null;
+        const grace: PendingGraceNote = { element: note, id, spelling, slot };
+        notes.push(grace);
+        this.awaitAccidental(grace, note, reading, ctx);
       }
       if (pitched) ++slot;
     }
@@ -2295,6 +2500,18 @@ export class Mei2MsmConverter {
       clock: this.getMidiTime(ctx),
       notes,
     });
+  }
+
+  /** Note that `target`, read from `element` now, may take an accidental of another layer. */
+  private awaitAccidental(
+    target: Draft | PendingGraceNote,
+    element: Element,
+    reading: PitchReading,
+    ctx: WalkContext,
+  ): void {
+    if (reading.stated) return;
+    const note = { element, reading, date: this.getMidiTime(ctx), layer: ctx.layer };
+    requireMovement(ctx).unstated.set(target, note);
   }
 
   /**
@@ -2467,6 +2684,7 @@ export class Mei2MsmConverter {
     const currentDate = partClock(ctx, ctx.part);
     const startDate = currentDate - timeframe;
     const layer = Mei.getLayerId(ctx.layer);
+    const { unstated } = requireMovement(ctx);
     const els: Draft[] = [];
 
     const scoreChildren = requirePartDatedMap(ctx, 'score').children;
@@ -2479,6 +2697,9 @@ export class Mei2MsmConverter {
         requireAttribute(copy, 'date').value = String(date + timeframe);
         const idCopy = foundAttribute(copy, 'id');
         if (idCopy !== null) idCopy.value = `meico_repeats_${idCopy.value}_${uuidv4()}`;
+        // A repeated note sounds as the one it repeats, whatever accidental that one still takes.
+        const awaiting = unstated.get(e);
+        if (awaiting !== undefined) unstated.set(copy, awaiting);
         els.unshift(copy);
       }
     }
@@ -2765,21 +2986,12 @@ export class Mei2MsmConverter {
     copyIdInto(note, s);
     setAttribute(s, 'date', String(date));
 
-    const pitchdata: string[] = [];
-    const pitch = this.computePitch(note, pitchdata, ctx);
-    if (pitch === -1) return;
-    setAttribute(s, 'midi.pitch', String(pitch));
-    // `computePitch` returns the pitch and reports the spelling — name, accidental, octave —
-    // by appending three strings to `pitchdata`. It appends all three or none, the only early
-    // return being the `-1` handled on the line above, so the three reads are in range.
-    const what = "computePitch's [pitchname, accidental, octave]";
-    setAttribute(s, 'pitchname', elementAt(pitchdata, 0, what));
-    setAttribute(s, 'accidentals', elementAt(pitchdata, 1, what));
-    setAttribute(s, 'octave', elementAt(pitchdata, 2, what));
+    const reading = this.computePitch(note, ctx);
+    if (reading === null) return;
+    writeSpelling(s, reading.spelling);
+    this.awaitAccidental(s, note, reading, ctx);
 
-    if (note.getAttribute('accid') !== null) {
-      requireMovement(ctx).accidentals.push(note);
-    }
+    if (note.getAttribute('accid') !== null) this.enterAccidental(note, ctx);
 
     const dur = this.computeDuration(note, ctx);
     setAttribute(s, 'duration', String(dur));
@@ -2787,7 +2999,7 @@ export class Mei2MsmConverter {
     if (ctx.chord === null) setPartClock(ctx, ctx.part, date + dur);
 
     // read back by `resolveGraceGroups`
-    note.addAttribute(new Attribute('pnum', String(pitch)));
+    note.addAttribute(new Attribute('pnum', String(reading.spelling.pitch)));
     note.addAttribute(new Attribute('date', String(date)));
 
     // handle ties
@@ -2811,12 +3023,13 @@ export class Mei2MsmConverter {
         // {@link lastFirstWhere} is lazy and `.find` stops pulling at the first hit, so a tie
         // whose partner is the note just before it costs one step. Materialising the walk
         // instead makes this quadratic in the notes converted so far.
+        const { pitchBefore } = requireMovement(ctx);
         const partner = lastFirstWhere(
           requirePartDatedMap(ctx, 'score'),
           (entry) => entry.localName === 'note' && attributeNamed(entry, 'tie') !== null,
         ).find(
           (p) =>
-            valueNamed(p, 'midi.pitch') === valueNamed(s, 'midi.pitch') &&
+            (pitchBefore.get(p) ?? valueNamed(p, 'midi.pitch')) === valueNamed(s, 'midi.pitch') &&
             parseFloat(requireValue(p, 'date')) + parseFloat(requireValue(p, 'duration')) === date,
         );
         if (partner !== undefined) {
@@ -3213,9 +3426,8 @@ export class Mei2MsmConverter {
   }
 
   /**
-   * The MIDI pitch of a note, and — through the out-parameter — the spelling that produced
-   * it. The other half of the parity-critical arithmetic, alongside
-   * {@link computeDuration}.
+   * The MIDI pitch of a note and the spelling that produced it. The other half of the
+   * parity-critical arithmetic, alongside {@link computeDuration}.
    *
    * ### `.ges` beats written, everywhere
    *
@@ -3229,13 +3441,14 @@ export class Mei2MsmConverter {
    * ### Where each component comes from
    *
    * - pitch name: `pname.ges` (unless `'none'`), else `pname`; no pname at all means this is
-   *   not a pitched note and -1 is returned;
+   *   not a pitched note and null is returned;
    * - octave: `oct.ges`, else `oct`, else the nearest layer-matching `oct.default` from the
    *   part's `miscMap` (global as fallback). When it has to fall back this far it writes the
    *   resolved `oct` back onto the MEI element, so later passes see it;
    * - accidental, in four escalating steps: `accid.ges`; else `accid`; else the most recent
-   *   {@link MovementContext.accidentals} entry for the same pname *and* octave — MEI accidentals
-   *   are octave-specific here; else the key signature.
+   *   {@link MovementContext.accidentals} entry of the note's layer for the same pname *and*
+   *   octave — MEI accidentals are octave-specific here; else the key signature. One of another
+   *   layer comes in once the staff is walked ({@link shareAccidentals}).
    *
    * ### Key signature resolution
    *
@@ -3251,20 +3464,15 @@ export class Mei2MsmConverter {
    * ({@link addTranspositionInForce}), while every `addTransposition` in force stacks
    * ({@link addStackedTranspositions}).
    *
-   * @param pitchdata out-parameter, appended to: `[pitchname, accidental, octave]`
    * @param readOnly compute the pitch and nothing else: the `oct` fallback is not written back
    *   onto the MEI element, and a newer global key signature is not copied into the part's map.
    *   For a note the MSM does not get — a grace note — whose reading must not change the MSM.
-   * @return the MIDI pitch, or -1 if `ofThis` carries no pitch name
+   * @return the pitch and what it was read from, or null if `ofThis` carries no pitch name
    */
-  protected computePitch(
-    ofThis: Element,
-    pitchdata: string[],
-    ctx: WalkContext,
-    readOnly = false,
-  ): number {
+  protected computePitch(ofThis: Element, ctx: WalkContext, readOnly = false): PitchReading | null {
     let pname: string;
     let accid = '';
+    let carried: BarAccidental | null = null;
     const layerId = Mei.getLayerId(Mei.getLayer(ofThis));
     let oct = 0.0;
     let trans = 0;
@@ -3281,7 +3489,7 @@ export class Mei2MsmConverter {
         pname = pnameWritten;
         checkKeySign = true;
       } else {
-        return -1.0;
+        return null;
       }
     }
 
@@ -3309,22 +3517,13 @@ export class Mei2MsmConverter {
         accid = accidWritten;
         if (accid !== '') checkKeySign = false;
       } else {
-        // The most recent accidental in this measure on the same pitch and octave. Java's
-        // extra `getAttribute('pname') !== null` test is subsumed: `pname` is a `string`, and a
-        // candidate without the attribute answers `null`, which equals no string.
-        const anAccid = findLast(requireMovement(ctx).accidentals, (candidate) => {
-          const candidateOct = candidate.getAttributeValue('oct');
-          return (
-            candidate.getAttributeValue('pname') === pname &&
-            candidateOct !== null &&
-            parseFloat(candidateOct) === oct
-          );
-        });
-        if (anAccid !== null) {
-          const gestural = anAccid.getAttributeValue('accid.ges');
-          const written = anAccid.getAttributeValue('accid');
-          if (gestural !== null) accid = gestural;
-          else if (written !== null) accid = written;
+        // The most recent accidental of this layer in this measure on the same pitch and octave.
+        carried = findLast(
+          requireMovement(ctx).accidentals,
+          ({ element, layer }) => layer === ctx.layer && isAt(element, pname, oct),
+        );
+        if (carried !== null) {
+          accid = accidentalOf(carried.element);
           checkKeySign = accid === '';
         }
         if (checkKeySign) {
@@ -3388,100 +3587,15 @@ export class Mei2MsmConverter {
       });
     }
 
-    let pitch = pname2midi(pname);
-    if (pitch === -1.0) return -1.0;
-
-    const initialPitch = pitch;
-    pitch += 12 * (oct + 1);
-
-    const accidentals = checkKeySign
+    const alteration = checkKeySign
       ? accid === ''
         ? 0.0
         : parseFloat(accid)
       : accidString2decimal(accid);
-    pitch += accidentals;
-    pitch += trans;
-
-    const p1 = Math.floor(initialPitch + 12 * oct + trans);
-    const p2 = ((p1 % 12) + 12) % 12;
-    const outputOct = (p1 - p2) / 12 - 1;
-    let outputAcc = accidentals;
-    let pitchname = pname;
-    if (trans !== 0) {
-      switch (p2) {
-        case 0:
-          pitchname = 'c';
-          break;
-        case 1:
-          if (trans > 0) {
-            pitchname = 'c';
-            outputAcc += 1;
-          } else {
-            pitchname = 'd';
-            outputAcc -= 1;
-          }
-          break;
-        case 2:
-          pitchname = 'd';
-          break;
-        case 3:
-          if (trans > 0) {
-            pitchname = 'd';
-            outputAcc += 1;
-          } else {
-            pitchname = 'e';
-            outputAcc -= 1;
-          }
-          break;
-        case 4:
-          pitchname = 'e';
-          break;
-        case 5:
-          pitchname = 'f';
-          break;
-        case 6:
-          if (trans > 0) {
-            pitchname = 'f';
-            outputAcc += 1;
-          } else {
-            pitchname = 'g';
-            outputAcc -= 1;
-          }
-          break;
-        case 7:
-          pitchname = 'g';
-          break;
-        case 8:
-          if (trans > 0) {
-            pitchname = 'g';
-            outputAcc += 1;
-          } else {
-            pitchname = 'a';
-            outputAcc -= 1;
-          }
-          break;
-        case 9:
-          pitchname = 'a';
-          break;
-        case 10:
-          if (trans > 0) {
-            pitchname = 'a';
-            outputAcc += 1;
-          } else {
-            pitchname = 'b';
-            outputAcc -= 1;
-          }
-          break;
-        case 11:
-          pitchname = 'b';
-          break;
-      }
-    }
-    pitchdata.push(pitchname);
-    pitchdata.push(String(outputAcc));
-    pitchdata.push(String(outputOct));
-
-    return pitch;
+    const spelling = spellingOf(pname, oct, alteration, trans);
+    if (spelling === null) return null;
+    const stated = accidGes !== null || (accidWritten !== null && accidWritten !== '');
+    return { spelling, pname, oct, trans, stated, carried };
   }
 
   /** the working attributes {@link msmCleanup} strips, wherever they occur */
