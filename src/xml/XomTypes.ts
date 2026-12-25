@@ -44,6 +44,7 @@ import {
 } from '@xmldom/xmldom';
 import xpath from 'xpath';
 import { elementAt } from '../prelude/seq.js';
+import { MeicoError } from './errors.js';
 
 export { DOMParser, XMLSerializer };
 
@@ -441,9 +442,8 @@ export class Element extends XomNode {
     const qualifiedName = prefix ? `${prefix}:${localName}` : localName;
     const elem = new Element(qualifiedName, ns || undefined);
     elem.adoptDomNode(domElement);
-    // Overwrite what the constructor derived from `qualifiedName`: its own parse splits on
-    // the first colon and drops any further segment, whereas the DOM has already told us the
-    // authoritative prefix/local-name split.
+    // The DOM states the prefix and the local name, which stand for the constructor's own split
+    // of `qualifiedName`.
     elem._localName = localName;
     elem._namespaceURI = ns;
     elem._namespacePrefix = prefix;
@@ -1079,26 +1079,20 @@ export function attributeDeclaration(
 }
 
 /**
- * Split a qualified name into its prefix and local part, as `name.split(':')` taking elements
- * 0 and 1 does.
+ * The prefix of the qualified name `name`, empty where it has no colon, and its local part.
  *
- * The truncation is deliberate: `a:b:c` yields prefix `a` and local name `b`, losing `:c`.
- * Well-formed XML has at most one colon so it only bites on malformed input, and it is kept
- * for parity.
- *
- * Written with `indexOf`/`slice` rather than `split` plus indices because `parts[1]` is
- * `string | undefined` under `noUncheckedIndexedAccess` while testing it for `undefined` is an
- * impossible comparison to `no-unnecessary-condition` with that flag off. Not indexing at all
- * is the only formulation clean under both.
+ * O(name).
+ * @throws {MeicoError} `name` has a colon and is not two non-empty parts joined by one. XOM
+ *   refuses such a name too; its other rules for the characters of a name are not checked.
  */
 function splitQualifiedName(name: string): { readonly prefix: string; readonly localName: string } {
-  const firstColon = name.indexOf(':');
-  if (firstColon < 0) return { prefix: '', localName: name };
-  const secondColon = name.indexOf(':', firstColon + 1);
-  return {
-    prefix: name.slice(0, firstColon),
-    localName: name.slice(firstColon + 1, secondColon < 0 ? undefined : secondColon),
-  };
+  const colon = name.indexOf(':');
+  if (colon < 0) return { prefix: '', localName: name };
+  const prefix = name.slice(0, colon);
+  const localName = name.slice(colon + 1);
+  if (prefix === '' || localName === '' || localName.includes(':'))
+    throw new MeicoError(`"${name}" is not a qualified name.`);
+  return { prefix, localName };
 }
 
 /**

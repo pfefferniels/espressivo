@@ -13,6 +13,17 @@ import {
   parseDocument,
   parsedTextValue,
 } from '../../src/xml/XomTypes.js';
+import { MeicoError } from '../../src/xml/errors.js';
+
+// XOM throws `IllegalNameException` for each of these (PARITY.md §1).
+describe.each(['a:b:c', 'a::b', ':b', 'a:', ':'])('the name %j', (name) => {
+  it('is refused for an attribute and an element, and named in the message', () => {
+    expect(() => new Attribute(name, 'v')).toThrow(MeicoError);
+    expect(() => new Attribute(name, 'urn:a', 'v')).toThrow(MeicoError);
+    expect(() => new Element(name)).toThrow(MeicoError);
+    expect(() => new Element(name, 'urn:a')).toThrow(`"${name}" is not a qualified name.`);
+  });
+});
 
 describe('Attribute', () => {
   it('should create a simple attribute with name and value', () => {
