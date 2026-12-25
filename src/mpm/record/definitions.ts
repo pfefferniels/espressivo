@@ -248,10 +248,12 @@ export const ABSENT_ACCENTUATION_VALUE = 0.0;
 
 /**
  * `def`'s pattern, or null where the definition is refused: its length is 4 where absent, an
- * `<accentuation>` without `@beat` is passed over, and one's value is
+ * `<accentuation>` without `@beat`, or with a `@beat` of NaN, is passed over, and one's value is
  * {@link ABSENT_ACCENTUATION_VALUE}, its `@transition.from` its value and its `@transition.to`
- * its `@transition.from` where absent. O(accentuations²).
+ * its `@transition.from` where absent. O(n log n) in the accentuations.
  */
+// [knowledge] Java reads the text `NaN` as a number, and a NaN beat has no place in an order by
+// beat: where it came to stand would depend on the sort, and with it the accents around it.
 export function accentuationPatternOf(
   def: AccentuationPatternDefRecord,
   report: Report = discard,
@@ -259,9 +261,8 @@ export function accentuationPatternOf(
   return unlessRefused(() => {
     const name = nameOf(def.name, 'AccentuationPatternDef');
     const length = javaNumber(def.length, 4.0, 'accentuationPatternDef', 'length');
-    const accentuations: AccentuationTuple[] = [];
-    for (const accentuation of def.accentuations) {
-      if (accentuation.beat === null) continue;
+    const accentuations = filterMap(def.accentuations, (accentuation): AccentuationTuple | null => {
+      if (accentuation.beat === null) return null;
       const beat = javaNumber(accentuation.beat, null, 'accentuation', 'beat') as number;
       const value = javaNumber(
         accentuation.value,
@@ -276,10 +277,16 @@ export function accentuationPatternOf(
         'transition.from',
       );
       const to = javaNumber(accentuation.transitionTo, from, 'accentuation', 'transition.to');
-      const at = accentuations.findLastIndex((tuple) => beat >= tuple[0]) + 1;
-      accentuations.splice(at, 0, [beat, value, from, to]);
-    }
-    return { name, definition: { length, accentuations } };
+      if (Number.isNaN(beat)) {
+        report('Invalid accentuation beat NaN: the accentuation is passed over.');
+        return null;
+      }
+      return [beat, value, from, to];
+    });
+    return {
+      name,
+      definition: { length, accentuations: accentuations.toSorted(([a], [b]) => a - b) },
+    };
   }, report);
 }
 

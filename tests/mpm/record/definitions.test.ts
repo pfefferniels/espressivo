@@ -237,6 +237,20 @@ describe('accentuationPatternOf', () => {
     ).toEqual([[1, 1, 1, 1]]);
   });
 
+  // PARITY.md §1, "An accentuation pattern is read in beat order".
+  it('passes over an accentuation at beat NaN, and says so', () => {
+    const { value, reports } = patternDef({ name: 'p' }, [
+      { beat: '3', value: '0.1' },
+      { beat: 'NaN', value: '0.2' },
+      { beat: '1.5', value: '0.3' },
+    ]);
+    expect(value?.definition.accentuations).toEqual([
+      [1.5, 0.3, 0.3, 0.3],
+      [3, 0.1, 0.1, 0.1],
+    ]);
+    expect(reports).toEqual(['Invalid accentuation beat NaN: the accentuation is passed over.']);
+  });
+
   it('sorts by beat, keeping equal beats in document order', () => {
     const values = pattern({ name: 'p' }, [
       { beat: '2.0', value: '0.21' },
