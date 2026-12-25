@@ -810,3 +810,61 @@ describe('convertMei – what it skips goes to the report, not the console', () 
     expect(reports).toEqual([]);
   });
 });
+
+/** One staff's `staffDef`, then `sections`, in a 4/4 score whose `scoreDef` carries `scoreDef`. */
+function fourFour(staffDef: string, sections: string, scoreDef = ''): string {
+  return score(sections).replace(
+    '<scoreDef><staffGrp><staffDef n="1" lines="5"/>',
+    `<scoreDef meter.count="4" meter.unit="4" ${scoreDef}><staffGrp>${staffDef}`,
+  );
+}
+
+/** A measure `n` of one staff, whose only layer holds `layer`. */
+const oneLayer = (n: number, layer: string): string =>
+  `<measure n="${n}"><staff n="1"><layer n="1">${layer}</layer></staff></measure>`;
+
+/** The `midi.pitch` of every note of the only movement of `xml`, in document order. */
+const pitchesOf = (xml: string): (string | null)[] =>
+  descendants(convertToMsm(xml), 'note').map((n) => n.getAttributeValue('midi.pitch'));
+
+describe('Mei2MsmConverter – how long a transposition holds', () => {
+  const C = '<note pname="c" oct="4" dur="1"/>';
+  const HORN = '<staffDef n="1" lines="5" trans.semi="-7"/>';
+
+  it.each([
+    ['a staffDef that states another clef', '<staffDef n="1" clef.shape="F" clef.line="4"/>'],
+    ['a scoreDef that states another key', '<scoreDef key.sig="1s"/>'],
+  ])('past %s', (_, change) => {
+    const xml = fourFour(HORN, `<section>${oneLayer(1, C)}${change}${oneLayer(2, C)}</section>`);
+    expect(pitchesOf(xml)).toEqual(['53', '53']);
+  });
+
+  it('until another is stated, 0 included', () => {
+    const next = (semi: string): string => `<staffDef n="1" trans.semi="${semi}"/>`;
+    const xml = fourFour(
+      HORN,
+      `<section>${oneLayer(1, C)}${next('-2')}${oneLayer(2, C)}${next('0')}${oneLayer(3, C)}</section>`,
+    );
+    expect(pitchesOf(xml)).toEqual(['53', '58', '60']);
+  });
+
+  it("the score's too, past a scoreDef that states none", () => {
+    const xml = fourFour(
+      '<staffDef n="1" lines="5"/>',
+      `<section>${oneLayer(1, C)}<scoreDef meter.count="4"/>${oneLayer(2, C)}</section>`,
+      'trans.semi="-3"',
+    );
+    expect(pitchesOf(xml)).toEqual(['57', '57']);
+  });
+
+  it('reports one that is no number, and keeps the one in force', () => {
+    const xml = fourFour(
+      HORN,
+      `<section><staffDef n="1" trans.semi="two"/>${oneLayer(1, C)}</section>`,
+    );
+    expect(pitchesOf(xml)).toEqual(['53']);
+    const reports: string[] = [];
+    convertMei(Mei.fromXml(xml), {}, collectInto(reports));
+    expect(reports).toEqual([expect.stringContaining('trans.semi="two"')]);
+  });
+});

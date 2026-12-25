@@ -1,6 +1,7 @@
 import { Element, Attribute } from '../xml/XomTypes.js';
 import { accidString2decimal, pname2midi } from '../music/pitch.js';
 import { extractAllIntegersFromString } from '../music/text.js';
+import { numberIn } from '../supplementary/number.js';
 import {
   allChildElements,
   attribute,
@@ -1182,19 +1183,34 @@ export class Mei2MsmConverter {
       addToMap(d, globalDatedMap(ctx, 'miscMap'));
     }
 
-    {
-      const transSemi = scoreDef.getAttributeValue('trans.semi');
-      // [knowledge] `clef.dis` adds nothing: meico's `processClefDis` returns 0 with its body
-      // commented out, so the reference converts a displaced clef as an undisplaced one.
-      const trans = transSemi === null ? 0.0 : parseFloat(transSemi);
-      const d = newDraft('transposition');
-      setAttribute(d, 'date', this.getMidiTimeAsString(ctx));
-      setAttribute(d, 'semi', String(trans));
-      copyIdInto(scoreDef, d);
-      addToMap(d, globalDatedMap(ctx, 'miscMap'));
-    }
+    const transposition = this.makeTransposition(scoreDef, ctx);
+    if (transposition !== null) addToMap(transposition, globalDatedMap(ctx, 'miscMap'));
 
     addToMap(draftOf(scoreDef), globalDatedMap(ctx, 'miscMap'));
+  }
+
+  /**
+   * The `transposition` a `scoreDef` or `staffDef` puts in force from now on, by its
+   * `@trans.semi`; null where it states none, or one that is no number, which is reported: the
+   * one in force before stays so.
+   */
+  // [knowledge] `clef.dis` adds nothing: meico's `processClefDis` returns 0 with its body
+  // commented out, so the reference converts a displaced clef as an undisplaced one.
+  private makeTransposition(definition: Element, ctx: WalkContext): Draft | null {
+    const stated = definition.getAttributeValue('trans.semi');
+    if (stated === null) return null;
+    const semi = numberIn(stated);
+    if (semi === null) {
+      this.report(
+        `The trans.semi="${stated}" of a ${definition.getLocalName()} is no number; it transposes nothing.`,
+      );
+      return null;
+    }
+    const d = newDraft('transposition');
+    setAttribute(d, 'date', this.getMidiTimeAsString(ctx));
+    setAttribute(d, 'semi', String(semi));
+    copyIdInto(definition, d);
+    return d;
   }
 
   /**
@@ -1238,17 +1254,8 @@ export class Mei2MsmConverter {
       addToMap(d, partDatedMap(inPart, 'miscMap'));
     }
 
-    {
-      const transSemi = staffDef.getAttributeValue('trans.semi');
-      // [knowledge] `clef.dis` adds nothing: meico's `processClefDis` returns 0 with its body
-      // commented out, so the reference converts a displaced clef as an undisplaced one.
-      const trans = transSemi === null ? 0.0 : parseFloat(transSemi);
-      const d = newDraft('transposition');
-      setAttribute(d, 'semi', String(trans));
-      setAttribute(d, 'date', this.getMidiTimeAsString(inPart));
-      copyIdInto(staffDef, d);
-      addToMap(d, partDatedMap(inPart, 'miscMap'));
-    }
+    const transposition = this.makeTransposition(staffDef, inPart);
+    if (transposition !== null) addToMap(transposition, partDatedMap(inPart, 'miscMap'));
 
     addToMap(draftOf(staffDef), partDatedMap(inPart, 'miscMap'));
 
