@@ -1000,10 +1000,11 @@ values in `tests/midi/EventMaker.test.ts` are the ones Java answers.
 
 ## 2. Frozen divergences
 
-Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
+Known, journaled, and deliberately **not** repaired. Three are reachable on input a caller can
 supply: `IMP1`, from defective imprecision input, where both sides destroy the performance by
-different means, and `XB1`, from any source text that is not well-formed XML, where this port
-throws and Java hands back an empty document. `TS1` was the third, and the only plain defect
+different means, `XB1`, from any source text that is not well-formed XML, where this port
+throws and Java hands back an empty document, and `ID1`, from a part name equally near two
+names of the instruments dictionary. `TS1` was the fourth, and the only plain defect
 among them; §9 removed the code that produced it, so its entry below is a record of the ruling
 rather than a live divergence. The first bullet comes from a capability gap in the XML layer
 rather than from a choice; the second is benign by construction.
@@ -1138,6 +1139,28 @@ touches the `@seed` path above, and nothing touches the unseeded path: measured,
 uncorrelated families render byte-identical numbers at the same seed as before the change, and
 `tests/mpm/RenderOptions.test.ts` reds on four of its assertions against the old code while the
 uncorrelated three and the unseeded control stay green.
+
+### `ID1` — a name equally near two instruments takes the one listed first
+
+|                           |                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Item                      | `ID1`, GH issue #6                                                                                           |
+| Java                      | `InstrumentsDictionary.getProgramChange`, a scan of `HashMap.entrySet()` that keeps the first nearest name   |
+| TypeScript                | `getProgramChange` in `src/midi/InstrumentsDictionary.ts`, the same scan in the order `DICT_DATA` lists them |
+| Guard tests               | `tests/midi/InstrumentsDictionary.test.ts`, "equally near two names"                                         |
+| Reachable from a fixture? | No fixture's part name is equally near two names of different programs. Reachable from any part name         |
+
+A part's program change is that of the dictionary name nearest the part's name. An exact name is
+unambiguous, and so is a name with one nearest neighbour: there the two agree. Of names equally
+near, meico takes the first its `HashMap` iterates, an order `HashMap`'s contract does not
+specify, so there is no answer of Java's to be equivalent to. This port takes the one the
+dictionary lists first, which a reader of the dictionary can predict:
+
+| Name           | Equally near                         | Here | meico on OpenJDK |
+| -------------- | ------------------------------------ | ---- | ---------------- |
+| `Tromba in D`  | `tromba` (56), `trombone` (57)       | 56   | 57               |
+| `Becken`       | `pauken` (47), `bock` (109)          | 47   | 109              |
+| `Cembalo solo` | `cembalo` (6), `alt solo` (53), more | 6    | 53               |
 
 ---
 

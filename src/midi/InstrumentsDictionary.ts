@@ -8,28 +8,13 @@
  * The string similarity matching uses a Normalized Levenshtein distance
  * implemented in pure TypeScript (replacing the Java java-string-similarity library).
  *
- * ## Lookup order is load-bearing
+ * ## A tie goes to the name listed first
  *
- * `getProgramChange` is a linear scan over the whole dictionary in insertion order, and two
- * of its rules make that order observable:
- *
- * - a distance of exactly 0 returns immediately, so an exact name never depends on
- *   what follows it;
- * - otherwise the best match is kept with a strict `<`, so among several keys at the
- *   same minimal distance the earliest one wins.
- *
- * The insertion order is the line order of `DICT_DATA` below, because a JS `Map`
- * iterates in insertion order. Reordering the data, or rebuilding the map from a
- * differently-ordered source, silently re-resolves every fuzzy name that has a tie —
- * and fuzzy names are the normal case (`"Klarinette in B"`, `"Horn in F"`).
- *
- * Java-parity note, pre-existing, do not "fix": Java's `dict` is a
- * `HashMap<String, Short>` (`InstrumentsDictionary.java:57`) and `entrySet()`
- * iterates in hash order, not insertion order. Exact matches agree in both languages
- * — distance 0 returns the same value whatever the order — but a *tie* between two
- * fuzzy candidates can resolve to different instruments in Java and here. The same
- * asymmetry makes `getInstrumentName(pc)` deterministic here (it returns the first
- * name listed under that program number) and effectively arbitrary in Java.
+ * Few part names are dictionary names (`"Klarinette in B"`, `"Horn in F"`), and some are equally
+ * near two: `"Tromba in D"` is as far from `tromba` as from `trombone`. The name `DICT_DATA`
+ * lists first wins, so the order of its lines decides the instrument such a part plays, and
+ * which name `getInstrumentName` answers for a program number. meico takes the first in the
+ * order of a `HashMap`, which Java leaves unspecified (PARITY.md §2).
  *
  * ## The data format
  *
@@ -289,17 +274,13 @@ export class InstrumentsDictionary {
   }
 
   /**
-   * This method parses the input string name and outputs its corresponding midi program
-   * change number, from the distance between it and the strings in the instrument names
-   * dictionary.
+   * The program change number of the dictionary name nearest `name`, ignoring case; of names
+   * equally near, that of the one `DICT_DATA` lists first. An empty name answers 0.
    *
-   * Never fails: an unmatched name still returns the nearest entry, and an empty name
-   * returns 0 without scanning. The scan order is significant — see the class comment.
+   * O(names × the metric): every name is compared, up to one at distance 0.
    *
    * @param distanceMethod one of the eleven constants above; anything unrecognised,
    *   including a missing argument, falls back to Normalized Levenshtein
-   * @return the suggested midi program change number; if instrument unknown, output is 0
-   *   (Acoustic Grand Piano)
    */
   getProgramChange(name: string, distanceMethod?: number): number {
     if (distanceMethod === undefined) {

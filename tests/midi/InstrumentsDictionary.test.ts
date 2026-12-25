@@ -95,6 +95,15 @@ describe('InstrumentsDictionary.getProgramChange – fuzzy matches', () => {
     expect(dict.getProgramChange('Trumpett')).toBe(56);
   });
 
+  // Java answers 57, 109 and 53, the first in its HashMap's order (PARITY.md §2).
+  it.each([
+    ['Tromba in D', 56, 'tromba, before trombone (57)'],
+    ['Becken', 47, 'pauken, before bock (109)'],
+    ['Cembalo solo', 6, 'cembalo, before alt solo (53)'],
+  ])('should give %s, equally near two names, program %i: %s', (name, program) => {
+    expect(dict.getProgramChange(name)).toBe(program);
+  });
+
   it('should still return a valid program number for a name it cannot match', () => {
     const pc = dict.getProgramChange('zzzzzzzz');
     expect(pc).toBeGreaterThanOrEqual(0);
