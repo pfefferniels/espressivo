@@ -1134,6 +1134,21 @@ over a chord of the left hand then takes in the right hand's next note, however 
 moved and made louder or softer, and the chord is spaced over one note too many. Here a part with
 no note at the date gives the ornament none.
 
+### A transposition holds until another is stated
+
+|                           |                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------ |
+| Item                      | review of 2026-12, finding 2                                                   |
+| Java                      | `Mei2MsmMpmConverter.processStaffDef` and `processScoreDef`                    |
+| TypeScript                | `makeTransposition` in `src/mei/Mei2MsmConverter.ts`                           |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "how long a transposition holds"         |
+| Reachable from a fixture? | No. Reachable from any transposing instrument whose clef, key or meter changes |
+
+A `<staffDef>` or `<scoreDef>` without `trans.semi` puts a transposition of 0 in force in meico, so
+a horn in F plays at written pitch from its next clef change on. Here a definition changes the
+transposition only by stating one, 0 included. One that is no number is reported and changes
+nothing.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
