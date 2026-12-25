@@ -24,7 +24,7 @@
  * output — the performance of the document *before* exaggeration, which is the baseline the
  * renderer's cliffs are measured against — for the millisecond ones.
  */
-import { parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import type { Field } from '../../fields/fields.js';
 import type {
   MsmEntryRecord,
@@ -32,16 +32,14 @@ import type {
   MsmPartRecord,
   MsmRecord,
 } from '../../msm/record/document.js';
+import { resolutionOf } from '../../msm/record/time.js';
 import { msmPartIdentity, type PartIdentity } from './parts.js';
-
-/** The MSM's own default tick grid, used when the root declares none. */
-const DEFAULT_PPQ = 720;
 
 /** One `<note>` of a `<score>`, in the two extents an MSM can carry. */
 interface MsmNote {
-  /** `@date` — symbolic ticks at {@link MsmFacts.ppq}. `NaN` for an unparseable date. */
+  /** `@date` — symbolic ticks at {@link MsmFacts.ppq}. `NaN` where the note states none. */
   readonly date: number;
-  /** `@duration` — symbolic ticks. `NaN` when absent or unparseable. */
+  /** `@duration` — symbolic ticks. `NaN` where the note states none. */
   readonly duration: number;
   /**
    * The rendered extent in milliseconds, or null when this MSM was never performed.
@@ -63,8 +61,7 @@ export interface MsmPart {
 }
 
 /**
- * One `<timeSignature>` of the global `timeSignatureMap`, each attribute under `parseFloat`
- * and NaN where absent.
+ * One `<timeSignature>` of the global `timeSignatureMap`, each attribute NaN where absent.
  */
 export interface MsmTimeSignature {
   readonly date: number;
@@ -83,9 +80,9 @@ export interface MsmFacts {
   readonly timeSignatures: readonly MsmTimeSignature[];
 }
 
-/** `field` under `parseFloat`, NaN where absent. */
+/** The number of `field`, NaN where absent. */
 function numberOf(field: Field<number>): number {
-  return parsedNumber(field) ?? NaN;
+  return readable(field) ?? NaN;
 }
 
 /** The first map named `localName` among `maps`, or null. */
@@ -100,9 +97,8 @@ function entriesNamed(map: MsmMapRecord | null, localName: string): readonly Msm
 
 /** The facts of an MSM record. O(parts + notes + time signatures). */
 export function readMsmFacts(msm: MsmRecord): MsmFacts {
-  const ppq = numberOf(msm.pulsesPerQuarter);
   return {
-    ppq: Number.isFinite(ppq) && ppq > 0 ? ppq : DEFAULT_PPQ,
+    ppq: resolutionOf(msm),
     parts: msm.parts.map((part, index) => readPart(part, index)),
     timeSignatures: readTimeSignatures(msm),
   };

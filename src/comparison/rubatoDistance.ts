@@ -10,17 +10,15 @@
  * discontinuity at each one — it climbs across the frame and drops back at the wrap — so a cell
  * straddling a boundary would have GL-10 integrating across a jump.
  */
-import { comparisonRowFor, localDistance } from './registry.js';
+import { comparisonRowFor } from './registry.js';
 import { powerCriticalPoint } from './quadrature.js';
-import { cappedCell, constantCell, integrateDifference, type CurveDistance } from './piecewise.js';
+import { cappedCell, integrateDifference, type CurveDistance } from './piecewise.js';
 import {
   displacementTicksAt,
-  isRubatoBottomAt,
   rubatoSegmentAt,
   type RubatoCurve,
   type RubatoSegment,
 } from './rubatoCurve.js';
-import { bottom, valued } from './values.js';
 import { refinementGridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
@@ -125,26 +123,6 @@ export function rubatoDistance(
   const grid = refinementGridTicks(a, b, window, ticksPerQuarter);
 
   const distance = integrateDifference(grid, window, ticksPerQuarter, (cellStart, cellEnd) => {
-    // MINOR-4 gave this dimension a `⊥` route, so the capped integrator is forced here as
-    // for accentuation and pedal: an uncapped value-value integral alongside a `δ`-priced `⊥`
-    // breaks the triangle inequality the moment a `⊥` document is the middle term. The `⊥`-ness
-    // is decided at the cell's left edge, sound because the grid carries every poisoned
-    // interval's end.
-    const bottomA = isRubatoBottomAt(a, cellStart);
-    const bottomB = isRubatoBottomAt(b, cellStart);
-    if (bottomA || bottomB) {
-      const local = localDistance(
-        row,
-        bottomA
-          ? bottom('renderer-error')
-          : valued(displacementTicksAt(a, cellStart) / ticksPerQuarter),
-        bottomB
-          ? bottom('renderer-error')
-          : valued(displacementTicksAt(b, cellStart) / ticksPerQuarter),
-      );
-      return constantCell(local, cellStart, cellEnd, ticksPerQuarter);
-    }
-
     const difference = (ticks: number) =>
       canonicalValue(canonical.a, displacementTicksAt(a, ticks) / ticksPerQuarter) -
       canonicalValue(canonical.b, displacementTicksAt(b, ticks) / ticksPerQuarter);

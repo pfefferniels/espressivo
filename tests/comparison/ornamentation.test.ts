@@ -413,22 +413,24 @@ describe('a one-note pool collapses both families', () => {
 });
 
 describe('unusable values', () => {
-  it('an unusable @scale poisons every velocity, so the gradient reads ⊥', () => {
-    const map = `${STYLE0}<ornament date="0.0" name.ref="g" scale="abc"/>`;
-    expect(chordVelocities(GRAD, map).every(Number.isNaN)).toBe(true);
-    const atom = ornamentAt(atomsOf(GRAD, map));
-    expect(atom.gradient).toEqual({ kind: 'bottom', cause: 'renderer-error' });
-    expect(atomsOf(GRAD, map).notes.map((note) => note.kind)).toContain('scale-unusable');
+  it('reads a @scale that is no number as absent, 0', () => {
+    const map = (scale: string) => `${STYLE0}<ornament date="0.0" name.ref="g"${scale}/>`;
+    expect(chordVelocities(GRAD, map(' scale="abc"'))).toEqual(chordVelocities(GRAD, map('')));
+    const atom = ornamentAt(atomsOf(GRAD, map(' scale="abc"')));
+    expect(atom.gradient).toEqual(ornamentAt(atomsOf(GRAD, map(''))).gradient);
+    expect(atomsOf(GRAD, map(' scale="abc"')).notes).toEqual(atomsOf(GRAD, map('')).notes);
   });
 
-  it('an unusable v2 @frameLength poisons every onset, so the frame reads ⊥', () => {
-    const bad =
-      '<ornamentDef name="g"><temporalSpread frame.start="-22.0" frameLength="abc"/></ornamentDef>';
-    expect(chordOnsets(bad, `${STYLE0}${ORN()}`).every(Number.isNaN)).toBe(true);
-    expect(ornamentAt(atomsOf(bad, `${STYLE0}${ORN()}`)).spread).toEqual({
-      kind: 'bottom',
-      cause: 'renderer-error',
-    });
+  it.each([
+    '<temporalSpread frame.start="-22.0" frameLength="NaN"/>',
+    '<temporalSpread frameLength="10" intensity="Infinity"/>',
+    '<dynamicsGradient transition.from="NaN" transition.to="10"/>',
+  ])('a def with a broken number performs nothing, and names no ornament: %s', (transformer) => {
+    const broken = `<ornamentDef name="g">${transformer}</ornamentDef>`;
+    const map = `${STYLE0}${ORN()}`;
+    expect(chordOnsets(broken, map)).toEqual(chordOnsets('', map));
+    expect(chordVelocities(broken, map)).toEqual(chordVelocities('', map));
+    expect(distance(atomsOf(broken, map), atomsOf('', map))).toBe(0);
   });
 
   it('never lets NaN reach the metric', () => {
@@ -535,8 +537,8 @@ describe('the transformer a def performs, and its frame, read as the renderer re
     });
   });
 
-  it('clamps a v2 @frameLength of -Infinity to 0, a rigid shift and not ⊥', () => {
-    const negative = def('<temporalSpread frame.start="-22.0" frameLength="-Infinity"/>');
+  it('clamps a negative v2 @frameLength to 0, a rigid shift and not ⊥', () => {
+    const negative = def('<temporalSpread frame.start="-22.0" frameLength="-44.0"/>');
     expect(chordOnsets(negative, `${STYLE0}${ORN()}`)).toEqual([-22, -22, -22]);
     expect(spreadOf(negative)).toEqual({
       kind: 'value',
@@ -693,43 +695,33 @@ describe('@scale, the gradient, @intensity and @note.order, read as the renderer
     expect(atom.noteOrderIds).toEqual(['n1']);
   });
 
-  it('prices a gradient whose @transition.from is no number on a one-note pool, which ignores it', () => {
-    const lone = map(' note.order="#n2"');
-    for (const from of ['abc', 'Infinity']) {
-      const defs = `<ornamentDef name="g"><dynamicsGradient transition.from="${from}" transition.to="10"/></ornamentDef>`;
-      expect(velocityOf(defs, lone, 'n2')).toBe(110);
-      expect(ornamentAt(atomsOf(defs, lone)).gradient).toEqual({
-        kind: 'value',
-        value: { from: 10, to: 10 },
-      });
-    }
-    // Over the date's three notes the same gradient poisons every velocity.
-    const poisoned =
-      '<ornamentDef name="g"><dynamicsGradient transition.from="abc" transition.to="10"/></ornamentDef>';
-    expect(chordVelocities(poisoned, map()).every(Number.isNaN)).toBe(true);
-    expect(isBottom(ornamentAt(atomsOf(poisoned, map())).gradient!)).toBe(true);
-  });
-
   it('reads @intensity as the renderer spaces the chords with it', () => {
     const spread = (intensity: string): string =>
       `<ornamentDef name="g"><temporalSpread frame.start="0.0" frameLength="100.0" intensity="${intensity}"/></ornamentDef>`;
-    // An infinite exponent puts every chord but the last at the frame's start.
-    expect(chordOnsets(spread('Infinity'), map())).toEqual([0, 0, 100]);
-    expect(ornamentAt(atomsOf(spread('Infinity'), map())).spread).toMatchObject({
+    expect(chordOnsets(spread('2'), map())).toEqual([0, 25, 100]);
+    expect(ornamentAt(atomsOf(spread('2'), map())).spread).toMatchObject({
       kind: 'value',
-      value: { intensity: Infinity },
+      value: { intensity: 2 },
     });
-    // A negative one writes an infinite onset for the first chord.
-    expect(chordOnsets(spread('-1'), map()).every(Number.isFinite)).toBe(false);
+    // A negative one places the first chord nowhere, so it stays where it is.
+    expect(chordOnsets(spread('-1'), map())).toEqual([0, 200, 100]);
     expect(isBottom(ornamentAt(atomsOf(spread('-1'), map())).spread!)).toBe(true);
     // A lone chord never reads it.
     const lone = map(' note.order="#n2"');
-    expect(velocityOf(spread('abc'), lone, 'n2')).toBe(100);
-    expect(perform(spread('abc'), lone).find((note) => note.id === 'n2')!.datePerf).toBe(100);
-    expect(ornamentAt(atomsOf(spread('abc'), lone)).spread).toMatchObject({
+    expect(perform(spread('-1'), lone).find((note) => note.id === 'n2')!.datePerf).toBe(100);
+    expect(ornamentAt(atomsOf(spread('-1'), lone)).spread).toMatchObject({
       kind: 'value',
       value: { frameStart: 100, frameLength: 0, intensity: 1 },
     });
+  });
+
+  it('prices nothing under a definition with a number that is none, which performs nothing', () => {
+    const refused =
+      '<ornamentDef name="g"><dynamicsGradient transition.from="abc" transition.to="10"/></ornamentDef>';
+    expect(chordVelocities(refused, map())).toEqual([100, 100, 100]);
+    const { atoms, notes } = atomsOf(refused, map());
+    expect(atoms).toEqual([]);
+    expect(notes.map((note) => note.kind)).toEqual(['unresolved-def']);
   });
 });
 

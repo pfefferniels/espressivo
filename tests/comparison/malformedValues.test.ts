@@ -1,35 +1,14 @@
 /**
- * MINOR-4 — the malformed-value table, ruled by the renderer.
+ * A number that is none reads the same to the renderer and to the comparison: as if the attribute
+ * were absent, or, where the instruction cannot do without it, as if the instruction were.
  *
- * Three legal-but-malformed inputs where the comparison could repair what the renderer does not.
- * Every claim is measured through `performMsm`, and the measurements do not all agree
- * with the verification report that raised them.
- *
- * | input | the report predicted | the renderer does | the comparison reads |
- * | --- | --- | --- | --- |
- * | `curvature="abc"` on a `<dynamics>` transition | `velocity="NaN"` | performs the MIDPOINT of the two endpoints as a constant | a constant at the midpoint |
- * | `intensity="abc"` on a `<rubato>` with a def | keeps NaN, does not consult the def | keeps NaN, `date.perf="NaN"` over the warped frame | `⊥` over the warped frame |
- * | `frameLength="0"` with `@loop` | NaN warped dates | `date.perf="NaN"` over the whole span | `⊥` over the whole span |
- *
- * The first row is the interesting one: the prediction was `⊥`, and the renderer performs a
- * definite, audible constant. `tForDate` starts at `t = 0.5` and loops
- * `while (Math.abs(diffX) >= 1.0)`, which `NaN` fails, so `t` never moves — and the value
- * fraction at `t = 0.5` is `(3 − 2t)t² = 0.5` for EVERY shape. A `⊥` there would price a
- * performance the renderer gives perfectly well at `δ_row`.
- *
- * The two rubato rows DO reach `⊥`, which is what makes the capped integrator forced for
- * that dimension, as it already is for accentuation and pedal.
+ * Each case performs a broken document beside the document it reads as, and compares the two: the
+ * performances are equal, no value of either is NaN, and the distance is 0 with nothing at `⊥`.
  */
 import { describe, it, expect } from 'vitest';
 import { performMsm } from '../../src/api/pipeline.js';
 import { compareMpm } from '../../src/api/index.js';
-import { readComparisonPair } from '../../src/comparison/document.js';
-import { readDynamicsSegments, volumeAt } from '../../src/comparison/dynamicsCurve.js';
-import {
-  isRubatoBottomAt,
-  readRubatoSegments,
-  rubatoBottomSpans,
-} from '../../src/comparison/rubatoCurve.js';
+import type { ComparisonDimension } from '../../src/comparison/registry.js';
 
 const NS = 'http://www.cemfi.de/mpm/ns/1.0';
 const PPQ = 720;
@@ -52,212 +31,161 @@ const doc = (dated: string, header = ''): string =>
   '<part name="p" number="1" midi.channel="0" midi.port="0"><header/><dated/></part>' +
   '</performance></mpm>';
 
-/** What the renderer performs, per note — the only evidence this file accepts. */
-function performed(dated: string, header = ''): readonly { velocity: string; date: string }[] {
-  const out = performMsm({ msm: MSM, mpm: doc(dated, header) });
-  return [...out.matchAll(/<note\b[^>]*>/g)].map((match) => {
-    const read = (name: string): string =>
-      new RegExp(`\\s${name}="([^"]*)"`).exec(match[0])?.[1] ?? '-';
-    return { velocity: read('velocity'), date: read('date\\.perf') };
-  });
-}
+/** The performed text of the score under `dated`. */
+const performed = (dated: string, header: string): string =>
+  performMsm({ msm: MSM, mpm: doc(dated, header) }, { seed: 1 });
 
-const scopeOf = (mpm: string, container: string) => {
-  const pair = readComparisonPair({ a: mpm });
-  const scope = pair.a.scopes.find((candidate) => candidate.scope === 'global');
-  if (scope === undefined) throw new Error('no global scope');
-  return {
-    view: scope.views.get(container) ?? null,
-    scaleFactor: pair.a.scaleFactor,
-    environment: scope.environment,
-    global: pair.a.performance.global,
-  };
-};
+const STYLES =
+  '<rubatoStyles><styleDef name="S">' +
+  '<rubatoDef name="D" frameLength="1440.0" intensity="2.0" lateStart="0.1" earlyEnd="0.9"/>' +
+  '</styleDef></rubatoStyles>' +
+  '<metricalAccentuationStyles><styleDef name="S">' +
+  '<accentuationPatternDef name="D" length="4.0">' +
+  '<accentuation beat="1" value="20" transition.to="-5"/>' +
+  '<accentuation beat="3" value="-10" transition.to="8"/>' +
+  '</accentuationPatternDef></styleDef></metricalAccentuationStyles>' +
+  '<articulationStyles><styleDef name="S"><articulationDef name="D" relativeDuration="0.5"/>' +
+  '</styleDef></articulationStyles>' +
+  '<ornamentationStyles><styleDef name="S"><ornamentDef name="D">' +
+  '<dynamicsGradient transition.from="-20" transition.to="20"/></ornamentDef></styleDef>' +
+  '</ornamentationStyles>';
 
-// ---------------------------------------------------------------------------
-// Row 1: an unusable @curvature / @protraction on a dynamics transition
-// ---------------------------------------------------------------------------
+const SWITCH = '<style date="0.0" name.ref="S"/>';
 
-describe('MINOR-4 row 1: an unusable @curvature performs the MIDPOINT, not NaN', () => {
-  const ramp = (shape: string) =>
-    `<dynamicsMap><dynamics date="0.0" volume="40.0" transition.to="120.0" ${shape}/>` +
-    '<dynamics date="2880.0" volume="120.0"/></dynamicsMap>';
+/** `<name attributes/>` between an instruction before it and one after it, in a map. */
+const inMap =
+  (map: string, before: string, after: string) =>
+  (instruction: string): string =>
+    `<${map}>${before}${instruction}${after}</${map}>`;
 
-  it('performs a definite constant, which refutes the report’s NaN prediction', () => {
-    // The usable shape ramps; the unusable one holds the arithmetic midpoint of 40 and 120.
-    expect(performed(ramp('curvature="0.4"')).map((note) => note.velocity)).toEqual([
-      '40',
-      '50.83075387403369',
-      '80',
-      '109.16924612596631',
-    ]);
-    expect(performed(ramp('curvature="abc"')).map((note) => note.velocity)).toEqual([
-      '40',
-      '80',
-      '80',
-      '80',
-    ]);
-    // …and `@protraction` is the same mechanism through the other control point.
-    expect(performed(ramp('protraction="abc"')).map((note) => note.velocity)).toEqual([
-      '40',
-      '80',
-      '80',
-      '80',
-    ]);
-  });
+const TEMPO = inMap(
+  'tempoMap',
+  '<tempo date="0.0" bpm="60" beatLength="0.25"/>',
+  '<tempo date="2160.0" bpm="80" beatLength="0.25"/>',
+);
+const DYNAMICS = inMap(
+  'dynamicsMap',
+  '<dynamics date="0.0" volume="40"/>',
+  '<dynamics date="2160.0" volume="90"/>',
+);
+const RUBATO = inMap('rubatoMap', SWITCH, '<rubato date="2160.0" name.ref="D"/>');
+const ASYNCHRONY = inMap(
+  'asynchronyMap',
+  '<asynchrony date="0.0" milliseconds.offset="10"/>',
+  '<asynchrony date="2160.0" milliseconds.offset="-10"/>',
+);
+const ACCENTUATION = inMap(
+  'metricalAccentuationMap',
+  `${SWITCH}<accentuationPattern date="0.0" name.ref="D" scale="1" loop="true"/>`,
+  '',
+);
+const ARTICULATION = inMap('articulationMap', SWITCH, '');
+const ORNAMENTATION = inMap('ornamentationMap', SWITCH, '');
+const IMPRECISION = inMap('imprecisionMap.timing', '', '');
 
-  it('reads as a constant at the midpoint, and reports it', () => {
-    const parts = scopeOf(doc(ramp('curvature="abc"')), 'dynamicsMap');
-    const curve = readDynamicsSegments(
-      parts.view,
-      parts.scaleFactor,
-      parts.environment,
-      parts.global,
-    );
-    for (const ticks of [1, 720, 1440, 2160, 2879])
-      expect(volumeAt(curve, ticks)).toBeCloseTo(80, 9);
-    expect(curve.notes.map((note) => note.kind)).toContain('degenerate-shape');
-  });
+/** A broken instruction, and the one it reads as; an empty text for none at all. */
+type Case = readonly [
+  dimension: ComparisonDimension,
+  map: (instruction: string) => string,
+  broken: string,
+  reads: string,
+];
 
-  it('is a real difference from the repaired reading a curvature of 0 would give', () => {
-    const window = { start: 0, end: 4 };
-    // A repaired reading is a smoothstep ramp; the renderer's is a constant. Comparing the two
-    // documents measures the gap between them — under the repair the answer would be 0.
-    const report = compareMpm({
-      a: doc(ramp('curvature="abc"')),
-      b: doc(ramp('curvature="0"')),
-      window,
-    }).report;
-    expect(report.dimensions.dynamics.distance).toBeGreaterThan(1);
-  });
+const CASES: readonly Case[] = [
+  // Left out whole: the instruction cannot do without the number.
+  ['tempo', TEMPO, '<tempo date="x" bpm="99" beatLength="0.25"/>', ''],
+  ['tempo', TEMPO, '<tempo date="720" bpm="99" beatLength="x"/>', ''],
+  ['dynamics', DYNAMICS, '<dynamics date="720x" volume="99"/>', ''],
+  ['rubato', RUBATO, '<rubato date="NaN" name.ref="D"/>', ''],
+  ['asynchrony', ASYNCHRONY, '<asynchrony date="720" milliseconds.offset="x"/>', ''],
+  ['accentuation', ACCENTUATION, '<accentuationPattern date="720" name.ref="D" scale="x"/>', ''],
+  ['articulation', ARTICULATION, '<articulation date="" name.ref="D"/>', ''],
+  ['ornamentation', ORNAMENTATION, '<ornament date="0x10" name.ref="D" scale="1"/>', ''],
+  ['imprecisionTiming', IMPRECISION, '<distribution.list date="0"/>', ''],
+  // Read without the attribute: a default, the definition's value or nothing takes its place.
+  [
+    'tempo',
+    TEMPO,
+    '<tempo date="720" bpm="99" beatLength="0.25" transition.to="50" meanTempoAt="x"/>',
+    '<tempo date="720" bpm="99" beatLength="0.25" transition.to="50"/>',
+  ],
+  [
+    'dynamics',
+    DYNAMICS,
+    '<dynamics date="720" volume="99" transition.to="50" curvature="x" protraction="NaN"/>',
+    '<dynamics date="720" volume="99" transition.to="50"/>',
+  ],
+  [
+    'rubato',
+    RUBATO,
+    '<rubato date="0" name.ref="D" intensity="x" loop="true"/>',
+    '<rubato date="0" name.ref="D" loop="true"/>',
+  ],
+  [
+    'rubato',
+    RUBATO,
+    '<rubato date="0" frameLength="1440" intensity="2" lateStart="x"/>',
+    '<rubato date="0" frameLength="1440" intensity="2"/>',
+  ],
+  ['rubato', RUBATO, '<rubato date="0" frameLength="x" intensity="2"/>', '<rubato date="0"/>'],
+  [
+    'articulation',
+    ARTICULATION,
+    '<articulation date="720" name.ref="D" relativeVelocity="x"/>',
+    '<articulation date="720" name.ref="D"/>',
+  ],
+  [
+    'ornamentation',
+    ORNAMENTATION,
+    '<ornament date="720" name.ref="D" scale="x"/>',
+    '<ornament date="720" name.ref="D"/>',
+  ],
+  [
+    'imprecisionTiming',
+    IMPRECISION,
+    '<distribution.uniform date="0" limit.lower="x" limit.upper="30"/>',
+    '<distribution.uniform date="0" limit.upper="30"/>',
+  ],
+];
 
-  it('is not ⊥: the dimension carries no cap and no bottom length', () => {
-    const window = { start: 0, end: 4 };
-    const report = compareMpm({
-      a: doc(ramp('curvature="abc"')),
-      b: doc(ramp('curvature="0.4"')),
-      window,
-    }).report;
-    expect(report.dimensions.dynamics.bottomLengthQuarters).toBe(0);
-    expect(report.dimensions.dynamics.cappedCells).toBe(0);
-  });
-});
+describe('a number that is none', () => {
+  it.each(CASES)(
+    'reads alike to the renderer and to the comparison: %s, %3$s',
+    (dimension, map, broken, reads) => {
+      const text = performed(map(broken), STYLES);
+      expect(text).toBe(performed(map(reads), STYLES));
+      expect(text).not.toMatch(/"(?:NaN|-?Infinity)"/);
 
-// ---------------------------------------------------------------------------
-// Rows 2 and 3: a rubato warp the renderer computes as NaN
-// ---------------------------------------------------------------------------
+      const { report } = compareMpm({
+        a: doc(map(broken), STYLES),
+        b: doc(map(reads), STYLES),
+        window: { start: 0, end: 4 },
+      });
+      expect(report.dimensions[dimension].distance).toBe(0);
+      expect(report.dimensions[dimension].bottomLengthQuarters).toBe(0);
+    },
+  );
 
-const RUBATO_STYLES =
-  '<rubatoStyles><styleDef name="R">' +
-  '<rubatoDef name="D" frameLength="720.0" intensity="2.0" lateStart="0.0" earlyEnd="1.0"/>' +
-  '</styleDef></rubatoStyles>';
-
-const rubatoMap = (body: string) => `<rubatoMap>${body}</rubatoMap>`;
-const withStyle = (body: string) => rubatoMap(`<style date="0.0" name.ref="R"/>${body}`);
-
-const rubatoCurveFor = (dated: string, header = '') => {
-  const parts = scopeOf(doc(dated, header), 'rubatoMap');
-  return readRubatoSegments(parts.view, parts.scaleFactor, parts.environment, parts.global);
-};
-
-describe('MINOR-4 row 2: a present-but-unusable @intensity is NOT inherited from the def', () => {
-  it('performs the def’s warp when the attribute is absent, and NaN when it is unusable', () => {
-    const inherited = performed(withStyle('<rubato date="0.0" name.ref="D"/>'), RUBATO_STYLES);
-    expect(inherited.map((note) => note.date)).toEqual(['0', '720', '1440', '2160']);
-
-    // `getRubatoDataOf` tests the attribute's PRESENCE: a present-but-unusable value keeps its
-    // NaN and the def is never consulted for it.
-    const poisoned = performed(
-      withStyle('<rubato date="0.0" name.ref="D" intensity="abc"/>'),
-      RUBATO_STYLES,
-    );
-    // Only the FIRST FRAME is warped — `@loop` defaults false — so only the note inside it dies.
-    expect(poisoned.map((note) => note.date)).toEqual(['NaN', '720', '1440', '2160']);
-  });
-
-  it('reads ⊥ over the warped frame and nothing after it', () => {
-    const curve = rubatoCurveFor(
-      withStyle('<rubato date="0.0" name.ref="D" intensity="abc"/>'),
-      RUBATO_STYLES,
-    );
-    expect(rubatoBottomSpans(curve)).toEqual([{ startTicks: 0, endTicks: 720 }]);
-    expect(isRubatoBottomAt(curve, 0)).toBe(true);
-    expect(isRubatoBottomAt(curve, 719)).toBe(true);
-    expect(isRubatoBottomAt(curve, 720)).toBe(false);
-    expect(curve.notes.map((note) => note.kind)).toContain('renderer-error');
-  });
-
-  it('prices the ⊥ frame at δ_row per quarter, which is what the design asks for', () => {
-    const report = compareMpm({
-      a: doc(withStyle('<rubato date="0.0" name.ref="D" intensity="abc"/>'), RUBATO_STYLES),
-      b: doc(withStyle('<rubato date="0.0" name.ref="D"/>'), RUBATO_STYLES),
-      window: { start: 0, end: 4 },
-    }).report;
-    // δ_row = 10 JND over the one warped quarter, and 0 over the three unwarped ones.
-    expect(report.dimensions.rubato.distance).toBeCloseTo(10, 9);
-    expect(report.dimensions.rubato.bottomLengthQuarters).toBeCloseTo(1, 9);
-    expect(report.dimensions.rubato.cappedCells).toBeGreaterThan(0);
-  });
-});
-
-describe('MINOR-4 row 3: @frameLength that the renderer cannot use', () => {
-  it('poisons the whole span when it is 0 and @loop is on', () => {
-    const zero = rubatoMap('<rubato date="0.0" frameLength="0.0" intensity="2.0" loop="true"/>');
-    expect(performed(zero).map((note) => note.date)).toEqual(['NaN', 'NaN', 'NaN', 'NaN']);
-    const curve = rubatoCurveFor(zero);
-    expect(isRubatoBottomAt(curve, 0)).toBe(true);
-    expect(isRubatoBottomAt(curve, 2160)).toBe(true);
-  });
-
-  it('poisons nothing when it is 0 and @loop is off — the guard breaks on the first note', () => {
-    const zero = rubatoMap('<rubato date="0.0" frameLength="0.0" intensity="2.0"/>');
-    expect(performed(zero).map((note) => note.date)).toEqual(['0', '720', '1440', '2160']);
-    expect(rubatoBottomSpans(rubatoCurveFor(zero))).toEqual([]);
-  });
-
-  it('poisons the whole span when it is UNUSABLE, with or without @loop', () => {
-    // `!loop && date >= start + NaN` is false, so the guard never breaks and every note in the
-    // span is warped — which is why an unusable frame length is worse than a zero one.
-    const unusable = rubatoMap('<rubato date="0.0" frameLength="abc" intensity="2.0"/>');
-    expect(performed(unusable).map((note) => note.date)).toEqual(['NaN', 'NaN', 'NaN', 'NaN']);
-    const curve = rubatoCurveFor(unusable);
-    expect(isRubatoBottomAt(curve, 2160)).toBe(true);
-  });
-
-  it('performs the identity for a NEGATIVE frame length, which is not ⊥', () => {
-    const negative = rubatoMap(
-      '<rubato date="0.0" frameLength="-720.0" intensity="2.0" loop="true"/>',
-    );
-    expect(performed(negative).map((note) => note.date)).toEqual(['0', '720', '1440', '2160']);
-    expect(rubatoBottomSpans(rubatoCurveFor(negative))).toEqual([]);
-  });
-
-  it('poisons the whole span when an unusable @lateStart survives the renderer’s clamps', () => {
-    // `NaN < 0`, `NaN > 1` and `NaN >= earlyEnd` are all false, so the clamps leave it alone.
-    const poisoned = rubatoMap(
-      '<rubato date="0.0" frameLength="720.0" lateStart="abc" loop="true"/>',
-    );
-    expect(performed(poisoned).map((note) => note.date)).toEqual(['NaN', 'NaN', 'NaN', 'NaN']);
-    expect(isRubatoBottomAt(rubatoCurveFor(poisoned), 1440)).toBe(true);
+  // Non-vacuity: the instruction would be heard, had it no broken number.
+  it.each([
+    [TEMPO, '<tempo date="720" bpm="99" beatLength="0.25"/>'],
+    [DYNAMICS, '<dynamics date="720" volume="99"/>'],
+    [RUBATO, '<rubato date="0" name.ref="D"/>'],
+    [ASYNCHRONY, '<asynchrony date="720" milliseconds.offset="30"/>'],
+    [ACCENTUATION, '<accentuationPattern date="720" name.ref="D" scale="2"/>'],
+    [ARTICULATION, '<articulation date="720" name.ref="D"/>'],
+    [ORNAMENTATION, '<ornament date="720" name.ref="D" scale="1"/>'],
+    [IMPRECISION, '<distribution.uniform date="0" limit.lower="-30" limit.upper="30"/>'],
+  ])('is all that keeps the instruction from sounding: %2$s', (map, instruction) => {
+    expect(performed(map(instruction), STYLES)).not.toBe(performed(map(''), STYLES));
   });
 });
 
-describe('rubato’s first ⊥ route forces its capped integrator', () => {
-  it('keeps the triangle inequality with a ⊥ document as the middle term', () => {
-    const window = { start: 0, end: 4 };
-    // A frame of FOUR quarters, not one: the displacement is bounded by the frame length, and
-    // over a one-quarter frame it cannot reach the 20 JND the cap sits at (1/16-quarter JND ×
-    // at most one quarter is 16). Over four it reaches ~50, where an uncapped integral breaks
-    // the inequality with a ⊥ in the middle.
-    const warp = (intensity: string) =>
-      doc(
-        rubatoMap(`<rubato date="0.0" frameLength="2880.0" intensity="${intensity}" loop="true"/>`),
-      );
-    const a = warp('0.05');
-    const c = warp('20');
-    const b = doc(rubatoMap('<rubato date="0.0" frameLength="0.0" intensity="2.0" loop="true"/>'));
-    const d = (x: string, y: string) =>
-      compareMpm({ a: x, b: y, window }).report.dimensions.rubato.distance;
-    expect(d(a, c)).toBeLessThanOrEqual((d(a, b) + d(b, c)) * (1 + 1e-9));
+describe('a frame length of 0 or below', () => {
+  it.each(['0', '-720'])('is no frame, so nothing is warped: %s', (length) => {
+    const warp = `<rubato date="0" frameLength="${length}" intensity="2" loop="true"/>`;
+    const text = performed(RUBATO(warp), STYLES);
+    expect(text).toBe(performed(RUBATO('<rubato date="0"/>'), STYLES));
+    expect(text).not.toContain('"NaN"');
   });
 });

@@ -409,9 +409,8 @@ function instructionNormalization(
  *
  * Two set-asides. A def with more than one normalization: a `tempoDef` borrows the referencing
  * instruction's `@beatLength`, so a def named from a half-note tempo and a quarter-note one has
- * no single quarter-note value to transform. And a value outside the row's domain:
- * `parseJavaDouble` accepts Java's `NaN` and `Infinity`, so a def reading is not necessarily
- * finite.
+ * no single quarter-note value to transform. And a value outside the row's domain, a bpm of 0
+ * for one.
  */
 function classifyDefs(
   context: LevelContext,

@@ -1,11 +1,9 @@
 import { elementAt, filterMap, optionAt, type Report } from '../../prelude/index.js';
 import { accentuationAt } from '../record/definitions.js';
 import type { MapRecord } from '../record/document.js';
-import { lenientValue } from '../../fields/read.js';
-import { ACCENTUATION_PATTERN_TABLE } from '../record/tables.js';
+import { readable } from '../../fields/read.js';
 import { mapReadingOf, nextDatesOf } from './mapReading.js';
 import { styleDefinitions, type RenderScope } from './scope.js';
-import { MissingNodeError } from '../../xml/errors.js';
 import { dynamicsAt, type Dynamics } from '../data/dynamics.js';
 import type { MetricalAccentuation } from '../data/metricalAccentuation.js';
 import {
@@ -102,10 +100,6 @@ export function dynamicsVelocities(
  * the measure or, without `stickToMeasures`, within the pattern, and is 1-based. Any entry with a
  * velocity is accented, a `<rest>` included; one without is skipped.
  *
- * Throws `MissingNodeError` on reaching a pattern whose def did not resolve, as meico's
- * `NullPointerException` there aborts the render; `MetricalAccentuation` says why that is not a
- * skip.
- *
  * Postcondition: the rows of `notes`, in order, with only `velocity` changed.
  * O(rows + patterns + time signatures), plus the def's lookup per accented row.
  */
@@ -129,15 +123,7 @@ export function accentuate(
     tickLengthOfOneMeasure = ticksPerBeat * tsNumerator;
   let row = 0;
   for (const md of patterns) {
-    // PARITY: Java dereferences the null def and the render dies (NullPointerException).
-    // Skipping would render a document the reference refuses.
     const def = md.accentuationPatternDef;
-    if (def === null) {
-      throw new MissingNodeError(
-        `<accentuationPattern date="${String(md.startDate)}">: the style in scope has no ` +
-          `<accentuationPatternDef name="${md.accentuationPatternDefName}">`,
-      );
-    }
     let patternLengthTicks = (def.length * ppq4) / tsDenominator;
     for (; row < out.length; ++row) {
       const note = elementAt(out, row, 'performed note');
@@ -177,9 +163,7 @@ export function accentuate(
 
 /**
  * The rows `rows` become when added one by one to an empty `GenericMap`: each after the last row
- * dated at or before it. For numeric dates that is a stable sort by date; a NaN date goes in front
- * of every row added before it and is passed over by every row after, as the map's own linear
- * insertion does. O(rows²).
+ * dated at or before it, which is a stable sort by date. O(rows²).
  */
 function inMapOrder(rows: readonly PerformedNote[]): PerformedNotes {
   const ordered: PerformedNote[] = [];
@@ -226,16 +210,17 @@ export interface AccentuationInstructions {
   readonly size: number;
   /**
    * Per indexed entry, in order, its pattern: null for an entry that is no
-   * `<accentuationPattern>`, lacks `@name.ref` or `@scale`, or has no style in scope.
+   * `<accentuationPattern>`, or whose `@name.ref` names no definition in the style in scope.
    */
   readonly patterns: readonly (MetricalAccentuation | null)[];
 }
 
 /**
  * `map` read as the accentuation pass reads it: each `<accentuationPattern>` with the pattern its
- * `@name.ref` names in the style in scope, its `@scale` read as its codec reads any text, `@loop`
- * true only where it says so and `@stickToMeasures` false only where it says so. The definitions
- * a style holds are reported to `report` the first time the render looks it up.
+ * `@name.ref` names in the style in scope, `@loop` true only where it says so and
+ * `@stickToMeasures` false only where it says so. One whose name finds no definition there accents
+ * nothing and is reported; the definitions a style holds are reported to `report` the first time
+ * the render looks it up.
  * O(entries + styles).
  */
 export function readAccentuationInstructions(
@@ -250,7 +235,8 @@ export function readAccentuationInstructions(
     patterns: entries.map(({ instruction, date }, index) => {
       if (instruction.kind !== 'accentuationPattern') return null;
       const name = instruction.accentuationPatternDefName;
-      if (name === null || instruction.scale === null) return null;
+      const scale = readable(instruction.scale);
+      if (name === null || scale === null) return null;
       const definitions = styleDefinitions(
         scope,
         'metricalAccentuation',
@@ -258,12 +244,19 @@ export function readAccentuationInstructions(
         report,
       );
       if (definitions === null) return null;
+      const def = definitions.get(name) ?? null;
+      if (def === null) {
+        report(
+          `The style in scope has no accentuationPatternDef "${name}". The accentuationPattern at ${String(date)} is not performed.`,
+        );
+        return null;
+      }
       return {
         startDate: date,
         endDate: elementAt(ends, index, 'accentuation span end'),
         accentuationPatternDefName: name,
-        accentuationPatternDef: definitions.get(name) ?? null,
-        scale: lenientValue(ACCENTUATION_PATTERN_TABLE.attributes.scale.codec, instruction.scale),
+        accentuationPatternDef: def,
+        scale,
         loop: instruction.loop === true,
         stickToMeasures:
           instruction.stickToMeasures === null || instruction.stickToMeasures === true,

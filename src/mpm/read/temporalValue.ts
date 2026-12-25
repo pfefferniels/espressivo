@@ -115,20 +115,14 @@ const DOMAIN_BY_SUFFIX: Readonly<Record<TemporalSuffix, TemporalDomain>> = {
  * Read a value exactly as the v3 schematrons define it: number plus mandatory unit suffix.
  *
  * `Number` is the parse, and on this grammar — plain decimal literals only — it agrees exactly
- * with `parseFloat` and with Java's `Double.parseDouble`, both of which round to the nearest
- * double by the same rule. The grammar excludes every form on which they differ (hex, `1e3`,
- * trailing `d`/`f`, `Infinity`), which is why this module does not need `parseJavaDouble` even
- * though numeric attributes in general do require it. That exemption is recorded
- * (PARITY.md §6.8) and measured: a Java 17 harness running this same regex plus
- * `Double.parseDouble` over a 481-input corpus agrees with this module on all 443 accepted
- * values bit for bit, with zero acceptance mismatches. The v3 attributes that have *no* grammar
- * — a pool note's pitch, `@repetitions` — do read through `parseJavaDouble`, and there the
- * difference is observable. The sign of zero survives: `-0.0ticks` parses to `-0`.
+ * with Java's `Double.parseDouble`, both of which round to the nearest double by the same rule
+ * (PARITY.md §6.8). The v3 attributes that have *no* grammar of their own — a pool note's pitch,
+ * `@repetitions` — are numbers as `src/supplementary/number.ts` reads them. The sign of zero
+ * survives: `-0.0ticks` parses to `-0`.
  *
  * The result is not guaranteed finite. A number too large for a double is still spelled
- * legally — 309 digits satisfy the schematron — and overflows to `Infinity`, which is
- * exactly what `Double.parseDouble` returns for the same text, so the parity is intact and
- * a guard here would be a divergence. Callers that care own the finiteness check; note
+ * legally — 309 digits satisfy the schematron — and overflows to `Infinity`. Callers own the
+ * finiteness check; note
  * {@link formatTemporalValue} will write such a value straight back out.
  *
  * @returns null for anything the schematron would reject, including a suffix-less number —

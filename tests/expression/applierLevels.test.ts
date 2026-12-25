@@ -153,10 +153,10 @@ describe('applyExaggeration — the skip set precedes the center', () => {
     expect(noteKinds(performance)).not.toContain('no-center');
   });
 
-  it('keeps a non-finite def value out of the population, not merely out of the writes', () => {
-    // `parseJavaDouble` accepts Java's `NaN` literal, so a resolved def can carry a non-finite
-    // value. The gate rejects it into the skip set before the center is computed: reaching the
-    // population it would make the center `NaN` and every level fail with it.
+  it('keeps a def value that is no number out of the population, not merely out of the writes', () => {
+    // Such a def is none, so the level that names it goes into the skip set before the center is
+    // computed: reaching the population it would make the center `NaN` and every level fail with
+    // it.
     const NAN_DEF = globalDocument(
       '<tempoStyles><styleDef name="T"><tempoDef id="bad" name="Broken" value="NaN"/>' +
         '</styleDef></tempoStyles>',
@@ -169,7 +169,7 @@ describe('applyExaggeration — the skip set precedes the center', () => {
     const { root, performance } = exaggerate(NAN_DEF, { tempo: 2 });
     expect(performance.centers.tempo).toBe(geomean(120, 80));
     expect(textAt(root, 'bad', 'value')).toBe('NaN');
-    expect(noteKinds(performance)).toContain('out-of-domain-input');
+    expect(noteKinds(performance)).toContain('unresolvable-level');
     expect(numberAt(root, 't2', 'bpm')).toBe(logAroundCenter(120, 2, geomean(120, 80)));
   });
 });

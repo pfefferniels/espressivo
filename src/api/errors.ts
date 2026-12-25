@@ -1,8 +1,8 @@
 /**
  * The facade's error types (ARCHITECTURE.md RULE E2).
  *
- * The interior (L0–L5) keeps Java's logs-and-returns-null behaviour bug-for-bug (RULE E1);
- * the facade is where that turns into something a caller can branch on. Every function in
+ * The interior (L0–L5) reports what it cannot use, or answers null (RULE E1); the facade is
+ * where that turns into something a caller can branch on. Every function in
  * {@link module:api/pipeline} converts an interior `null`-meaning-failure into one of these
  * and never returns `null` itself.
  *

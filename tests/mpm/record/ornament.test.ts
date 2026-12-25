@@ -87,8 +87,8 @@ describe('performedFrameOf — the frame the renderer performs', () => {
     ['frame.start="-22.0" frameLength="44.0"', v2(-22, 44)],
     ['frame.start="-22.0" frameLength="-44.0"', v2(-22, 0)],
     ['frame.start="-22.0" frameLength="-Infinity"', v2(-22, 0)],
-    ['frame.start="-22.0" frameLength="abc"', v2(-22, NaN)],
-    ['frame.start="wide"', v2(NaN, 0)],
+    ['frame.start="-22.0" frameLength="abc"', v2(-22, 0)],
+    ['frame.start="wide"', v2(0, 0)],
     ['frameLength="44.0" time.unit="milliseconds"', v2(0, 44, 'milliseconds')],
     // v2 has no relative domain: the renderer counts this frame in ticks.
     ['frameLength="44.0" time.unit="relative"', v2(0, 44)],
@@ -219,13 +219,13 @@ describe('performedSpreadOf and performedGradientOf — the last of each kind', 
   });
 });
 
-describe('the attribute readings under parseFloat', () => {
+describe('the attribute readings, a broken number as an absent one', () => {
   it.each([
     ['', 0],
     ['scale="1.5"', 1.5],
-    ['scale="2abc"', 2],
-    ['scale="abc"', NaN],
-    ['scale="Infinity"', Infinity],
+    ['scale="2abc"', 0],
+    ['scale="abc"', 0],
+    ['scale="Infinity"', 0],
   ] as const)('ornamentScaleOf reads %j as %d', (attributes, scale) => {
     expect(ornamentScaleOf(ornamentOf(attributes))).toBe(scale);
   });
@@ -235,8 +235,9 @@ describe('the attribute readings under parseFloat', () => {
     ['transition.from="-20"', -20, -20],
     ['transition.to="10"', 0, 10],
     ['transition.from="-20" transition.to="10"', -20, 10],
-    ['transition.from="abc" transition.to="10"', NaN, 10],
-    ['transition.from="abc"', NaN, NaN],
+    ['transition.from="abc" transition.to="10"', 0, 10],
+    ['transition.from="-20" transition.to="abc"', -20, -20],
+    ['transition.from="abc"', 0, 0],
   ] as const)('gradientEndpointsOf reads %j as %d → %d', (attributes, from, to) => {
     const gradient = readElement(
       rootOf(element('dynamicsGradient', attributes)),
@@ -249,7 +250,7 @@ describe('the attribute readings under parseFloat', () => {
     ['', 1],
     ['intensity="3"', 3],
     ['intensity="-0"', -0],
-    ['intensity="abc"', NaN],
+    ['intensity="abc"', 1],
   ] as const)('spreadIntensityOf reads %j as %d', (attributes, intensity) => {
     expect(spreadIntensityOf(spreadOf(attributes))).toBe(intensity);
   });
@@ -267,7 +268,8 @@ describe('repetitionsOf', () => {
   it.each([
     ['', 0, 0],
     ['repetitions="2"', 2, 0],
-    ['repetitions="1d"', 1, 0],
+    ['repetitions="1.0"', 1, 0],
+    ['repetitions="1d"', 0, 1],
     ['repetitions="-1"', -1, 0],
     ['repetitions="-2"', 0, 1],
     ['repetitions="2abc"', 0, 1],
@@ -304,7 +306,7 @@ describe('poolOf', () => {
       ornamentOf(
         '',
         '<note midi.pitch="62"/><note xml:id="a" midi.pitch="abc"/>' +
-          '<note xml:id="b" midi.pitch="0x10"/><note xml:id="c" midi.pitch="1d"/>',
+          '<note xml:id="b" midi.pitch="0x10"/><note xml:id="c" midi.pitch="1e1"/>',
       ),
       (message) => messages.push(message),
     );
@@ -322,12 +324,12 @@ describe('poolOf', () => {
     expect(messages).toHaveLength(1);
   });
 
-  // PARITY.md D1 and D16: the pool child is `<note>`, and a pitch reads as Double.parseDouble
-  // reads it, then must be finite.
+  // PARITY.md D1 and D16: the pool child is `<note>`, and its pitch a number.
   it.each([
     ['<ornamentNote xml:id="a" midi.pitch="62"/>', [], 0],
     ['<note xml:id="a" interval.chromatic="0.5"/>', [{ kind: 'chromatic', value: 0.5 }], 0],
-    ['<note xml:id="a" interval.chromatic="1d"/>', [{ kind: 'chromatic', value: 1 }], 0],
+    ['<note xml:id="a" interval.chromatic="1e0"/>', [{ kind: 'chromatic', value: 1 }], 0],
+    ['<note xml:id="a" interval.chromatic="1d"/>', [], 1],
     ['<note xml:id="a" interval.chromatic=""/>', [], 1],
     ['<note xml:id="a" midi.pitch="NaN"/>', [], 1],
     ['<note xml:id="a" midi.pitch="Infinity"/>', [], 1],
@@ -349,7 +351,7 @@ describe('poolOf', () => {
 });
 
 describe('frameOf — v2', () => {
-  it('reads bare doubles with parseFloat, and no suffix', () => {
+  it('reads bare numbers, and no suffix', () => {
     expect(frameWith('frame.start="-20.0" frameLength="40.0"')).toEqual({
       ok: true,
       value: {
@@ -362,14 +364,10 @@ describe('frameOf — v2', () => {
     });
   });
 
-  it('keeps the renderer’s lenience: a non-numeric v2 bound is a NaN bound, not a refusal', () => {
-    const frame = frameWith('frame.start="wide" frameLength="40.0"');
-    expect(frame.ok && frame.value.bounds[0]?.value).toBeNaN();
-  });
-
-  it('reads a malformed v2 bound with parseFloat, as the renderer does', () => {
-    const frame = frameWith('frame.start="12abc" frameLength="40"');
-    expect(frame.ok && frame.value.bounds[0]?.value).toBe(12);
+  it.each(['wide', '12abc'])('treats a bound that is no number, %j, as no bound', (bound) => {
+    expect(frameWith(`frame.start="${bound}" frameLength="40.0"`)).toEqual(
+      frameWith('frameLength="40.0"'),
+    );
   });
 
   it('treats an absent bound as no bound', () => {
@@ -505,6 +503,42 @@ describe('ornamentDefinitionOf', () => {
     expect(
       definitionOf('name="d"', '<dynamicsGradient transition.from="3"/>').value?.gradient,
     ).toEqual({ from: 3, to: 3 });
+  });
+
+  // As meico's factory does where a number does not parse (PARITY.md P1).
+  it.each([
+    ['dynamicsGradient/@transition.from', '<dynamicsGradient transition.from="1x"/>', '1x'],
+    ['dynamicsGradient/@transition.to', '<dynamicsGradient transition.to="0x10"/>', '0x10'],
+    ['temporalSpread/@frame.start', '<temporalSpread frame.start="abc"/>', 'abc'],
+    ['temporalSpread/@frameLength', '<temporalSpread frameLength=""/>', ''],
+    ['temporalSpread/@intensity', '<temporalSpread intensity="2,0"/>', '2,0'],
+    [
+      'temporalSpread/@intensity',
+      '<temporalSpread frame.offset="0" intensity="abc"/><temporalSpread frameLength="10"/>',
+      'abc',
+    ],
+  ])('refuses a def whose %s is no number: %s', (name, transformer, text) => {
+    expect(definitionOf('name="d"', transformer)).toEqual({
+      value: null,
+      reports: [`Cannot parse ${name}: "${text}" is not a number.`],
+    });
+  });
+
+  it('reads a number in any spelling', () => {
+    const { value, reports } = definitionOf(
+      'name="d"',
+      '<temporalSpread frame.start=" -22.0 " frameLength="4.4e1" intensity="2"/>',
+    );
+    expect(value?.spread).toMatchObject({
+      intensity: 2,
+      frame: { format: 'v2', start: -22, length: 44 },
+    });
+    expect(reports).toEqual([]);
+  });
+
+  it('keeps a def whose v3 bound is no temporal value, at the bound’s default', () => {
+    const { value } = definitionOf('name="d"', '<temporalSpread frame.offset="abc"/>');
+    expect(value?.spread?.frame).toMatchObject({ format: 'v3', offset: { value: 0 } });
   });
 
   it('performs the last spread, its intensity and its note-off shift', () => {

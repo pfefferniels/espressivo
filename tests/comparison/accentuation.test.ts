@@ -30,7 +30,6 @@ import {
   accentuationGridTicks,
 } from '../../src/comparison/accentuationDistance.js';
 import { comparisonRowFor } from '../../src/comparison/registry.js';
-import { isBottom } from '../../src/comparison/values.js';
 import { elementAt } from '../../src/prelude/index.js';
 
 const NS = 'http://www.cemfi.de/mpm/ns/1.0';
@@ -170,7 +169,7 @@ describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () 
     scale: 1,
     stickToMeasures: true,
     loop: true,
-    pattern: { kind: 'value' as const, value: pattern },
+    pattern: pattern,
   };
 
   it('uses the renderer defaults with no time signature: 4/4 at date 0', () => {
@@ -198,11 +197,9 @@ describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () 
       header,
     );
     for (const ticks of [720, 1080, 1440, 2160, 2880]) {
-      const a = accentuationContributionAt(atZero, ticks, 720);
-      const b = accentuationContributionAt(atLater, ticks, 720);
-      expect(a.kind).toBe('value');
-      expect(b.kind).toBe('value');
-      if (a.kind === 'value' && b.kind === 'value') expect(a.value).toBe(b.value);
+      expect(accentuationContributionAt(atZero, ticks, 720)).toBe(
+        accentuationContributionAt(atLater, ticks, 720),
+      );
     }
   });
 
@@ -210,7 +207,7 @@ describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () 
     const shortPattern = readAccentuationPattern(
       patternDefOf(defXml('<accentuation beat="1" value="1"/>', '2.0')),
     );
-    const sticky = { ...segment, pattern: { kind: 'value' as const, value: shortPattern } };
+    const sticky = { ...segment, pattern: shortPattern };
     const loose = { ...sticky, stickToMeasures: false };
     // measure = 4 beats = 2880 ticks; pattern = 2 beats = 1440 ticks.
     expect(beatAt(1440, sticky, shortPattern, grid, 720)).toBe(3);
@@ -218,17 +215,15 @@ describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () 
   });
 });
 
-describe('accentuation spans: loop, skips and ⊥', () => {
+describe('accentuation spans: loop and skips', () => {
   const HEADER = styles(
     '<accentuationPatternDef name="p" length="4.0">' +
       '<accentuation beat="1" value="20"/><accentuation beat="3" value="-10"/>' +
       '</accentuationPatternDef>',
   );
 
-  const contribution = (curve: AccentuationCurve, ticks: number) => {
-    const value = accentuationContributionAt(curve, ticks, 720);
-    return value.kind === 'value' ? value.value : NaN;
-  };
+  const contribution = (curve: AccentuationCurve, ticks: number) =>
+    accentuationContributionAt(curve, ticks, 720);
 
   it('is 0 everywhere for an absent map', () => {
     expect(contribution(neutralAccentuationCurve(), 1000)).toBe(0);
@@ -263,22 +258,19 @@ describe('accentuation spans: loop, skips and ⊥', () => {
     expect(contribution(curve, 0)).toBe(50);
   });
 
-  it('reads an unresolvable pattern name as ⊥, because the render THROWS', () => {
+  it('SKIPS an instruction whose @name.ref the style does not define, and says so', () => {
     const curve = curveFor(
       '<style date="0.0" name.ref="M"/><accentuationPattern date="0.0" name.ref="nosuch" scale="1.0"/>',
       HEADER,
     );
-    expect(isBottom(accentuationContributionAt(curve, 0, 720))).toBe(true);
-    expect(curve.notes.some((note) => note.kind === 'renderer-error')).toBe(true);
+    expect(contribution(curve, 0)).toBe(0);
+    expect(curve.notes.map((note) => note.kind)).toEqual(['renderer-skip']);
   });
 
   it('SKIPS an instruction with no style in scope, even with a valid @name.ref', () => {
-    // No <style> switch before it: getMetricalAccentuationDataOf returns null and the renderer
-    // skips it silently. A skip, not a ⊥ — nothing throws.
     const curve = curveFor('<accentuationPattern date="0.0" name.ref="p" scale="1.0"/>', HEADER);
     expect(contribution(curve, 0)).toBe(0);
-    expect(curve.notes.some((note) => note.kind === 'renderer-skip')).toBe(true);
-    expect(curve.notes.some((note) => note.kind === 'renderer-error')).toBe(false);
+    expect(curve.notes.map((note) => note.kind)).toEqual(['renderer-skip']);
   });
 
   it('SKIPS an instruction missing @scale or @name.ref', () => {
@@ -369,11 +361,8 @@ describe('d_accentuation', () => {
 
     const samples = 240000;
     const endTicks = 8 * ppq;
-    const at = (curve: AccentuationCurve, ticks: number) => {
-      const value = accentuationContributionAt(curve, ticks, ppq);
-      if (value.kind !== 'value') throw new Error('unexpected ⊥');
-      return value.value;
-    };
+    const at = (curve: AccentuationCurve, ticks: number) =>
+      accentuationContributionAt(curve, ticks, ppq);
     let reference = 0;
     for (let i = 0; i < samples; ++i) {
       const left = (i * endTicks) / samples;
@@ -413,15 +402,13 @@ describe('d_accentuation', () => {
     expect(distanceOf(sticky, loose, 8).distance).toBeGreaterThan(0);
   });
 
-  it('prices a ⊥ pattern at δ_row per quarter, from every side', () => {
-    const broken =
+  it('prices a pattern no def names as silence', () => {
+    const undefinedName =
       '<style date="0.0" name.ref="M"/><accentuationPattern date="0.0" name.ref="nosuch" scale="1.0"/>';
-    const row = comparisonRowFor('accentuation/accentuationPattern@scale');
-    const result = distanceOf(broken, patternAt('p'), 4);
-    expect(result.capped).toBe(true);
-    expect(result.distance).toBeCloseTo(row.delta * 4, 9);
-    // And 0 against itself, which is what makes ⊥ a value rather than a hole.
-    expect(distanceOf(broken, broken, 4).distance).toBe(0);
+    expect(distanceOf(undefinedName, SILENT, 4).distance).toBe(0);
+    expect(distanceOf(undefinedName, patternAt('p'), 4).distance).toBe(
+      distanceOf(SILENT, patternAt('p'), 4).distance,
+    );
   });
 
   it('caps a difference past 2·δ_row rather than letting the scale run away', () => {

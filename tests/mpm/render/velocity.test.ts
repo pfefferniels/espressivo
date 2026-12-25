@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { at } from '../../support/at.js';
 import { entryRow } from '../../support/msmMaps.js';
-import { MissingNodeError } from '../../../src/xml/errors.js';
 import { resolveDynamics, type Dynamics } from '../../../src/mpm/data/dynamics.js';
 import type { MetricalAccentuation } from '../../../src/mpm/data/metricalAccentuation.js';
 import type { AccentuationPattern } from '../../../src/mpm/record/definitions.js';
@@ -204,16 +203,6 @@ describe('accentuate', () => {
     const out = accentuate(notes, [pattern({ startDate: 720, loop: false })], [], ppq);
     expectOnlyChanged(notes, out, [1, 2]);
   });
-
-  it('throws MissingNodeError on reaching a pattern whose def did not resolve', () => {
-    const notes = [row(0, { velocity: 60 })];
-    const unresolved = pattern({
-      accentuationPatternDef: null,
-      accentuationPatternDefName: 'nosuch',
-    });
-    expect(() => accentuate(notes, [unresolved], [], ppq)).toThrow(MissingNodeError);
-    expect(() => accentuate(notes, [unresolved], [], ppq)).toThrow(/name="nosuch"/);
-  });
 });
 
 describe('figureVelocities', () => {
@@ -385,17 +374,16 @@ describe('readAccentuationInstructions', () => {
     expect(patterns.map((p) => p?.endDate)).toEqual([undefined, 2880, Number.MAX_VALUE]);
   });
 
-  /**
-   * The reader does not require the def to resolve: Java returns a datum with a null def here and
-   * its render dereferences it, so the whole render dies, a case
-   * `src/comparison/accentuationCurve.ts` reports as ⊥ apart from the silent skip of an
-   * instruction with no style in scope. A reader that skipped it would render documents the
-   * reference refuses.
-   */
-  it('reads a name no style defines as a pattern with no def, rather than skipping it', () => {
-    expect(
-      onlyPattern('<accentuationPattern date="0.0" name.ref="nosuch" scale="1.0" />'),
-    ).toMatchObject({ accentuationPatternDefName: 'nosuch', accentuationPatternDef: null });
+  // meico aborts the render on reaching one (PARITY.md §1).
+  it('skips a pattern whose name no style in scope defines, and says so', () => {
+    const { map, scope } = mapReadingOf(
+      '<metricalAccentuationMap><style date="0.0" name.ref="s" />' +
+        '<accentuationPattern date="0.0" name.ref="nosuch" scale="1.0" /></metricalAccentuationMap>',
+      ACCENTUATION_HEADER,
+    );
+    const { value, reports } = reporting((r) => readAccentuationInstructions(map, scope, r));
+    expect(value.patterns).toEqual([null, null]);
+    expect(reports).toEqual([expect.stringContaining('nosuch')]);
   });
 
   it('skips an instruction without a scale or a name, and one no style is in scope for', () => {
@@ -414,7 +402,7 @@ describe('readAccentuationInstructions', () => {
     ]);
   });
 
-  it('renders velocity + accentuation * scale, and aborts on a def that did not resolve', () => {
+  it('renders velocity + accentuation * scale', () => {
     const notes = [row(0, { velocity: 64 })];
     const render = (instruction: string) =>
       renderAccentuation(notes, accentuationsOf(instruction), [], 720);
@@ -424,9 +412,6 @@ describe('readAccentuationInstructions', () => {
         render('<accentuationPattern date="0.0" name.ref="pattern" scale="2.5" loop="true" />'),
       ),
     ).toEqual([66.5]);
-    expect(() =>
-      render('<accentuationPattern date="0.0" name.ref="nosuch" scale="1.0" />'),
-    ).toThrow(/no <accentuationPatternDef name="nosuch">/);
   });
 
   it('leaves the rows alone for a map of no entries', () => {

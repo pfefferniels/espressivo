@@ -18,7 +18,7 @@
  */
 import type { PerformanceRecord } from '../mpm/record/document.js';
 import { isMalformed } from '../fields/fields.js';
-import { DEFAULT_PULSES_PER_QUARTER } from '../mpm/record/view.js';
+import { DEFAULT_PULSES_PER_QUARTER, pulsesPerQuarterOf } from '../mpm/record/view.js';
 
 /** One document's tick grid, and whether the document actually said so. */
 export interface PpqReading {
@@ -41,27 +41,25 @@ export interface PpqReading {
 }
 
 /**
- * Read one `<performance>`'s tick grid, saying whether it was declared and how.
- *
- * `parseInt` rather than `parseFloat`, because that is what the renderer uses
- * (`pulsesPerQuarterOf`) and it is lenient in a way that shows up in real documents:
- * `parseInt("720.5")` is 720. A non-positive or unparseable value cannot index a grid, so
- * the default stands in and the raw text is carried for the report.
+ * Read one `<performance>`'s tick grid, saying whether it was declared and how: the resolution
+ * the renderer gives it (`pulsesPerQuarterOf`), and the text of a declaration that cannot index a
+ * grid, for which the default stands in.
  */
 export function readPpq(performance: PerformanceRecord): PpqReading {
   const declared = performance.pulsesPerQuarter;
   if (declared === null)
     return { value: DEFAULT_PULSES_PER_QUARTER, declared: false, unusableDeclaration: null };
 
-  const parsed = isMalformed(declared) ? parseInt(declared.malformed) : declared;
-  if (!Number.isFinite(parsed) || parsed <= 0)
-    return {
-      value: DEFAULT_PULSES_PER_QUARTER,
-      declared: true,
-      unusableDeclaration: isMalformed(declared) ? declared.malformed : String(declared),
-    };
-
-  return { value: parsed, declared: true, unusableDeclaration: null };
+  return {
+    value: pulsesPerQuarterOf(performance),
+    declared: true,
+    unusableDeclaration:
+      isMalformed(declared) || declared <= 0
+        ? isMalformed(declared)
+          ? declared.malformed
+          : String(declared)
+        : null,
+  };
 }
 
 /** Euclid, on non-negative integers. */
@@ -114,13 +112,7 @@ export function normalizePpq(a: PpqReading, b: PpqReading): PpqNormalization {
   };
 }
 
-/**
- * A date in one document's own ticks, on the common grid.
- *
- * `NaN` in, `NaN` out: `orderedEntriesOf` keeps unparseable dates as `NaN` on purpose, and
- * silently repairing one here would move an instruction the renderer puts at the front of the
- * map.
- */
+/** A date in one document's own ticks, on the common grid. */
 export function toCommonTicks(date: number, factor: number): number {
   return date * factor;
 }

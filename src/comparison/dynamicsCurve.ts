@@ -39,7 +39,7 @@ import { optionAt } from '../prelude/seq.js';
 import { innerControlPointsXPositions } from '../mpm/read/bezier.js';
 import type { DynamicsRecord } from '../mpm/record/document.js';
 import type { Field } from '../fields/fields.js';
-import { levelText, parsedNumber } from '../fields/read.js';
+import { levelText, readable } from '../fields/read.js';
 import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { DYNAMICS_MAP } from '../mpm/names.js';
@@ -75,7 +75,6 @@ interface DynamicsCurveNote {
     | 'inert-transition'
     | 'sub-note-mechanism'
     | 'renderer-skip'
-    | 'degenerate-shape'
     | 'renderer-error';
   readonly dateTicks: number;
   readonly detail: string;
@@ -110,19 +109,11 @@ export function neutralDynamicsCurve(): DynamicsCurve {
 
 /**
  * The curvature and protraction clamps `DynamicsMap.getDynamicsDataOf` applies when it reads an
- * instruction, including what they do to a value that is not a number.
- *
- * The clamps are two comparisons, `value < 0` and `value > 1`, and `NaN` fails both — so an
- * unusable `@curvature` reaches the curve as `NaN` rather than as the 0.0 an absent one gets.
- * Repairing it to 0 would give a smoothstep ramp where the renderer performs something else
- * entirely (see {@link readDynamicsSegments}). ABSENT is still 0.0, `resolveDynamics`'s own
- * initializer.
+ * instruction; an absent value is 0.0, `resolveDynamics`'s own initializer.
  */
 function shapeParameter(field: Field<number>, low: number, high: number): number {
-  const value = parsedNumber(field);
-  if (value === null) return 0;
-  if (!Number.isFinite(value)) return value;
-  return Math.min(high, Math.max(low, value));
+  const value = readable(field);
+  return value === null ? 0 : Math.min(high, Math.max(low, value));
 }
 
 /**
@@ -182,8 +173,7 @@ interface RawDynamics {
  * Build the performed dynamics curve of one scope.
  *
  * Span ends follow the same-local-name rule (`GenericMap.nextDateOfType` scans for the next
- * `<dynamics>`), so a `<style>` between two instructions is transparent — unlike
- * `asynchronyMap`, where it is not.
+ * `<dynamics>`), so a `<style>` between two instructions is transparent.
  *
  * A `<dynamics>` with no `@volume` is a SKIP, not a no-op. `getDynamicsDataOf` rejects
  * it, but `nextDateOfType` scans for the next element NAMED
@@ -208,7 +198,6 @@ export function readDynamicsSegments(
   const raws: readonly RawDynamics[] = filterMap(view.entries, (entry, index) => {
     if (entry.instruction.kind !== 'dynamics') return null;
     const element: DynamicsRecord = entry.instruction;
-    if (!Number.isFinite(entry.date)) return null;
 
     const styleName = optionAt(view.styleNames, index, 'a map view style-name list');
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
@@ -328,33 +317,7 @@ export function readDynamicsSegments(
     const isTransition =
       raw.transitionTo !== null && raw.transitionTo !== raw.volume && !isTrailing;
 
-    if (isTransition && !Number.isFinite(raw.curvature + raw.protraction)) {
-      // MINOR-4, measured through `performMsm`: an unusable `@curvature`/`@protraction` makes
-      // the inner control points `NaN`, and `tForDate` starts at `t = 0.5` and loops only
-      // `while (Math.abs(diffX) >= 1.0)` — which `NaN` fails — so `t` stays exactly 0.5. The
-      // value fraction there is `(3 − 2t)t² = 0.5` for EVERY shape, so the span performs the
-      // arithmetic midpoint of its two endpoints as a CONSTANT. Executed: 40 → 120 with
-      // `curvature="abc"` performs 40, 80, 80, 80 on notes at 0/720/1440/2160 — a definite,
-      // audible constant rather than the `velocity="NaN"` MINOR-4 predicted.
-      //
-      // The two exact endpoints (`getTForDate` short-circuits `t = 0` and `t = 1`) are single
-      // points of measure zero and are not modelled: an integral does not see them, and a
-      // breakpoint for each would put two zero-width cells in every grid.
-      pushPerformed({
-        kind: 'constant',
-        startTicks: raw.dateTicks,
-        endTicks,
-        volume: (raw.volume + raw.transitionTo) / 2,
-      });
-      notes.push({
-        kind: 'degenerate-shape',
-        dateTicks: raw.dateTicks,
-        detail:
-          'an unusable @curvature or @protraction leaves the Bézier control points NaN, so ' +
-          "tForDate's loop never runs and the span performs the midpoint of its endpoints as a " +
-          'constant — not the ramp a repaired 0 would give',
-      });
-    } else if (isTransition) {
+    if (isTransition) {
       const [x1, x2] = innerControlPointsXPositions(raw.curvature, raw.protraction);
       pushPerformed({
         kind: 'bezier',

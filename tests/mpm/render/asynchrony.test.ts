@@ -104,11 +104,19 @@ describe('readAsynchronySpans', () => {
     ]);
   });
 
-  it('gives an entry that is no <asynchrony> a span of offset NaN', () => {
-    const [style] = readAsynchronySpans(
-      mapRecordOf('<asynchronyMap><style date="0" name.ref="s"/></asynchronyMap>'),
+  it('gives an entry without an offset no span: the one before runs on', () => {
+    const spans = readAsynchronySpans(
+      mapRecordOf(
+        '<asynchronyMap><asynchrony date="0" milliseconds.offset="10" xml:id="a"/>' +
+          '<style date="360" name.ref="s"/><asynchrony date="480"/>' +
+          '<asynchrony date="600" milliseconds.offset="x"/>' +
+          '<asynchrony date="720" milliseconds.offset="20" xml:id="b"/></asynchronyMap>',
+      ),
     );
-    expect(style?.offset).toBeNaN();
+    expect(spans).toEqual([
+      { startDate: 0, endDate: 720, offset: 10, id: 'a' },
+      { startDate: 720, endDate: Number.MAX_VALUE, offset: 20, id: 'b' },
+    ]);
   });
 });
 

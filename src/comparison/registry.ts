@@ -1747,11 +1747,8 @@ const ASYNCHRONY_ROWS: readonly ComparisonRegistryRow[] = [
     ppqSensitive: false,
     notes:
       'a per-part STEP curve integrated exactly; the identity T makes the jnd a plain ' +
-      'millisecond quantity. A MISSING @milliseconds.offset poisons the span rather than ' +
-      'defaulting to 0: getAttributeValue returns "" and parseFloat gives NaN, so ' +
-      'every note in the span gets milliseconds.date="NaN" and vanishes from the MIDI ' +
-      'export — the span reads ⊥ and is reported renderer-error. The map also takes the next ' +
-      'dated child with NO local-name test, so any entry ends the span. Two render mechanics ' +
+      'millisecond quantity. An <asynchrony> without a number in @milliseconds.offset is skipped, ' +
+      'as every other entry is, so the span of the one before runs on. Two render mechanics ' +
       'the curve does not model: the shifted start floors at 0 and the shifted end at ' +
       'startDateMs + 1, so the offset is not a pure translation near the start of the piece ' +
       'or on very short notes. 30 ms [literature] — the Goebl et al. 2010 working threshold, ' +
@@ -1846,9 +1843,8 @@ const PEDAL_ROWS: readonly ComparisonRegistryRow[] = [
       'the Bézier’s target position, and the value that HOLDS after the span: the MIDI ' +
       'export emits one control change per sampled point and a control change persists until ' +
       'the next one (Msm.parsePositionMap), so the last event of a span governs until the next ' +
-      'span emits. Absent, the movement is CONSTANT — isConstantMovement tests for null, so an ' +
-      'unparseable value is a transition towards NaN and reads ⊥, not a constant. 0.1 of full ' +
-      'travel [convention], as the position row.',
+      'span emits. Absent or no number, the movement is CONSTANT. 0.1 of full travel ' +
+      '[convention], as the position row.',
   },
   {
     key: 'pedal/movement@curvature',
@@ -1989,10 +1985,9 @@ const imprecisionRowsFor = <Element extends string, Attribute extends string>(
       attribute,
       sites: [instructionSite(domain.map, element)],
       space: { kind: 'gain-ordered' } as const,
-      // Finite, and for `degreeOfCorrelation` also non-zero: a zero divisor makes the
-      // compensating step ±∞ and NaNs every draw after the first (measured), the "no comparable
-      // quantity". `stepWidth.max = 0` is NOT the same case and stays legal — it freezes the
-      // walk at its start value, a correlation of 1.
+      // Finite, and for `degreeOfCorrelation` also non-zero: the compensating step divides by it,
+      // so the renderer skips a distribution where it is 0. `stepWidth.max = 0` is NOT the same
+      // case and stays legal — it freezes the walk at its start value, a correlation of 1.
       valueDomain: attribute === 'degreeOfCorrelation' ? nonZeroFinite : Number.isFinite,
       unit: domain.unit,
       jnd: domain.jnd,
@@ -2081,8 +2076,8 @@ const IMPRECISION_ROWS: readonly ComparisonRegistryRow[] = [
       'settles at 8.30 for degreeOfCorrelation 2 and 4.91 for 5, against U(−30, 30)’s 17.32, ' +
       'and EXPANDS to 20.76 with atoms at both limits at 0.5. Declared law is again the ' +
       'index-0 one — the middle half of the limits, CLIPPED, which is why clip-less is δ₀. ' +
-      'degreeOfCorrelation absent or 0 divides by zero and NaNs every note after the first, so ' +
-      'the span reads ⊥. @seed makes it ⊥ as it does for brownianNoise.',
+      'Without a degreeOfCorrelation, or with 0, the step divides by zero, so the renderer skips ' +
+      'the distribution. @seed makes the span ⊥ as it does for brownianNoise.',
   ),
   // `@milliseconds.timingBasis` on the four I.I.D. elements — role `inert`.
   //
@@ -2099,10 +2094,8 @@ const IMPRECISION_ROWS: readonly ComparisonRegistryRow[] = [
     'the basis sets the index handed to the provider, and for an i.i.d. family the ' +
       'marginal is the same at every index — so a difference here changes WHICH draw a note ' +
       'receives (a per-render artifact this module refuses to model) and not the law it is ' +
-      'drawn from. Reported as an inert difference, priced at nothing, never excluded. An ' +
-      'explicit 0 is the exception and is ⊥: it divides the millisecond date by zero and the ' +
-      'render aborts, which the renderer’s own ≤ 0 fallback does not catch because that guard ' +
-      'only ever repairs an ABSENT basis.',
+      'drawn from. Reported as an inert difference, priced at nothing, never excluded. A basis ' +
+      'of 0 is read as an absent one, by the renderer and here.',
   ),
   ...imprecisionRowsFor(
     'distribution.gaussian',
@@ -2125,9 +2118,8 @@ const IMPRECISION_ROWS: readonly ComparisonRegistryRow[] = [
     'measurement',
     [['value', 'distribution']],
     'The whole <measurement> list is one law — the empirical distribution of its values as a ' +
-      'MULTISET, which is why duplicates matter. An EMPTY list reads ⊥: getValue computes ' +
-      'series[i % 0] = series[NaN] = undefined and every note in the span vanishes from the ' +
-      'MIDI export. What the renderer actually draws is not sampling at all — ' +
+      'MULTISET, which is why duplicates matter. A list without a readable value draws nothing, so ' +
+      'the renderer skips it. What the renderer actually draws is not sampling at all — ' +
       'series[i % n] with interpolation at fractional indices — so this row, like the ' +
       'chord-shake sentence, declares the law rather than the sequence.',
   ),

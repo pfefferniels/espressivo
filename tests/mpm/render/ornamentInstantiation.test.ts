@@ -1416,20 +1416,7 @@ describe('MPM v3 ornament instantiation', () => {
       expect(warning).toContain('1 of its 4 ornament notes');
     });
 
-    it('drops only the notes an unreadable intensity spoils, and keeps the pinned one', () => {
-      /**
-       * `intensity="abc"` reads as `NaN` the way every numeric MSM/MPM attribute in this port
-       * does, and `pow(x, NaN)` is `NaN`. But the last slot is placed outside the spacing
-       * loop at `start + length`, which never touches `intensity` — so a NaN intensity spoils
-       * every slot except that one, and the guard is per note rather than per ornament.
-       *
-       * Principal P at date 0, duration 1440; `frameLength="50%"` ⇒ frame [0, 720]; two slots:
-       *   i=0: pow(0/1, NaN) * 720 + 0 = NaN   ⇒ dropped
-       *   last (pinned):        0 + 720 = 720  ⇒ kept
-       * noteoff.shift is `false` by default, so the survivor ends where the principal would
-       * have: 1440 − 720 = 720. It is the only generated note, so it inherits the principal's
-       * `xml:id` under D10 — the score is not left empty, and the one dropped note is reported.
-       */
+    it('skips the ornament whose def has an intensity that is no number, whole', () => {
       const score = makeScore([makeNote('P', 0, 64)]);
       const map = makeMap([
         makeDef('unreadable', {
@@ -1446,23 +1433,10 @@ describe('MPM v3 ornament instantiation', () => {
         id: 'ornNaN',
       });
 
-      const logged: string[] = [];
-      sink = collectInto(logged);
-      try {
-        map.renderOrnamentationToMap(score, reporting());
-      } finally {
-        sink = discard;
-      }
+      map.renderOrnamentationToMap(score, reporting());
 
       const notes = notesOf(score);
-      expect(notes).toHaveLength(1);
-      expect(at(notes, 0).date).toBe(720);
-      expect(at(notes, 0).duration).toBe(720);
-      expect(at(notes, 0).pitch).toBe(66);
-      expect(at(notes, 0).slot).toBe('1');
-      expect(logged.find((line) => line.includes('not a finite number'))).toContain(
-        '1 of its 2 ornament notes',
-      );
+      expect(notes.map(({ date, pitch }) => [date, pitch])).toEqual([[0, 64]]);
     });
   });
 

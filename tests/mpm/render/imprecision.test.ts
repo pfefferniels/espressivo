@@ -230,11 +230,13 @@ describe('resolveTimingBasis', () => {
     expect(basisOf('<distribution.uniform milliseconds.timingBasis="250"/>')).toBe(250);
   });
 
-  it('uses a declared basis verbatim even when it is zero or negative', () => {
-    // The `<= 0` fallback guards the DERIVED value only. A declared 0 makes the index
-    // infinite and the render throw, the ⊥ route `src/comparison/imprecisionLaws.ts` documents.
-    expect(basisOf('<distribution.uniform milliseconds.timingBasis="0"/>')).toBe(0);
+  it('uses a negative basis verbatim, and derives one in place of a zero', () => {
     expect(basisOf('<distribution.uniform milliseconds.timingBasis="-40"/>')).toBe(-40);
+    expect(
+      basisOf(
+        '<distribution.uniform milliseconds.timingBasis="0" limit.lower="-30" limit.upper="30"/>',
+      ),
+    ).toBe(60);
   });
 
   it('derives from the LIMITS for uniform, gaussian and brownian noise', () => {
@@ -281,10 +283,8 @@ describe('resolveTimingBasis', () => {
     expect(basisOf('<distribution.triangular limit.lower="-30" limit.upper="30"/>')).toBe(100);
   });
 
-  it('keeps a NaN derivation rather than falling back', () => {
-    // `NaN <= 0` is false, so the fallback does not catch it; `RandomNumberProvider`'s index
-    // guard rejects it.
-    expect(basisOf('<distribution.uniform limit.lower="abc" limit.upper="30"/>')).toBeNaN();
+  it('reads a limit that is no number as an absent one, 0', () => {
+    expect(basisOf('<distribution.uniform limit.lower="abc" limit.upper="30"/>')).toBe(30);
   });
 });
 

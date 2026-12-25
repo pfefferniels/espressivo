@@ -6,7 +6,7 @@
  * (`ornamentInstantiation.ts`). The pass writes only into the scores it is given, which the
  * render makes for it (RULE I1, boundary 3).
  */
-import { numberOrNaN } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import {
   elementAt,
   filterMap,
@@ -201,6 +201,6 @@ function chordsOf(
   if (notesAtDate.length === 0) return null;
   const chords = unisonChords(notesAtDate);
   const pitchOf = (chord: readonly ScoreEntry[]) =>
-    numberOrNaN(elementAt(chord, 0, 'chord').entry.midiPitch);
+    readable(elementAt(chord, 0, 'chord').entry.midiPitch) ?? NaN;
   return chords.sort((a, b) => Math.sign(pitchOf(a) - pitchOf(b)) * direction);
 }

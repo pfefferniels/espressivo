@@ -4,7 +4,7 @@ import {
   type Element as DomElement,
   type Node as DomNode,
 } from '@xmldom/xmldom';
-import { parseJavaDouble } from '../../src/supplementary/parseJavaDouble.js';
+import { numberIn } from '../../src/supplementary/number.js';
 
 /**
  * XML compared by value: the equivalence the gate holds this port's documents to against meico's.
@@ -100,11 +100,10 @@ export function assertSameXmlByValue(
 }
 
 /**
- * Whether `text` reads as a number: a decimal literal as `Double.parseDouble` reads it, without
- * the surrounding whitespace or the `d`/`f` suffix it also takes. That covers every finite number
- * Java's `Double.toString` writes (`720.0`, `1.0E-4`, `-0.0`) and JavaScript's `String` writes
- * (`720`, `1e-7`, `1e+21`). `NaN` and the infinities are spelled alike on both sides and compare
- * as text.
+ * Whether `text` reads as a number: a decimal literal without white space around it. That covers
+ * every finite number Java's `Double.toString` writes (`720.0`, `1.0E-4`, `-0.0`) and JavaScript's
+ * `String` writes (`720`, `1e-7`, `1e+21`). `NaN` and the infinities are spelled alike on both
+ * sides and compare as text.
  */
 export function readsAsNumber(text: string): boolean {
   return DECIMAL.test(text);
@@ -116,7 +115,7 @@ const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 export function sameAttributeValue(actual: string, expected: string): boolean {
   if (actual === expected) return true;
   if (!readsAsNumber(actual) || !readsAsNumber(expected)) return false;
-  return parseJavaDouble(actual, 'actual') === parseJavaDouble(expected, 'expected');
+  return numberIn(actual) === numberIn(expected);
 }
 
 /**

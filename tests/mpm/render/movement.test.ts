@@ -10,7 +10,7 @@ import {
   type MovementInstructions,
 } from '../../../src/mpm/render/movement.js';
 import { renderContext, type RenderOptions } from '../../../src/mpm/RenderOptions.js';
-import { parsedNumber } from '../../../src/fields/read.js';
+import { readable } from '../../../src/fields/read.js';
 import type { Movement } from '../../../src/mpm/data/movement.js';
 import { at } from '../../support/at.js';
 import { mapRecordOf } from '../../support/documents.js';
@@ -37,8 +37,8 @@ function readMovementAt(movements: string, index = 0): Movement {
 function sampled(instructions: MovementInstructions, options?: RenderOptions): number[][] {
   const ctx = options === undefined ? undefined : renderContext(options);
   return renderPositionMap(instructions, ctx).entries.map((entry) => [
-    parsedNumber(entry.date) ?? NaN,
-    parsedNumber(entry.value) ?? NaN,
+    readable(entry.date) ?? NaN,
+    readable(entry.value) ?? NaN,
   ]);
 }
 

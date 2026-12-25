@@ -16,9 +16,9 @@
  * locator is worth having.
  */
 import { elementAt } from '../prelude/index.js';
-import type { NodeRef } from '../fields/fields.js';
+import type { Field, NodeRef } from '../fields/fields.js';
 import type { RecordNode, StyleDefRecord } from '../mpm/record/document.js';
-import { parsedNumber } from '../fields/read.js';
+import { readable } from '../fields/read.js';
 import { attributeField } from '../mpm/record/schema.js';
 import type { EnvironmentView, OrderedEntry } from '../mpm/record/view.js';
 import type { DocumentElement } from '../mpm/record/xml.js';
@@ -30,7 +30,7 @@ export interface SiteRef {
   readonly partIndex: number | null;
   /** `'dynamicsMap'`, `'dynamicsStyles/MEI export'`, … — see {@link defContainerLabel}. */
   readonly container: string;
-  /** `parseFloat(@date)` when the element's kind has a date and it is finite; null otherwise. */
+  /** `@date` where the element's kind has one and it is a number; null otherwise. */
   readonly date: number | null;
   /** Position among the container's element children, in document order. */
   readonly index: number;
@@ -91,13 +91,12 @@ export function defContainerLabel(container: string, name: string | null): strin
   return `${container}/${name ?? ''}`;
 }
 
-/** `@date` as a reportable number: null where the kind has none, absent, or not finite. */
+/** `@date` as a reportable number: null where the kind has none or the node states none. */
 function reportableDate(node: RecordNode): number | null {
   const field = attributeField(node, 'date');
   if (field === undefined) return null;
   // Sound: every `date` row reads a number (`tables.ts`'s `DATE`).
-  const date = parsedNumber(field as Parameters<typeof parsedNumber>[0]);
-  return date !== null && Number.isFinite(date) ? date : null;
+  return readable(field as Field<number>);
 }
 
 /** A `SiteRef` for an attribute of a map instruction. O(1). */

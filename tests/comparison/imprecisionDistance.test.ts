@@ -78,6 +78,10 @@ const distanceOf = (
     invariance,
   );
 
+/** A law with no distribution function: a triangular one with its limits the wrong way round. */
+const BOTTOM =
+  '<distribution.triangular date="0.0" limit.lower="30" limit.upper="-30" mode="0" clip.lower="-30" clip.upper="30" milliseconds.timingBasis="300"/>';
+
 describe('the density is duration-proportional (the fixture obligation)', () => {
   it('the same difference over one bar and over the whole piece scales exactly', () => {
     // One bar = 4 quarters of an 8-quarter window; then the same difference throughout.
@@ -149,8 +153,7 @@ describe('the capped metric on two laws', () => {
   });
 
   it('a ⊥ span costs δ_row per quarter and is reported capped', () => {
-    // An empty <distribution.list> is one of the measured ⊥ routes.
-    const result = distanceOf('<distribution.list date="0.0"/>', '', 8);
+    const result = distanceOf(BOTTOM, '', 8);
     expect(result.distance).toBeCloseTo(DEFAULT_DELTA_JND * 8, 9);
     expect(result.capped).toBe(true);
     expect(result.cells.every((cell) => cell.capped)).toBe(true);
@@ -191,7 +194,7 @@ describe('the grid, and reading the law at a cell’s left edge', () => {
       uniform('0.0', -10, 10) + uniform('1440.0', -40, 40),
       '<distribution.triangular date="0.0" limit.lower="-30" limit.upper="30" mode="0" clip.lower="-30" clip.upper="30" milliseconds.timingBasis="300"/>',
       '<distribution.gaussian date="0.0" deviation.standard="12" limit.lower="-25" limit.upper="25" milliseconds.timingBasis="300"/>',
-      '<distribution.list date="0.0"/>',
+      BOTTOM,
       '<distribution.correlated.brownianNoise date="0.0" stepWidth.max="3" limit.lower="-30" limit.upper="30" milliseconds.timingBasis="300"/>',
     ];
     for (const a of bodies)
@@ -207,7 +210,7 @@ describe('the grid, and reading the law at a cell’s left edge', () => {
       '',
       uniform('0.0', -30, 30),
       '<distribution.triangular date="0.0" limit.lower="-30" limit.upper="30" mode="0" clip.lower="-30" clip.upper="30" milliseconds.timingBasis="300"/>',
-      '<distribution.list date="0.0"/>',
+      BOTTOM,
     ];
     for (const [i, left] of bodies.entries())
       for (const right of bodies.slice(i + 1))
@@ -285,7 +288,7 @@ describe('the decomposition, on the normalized measure', () => {
   });
 
   it('drops a ⊥ cell from the decomposition while keeping its δ_row in the headline', () => {
-    const result = distanceOf('<distribution.list date="0.0"/>', uniform('0.0', -30, 30), 8);
+    const result = distanceOf(BOTTOM, uniform('0.0', -30, 30), 8);
     expect(result.distance).toBeGreaterThan(0);
     // No cell contributed moments, so the decomposition is empty rather than invented.
     expect(result.decomposition.w2).toBe(0);

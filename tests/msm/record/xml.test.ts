@@ -105,22 +105,22 @@ describe('readMsm', () => {
 
   it('decodes each attribute by its row, absent as null and malformed as its text', () => {
     const { record } = read(
-      '<msm pulsesPerQuarter="720.0"><global><dated><timeSignatureMap>' +
-        '<timeSignature date="0" numerator="3.5" denominator="4.0"/></timeSignatureMap>' +
-        '<programChangeMap><programChange date="x" value="1e1"/></programChangeMap>' +
+      '<msm pulsesPerQuarter="720.5"><global><dated><timeSignatureMap>' +
+        '<timeSignature date="0" numerator="3.5" denominator="x4"/></timeSignatureMap>' +
+        '<programChangeMap><programChange date="x" value="1.5"/></programChangeMap>' +
         '<channelVolumeMap><volume date="0" value="1e1"/></channelVolumeMap>' +
         '</dated></global></msm>',
     );
-    expect(record.pulsesPerQuarter).toEqual({ malformed: '720.0' });
+    expect(record.pulsesPerQuarter).toEqual({ malformed: '720.5' });
     expect(record.title).toBeNull();
     const [timeSignatures, programChanges, volumes] = record.global!.dated!.maps;
     expect(timeSignatures!.entries[0]).toMatchObject({
       numerator: 3.5,
-      denominator: { malformed: '4.0' },
+      denominator: { malformed: 'x4' },
     });
     expect(programChanges!.entries[0]).toMatchObject({
       date: { malformed: 'x' },
-      value: { malformed: '1e1' },
+      value: { malformed: '1.5' },
     });
     expect(volumes!.entries[0]).toMatchObject({ value: 10 });
   });
@@ -221,9 +221,9 @@ describe('writeMsm', () => {
   });
 
   it('writes a malformed value as it was read', () => {
-    const text = '<msm><part><dated><score><note date=" 5"/></score></dated></part></msm>';
+    const text = '<msm><part><dated><score><note date="5x"/></score></dated></part></msm>';
     const { record, layout } = read(text);
-    expect(writeMsm(record, layout)).toContain('date=" 5"');
+    expect(writeMsm(record, layout)).toContain('date="5x"');
   });
 
   it('removes a removed entry and only its element', () => {

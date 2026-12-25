@@ -12,16 +12,16 @@
  * the volume and position maps, so their opening control changes precede the first note-on at
  * the same date; the score.
  *
- * Each attribute is read as meico reads it, by `parseFloat` or `parseInt` of its text and with
- * meico's defaults, from the field the record holds for it.
+ * An attribute the export can do without takes meico's default where an entry states no number for
+ * it; an entry that states none for one it cannot do without is left out and reported.
  */
 import { Midi } from '../midi/Midi.js';
 import { Sequence, type Track } from '../midi/MidiTypes.js';
 import * as EventMaker from '../midi/EventMaker.js';
 import { MissingNodeError } from '../xml/errors.js';
-import { discard, type Report } from '../prelude/index.js';
+import { discard, filterMap, mapPresent, type Report } from '../prelude/index.js';
 import type { Field } from '../fields/fields.js';
-import { javaInteger, parsedInteger, parsedNumber } from '../fields/read.js';
+import { readable } from '../fields/read.js';
 import type {
   MsmDatedRecord,
   MsmEntryRecord,
@@ -30,6 +30,7 @@ import type {
   MsmRecord,
 } from './record/document.js';
 import { entryText } from './record/xml.js';
+import { resolutionOf } from './record/time.js';
 
 /** The options both exports take. */
 export interface MidiExportOptions {
@@ -40,6 +41,8 @@ export interface MidiExportOptions {
    * date 0. True where absent.
    */
   readonly generateProgramChanges?: boolean;
+  /** Receives a note for each entry left out or repaired; {@link discard} where absent. */
+  readonly onDiagnostic?: Report;
 }
 
 /**
@@ -47,16 +50,6 @@ export interface MidiExportOptions {
  * exported, unless an earlier one is `@mandatory`.
  */
 const CONTROL_CHANGE_DENSITY = 10;
-
-/** `field` under `parseFloat`, NaN where absent, as meico reads an attribute it requires. */
-function numberOf(field: Field<number>): number {
-  return parsedNumber(field) ?? NaN;
-}
-
-/** `field` under `parseInt`, NaN where absent. */
-function integerOf(field: Field<number>): number {
-  return parsedInteger(field) ?? NaN;
-}
 
 /** The first map of `dated` named `localName`; null where `dated` is null or has none. */
 function mapOf(dated: MsmDatedRecord | null, localName: string): MsmMapRecord | null {
@@ -75,37 +68,63 @@ interface Clock {
 }
 
 /**
+ * The number `field`, the attribute `name` of `entry`, rounded; null, reported, where the entry
+ * states none, without which it cannot be exported. O(1).
+ */
+function required(
+  entry: MsmEntryRecord,
+  name: string,
+  field: Field<number>,
+  clock: Clock,
+): number | null {
+  const value = readable(field);
+  if (value !== null) return Math.round(value);
+  clock.report(`No number in attribute "${name}" of element ${entryText(entry)}. It is left out.`);
+  return null;
+}
+
+/**
  * The date an entry is exported at: its `@milliseconds.date` rounded where `clock` is
  * expressive, else its `@date` rounded. An expressive export falls back to `@date`, and reports
- * that it does, for an entry without `@milliseconds.date`.
- *
- * @throws {MissingNodeError} where an expressive export finds neither attribute
+ * that it does, for an entry without `@milliseconds.date`. Null, reported, where neither is there.
  */
-function dateOf(entry: MsmEntryRecord, clock: Clock): number {
-  if (!clock.expressive || entry.millisecondsDate !== null)
-    return Math.round(numberOf(clock.expressive ? entry.millisecondsDate : entry.date));
-  clock.report(
-    `Missing attribute "milliseconds.date" in element ${entryText(entry)}. Using attribute "date" instead.`,
-  );
-  if (entry.date === null)
-    throw new MissingNodeError(
-      `element ${entryText(entry)} has neither a "milliseconds.date" nor a "date" attribute`,
+function dateOf(entry: MsmEntryRecord, clock: Clock): number | null {
+  if (clock.expressive) {
+    const milliseconds = readable(entry.millisecondsDate);
+    if (milliseconds !== null) return Math.round(milliseconds);
+    clock.report(
+      `Missing attribute "milliseconds.date" in element ${entryText(entry)}. Using attribute "date" instead.`,
     );
-  return Math.round(numberOf(entry.date));
+  }
+  return required(entry, 'date', entry.date, clock);
+}
+
+/**
+ * The entries of `map` named `localName` that can be dated ({@link dateOf}), each with its date,
+ * in document order. O(entries).
+ */
+function datedEntriesOf(
+  map: MsmMapRecord | null,
+  localName: string,
+  clock: Clock,
+): readonly (readonly [entry: MsmEntryRecord, date: number])[] {
+  return filterMap(entriesOf(map, localName), (entry) =>
+    mapPresent(dateOf(entry, clock), (date) => [entry, date] as const),
+  );
 }
 
 /**
  * Adds the single tempo event of a plain export, at date 0. A beat is one unit of the first
- * global time signature's denominator, and a quarter where there is no such time signature or
- * its denominator is no Java `int`, as in meico.
+ * global time signature's denominator, and a quarter where there is no such time signature or it
+ * states no denominator above 0.
  */
 function initialTempo(msm: MsmRecord, bpm: number, track: Track): void {
   const timeSignature = entriesOf(
     mapOf(msm.global?.dated ?? null, 'timeSignatureMap'),
     'timeSignature',
   )[0];
-  const denominator = timeSignature === undefined ? null : javaInteger(timeSignature.denominator);
-  const beatLength = denominator === null ? 0.25 : 1.0 / denominator;
+  const denominator = timeSignature === undefined ? null : readable(timeSignature.denominator);
+  const beatLength = denominator === null || denominator <= 0 ? 0.25 : 1.0 / denominator;
   track.add(EventMaker.createTempo(0, bpm, beatLength));
 }
 
@@ -117,12 +136,12 @@ function programChanges(
   clock: Clock,
 ): boolean {
   let initial = false;
-  for (const entry of entriesOf(mapOf(dated, 'programChangeMap'), 'programChange')) {
-    const date = dateOf(entry, clock);
+  const map = mapOf(dated, 'programChangeMap');
+  for (const [entry, date] of datedEntriesOf(map, 'programChange', clock)) {
+    const program = required(entry, 'value', entry.value, clock);
+    if (program === null) continue;
     if (date === 0) initial = true;
-    // A `<programChange>` with no `@value` gives NaN, which `channelMessage` masks to 0,
-    // Acoustic Grand Piano, as in meico.
-    track.add(EventMaker.createProgramChange(channel, date, integerOf(entry.value)));
+    track.add(EventMaker.createProgramChange(channel, date, program));
   }
   return initial;
 }
@@ -144,11 +163,11 @@ function partName(part: MsmPartRecord, track: Track, channel: number, generate: 
 
 /** The key signatures of `dated`: per entry, its accidentals' count, sharps minus flats. */
 function keySignatures(dated: MsmDatedRecord | null, track: Track, clock: Clock): void {
-  for (const entry of entriesOf(mapOf(dated, 'keySignatureMap'), 'keySignature')) {
-    const date = dateOf(entry, clock);
+  const map = mapOf(dated, 'keySignatureMap');
+  for (const [entry, date] of datedEntriesOf(map, 'keySignature', clock)) {
     const accidentals = entry.children
       .filter((child) => child.localName === 'accidental')
-      .map((accidental) => parsedNumber(accidental.value))
+      .map((accidental) => readable(accidental.value))
       .reduce<number>((count, value) => {
         if (value === null) return count;
         if (value > 0) return count + 1;
@@ -160,20 +179,18 @@ function keySignatures(dated: MsmDatedRecord | null, track: Track, clock: Clock)
 
 /** The time signatures of `dated`; an absent numerator or denominator is 4. */
 function timeSignatures(dated: MsmDatedRecord | null, track: Track, clock: Clock): void {
-  for (const entry of entriesOf(mapOf(dated, 'timeSignatureMap'), 'timeSignature')) {
-    const date = dateOf(entry, clock);
-    const numerator = entry.numerator === null ? 4 : Math.round(numberOf(entry.numerator));
-    const denominator = entry.denominator === null ? 4 : Math.round(numberOf(entry.denominator));
+  const map = mapOf(dated, 'timeSignatureMap');
+  for (const [entry, date] of datedEntriesOf(map, 'timeSignature', clock)) {
+    const numerator = Math.round(readable(entry.numerator) ?? 4);
+    const denominator = Math.round(readable(entry.denominator) ?? 4);
     track.add(EventMaker.createTimeSignature(date, numerator, denominator));
   }
 }
 
 /** The markers of `dated`, each with its message, `marker` where it has none. */
 function markers(dated: MsmDatedRecord | null, track: Track, clock: Clock): void {
-  for (const entry of entriesOf(mapOf(dated, 'markerMap'), 'marker')) {
-    const message = entry.message ?? 'marker';
-    track.add(EventMaker.createMarker(dateOf(entry, clock), message));
-  }
+  for (const [entry, date] of datedEntriesOf(mapOf(dated, 'markerMap'), 'marker', clock))
+    track.add(EventMaker.createMarker(date, entry.message ?? 'marker'));
 }
 
 /**
@@ -191,9 +208,11 @@ function channelVolumes(dated: MsmDatedRecord, track: Track, channel: number, cl
   let previous = Number.MAX_SAFE_INTEGER;
   for (const entry of [...map.entries].reverse()) {
     const date = dateOf(entry, clock);
+    if (date === null) continue;
     if (entry.mandatory === null && date >= previous - CONTROL_CHANGE_DENSITY) continue;
+    const value = required(entry, 'value', entry.value, clock);
+    if (value === null) continue;
     previous = date;
-    const value = Math.round(numberOf(entry.value));
     track.add(EventMaker.createControlChange(channel, date, EventMaker.CC_Channel_Volume, value));
   }
   if (previous > 0)
@@ -206,7 +225,8 @@ function positions(dated: MsmDatedRecord, track: Track, channel: number, clock: 
   if (map === null) return;
   for (const entry of [...map.entries].reverse()) {
     const date = dateOf(entry, clock);
-    const value = Math.round(numberOf(entry.value));
+    const value = required(entry, 'value', entry.value, clock);
+    if (date === null || value === null) continue;
     const controller =
       entry.controller === 'sustain'
         ? EventMaker.CC_Damper_Pedal
@@ -222,42 +242,42 @@ function positions(dated: MsmDatedRecord, track: Track, channel: number, clock: 
  * plain export takes `@date` and `@duration` at velocity 100 and the id by `@id`, else `@xml:id`,
  * else empty; an expressive one takes the millisecond dates and `@velocity` (100 where absent)
  * and `@xml:id`, `unknown` where absent, and ends a note without `@milliseconds.date.end` at its
- * onset plus `@duration`, which it reports.
+ * onset plus `@duration`, which it reports. A note without a pitch, an onset or an end is left out.
  */
 function notes(dated: MsmDatedRecord, track: Track, channel: number, clock: Clock): void {
-  for (const note of entriesOf(mapOf(dated, 'score'), 'note')) {
-    const pitch = Math.round(numberOf(note.midiPitch));
-    if (!clock.expressive) {
-      const date = Math.round(numberOf(note.date));
-      track.add(EventMaker.createTextEvent(date, note.id ?? note.xmlId ?? ''));
-      track.add(EventMaker.createNoteOn(channel, date, pitch, 100));
-      const duration = Math.round(numberOf(note.duration));
-      track.add(EventMaker.createNoteOff(channel, date + duration, pitch, 0));
-      continue;
-    }
-    const date = dateOf(note, clock);
-    const velocity = note.velocity === null ? 100 : Math.round(numberOf(note.velocity));
-    track.add(EventMaker.createTextEvent(date, note.xmlId ?? 'unknown'));
+  for (const [note, date] of datedEntriesOf(mapOf(dated, 'score'), 'note', clock)) {
+    const pitch = required(note, 'midi.pitch', note.midiPitch, clock);
+    const end = endOf(note, date, clock);
+    if (pitch === null || end === null) continue;
+    const id = clock.expressive ? (note.xmlId ?? 'unknown') : (note.id ?? note.xmlId ?? '');
+    const velocity = clock.expressive ? Math.round(readable(note.velocity) ?? 100) : 100;
+    track.add(EventMaker.createTextEvent(date, id));
     track.add(EventMaker.createNoteOn(channel, date, pitch, velocity));
-    let end: number;
-    if (note.millisecondsDateEnd === null) {
-      clock.report(
-        `Missing attribute "milliseconds.date.end" in element ${entryText(note)}. Using attribute "duration" instead.`,
-      );
-      end = date + Math.round(numberOf(note.duration));
-    } else end = Math.round(numberOf(note.millisecondsDateEnd));
     track.add(EventMaker.createNoteOff(channel, end, pitch, 0));
   }
 }
 
+/** The date `note`, starting at `date`, ends at ({@link notes}); null, reported, for none. */
+function endOf(note: MsmEntryRecord, date: number, clock: Clock): number | null {
+  if (clock.expressive) {
+    const end = readable(note.millisecondsDateEnd);
+    if (end !== null) return Math.round(end);
+    clock.report(
+      `Missing attribute "milliseconds.date.end" in element ${entryText(note)}. Using attribute "duration" instead.`,
+    );
+  }
+  return mapPresent(
+    required(note, 'duration', note.duration, clock),
+    (duration) => date + duration,
+  );
+}
+
 /** The track of `part`, in the order the module head gives; nothing for a part with no channel. */
 function partTrack(part: MsmPartRecord, sequence: Sequence, generate: boolean, clock: Clock): void {
-  if (part.midiChannel === null) return;
+  const channel = readable(part.midiChannel);
+  if (channel === null) return;
   const track = sequence.createTrack();
-  track.add(
-    EventMaker.createMidiPortEvent(0, part.midiPort === null ? 0 : integerOf(part.midiPort)),
-  );
-  const channel = integerOf(part.midiChannel);
+  track.add(EventMaker.createMidiPortEvent(0, readable(part.midiPort) ?? 0));
   track.add(EventMaker.createChannelPrefix(0, channel));
   const { dated } = part;
   const named = generate && !programChanges(dated, track, channel, clock);
@@ -284,10 +304,7 @@ function render(
   clock: Clock,
   tempo: (track: Track) => void,
 ): Midi {
-  const sequence = new Sequence(
-    Sequence.PPQ,
-    msm.pulsesPerQuarter === null ? 0 : integerOf(msm.pulsesPerQuarter),
-  );
+  const sequence = new Sequence(Sequence.PPQ, resolutionOf(msm));
   const track = sequence.createTrack();
   tempo(track);
   if (msm.global === null) throw new MissingNodeError("no child element 'global' found");
@@ -315,7 +332,8 @@ export function exportMidi(
   options: MidiExportOptions & { readonly bpm?: number } = {},
 ): Midi {
   const bpm = options.bpm ?? 120;
-  return render(msm, options, { expressive: false, report: discard }, (track) => {
+  const clock = { expressive: false, report: options.onDiagnostic ?? discard };
+  return render(msm, options, clock, (track) => {
     initialTempo(msm, bpm, track);
   });
 }
@@ -328,18 +346,13 @@ export function exportMidi(
  *
  * Postcondition: a new `Midi`; `msm` is a value and is as it was. O(entries).
  *
- * @throws {MissingNodeError} where `msm` has no `<global>`, or an entry the export dates has
- *   neither `@milliseconds.date` nor `@date`
+ * @throws {MissingNodeError} where `msm` has no `<global>`
  */
-export function exportExpressiveMidi(
-  msm: MsmRecord,
-  options: MidiExportOptions & { readonly onDiagnostic?: Report } = {},
-): Midi {
+export function exportExpressiveMidi(msm: MsmRecord, options: MidiExportOptions = {}): Midi {
   const fitted = fitVelocities(msm, 0, 127);
   const clock = { expressive: true, report: options.onDiagnostic ?? discard };
-  const ppq = msm.pulsesPerQuarter === null ? 0 : integerOf(msm.pulsesPerQuarter);
   return render(fitted, options, clock, (track) => {
-    track.add(EventMaker.createTempo(0, 60000.0 / ppq, 0.25));
+    track.add(EventMaker.createTempo(0, 60000.0 / resolutionOf(msm), 0.25));
   });
 }
 
@@ -430,13 +443,14 @@ function scoreNotesOf(part: MsmPartRecord): readonly MsmEntryRecord[] {
  */
 export function fitVelocities(msm: MsmRecord, min: number, max: number): MsmRecord {
   const velocities = msm.parts.flatMap((part) =>
-    scoreNotesOf(part).flatMap((note) => (note.velocity === null ? [] : [numberOf(note.velocity)])),
+    filterMap(scoreNotesOf(part), (note) => readable(note.velocity)),
   );
   const compress = velocityCompression(velocities, min, max);
   if (compress === null) return msm;
   const fitNote = (note: MsmEntryRecord): MsmEntryRecord => {
-    if (note.localName !== 'note' || note.velocity === null) return note;
-    const fitted = compress(numberOf(note.velocity));
+    const velocity = readable(note.velocity);
+    if (note.localName !== 'note' || velocity === null) return note;
+    const fitted = compress(velocity);
     return fitted === null ? note : { ...note, velocity: fitted };
   };
   return {

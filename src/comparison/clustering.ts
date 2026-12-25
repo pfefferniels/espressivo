@@ -397,12 +397,11 @@ function labelOrder(n: number, labels: readonly string[]): readonly number[] {
  * genuinely cost-equal subsets come out differing by an ulp; `exhaustiveMedoids` then decides on
  * `cost < bestCost` and the label rule is never consulted.
  *
- * Measured on the adversarial corpus at `n = 9, k = 3`, where five subsets attain the optimum:
- * summed in index order the winner `{bottom-span, capped, renderer-default-level}` and the
- * runner-up `{bottom-span, renderer-default-level, skips}` are bit-equal in one item order
- * (`177.47768677583286490` both) and differ by `2.842e-14` in another, so the corpus named a
- * different set of typical performances. Same disease as W4 CAPITAL-3's exact-equality tie
- * tests, one level below the key the gate found.
+ * Measured on the adversarial corpus at `n = 9, k = 3`, where two subsets attain the optimum:
+ * summed in index order, `{capped, missing-offset, renderer-default-level}` and
+ * `{capped, renderer-default-level, styled-level-slow}` are bit-equal in one item order and an ulp
+ * apart in another, so the corpus names a different set of typical performances. Same disease as W4
+ * CAPITAL-3's exact-equality tie tests, one level below the key the gate found.
  *
  * A canonical summation order is the exact repair rather than an epsilon one: the same numbers
  * added in the same sequence give bit-identical totals under every permutation, so the tie stays

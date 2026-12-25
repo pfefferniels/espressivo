@@ -32,7 +32,7 @@ import {
   instructionsOf,
   isPresent,
   planScalar,
-  readNumber,
+  numberAt,
   type PlanContext,
 } from './walk.js';
 
@@ -165,9 +165,11 @@ function planSite(
 function inlineDurationWinner(articulation: ArticulationRecord): string | null {
   return (
     INLINE_DURATION_PRECEDENCE.find((attribute) => {
-      if (!isPresent(articulation, attribute)) return false;
-      const neutral = attribute === 'relativeDuration' ? RATIO_NEUTRAL : GAIN_NEUTRAL;
-      return readNumber(articulation, attribute) !== neutral;
+      const value = numberAt(articulation, attribute);
+      return (
+        value !== null &&
+        value !== (attribute === 'relativeDuration' ? RATIO_NEUTRAL : GAIN_NEUTRAL)
+      );
     }) ?? null
   );
 }

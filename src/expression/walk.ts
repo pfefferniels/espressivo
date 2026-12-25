@@ -16,6 +16,7 @@ import type {
   StyleDefRecord,
 } from '../mpm/record/document.js';
 import { attributeText } from '../mpm/record/schema.js';
+import { numberIn } from '../supplementary/number.js';
 import {
   environmentsOf,
   localNameOf,
@@ -59,17 +60,17 @@ export function textAt(node: RecordNode, attribute: string): string | null {
 }
 
 /**
- * `node@attribute` as `parseFloat` reads it: a number as it is, and the text of anything else
- * under `parseFloat`; null where absent. Precondition: the node's kind has a row for it.
+ * `node@attribute` as a number, or null where it is absent or holds none: a name, or a text that is
+ * no number, which the renderer reads as absent. Precondition: the node's kind has a row for it.
  */
 export function numberAt(node: RecordNode, attribute: string): number | null {
   const field = fieldOf(node, attribute);
   if (typeof field === 'number') return field;
   const text = attributeText(node, attribute);
-  return text === null ? null : parseFloat(text);
+  return text === null ? null : numberIn(text);
 }
 
-/** {@link numberAt}, with NaN for an absent attribute. */
+/** {@link numberAt}, with NaN for null: a value no domain admits, so the gate refuses it. */
 export function readNumber(node: RecordNode, attribute: string): number {
   return numberAt(node, attribute) ?? NaN;
 }

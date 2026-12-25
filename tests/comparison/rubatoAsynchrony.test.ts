@@ -3,8 +3,8 @@
  *
  * The two dimensions that are not logarithmic curves: rubato is a saw-toothed displacement in
  * quarters, asynchrony a step function in milliseconds priced by the capped metric. Between
- * them they carry the `⊥` path, the `grid-truncated` path, and the `@loop` gate — the three
- * behaviours a reader is most likely to get backwards.
+ * them they carry the `grid-truncated` path and the `@loop` gate, the two behaviours a reader is
+ * most likely to get backwards.
  */
 import { describe, it, expect } from 'vitest';
 import { readComparisonPair } from '../../src/comparison/document.js';
@@ -24,7 +24,6 @@ import {
   type AsynchronyCurve,
 } from '../../src/comparison/asynchronyCurve.js';
 import { asynchronyDistance } from '../../src/comparison/asynchronyDistance.js';
-import { isBottom } from '../../src/comparison/values.js';
 import { DEFAULT_DELTA_JND } from '../../src/comparison/registry.js';
 
 const doc = (mapName: string, body: string, header = '') =>
@@ -328,9 +327,7 @@ describe('rubato: distance', () => {
 
 describe('asynchrony: the step curve', () => {
   it('is 0 ms everywhere for an absent map', () => {
-    const offset = offsetAt(neutralAsynchronyCurve(), 500);
-    expect(isBottom(offset)).toBe(false);
-    expect(offset.kind === 'value' && offset.value).toBe(0);
+    expect(offsetAt(neutralAsynchronyCurve(), 500)).toBe(0);
   });
 
   it('steps at each instruction, right-continuously', () => {
@@ -338,107 +335,28 @@ describe('asynchrony: the step curve', () => {
       '<asynchrony date="0.0" milliseconds.offset="50.0"/>' +
         '<asynchrony date="1440.0" milliseconds.offset="-30.0"/>',
     );
-    const at = (ticks: number) => {
-      const value = offsetAt(curve, ticks);
-      return value.kind === 'value' ? value.value : NaN;
-    };
-    expect(at(0)).toBe(50);
-    expect(at(1439)).toBe(50);
-    expect(at(1440)).toBe(-30);
-    expect(at(99999)).toBe(-30);
+    expect([0, 1439, 1440, 99999].map((ticks) => offsetAt(curve, ticks))).toEqual([
+      50, 50, -30, -30,
+    ]);
   });
 
-  it('is 0 ms BEFORE the first instruction, as a value and not ⊥', () => {
-    const curve = asynchronyFor('<asynchrony date="1440.0" milliseconds.offset="50.0"/>');
-    const before = offsetAt(curve, 0);
-    expect(isBottom(before)).toBe(false);
-    expect(before.kind === 'value' && before.value).toBe(0);
-  });
-});
-
-describe('asynchrony: ANY entry ends the span, and a foreign one is ⊥', () => {
-  const STYLED =
-    '<asynchrony date="0.0" milliseconds.offset="50.0"/>' +
-    '<style date="1440.0" name.ref="S"/>' +
-    '<asynchrony date="2880.0" milliseconds.offset="-30.0"/>';
-
-  it('opens a ⊥ span on a <style>, not a neutral gap', () => {
-    // The map reads an offset off the <style> with no local-name test, gets
-    // parseFloat('') = NaN, and every note in the span vanishes from the MIDI export — the
-    // condition through a foreign element. Priced as a neutral gap instead, the disputed span
-    // is out by a factor of 30.
-    const curve = asynchronyFor(STYLED);
-    const at = (ticks: number) => {
-      const value = offsetAt(curve, ticks);
-      return value.kind === 'value' ? value.value : NaN;
-    };
-    expect(at(720)).toBe(50);
-    expect(isBottom(offsetAt(curve, 1440))).toBe(true);
-    expect(isBottom(offsetAt(curve, 2000))).toBe(true);
-    expect(at(2880)).toBe(-30);
-    expect(curve.notes.some((note) => note.kind === 'renderer-error')).toBe(true);
-  });
-
-  it('prices the styled span at δ_row, the same as a missing offset', () => {
-    const pair = readComparisonPair({
-      a: doc('asynchronyMap', STYLED),
-      b: doc('asynchronyMap', '<asynchrony date="0.0" milliseconds.offset="50.0"/>'),
-    });
-    const result = asynchronyDistance(
-      asynchronyCurveOf(pair, 'a'),
-      asynchronyCurveOf(pair, 'b'),
-      pair.window,
-      pair.ppq.lcm,
-    );
-    expect(result.capped).toBe(true);
-    // The ⊥ span runs 1440..2880 ticks = 2 quarters at δ_row each.
-    expect(result.distance).toBeGreaterThanOrEqual(DEFAULT_DELTA_JND * 2);
-  });
-});
-
-describe('asynchrony: a missing offset is ⊥, not 0', () => {
-  const POISONED =
-    '<asynchrony date="0.0" milliseconds.offset="50.0"/>' +
-    '<asynchrony date="1440.0"/>' +
-    '<asynchrony date="2880.0" milliseconds.offset="-30.0"/>';
-
-  it('reads the span as ⊥ and reports a renderer-error', () => {
-    const curve = asynchronyFor(POISONED);
-    expect(isBottom(offsetAt(curve, 1440))).toBe(true);
-    expect(isBottom(offsetAt(curve, 2000))).toBe(true);
-    expect(isBottom(offsetAt(curve, 720))).toBe(false);
-    expect(curve.notes.some((note) => note.kind === 'renderer-error')).toBe(true);
-  });
-
-  it('prices the ⊥ span at δ_row per quarter and flags the cap', () => {
-    const pair = readComparisonPair({
-      a: doc('asynchronyMap', POISONED),
-      b: doc('asynchronyMap', '<asynchrony date="0.0" milliseconds.offset="50.0"/>'),
-    });
-    const result = asynchronyDistance(
-      asynchronyCurveOf(pair, 'a'),
-      asynchronyCurveOf(pair, 'b'),
-      pair.window,
-      pair.ppq.lcm,
-    );
-    expect(result.capped).toBe(true);
-    // The ⊥ span runs 1440..2880 ticks = 2 quarters, priced at δ_row each.
-    expect(result.distance).toBeGreaterThanOrEqual(DEFAULT_DELTA_JND * 2);
-  });
-
-  it('makes ⊥ against ⊥ cost 0, not 2·δ', () => {
-    const pair = readComparisonPair({
-      a: doc('asynchronyMap', POISONED),
-      b: doc('asynchronyMap', POISONED),
-    });
+  it('is 0 ms before the first instruction', () => {
     expect(
-      asynchronyDistance(
-        asynchronyCurveOf(pair, 'a'),
-        asynchronyCurveOf(pair, 'b'),
-        pair.window,
-        pair.ppq.lcm,
-      ).distance,
+      offsetAt(asynchronyFor('<asynchrony date="1440.0" milliseconds.offset="50.0"/>'), 0),
     ).toBe(0);
+  });
+
+  // The renderer keeps the offset before in force over each of them (`readAsynchronySpans`).
+  it.each([
+    ['a <style>', '<style date="1440.0" name.ref="S"/>'],
+    ['an <asynchrony> without an offset', '<asynchrony date="1440.0"/>'],
+    ['one whose offset is no number', '<asynchrony date="1440.0" milliseconds.offset="late"/>'],
+    ['one whose date is no number', '<asynchrony date="later" milliseconds.offset="99"/>'],
+  ])('keeps the offset in force over %s', (_label, middle) => {
+    const map = (between: string) =>
+      '<asynchrony date="0.0" milliseconds.offset="50.0"/>' +
+      `${between}<asynchrony date="2880.0" milliseconds.offset="-30.0"/>`;
+    expect(asynchronyFor(map(middle))).toEqual(asynchronyFor(map('')));
   });
 });
 

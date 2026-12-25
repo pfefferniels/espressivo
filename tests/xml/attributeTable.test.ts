@@ -26,8 +26,8 @@ describe('NUMBER_CODEC', () => {
     [`-${'9'.repeat(308)}`, true],
     ['9'.repeat(309), false],
     ['1e400', false],
-    [' 720', false],
-    ['720 ', false],
+    [' 720', true],
+    ['720 ', true],
     ['NaN', false],
     ['Infinity', false],
     ['', false],
@@ -83,17 +83,15 @@ describe('the codecs', () => {
     expect(TRUE_OR_ABSENT_CODEC.decode('false')).toBe(false);
   });
 
-  it('read a number-or-name as a number wherever Java reads one, in any spelling', () => {
+  it('read a number-or-name as a number wherever it is one, in any spelling', () => {
     for (const [text, value] of [
       ['120', 120],
       ['120.0', 120],
       ['1.2E2', 120],
       ['1e+21', 1e21],
-      ['NaN', NaN],
-      ['-Infinity', -Infinity],
     ] as const)
       expect(NUMBER_OR_STRING_CODEC.decode(text)).toBe(value);
-    for (const text of ['Allegro', '120bpm', '0x10', ''])
+    for (const text of ['Allegro', '120bpm', '120d', '0x10', 'NaN', '-Infinity', ''])
       expect(NUMBER_OR_STRING_CODEC.decode(text)).toBe(text);
   });
 });

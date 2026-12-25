@@ -314,10 +314,9 @@ describe('the tempo of a plain export', () => {
     expect(tempo(undated)).toEqual(mpq(500000));
   });
 
-  // `Msm.java:932` catches the `NumberFormatException` of `Integer.parseInt` (PARITY.md §1).
-  it('beats in quarters for a timeSignature whose denominator is absent or no Java int', () => {
+  it('beats in quarters for a timeSignature whose denominator is absent, no integer or below 1', () => {
     expect(tempo(signatures('<timeSignature date="0" numerator="4"/>'))).toEqual(mpq(500000));
-    for (const denominator of ['crotchet', '', '8.0', ' 8', '8abc', '2147483648'])
+    for (const denominator of ['crotchet', '', '8.5', '8abc', '0', '-8'])
       expect(
         tempo(signatures(`<timeSignature date="0" numerator="4" denominator="${denominator}"/>`)),
       ).toEqual(mpq(500000));
@@ -364,9 +363,19 @@ describe('exportExpressiveMidi', () => {
     expect(reports.some((r) => r.includes('Missing attribute "milliseconds.date"'))).toBe(true);
   });
 
-  it('refuses a note with neither milliseconds.date nor date', () => {
-    const record = msm([part(['<note duration="720" midi.pitch="60"/>'])]);
-    expect(() => exportExpressiveMidi(record)).toThrow(/neither a "milliseconds.date" nor a/);
+  it.each([
+    ['date', '<note duration="720" midi.pitch="60"/>'],
+    ['date', '<note date="x" duration="720" midi.pitch="60"/>'],
+    ['midi.pitch', '<note date="0" duration="720"/>'],
+    ['duration', '<note date="0" midi.pitch="60" duration="x"/>'],
+  ])('leaves out a note without a usable %s, reported: %s', (name, broken) => {
+    for (const render of [exportMidi, exportExpressiveMidi]) {
+      const reports: string[] = [];
+      const record = msm([part([broken, note(480, 720, 62)])]);
+      const sequence = render(record, { onDiagnostic: collectInto(reports) }).getSequence();
+      expect(shortEvents(sequence, NOTE_ON).map(([tick]) => tick)).toEqual([480]);
+      expect(reports.some((r) => r.startsWith(`No number in attribute "${name}"`))).toBe(true);
+    }
   });
 
   it('ends a note without milliseconds.date.end at its onset plus its duration', () => {

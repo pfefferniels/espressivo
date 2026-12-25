@@ -28,28 +28,21 @@
  * Each row not listed above is a genuine law rather than a collapse; reading them as `δ₀`
  * would price a performance that audibly displaces notes at zero.
  *
- * ## `null` is δ₀'s route; `NaN` is `⊥`'s
+ * ## A parameter that is no number is an absent one
  *
  * The clip-less triangular was settled by execution: the draw is a literal `null`, the
  * write-back coerces it (`attValue + null === attValue`), nothing stringifies it, and the
- * performed effect is exactly no imprecision. So this module's finite guard must NOT treat an
- * absent attribute as unusable. An UNUSABLE one reaches `⊥`, because the renderer then really
- * does destroy the notes:
+ * performed effect is exactly no imprecision. A malformed attribute reads the same way
+ * (`readable`), and a distribution with nothing to draw from — a list without a measurement, a
+ * compensating triangle without the degree of correlation it divides by — is none of the map's
+ * entries (`lackedBy`), so the one before it stays in force.
  *
- * - `limit.lower="abc"` → `NaN` through every draw → `milliseconds.date="NaN"` → the note
- *   vanishes from the MIDI export (measured end to end).
- * - an EMPTY `distribution.list` → `series[i % 0]` is `series[NaN]` is `undefined` → the same.
- * - `compensatingTriangle` with `degreeOfCorrelation` absent or `0` → `(prev − lower)/0` is
- *   `±∞`, the triangular of infinite limits is `NaN`, and `clip` passes `NaN` through
- *   (measured: the first note performs, every later one is `NaN`).
- * - an unusable `milliseconds.timingBasis` → `RandomNumberProvider.requireUsableIndex` THROWS
- *   and the whole render aborts (the condition, reached from a different direction).
- * - `@seed` on a correlated family OR on a list → see {@link seedPoisonsSpan}.
- *
- * These are the `⊥` routes the design asks about, and they exist, so this dimension's pointwise
- * density is capped like accentuation's and pedal's rather than integrated free like tempo's.
- * The cap is a `Math.min` rather than `integrateCappedAbsolute` only because the density is
- * piecewise CONSTANT here (see `imprecisionDistance.ts`).
+ * What reaches `⊥` is a span the renderer destroys the notes of, or one with no distribution
+ * function: `@seed` on a correlated family or on a list ({@link seedPoisonsSpan}), and a
+ * triangular whose limits are inverted. So this dimension's pointwise density is capped like
+ * pedal's rather than integrated free like tempo's. The cap is a `Math.min` rather than
+ * `integrateCappedAbsolute` only because the density is piecewise CONSTANT here (see
+ * `imprecisionDistance.ts`).
  *
  * ## Spans end on ANY entry — and the entry list is already filtered
  *
@@ -75,8 +68,8 @@
  */
 import { filterMap, withNext } from '../prelude/index.js';
 import type { DistributionRecord } from '../mpm/record/document.js';
-import { isMalformed, type Field } from '../fields/fields.js';
-import { parsedNumber } from '../fields/read.js';
+import type { Field } from '../fields/fields.js';
+import { readable } from '../fields/read.js';
 import { bottom, valued, type Valued } from './values.js';
 import {
   DELTA_ZERO,
@@ -130,19 +123,8 @@ const SEED_POISONED_FAMILIES: readonly string[] = [BROWNIAN, COMPENSATING, LIST]
  */
 export const DEFAULT_TIMING_BASIS_MS = 100.0;
 
-/**
- * Why a span carries no comparable law.
- *
- * Every member is a measured route to `milliseconds.date="NaN"` or to a thrown render, i.e.
- * to the condition — notes that vanish from the MIDI export.
- */
-type ImprecisionBottomCause =
-  | 'unusable-parameter'
-  | 'empty-list'
-  | 'degenerate-correlation'
-  | 'unusable-timing-basis'
-  | 'seeded'
-  | 'no-monotone-quantile';
+/** Why a span carries no comparable law. */
+type ImprecisionBottomCause = 'seeded' | 'no-monotone-quantile';
 
 /**
  * What the marginal of a correlated family actually is, stated once and attached to every
@@ -243,10 +225,7 @@ export function processParametersAt(
  *
  * Every dated entry participates in the walk, not only `distribution.*` elements: a `<style>`
  * (with `@name.ref`) or any other entry ends the previous span and opens a GAP, which is a real
- * interval performing `δ₀` — never `⊥`. The contrast with `asynchronyMap`, where the same
- * structural situation NaN-poisons the span: there the map reads an offset off the
- * foreign element and gets `NaN`; here it has no distribution for the interval and applies
- * nothing. Measured both ways.
+ * interval performing `δ₀` — never `⊥`. Measured.
  */
 export function readImprecisionSpans(
   view: OrderedMapView | null,
@@ -259,21 +238,18 @@ export function readImprecisionSpans(
 
   // Common-tick dates first, so a mixed view's two tick grids meet in one place rather than at
   // each of the three sites the any-entry span walk reads a date.
-  const entries = view.entries
-    .map((entry, index) => ({
-      instruction: entry.instruction,
-      ticks: entry.date * (view.entryResolutions?.[index]?.scaleFactor ?? scaleFactor),
-      date: entry.date,
-    }))
-    .filter((entry) => Number.isFinite(entry.date));
+  const entries = view.entries.map((entry, index) => ({
+    instruction: entry.instruction,
+    ticks: entry.date * (view.entryResolutions?.[index]?.scaleFactor ?? scaleFactor),
+  }));
   if (entries.length === 0) return neutralImprecisionReading(domain);
 
   const spans: ImprecisionSpan[] = [];
   const notes: ImprecisionNote[] = [];
   const breakpoints = new Set<number>([0]);
 
-  // ANY next entry ends the span — the imprecision maps and asynchronyMap are the
-  // only two with this rule, and `spanEnds.ts` is asserted above so the two cannot drift. The
+  // ANY next entry ends the span — the imprecision maps alone have this rule, and `spanEnds.ts`
+  // is asserted above so the two cannot drift. The
   // last entry has no successor and its span runs to `+Infinity`, i.e. to the end of time.
   for (const [entry, next] of withNext(entries)) {
     const endTicks = next?.ticks ?? Number.POSITIVE_INFINITY;
@@ -322,35 +298,9 @@ interface DistributionReading {
   readonly note: Omit<ImprecisionNote, 'dateTicks'> | null;
 }
 
-/**
- * A numeric attribute, in the renderer's own three states.
- *
- * `absent` is NOT `unusable`, and keeping them apart is the whole point: an absent
- * attribute reaches the provider as `null` and coerces to 0, while an unusable one reaches it
- * as `NaN` and destroys every note in the span.
- *
- * Deliberately not a `Result`: it has one failure arm, so folding two of these three into it
- * would put the distinction the design exists to preserve inside the error payload, where `mapOk` and
- * `andThen` short-circuit on both alike. This is a genuine three-way sum.
- */
-type NumericReading =
-  | { readonly kind: 'present'; readonly value: number }
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'unusable'; readonly raw: string };
-
-/** A numeric field's reading; a well-formed number is finite (`NUMBER_CODEC`). */
-function readNumeric(field: Field<number>): NumericReading {
-  if (field === null) return { kind: 'absent' };
-  if (!isMalformed(field)) return { kind: 'present', value: field };
-  const value = parseFloat(field.malformed);
-  return Number.isFinite(value)
-    ? { kind: 'present', value }
-    : { kind: 'unusable', raw: field.malformed };
-}
-
 /** The renderer's coercion: absent means the number 0. */
-function coerced(reading: NumericReading): number {
-  return reading.kind === 'present' ? reading.value : 0;
+function coerced(field: Field<number>): number {
+  return readable(field) ?? 0;
 }
 
 /**
@@ -386,72 +336,21 @@ function readDistribution(
   domain: ImprecisionDomain,
 ): DistributionReading {
   const family = distribution.localName;
-  const lowerLimit = readNumeric(distribution.lowerLimit);
-  const upperLimit = readNumeric(distribution.upperLimit);
-  const lowerClip = readNumeric(distribution.lowerClip);
-  const upperClip = readNumeric(distribution.upperClip);
-  const mode = readNumeric(distribution.mode);
-  const deviation = readNumeric(distribution.standardDeviation);
-  const stepWidth = readNumeric(distribution.maxStepWidth);
-  const correlation = readNumeric(distribution.degreeOfCorrelation);
-  const basis = readNumeric(distribution.millisecondsTimingBasis);
-
-  const unusable = [
-    ['limit.lower', lowerLimit],
-    ['limit.upper', upperLimit],
-    ['clip.lower', lowerClip],
-    ['clip.upper', upperClip],
-    ['mode', mode],
-    ['deviation.standard', deviation],
-    ['stepWidth.max', stepWidth],
-    ['degreeOfCorrelation', correlation],
-  ] as const;
-
+  const lower = coerced(distribution.lowerLimit);
+  const upper = coerced(distribution.upperLimit);
+  const clipLower = coerced(distribution.lowerClip);
+  const clipUpper = coerced(distribution.upperClip);
   const values = listValues(distribution);
 
-  // 1. An unusable numeric attribute is `NaN` all the way to `milliseconds.date="NaN"`.
-  for (const [name, reading] of unusable)
-    if (reading.kind === 'unusable')
-      return bottomReading(
-        'unusable-parameter',
-        `@${name}="${reading.raw}" parses to NaN, which reaches every draw and makes every note in the span vanish from the MIDI export`,
-      );
-
-  // 2. The timing basis is the index's DENOMINATOR, and a bad one THROWS out of the render rather
-  //    than poisoning a value — `requireUsableIndex` rejects NaN and ±∞. Two bad values, and only
-  //    two: unusable text gives `NaN`, and an explicit `0` gives `±∞` (or `NaN` at date 0) that
-  //    the renderer's own guard does not catch, since that guard sits inside
-  //    `if (millisecondsTimingBasis === null)` and repairs only an ABSENT basis. A NEGATIVE basis
-  //    is deliberately not here: the index goes negative, `getValue` clamps it to 0, every note
-  //    draws `series[0]`, and the marginal is unchanged — the same kind of render artifact as the
-  //    basis's ordinary effect.
-  if (basis.kind === 'unusable')
-    return bottomReading(
-      'unusable-timing-basis',
-      `@milliseconds.timingBasis="${basis.raw}" makes the provider index NaN, and RandomNumberProvider.requireUsableIndex throws rather than returning a value — the render aborts`,
-    );
-  if (basis.kind === 'present' && basis.value === 0)
-    return bottomReading(
-      'unusable-timing-basis',
-      '@milliseconds.timingBasis="0" divides the millisecond date by zero, so the provider index is ±∞ and requireUsableIndex throws — the render aborts. The renderer’s own ≤ 0 fallback repairs only an ABSENT basis, never a written zero',
-    );
-
-  // 3. `@seed` on a correlated family — the divergence.
-  const hasSeed = distribution.seed !== null;
+  // `@seed` on a correlated family — the divergence.
+  const hasSeed = readable(distribution.seed) !== null;
   if (seedPoisonsSpan(family, hasSeed))
     return bottomReading(
       'seeded',
       `<${family}> carries @seed, and setSeed CLEARS the series — which for a correlated family is the walk's current value doHandover had just seeded, and for a list is the list itself — so every draw reads an empty series and every note in the span vanishes (the design lists @seed as inert, which holds only for uniform, gaussian and triangular)`,
     );
 
-  const timingBasis = deriveTimingBasis(family, domain, {
-    lowerLimit,
-    upperLimit,
-    lowerClip,
-    upperClip,
-    basis,
-    values,
-  });
+  const timingBasis = deriveTimingBasis(distribution, domain, values);
 
   const processParameters: ProcessParameter[] = [];
   let note: Omit<ImprecisionNote, 'dateTicks'> | null = null;
@@ -466,24 +365,25 @@ function readDistribution(
 
   switch (family) {
     case UNIFORM:
-      return finish(uniformLaw(coerced(lowerLimit), coerced(upperLimit)));
+      return finish(uniformLaw(lower, upper));
 
     case GAUSSIAN:
-      return finish(gaussianLaw(coerced(deviation), coerced(lowerLimit), coerced(upperLimit)));
+      return finish(gaussianLaw(coerced(distribution.standardDeviation), lower, upper));
 
     case TRIANGULAR: {
-      const base = triangularLaw(coerced(lowerLimit), coerced(upperLimit), coerced(mode));
+      const base = triangularLaw(lower, upper, coerced(distribution.mode));
       if (base === null)
         return bottomReading(
           'no-monotone-quantile',
           'limit.lower > limit.upper: the renderer’s two inverse-CDF branches run in opposite directions, so there is no distribution function at all — the non-monotone-pedal disposition',
         );
-      return finish(clippedLaw(base, coerced(lowerClip), coerced(upperClip)));
+      return finish(clippedLaw(base, clipLower, clipUpper));
     }
 
     case BROWNIAN: {
-      if (stepWidth.kind === 'present')
-        processParameters.push({ attribute: 'stepWidth.max', value: stepWidth.value });
+      const stepWidth = readable(distribution.maxStepWidth);
+      if (stepWidth !== null)
+        processParameters.push({ attribute: 'stepWidth.max', value: stepWidth });
       // for a correlated family the basis sets the step rate per unit time, which
       // is a property of the PROCESS, so it joins the component rather than being reported
       // inert as it is on the four i.i.d. elements.
@@ -492,43 +392,25 @@ function readDistribution(
         value: timingBasis.value,
       });
       note = { kind: 'declared-law', detail: CORRELATED_MARGINAL_NOTE };
-      return finish(correlatedStartLaw(coerced(lowerLimit), coerced(upperLimit), null, null));
+      return finish(correlatedStartLaw(lower, upper, null, null));
     }
 
     case COMPENSATING: {
-      // `(prev − lower)/degreeOfCorrelation` with the divisor 0 is ±∞, the triangular of
-      // infinite limits is NaN, and `clip` passes NaN through. Measured: the first note
-      // performs and every later one is NaN.
-      if (coerced(correlation) === 0)
-        return bottomReading(
-          'degenerate-correlation',
-          '@degreeOfCorrelation is absent or 0, so the compensating step divides by zero and every draw after the first is NaN — the notes vanish from the MIDI export',
-        );
-      processParameters.push({ attribute: 'degreeOfCorrelation', value: coerced(correlation) });
+      processParameters.push({
+        attribute: 'degreeOfCorrelation',
+        value: coerced(distribution.degreeOfCorrelation),
+      });
       processParameters.push({
         attribute: 'milliseconds.timingBasis',
         value: timingBasis.value,
       });
       note = { kind: 'declared-law', detail: CORRELATED_MARGINAL_NOTE };
-      return finish(
-        correlatedStartLaw(
-          coerced(lowerLimit),
-          coerced(upperLimit),
-          coerced(lowerClip),
-          coerced(upperClip),
-        ),
-      );
+      return finish(correlatedStartLaw(lower, upper, clipLower, clipUpper));
     }
 
-    case LIST: {
-      const law = listLaw(values);
-      if (law === null)
-        return bottomReading(
-          'empty-list',
-          '<distribution.list> carries no usable <measurement value="…">, so getValue reads series[i % 0] = series[NaN] = undefined and every note in the span vanishes from the MIDI export',
-        );
-      return finish(law);
-    }
+    case LIST:
+      // Sound: a list without a measurement is none of the map's entries (`lackedBy`).
+      return finish(listLaw(values) as ImprecisionLaw);
 
     default:
       // An unknown `distribution.*` name falls through the renderer's own type switch and
@@ -579,50 +461,40 @@ function bottomReading(cause: ImprecisionBottomCause, detail: string): Distribut
 
 /** The `<measurement value="…">` children, in document order — `DistributionData`'s own read. */
 function listValues(distribution: DistributionRecord): readonly number[] {
-  return filterMap(distribution.measurements, (measurement) => {
-    const value = parsedNumber(measurement.value);
-    return value !== null && Number.isFinite(value) ? value : null;
-  });
+  return filterMap(distribution.measurements, (measurement) => readable(measurement.value));
 }
 
 /**
  * the timing-basis derivation — `resolveTimingBasis` in `src/mpm/render/imprecision.ts` — verbatim.
  *
- * Derived ONLY in the timing domain and only when the attribute is absent: `upper − lower` for
+ * Derived ONLY in the timing domain and only when the attribute is absent or 0: `upper − lower` for
  * uniform / gaussian / brownian, `upperClip − lowerClip` for both triangles, the list's range.
  * Everything else, and any derivation at or below zero, falls back to 100.0. Since an absent
  * limit reads as 0 (the module doc's one rule), a distribution with no limits derives `0 − 0 = 0`
  * and takes the fallback — which catches far more documents than it looks like it should.
  */
 function deriveTimingBasis(
-  family: string,
+  distribution: DistributionRecord,
   domain: ImprecisionDomain,
-  parts: {
-    lowerLimit: NumericReading;
-    upperLimit: NumericReading;
-    lowerClip: NumericReading;
-    upperClip: NumericReading;
-    basis: NumericReading;
-    values: readonly number[];
-  },
+  values: readonly number[],
 ): { value: number; derived: boolean } {
-  if (parts.basis.kind === 'present') return { value: parts.basis.value, derived: false };
+  const basis = readable(distribution.millisecondsTimingBasis);
+  if (basis !== null && basis !== 0) return { value: basis, derived: false };
 
   let derived: number | null = null;
   if (domain === 'imprecisionTiming')
-    switch (family) {
+    switch (distribution.localName) {
       case UNIFORM:
       case GAUSSIAN:
       case BROWNIAN:
-        derived = coerced(parts.upperLimit) - coerced(parts.lowerLimit);
+        derived = coerced(distribution.upperLimit) - coerced(distribution.lowerLimit);
         break;
       case TRIANGULAR:
       case COMPENSATING:
-        derived = coerced(parts.upperClip) - coerced(parts.lowerClip);
+        derived = coerced(distribution.upperClip) - coerced(distribution.lowerClip);
         break;
       case LIST:
-        if (parts.values.length > 0)
-          derived = Math.max(...parts.values) - Math.min(...parts.values);
+        derived = Math.max(...values) - Math.min(...values);
         break;
       default:
         break;

@@ -516,30 +516,30 @@ describe('resolution travels with the instruction', () => {
   });
 });
 
-describe('a <style> is an instruction, because the any-entry maps perform it', () => {
-  // `asynchronyMap` reads an offset off any next entry with no local-name test, so a `<style>`
-  // between two `<asynchrony>` elements ends the first span and NaN-poisons its own —
-  // the span reads `⊥`. An edit sequence that dropped `<style>` entries would therefore have
-  // `S(0,0) ≠ A`, which nothing in the vendored corpus happens to exhibit: no vendored
-  // asynchronyMap carries a style. Found by a negative control that failed to fail.
+describe('a <style> is an instruction, because it ends an imprecision span', () => {
+  // An imprecision span ends at any entry, so a `<style>` after a distribution leaves the notes
+  // after it alone. An edit sequence that dropped `<style>` entries would therefore have
+  // `S(0,0) ≠ A`. No vendored map carries such a style.
   const NS = 'http://www.cemfi.de/mpm/ns/1.0';
   const performance = (name: string, styled: boolean) =>
-    `<performance name="${name}" pulsesPerQuarter="720"><global><dated><asynchronyMap>` +
-    `<asynchrony date="0.0" milliseconds.offset="10"/>${
-      styled ? '<style date="720.0" name.ref="s"/>' : ''
-    }<asynchrony date="1440.0" milliseconds.offset="20"/>` +
-    `</asynchronyMap></dated></global></performance>`;
+    `<performance name="${name}" pulsesPerQuarter="720"><global><dated><imprecisionMap.timing>` +
+    `<distribution.uniform date="0.0" limit.lower="-30" limit.upper="30"/>${
+      styled ? '<style date="1440.0" name.ref="s"/>' : ''
+    }</imprecisionMap.timing></dated></global></performance>`;
   const document = `<mpm xmlns="${NS}">${performance('styled', true)}${performance('plain', false)}</mpm>`;
 
   it('keeps the edit state’s endpoints equal to the documents', () => {
     const target = requireBench(document, 'styled', 'plain', { window: { start: 0, end: 4 } });
-    const script = editScriptForDimension('asynchrony', target.a, target.b, target.settings);
-    const evaluated = evaluateDimension('asynchrony', target.a, target.b, target.settings);
+    const dimension = 'imprecisionTiming';
+    const script = editScriptForDimension(dimension, target.a, target.b, target.settings);
+    const evaluated = evaluateDimension(dimension, target.a, target.b, target.settings);
     expect(script?.script.directDistance).toBe(evaluated.distance);
     expect(script?.script.replayResidual).toBe(0);
-    // Non-vacuity: the `<style>` really is the whole difference, and it is priced.
+    // Non-vacuity: the `<style>` is the whole difference, and it is priced.
     expect(evaluated.distance).toBeGreaterThan(0);
-    expect(script?.script.steps.some((step) => step.a?.entry.instruction.kind === 'style'));
+    expect(script?.script.steps.some((step) => step.a?.entry.instruction.kind === 'style')).toBe(
+      true,
+    );
   });
 });
 
@@ -578,6 +578,13 @@ describe('the localized norm is exact, not an approximation', () => {
       '<tempo date="0.0" bpm="60" beatLength="0.25" transition.to="120"/>',
       '<tempo date="1440.0" bpm="90" beatLength="0.25"/>',
       '<tempo date="2880.0" bpm="90" beatLength="0.25"/>',
+    ],
+    [
+      'asynchrony',
+      'asynchronyMap',
+      '<asynchrony date="0.0" milliseconds.offset="10"/>',
+      '<asynchrony date="1440.0" milliseconds.offset="30"/>',
+      '<asynchrony date="2880.0" milliseconds.offset="5"/>',
     ],
   ] as const)(
     'reaches past a <style>, which ends no span of %s',

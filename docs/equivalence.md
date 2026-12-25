@@ -110,9 +110,12 @@ removed that; §9.4 records the loss.
 
 ## Where this deliberately differs from Java
 
-The reference is the specification, so its bugs are reproduced rather than corrected. The
-exception is an **obvious** bug, which is fixed provided the fix is proven not to move the output of
-any reference fixture:
+On valid input the reference is the specification, so its bugs are reproduced rather than corrected.
+On broken input it is not: a number that is none reads as an absent attribute, and only the
+instruction that cannot do without it is skipped, where meico drops the whole map or aborts
+([PARITY.md §1](../PARITY.md), "A broken number costs one instruction"). The
+other exception is an **obvious** bug, which is fixed provided the fix is proven not to move the
+output of any reference fixture:
 
 1. **The articulation hang is fixed.** `ArticulationData.articulateNote`'s
    `absoluteDurationChange` branch never terminates in Java (`ArticulationData.java:197`); the port
@@ -124,8 +127,8 @@ any reference fixture:
 4. **Both spellings of the two `Mpm.isInNamespace` typos are accepted** by `isMpmElementName` —
    the corrections as well as Java's `'accentuation '` and `'dynamcisGradient'`, so the
    vocabulary is a superset of the reference's.
-5. **Malformed numeric attributes skip the def** instead of yielding one whose value is `NaN`,
-   matching what `Double.parseDouble` plus Java's factory `catch` already did.
+5. **A definition with a broken number is skipped**, as in meico, instead of yielding one whose
+   value is `NaN`.
 6. **A movement that cannot inherit a position is skipped**, where Java throws a
    `NullPointerException` and the port used to render it at position 0.
 7. **The random-number provider rejects an unusable index** — `NaN`, infinite, or absurdly large —

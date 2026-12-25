@@ -24,11 +24,11 @@ import {
 } from '../read/frame.js';
 import {
   ScoreEntry,
-  readNumber,
   writtenNumber,
   type EntryFields,
   type OrnamentScore,
 } from './ornamentScore.js';
+import { readable } from '../../fields/read.js';
 import {
   addToMarker,
   applyGradient,
@@ -237,7 +237,7 @@ export function prepareOrnament(
   reportAll(label, order.warnings, report);
 
   const principal = resolvePrincipal(od, order, notes, label, report);
-  const principalPitch = principal === null ? null : readNumber(principal.entry.midiPitch);
+  const principalPitch = principal === null ? null : readable(principal.entry.midiPitch);
   if (principal !== null && principalPitch === null) {
     report(
       `${label} resolves to a principal note without a readable midi.pitch; the ornament is skipped.`,
@@ -384,7 +384,7 @@ function msmPitchesOf(
       if (pool.has(id) || pitches.has(id)) continue;
       const note = notes.get(id);
       if (note === undefined) continue;
-      const pitch = readNumber(note.entry.midiPitch);
+      const pitch = readable(note.entry.midiPitch);
       if (pitch !== null) pitches.set(id, pitch);
     }
   return pitches;
@@ -719,7 +719,7 @@ function shapeGenerated(
 /** The date a generated note is indexed under: its `@date`, which {@link createNote} wrote. */
 function noteDate(note: ScoreEntry): number {
   // Sound: `createNote` writes a finite date on every note it makes.
-  return readNumber(note.entry.date) as number;
+  return readable(note.entry.date) as number;
 }
 
 /**
@@ -1273,11 +1273,11 @@ function readGeometry(principal: ScoreEntry | null, ornamentDate: number): Princ
     return { date: ornamentDate, duration: 0.0, perfDelta: 0.0, hasPerf: false, hasDateEnd: false };
 
   const { entry } = principal;
-  const date = readNumber(entry.date) ?? ornamentDate;
-  const datePerf = readNumber(entry.datePerf);
+  const date = readable(entry.date) ?? ornamentDate;
+  const datePerf = readable(entry.datePerf);
   return {
     date,
-    duration: readNumber(entry.duration) ?? 0.0,
+    duration: readable(entry.duration) ?? 0.0,
     perfDelta: datePerf === null ? 0.0 : datePerf - date,
     hasPerf: datePerf !== null,
     hasDateEnd: entry.dateEnd !== null,

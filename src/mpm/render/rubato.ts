@@ -1,9 +1,7 @@
 import { elementAt, filterMap, optional, optionAt, type Report } from '../../prelude/index.js';
-import type { AttributeCodec } from '../../xml/attributeTable.js';
 import type { MapRecord } from '../record/document.js';
 import type { Field } from '../../fields/fields.js';
-import { lenientValue } from '../../fields/read.js';
-import { RUBATO_TABLE } from '../record/tables.js';
+import { readable } from '../../fields/read.js';
 import { resolveRubato, rubatoAt, type Rubato } from '../data/rubato.js';
 import { mapReadingOf, nextDatesOf } from './mapReading.js';
 import { styleDefinitions, type RenderScope } from './scope.js';
@@ -21,8 +19,8 @@ export interface RubatoInstructions {
 }
 
 /**
- * `map` read as the rubato pass reads it: each `<rubato>`'s declared attributes, read as their
- * codecs read any text, over the `<rubatoDef>` its `@name.ref` names in the style in scope. The
+ * `map` read as the rubato pass reads it: each `<rubato>`'s declared attributes over the
+ * `<rubatoDef>` its `@name.ref` names in the style in scope. The
  * definitions a style holds are reported to `report` the first time the render looks it up.
  * O(entries + styles).
  */
@@ -33,9 +31,7 @@ export function readRubatoInstructions(
 ): RubatoInstructions {
   const { entries, styleNames } = mapReadingOf(map);
   const ends = nextDatesOf(entries, 'rubato');
-  const declared = <V>(codec: AttributeCodec<V>, field: Field<V>): V | undefined =>
-    optional(lenientValue(codec, field));
-  const { attributes } = RUBATO_TABLE;
+  const declared = <V>(field: Field<V>): V | undefined => optional(readable(field));
   return {
     size: entries.length,
     rubatos: entries.map(({ instruction, date }, index) => {
@@ -52,11 +48,11 @@ export function readRubatoInstructions(
       return resolveRubato(
         { startDate: date, endDate: elementAt(ends, index, 'rubato span end') },
         {
-          frameLength: declared(attributes.frameLength.codec, instruction.frameLength),
-          intensity: declared(attributes.intensity.codec, instruction.intensity),
-          lateStart: declared(attributes.lateStart.codec, instruction.lateStart),
-          earlyEnd: declared(attributes.earlyEnd.codec, instruction.earlyEnd),
-          loop: declared(attributes.loop.codec, instruction.loop),
+          frameLength: declared(instruction.frameLength),
+          intensity: declared(instruction.intensity),
+          lateStart: declared(instruction.lateStart),
+          earlyEnd: declared(instruction.earlyEnd),
+          loop: declared(instruction.loop),
         },
         def,
       );

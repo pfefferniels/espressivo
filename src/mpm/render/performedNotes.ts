@@ -1,5 +1,5 @@
 import { lowerBoundBy, upperBoundBy } from '../../prelude/index.js';
-import { parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import type { MsmEntryRecord } from '../../msm/record/document.js';
 import { entryText } from '../../msm/record/xml.js';
 
@@ -85,7 +85,7 @@ export interface PerformedNote extends PerformedValues {
   readonly duration: number | null;
   /** `@date.end`, in ticks; null where the entry has none. */
   readonly dateEnd: number | null;
-  /** `@midi.pitch`, by `parseFloat`; null where the entry has none. */
+  /** `@midi.pitch`; null where the entry has none. */
   readonly pitch: number | null;
   /**
    * `ornament.anchor.date`, in ticks: where the principal of a figure a global ornament
@@ -188,27 +188,26 @@ function ornamentMarkersOf(entry: MsmEntryRecord): OrnamentMarkers {
     entry.ornamentMillisecondsDuration === null;
   if (none) return NO_MARKERS;
   return {
-    dynamics: parsedNumber(entry.ornamentDynamics),
-    dateOffset: parsedNumber(entry.ornamentDateOffset),
-    duration: parsedNumber(entry.ornamentDuration),
+    dynamics: readable(entry.ornamentDynamics),
+    dateOffset: readable(entry.ornamentDateOffset),
+    duration: readable(entry.ornamentDuration),
     noteoffShift: entry.ornamentNoteoffShift !== null,
-    millisecondsDateOffset: parsedNumber(entry.ornamentMillisecondsDateOffset),
-    millisecondsFromEndOffset: parsedNumber(entry.ornamentMillisecondsFromendOffset),
-    millisecondsDuration: parsedNumber(entry.ornamentMillisecondsDuration),
+    millisecondsDateOffset: readable(entry.ornamentMillisecondsDateOffset),
+    millisecondsFromEndOffset: readable(entry.ornamentMillisecondsFromendOffset),
+    millisecondsDuration: readable(entry.ornamentMillisecondsDuration),
   };
 }
 
 /**
- * `entry`, an entry of an MSM map dated `date`, as a row: each slot holds the field the entry
- * carries, by `parseFloat`.
+ * `entry`, an entry of an MSM map dated `date`, as a row: each slot holds the number the entry
+ * carries, null where it carries none (`readable`).
  *
- * Precondition: `date` is the date the map is ordered by at the entry: `parseFloat` of its
- * `@date`. O(1).
+ * Precondition: `date` is the entry's `@date`. O(1).
  */
 export function performedNoteOf(entry: MsmEntryRecord, date: number): PerformedNote {
   const isNote = entry.localName === 'note';
-  const duration = parsedNumber(entry.duration);
-  const dateEnd = parsedNumber(entry.dateEnd);
+  const duration = readable(entry.duration);
+  const dateEnd = readable(entry.dateEnd);
   return {
     entry,
     isNote,
@@ -216,22 +215,22 @@ export function performedNoteOf(entry: MsmEntryRecord, date: number): PerformedN
     date,
     duration,
     dateEnd,
-    pitch: parsedNumber(entry.midiPitch),
-    anchorDate: isNote ? parsedNumber(entry.ornamentAnchorDate) : null,
+    pitch: readable(entry.midiPitch),
+    anchorDate: isNote ? readable(entry.ornamentAnchorDate) : null,
     ornament: isNote ? ornamentMarkersOf(entry) : null,
-    datePerf: parsedNumber(entry.datePerf),
-    durationPerf: parsedNumber(entry.durationPerf),
-    dateEndPerf: parsedNumber(entry.dateEndPerf),
+    datePerf: readable(entry.datePerf),
+    durationPerf: readable(entry.durationPerf),
+    dateEndPerf: readable(entry.dateEndPerf),
     modified: entry.modified,
-    velocity: parsedNumber(entry.velocity),
-    articulationAbsoluteDelayMs: parsedNumber(entry.articulationAbsoluteDelayMs),
-    articulationAbsoluteDurationMs: parsedNumber(entry.articulationAbsoluteDurationMs),
-    articulationAbsoluteDurationChangeMs: parsedNumber(entry.articulationAbsoluteDurationChangeMs),
-    detuneCents: parsedNumber(entry.detuneCents),
-    detuneHz: parsedNumber(entry.detuneHz),
-    millisecondsDate: parsedNumber(entry.millisecondsDate),
-    millisecondsDateEnd: parsedNumber(entry.millisecondsDateEnd),
-    tuningOffset: parsedNumber(entry.tuningOffset),
+    velocity: readable(entry.velocity),
+    articulationAbsoluteDelayMs: readable(entry.articulationAbsoluteDelayMs),
+    articulationAbsoluteDurationMs: readable(entry.articulationAbsoluteDurationMs),
+    articulationAbsoluteDurationChangeMs: readable(entry.articulationAbsoluteDurationChangeMs),
+    detuneCents: readable(entry.detuneCents),
+    detuneHz: readable(entry.detuneHz),
+    millisecondsDate: readable(entry.millisecondsDate),
+    millisecondsDateEnd: readable(entry.millisecondsDateEnd),
+    tuningOffset: readable(entry.tuningOffset),
   };
 }
 
@@ -327,8 +326,8 @@ export function performedXml(note: PerformedNote): string {
 export interface TimeSignature {
   /** `@date`, in ticks. */
   readonly date: number;
-  /** `@numerator`, by `parseFloat`; NaN where absent. */
+  /** `@numerator`, above 0. */
   readonly numerator: number;
-  /** `@denominator`, by `parseInt`; NaN where absent. */
+  /** `@denominator`, above 0. */
   readonly denominator: number;
 }

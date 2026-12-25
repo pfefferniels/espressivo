@@ -212,7 +212,7 @@ describe('the readings PARITY.md §13 records', () => {
 
   it("reads @date in no namespace only, as meico's other readers of it do", () => {
     const msm = record(msmWith('<note xml:date="5" duration="720" midi.pitch="60"/>'));
-    expect(noteOnTicks(exportMidi(msm).getSequence())).toEqual([NaN]);
+    expect(noteOnTicks(exportMidi(msm).getSequence())).toEqual([]);
   });
 
   it('quotes an entry in a diagnostic as the record holds it', () => {

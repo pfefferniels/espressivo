@@ -291,15 +291,10 @@ export class RandomNumberProvider {
     const wholeIndex = Math.floor(clampedIndex);
 
     if (this.distributionType === RandomNumberProvider.DISTRIBUTION_LIST)
-      // An EMPTY list makes this `index % 0`, i.e. NaN, so the read is out of range and the
-      // `?? NaN` supplies what every caller's arithmetic and every comparison would have made
-      // of the resulting `undefined` anyway.
-      //
-      // Deliberately not a throw, though Java's `index % series.size()` on an `int` throws
-      // ArithmeticException here. The NaN is a documented bottom route that the comparison
-      // module models and pins — `imprecisionLaws.test.ts` asserts that an empty
-      // `<distribution.list>` makes every note's date NaN, and `isBottomAt` reports it as
-      // bottom.
+      // An EMPTY list makes this `index % 0`, i.e. NaN, so the read is out of range and the answer
+      // is NaN, where Java's `index % series.size()` on an `int` throws ArithmeticException. The
+      // renderer draws from no such list (`lackedBy`) but one that `setSeed` emptied (PARITY.md
+      // IMP1), which the comparison models as bottom.
       return this.series[wholeIndex % this.series.length] ?? Number.NaN;
 
     // In range by construction — the loop fills the series up to `wholeIndex` — but the

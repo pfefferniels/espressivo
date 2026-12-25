@@ -9,7 +9,7 @@
  *   here, only in the module-private readers below;
  * - **document text is written from records** (RULE F2a): an MSM by `writeMsm`, through the
  *   layout it was read or made with, in the one declaration-free form;
- * - **failures throw** (RULE E2). The interior logs and returns null, bug-for-bug with Java
+ * - **failures throw** (RULE E2). The interior reports what it cannot use, or answers null
  *   (RULE E1); every one of those nulls becomes a typed error here, and no function in this
  *   module returns `null`;
  * - **there is no file I/O and no process access** (RULE F4). Nothing here imports `fs`,
@@ -26,10 +26,11 @@ import type {
   MsmPartRecord,
   MsmRecord,
 } from '../msm/record/document.js';
+import { resolutionOf } from '../msm/record/time.js';
 import { entryText, writeMsm, type MsmRead } from '../msm/record/xml.js';
 import { performedLayout } from '../mpm/render/msmTables.js';
 import type { Field } from '../fields/fields.js';
-import { numberText, parsedInteger, parsedNumber } from '../fields/read.js';
+import { numberText, readable } from '../fields/read.js';
 import type { RenderOptions } from '../mpm/RenderOptions.js';
 import type { MpmRecord } from '../mpm/record/document.js';
 import {
@@ -264,8 +265,8 @@ function selectPerformance(mpm: MpmRecord, which: string | number | undefined): 
  */
 function requiredNumber(name: string, field: Field<number>, localName: string): number {
   if (field === null) throw new MissingNodeError(`no attribute '${name}' found`);
-  const value = parsedNumber(field);
-  if (value === null || !Number.isFinite(value))
+  const value = readable(field);
+  if (value === null)
     throw new ParseError(
       `MSM: attribute '${name}' of <${localName}> is not a number: '${numberText(field) ?? ''}'`,
     );
@@ -479,10 +480,9 @@ function readPerformanceData(msm: MsmRecord): PerformanceData {
     );
 
   return {
-    // the facade's MSM has no file name for a title to fall back to, and a resolution meico
-    // reads with `parseInt`, 0 where absent
+    // the facade's MSM has no file name for a title to fall back to
     title: msm.title ?? '',
-    ppq: (parsedInteger(msm.pulsesPerQuarter) ?? 0) as Ticks,
+    ppq: resolutionOf(msm) as Ticks,
     parts: msm.parts.map(readPart),
   };
 }

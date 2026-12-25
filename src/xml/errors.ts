@@ -7,9 +7,8 @@
  * `src/api/errors.ts` re-exports these two rather than redeclaring them: a second
  * `MeicoError` would give the facade a root that `instanceof` cannot see from the interior.
  *
- * Nothing on the parity-frozen conversion path throws any of these: the interior keeps
- * Java's logs-and-returns-null behaviour (RULE E1). The two that are thrown are confined to
- * input Java itself refuses — see PARITY.md, "Fixed bugs".
+ * Nothing on the conversion path throws any of these for a document it can go on with: the
+ * interior skips what it cannot use and reports it (RULE E1).
  */
 
 /** Base class for every error this library raises deliberately. */
@@ -22,14 +21,6 @@ export class MeicoError extends Error {}
  * possible outcome rather than a broken invariant.
  */
 export class MissingNodeError extends MeicoError {}
-
-/**
- * The library's `NumberFormatException`: an attribute value that has to be numeric is not a
- * Java double literal. Thrown by {@link module:supplementary/parseJavaDouble} on the def
- * parse path, where the surrounding `create*` factory catches it, logs it and returns null —
- * so the malformed def is skipped exactly as it is in Java (PARITY.md, "Fixed bugs", P1).
- */
-export class NumberFormatError extends MeicoError {}
 
 /**
  * A numeric argument lies outside the range its callee can serve — the library's analogue of

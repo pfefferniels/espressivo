@@ -345,13 +345,10 @@ describe('emptyMpm', () => {
     expect(fault(emptyMpm(name, pulsesPerQuarter, id))).toMatchObject(expected);
   });
 
-  it('refuses a resolution written in a spelling that does not read back', () => {
-    expect(fault(emptyMpm('p', 1e21))).toEqual({
-      kind: 'unreadableValue',
-      element: 'performance',
-      attribute: 'pulsesPerQuarter',
-      text: '1e+21',
-    });
+  it('writes a resolution of any size as a text that reads back', () => {
+    const mpm = okValue(emptyMpm('p', 1e21));
+    const { record } = okValue(readMpm(writeMpm(mpm)));
+    expect(record.performances.map((performance) => performance.pulsesPerQuarter)).toEqual([1e21]);
   });
 });
 

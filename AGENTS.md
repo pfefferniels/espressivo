@@ -1,8 +1,10 @@
 # Working in espressivo
 
-espressivo is a TypeScript port of Java meico (MEI, MSM and MPM to MIDI) that must stay
-equivalent to it, the same XML by value and the same MIDI bytes (`docs/equivalence.md`), plus an
-MPM expression transform and an MPM comparison of its own.
+espressivo is a TypeScript port of Java meico (MEI, MSM and MPM to MIDI), plus an MPM expression
+transform and an MPM comparison of its own. On valid input it must stay equivalent to meico: the
+same XML by value and the same MIDI bytes (`docs/equivalence.md`). On broken input it follows its
+own rule (RULE E1): never write NaN, never guess, skip the smallest piece possible, report it. How
+Java reads a number or where it throws is no goal by itself.
 `ARCHITECTURE.md` holds the gates, the layers and the design rules, cited as `RULE <ID>`;
 `PARITY.md` holds every divergence from meico; `docs/comments.md` holds the comment rules. The
 code rules below adapt [stlab/better-code-skills](https://github.com/stlab/better-code-skills).

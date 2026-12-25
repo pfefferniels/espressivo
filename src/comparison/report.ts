@@ -40,7 +40,7 @@ export interface ComparisonSiteRef {
   readonly scope: 'global' | 'part';
   readonly partIndex: number | null;
   readonly container: string;
-  /** Quarters on the common grid; null when the `@date` is absent or unparseable. */
+  /** Quarters on the common grid; null when the `@date` is absent or not finite. */
   readonly date: number | null;
   readonly index: number;
   readonly attribute: string;

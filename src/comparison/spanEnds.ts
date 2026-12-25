@@ -2,16 +2,9 @@
  * Where one instruction's span stops — as data, because it is not one rule.
  *
  * "Span ends resolve per map type":
- * five maps scan forward for the next element of their own local name, and a `<style>` switch
- * never terminates their spans. Two end on ANY next entry — `ImprecisionMap`, whose gaps are
- * real and carry no law at all, and `AsynchronyMap`, whose span end is
- * `this.elements[asynIndex + 1].key` with no local-name test. Rev 2 of DESIGN listed
- * `AsynchronyMap` on the same-name side; the renderer settles it the other way and the
- * contradiction is recorded here.
- *
- * The asynchrony case goes further still: the foreign entry does not merely end
- * the span, it opens a `⊥` one, because the map reads an offset off it, gets `NaN`, and every
- * note in that span vanishes from the MIDI export.
+ * six maps scan forward for the next element of their own local name, and a `<style>` switch
+ * never terminates their spans. `ImprecisionMap` ends one on ANY next entry, and its gaps are
+ * real and carry no law at all.
  *
  * The distinction is observable: under the same-local-name rule a `<style>` between two
  * `<tempo>` elements is invisible to the span, so the first tempo governs straight through it;
@@ -53,31 +46,14 @@ import {
 export type SpanEndRule = 'same-local-name' | 'any-entry' | 'event';
 
 const RULES: ReadonlyMap<string, SpanEndRule> = new Map<string, SpanEndRule>([
-  // the section order. FIVE, not the six the table lists — see the asynchrony entry.
+  // the section order.
   [TEMPO_MAP, 'same-local-name'],
   [RUBATO_MAP, 'same-local-name'],
   [DYNAMICS_MAP, 'same-local-name'],
   [METRICAL_ACCENTUATION_MAP, 'same-local-name'],
   [MOVEMENT_MAP, 'same-local-name'],
-
-  /**
-   * `asynchronyMap` is `any-entry`, against the table and with the asynchrony reading. The
-   * design contradicts
-   * itself: the design lists it among the six maps that scan for their own local name, the design says the
-   * map "takes the next dated child with no local-name test". The renderer settles it:
-   *
-   * ```ts
-   * // AsynchronyMap.renderAsynchronyToMap
-   * const asynEndDate = asynIndex < this.elements.length - 1
-   *   ? this.elements[asynIndex + 1].key   // the next ENTRY, whatever it is:
-   * Number.MAX_VALUE;
-   * ```
-   *
-   * No name test — and `GenericMap.indexElements` indexes every dated child including
-   * `<style>`, dropping only a `<style>` that carries no `@name.ref`. Contrast
-   * `GenericMap.nextDateOfType`, which `TempoMap` calls to test `getLocalName() === 'tempo'`.
-   */
-  [ASYNCHRONY_MAP, 'any-entry'],
+  // `readAsynchronySpans` reads nothing but `<asynchrony>`.
+  [ASYNCHRONY_MAP, 'same-local-name'],
 
   // The exception, in all five spellings the model admits. The bare `imprecisionMap` is
   // included because `Dated` parses and indexes it (`parseTypedMap`) even though it

@@ -12,7 +12,7 @@ import {
   type Dynamics,
 } from '../../../src/mpm/data/dynamics.js';
 import { readDynamicsInstructions, renderDynamics } from '../../../src/mpm/render/dynamics.js';
-import { parsedNumber } from '../../../src/fields/read.js';
+import { readable } from '../../../src/fields/read.js';
 import { collectInto, type Report } from '../../../src/prelude/index.js';
 import { mapReadingOf } from '../../support/documents.js';
 import { at } from '../../support/at.js';
@@ -708,8 +708,8 @@ describe('the channel volume reset at an ordinary instruction', () => {
     const { channelVolumeMap } = renderDynamics([], instructionsOf(dynamics), report);
     if (channelVolumeMap === null) throw new Error('no channelVolumeMap');
     return channelVolumeMap.entries.map((entry) => ({
-      date: parsedNumber(entry.date),
-      value: parsedNumber(entry.value),
+      date: readable(entry.date),
+      value: readable(entry.value),
       mandatory: entry.mandatory === 'true',
     }));
   }

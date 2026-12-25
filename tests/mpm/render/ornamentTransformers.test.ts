@@ -5,7 +5,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { NoteOffShift } from '../../../src/mpm/read/frame.js';
-import { ScoreEntry, readNumber } from '../../../src/mpm/render/ornamentScore.js';
+import { ScoreEntry } from '../../../src/mpm/render/ornamentScore.js';
+import { readable } from '../../../src/fields/read.js';
 import {
   applyGradient,
   spreadChords,
@@ -21,7 +22,7 @@ function note(attributes: Record<string, string> = {}): ScoreEntry {
 
 /** The marker `field` of every entry of `entries`, null where one has none. */
 function markers(entries: readonly ScoreEntry[], field: MarkerField): (number | null)[] {
-  return entries.map((n) => readNumber(n.entry[field]));
+  return entries.map((n) => readable(n.entry[field]));
 }
 
 /** Three single-note chords. */
@@ -112,6 +113,12 @@ describe('spreadChords', () => {
     spreadChords([[only]], spread({ start: 10, length: 40 }));
     spreadChords([], spread({ start: 10, length: 40 }));
     expect(markers([only], 'ornamentDateOffset')).toEqual([50]);
+  });
+
+  it('gives the first of several chords no offset at an intensity below 0, which has none', () => {
+    const notes = three();
+    spreadChords(singles(notes), spread({ length: 100, intensity: -1 }));
+    expect(notes.map((n) => n.entry.ornamentDateOffset)).toEqual([null, 200, 100]);
   });
 
   it('gives every note of a chord the same offset', () => {

@@ -15,8 +15,7 @@ import {
 } from '../../prelude/index.js';
 import type { Normalized } from '../../units.js';
 import type { MapRecord, MovementRecord } from '../record/document.js';
-import { lenientValue, parsedNumber } from '../../fields/read.js';
-import { MOVEMENT_TABLE } from '../record/tables.js';
+import { readable } from '../../fields/read.js';
 import { orderedEntriesOf } from '../record/view.js';
 import { movementSegment, resolveMovement, type Movement } from '../data/movement.js';
 import type { MsmEntryRecord, MsmMapRecord } from '../../msm/record/document.js';
@@ -48,7 +47,7 @@ function inheritedPositionsOf(
   movements: readonly (MovementRecord | null)[],
 ): readonly (number | null)[] {
   return scanl<MovementRecord | null, number | null>(movements, 0, (inherited, movement) =>
-    movement === null ? inherited : parsedNumber(movement.transitionTo),
+    movement === null ? inherited : readable(movement.transitionTo),
   );
 }
 
@@ -65,7 +64,7 @@ export function readMovementInstructions(map: MapRecord): MovementInstructions {
       if (instruction.kind !== 'movement') return NO_MOVEMENT;
       return reporting((report) => {
         const position =
-          parsedNumber(instruction.position) ?? optionAt(inherited, index, 'inherited position');
+          readable(instruction.position) ?? optionAt(inherited, index, 'inherited position');
         if (position === null) {
           report(
             `Cannot read movement at index ${String(index)}: it has no position attribute and the preceding movement has no transition.to to inherit one from. Skipping it.`,
@@ -76,12 +75,9 @@ export function readMovementInstructions(map: MapRecord): MovementInstructions {
           startDate: date,
           endDate: elementAt(ends, index, 'movement span end'),
           position: position as Normalized,
-          transitionTo: lenientValue(
-            MOVEMENT_TABLE.attributes.transitionTo.codec,
-            instruction.transitionTo,
-          ),
-          curvature: parsedNumber(instruction.curvature),
-          protraction: parsedNumber(instruction.protraction),
+          transitionTo: readable(instruction.transitionTo),
+          curvature: readable(instruction.curvature),
+          protraction: readable(instruction.protraction),
           controller: instruction.controller,
         });
       });

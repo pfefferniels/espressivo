@@ -289,11 +289,8 @@ function applyHandover(value: number | null, random: RandomNumberProvider, seede
 /**
  * The sampling grid this distribution's draws are indexed on.
  *
- * A declared `milliseconds.timingBasis` is used verbatim, including a zero or negative one —
- * the `<= 0` fallback below guards only the *derived* value, and a declared 0 makes the index
- * infinite and the render throw, which is the ⊥ route `src/comparison/imprecisionLaws.ts`
- * documents. That asymmetry is why the declared case returns early rather than joining one
- * combined test at the end.
+ * A declared `milliseconds.timingBasis` is used verbatim, a negative one included, which indexes
+ * every draw below 0 and so repeats the first. A declared 0 has no grid and counts as undeclared.
  *
  * Where nothing is declared, the basis is derived from the family's own spread, and only in
  * the timing domain, where a spread measured in milliseconds means something. Every other
@@ -308,7 +305,8 @@ function applyHandover(value: number | null, random: RandomNumberProvider, seede
  * already `0 - x`, `x - 0` and `0 - 0`.
  */
 export function resolveTimingBasis(distribution: Distribution, isTimingDomain: boolean): number {
-  if (distribution.millisecondsTimingBasis !== null) return distribution.millisecondsTimingBasis;
+  const declared = distribution.millisecondsTimingBasis;
+  if (declared !== null && declared !== 0) return declared;
 
   const derived = isTimingDomain
     ? matchKind<Distribution, number | null>(distribution, {
@@ -322,8 +320,6 @@ export function resolveTimingBasis(distribution: Distribution, isTimingDomain: b
       })
     : null;
 
-  // `NaN <= 0` is false, so a malformed limit derives a NaN basis and keeps it, which the
-  // index guard in `RandomNumberProvider` catches.
   return derived === null || derived <= 0.0 ? 100.0 : derived;
 }
 

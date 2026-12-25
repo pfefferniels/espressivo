@@ -1,17 +1,10 @@
 /**
  * Reading a record node's attribute by its XML name (`attributeField`, `attributeText`), and the
- * lenient readings of a field (`src/mpm/record/read.ts`), against their contracts.
+ * readings of a field (`src/fields/read.ts`), against their contracts.
  */
 import { describe, expect, it } from 'vitest';
 import type { InstructionRecord } from '../../../src/mpm/record/document.js';
-import {
-  javaDouble,
-  javaInteger,
-  levelText,
-  numberText,
-  parsedInteger,
-  parsedNumber,
-} from '../../../src/fields/read.js';
+import { levelText, numberText, readable } from '../../../src/fields/read.js';
 import { SCHEMA_OF_KIND, attributeField, attributeText } from '../../../src/mpm/record/schema.js';
 import { elementAt } from '../../../src/prelude/index.js';
 import { mpmReadOf } from '../../support/documents.js';
@@ -94,38 +87,13 @@ describe('attributeText', () => {
   });
 });
 
-describe('the lenient field readings', () => {
-  it('read a value as itself and a malformed text as the raw readers do', () => {
-    expect(parsedNumber(0.25)).toBe(0.25);
-    expect(parsedNumber({ malformed: '12abc' })).toBe(12);
-    expect(parsedNumber({ malformed: 'abc' })).toBeNaN();
-    expect(parsedNumber(null)).toBeNull();
-  });
-
-  it('read an integer field as parseInt reads its text', () => {
-    expect(parsedInteger(7)).toBe(7);
-    expect(parsedInteger({ malformed: '1e3' })).toBe(1);
-    expect(parsedInteger({ malformed: '0x10' })).toBe(16);
-    expect(parsedInteger({ malformed: '.5' })).toBeNaN();
-    expect(parsedInteger(null)).toBeNull();
-  });
-
-  it('read a malformed text as Java does, and null where Java throws', () => {
-    expect(javaDouble(-0)).toBe(-0);
-    expect(javaDouble({ malformed: ' 7 ' })).toBe(7);
-    expect(javaDouble({ malformed: '12abc' })).toBeNull();
-    expect(javaDouble(null)).toBeNull();
-  });
-
-  it('read an integer field as Java does, and null where Java throws', () => {
-    expect(javaInteger(8)).toBe(8);
-    expect(javaInteger(-2147483648)).toBe(-2147483648);
-    expect(javaInteger(2147483647)).toBe(2147483647);
-    expect(javaInteger(2147483648)).toBeNull();
-    expect(javaInteger(NaN)).toBeNull();
-    expect(javaInteger({ malformed: '8.0' })).toBeNull();
-    expect(javaInteger({ malformed: ' 8' })).toBeNull();
-    expect(javaInteger(null)).toBeNull();
+describe('the field readings', () => {
+  it('read a value as itself, and a malformed text as an absent attribute', () => {
+    expect(readable(0.25)).toBe(0.25);
+    expect(Object.is(readable(-0), -0)).toBe(true);
+    expect(readable('')).toBe('');
+    expect(readable({ malformed: '12abc' })).toBeNull();
+    expect(readable(null)).toBeNull();
   });
 
   it('spell a numeric field as its text', () => {

@@ -5,31 +5,38 @@
  *
  * Port of meico.msm.Msm's `convertPPQ`, `getMinimalPPQ` and `getEndDate`, over the record.
  */
-import { numberOrNaN, parsedInteger, parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import { foldl } from '../../prelude/index.js';
 import type { MsmDatedRecord, MsmEntryRecord, MsmRecord } from './document.js';
-import { MissingNodeError } from '../../xml/errors.js';
 import { ENTRY_TIME_FIELDS } from './tables.js';
+
+/** The resolution of an MSM that states none: meico's own for the MSM it makes. */
+const DEFAULT_PULSES_PER_QUARTER = 720;
+
+/**
+ * The resolution `msm`'s ticks count in: its `@pulsesPerQuarter`, or
+ * {@link DEFAULT_PULSES_PER_QUARTER} where that is absent or not above 0. O(1).
+ */
+export function resolutionOf(msm: MsmRecord): number {
+  const declared = readable(msm.pulsesPerQuarter);
+  return declared !== null && declared > 0 ? declared : DEFAULT_PULSES_PER_QUARTER;
+}
 
 /**
  * `msm` at `ppq` pulses per quarter: `@pulsesPerQuarter` set to `ppq`, and every time field of
- * every entry ({@link ENTRY_TIME_FIELDS}) the entry carries multiplied by `ppq` over the old
- * resolution, both as `parseFloat` and `parseInt` read them (a malformed text is NaN). `msm`
- * itself where its resolution is `ppq` already, or where it has none and `ppq` is 0, as meico's
- * `getPPQ` reads an absent resolution as 0.
+ * every entry ({@link ENTRY_TIME_FIELDS}) the entry states multiplied by `ppq` over the old
+ * resolution ({@link resolutionOf}). `msm` itself where it states `ppq` already.
  *
- * Precondition: `ppq` is an integer. Postcondition: a new record, `msm` as it was. O(entries).
- * @throws {MissingNodeError} `msm` has no resolution and `ppq` is not 0: meico's `setPPQ` finds
- *   no attribute to set
+ * Precondition: `ppq` is an integer above 0. Postcondition: a new record, `msm` as it was.
+ * O(entries).
  */
 export function convertPulsesPerQuarter(msm: MsmRecord, ppq: number): MsmRecord {
-  const old = parsedInteger(msm.pulsesPerQuarter);
-  if (old === ppq || (old === null && ppq === 0)) return msm;
-  if (old === null) throw new MissingNodeError(`no attribute 'pulsesPerQuarter' found`);
+  if (msm.pulsesPerQuarter === ppq) return msm;
+  const old = resolutionOf(msm);
   const entry = (e: MsmEntryRecord): MsmEntryRecord => {
     const scaled: Record<string, number> = {};
     for (const key of ENTRY_TIME_FIELDS) {
-      const value = parsedNumber(e[key]);
+      const value = readable(e[key]);
       if (value !== null) scaled[key] = (value * ppq) / old;
     }
     return { ...e, ...scaled, children: e.children.map(entry) };
@@ -80,12 +87,12 @@ function subdividing(from: number, value: number, ppq: number): number {
 // [knowledge] Java divides `ppq / subdivs` as integers (`Msm.java:262` and `:270`), hence the
 // truncation; a float division agrees only while the count divides the resolution.
 export function minimalPulsesPerQuarter(msm: MsmRecord): number {
-  const ppq = parsedInteger(msm.pulsesPerQuarter);
+  const ppq = readable(msm.pulsesPerQuarter);
   if (ppq === null) return 1;
   return foldl(scoreNotes(msm), 1, (subdivisions, note) =>
     subdividing(
-      subdividing(subdivisions, Math.round(numberOrNaN(note.duration)), ppq),
-      Math.round(numberOrNaN(note.date)),
+      subdividing(subdivisions, Math.round(readable(note.duration) ?? NaN), ppq),
+      Math.round(readable(note.date) ?? NaN),
       ppq,
     ),
   );
@@ -98,7 +105,7 @@ export function minimalPulsesPerQuarter(msm: MsmRecord): number {
  */
 export function endDate(msm: MsmRecord): number {
   return foldl(scoreNotes(msm), 0.0, (latest, note) => {
-    const end = numberOrNaN(note.date) + numberOrNaN(note.duration);
+    const end = (readable(note.date) ?? NaN) + (readable(note.duration) ?? NaN);
     return end > latest ? end : latest;
   });
 }

@@ -57,6 +57,11 @@ const ORNAMENT_STYLES =
   '</ornamentDef></styleDef>' +
   '</ornamentationStyles>';
 
+/** A distribution with no distribution function, its lower limit above its upper: `⊥`. */
+const INVERTED_TRIANGULAR =
+  '<distribution.triangular date="0.0" limit.lower="30" limit.upper="-30" mode="0" ' +
+  'clip.lower="-30" clip.upper="30"/>';
+
 export interface AdversarialMember {
   readonly name: string;
   /** Which hazard this member introduces, one line, for a readable failure message. */
@@ -92,18 +97,18 @@ export const ADVERSARIAL_FAMILY: readonly AdversarialMember[] = [
     ),
   },
   {
-    name: 'bottom-span',
-    hazard: 'a ⊥ asynchrony span from a missing @milliseconds.offset — priced at δ_row',
+    name: 'missing-offset',
+    hazard: 'an <asynchrony> without @milliseconds.offset, which the renderer skips',
     mpm: document(
       '<tempoMap><tempo date="0.0" bpm="72" beatLength="0.25"/>' +
         '<tempo date="2880.0" bpm="72" beatLength="0.25"/></tempoMap>' +
         '<asynchronyMap><asynchrony date="0.0"/>' +
-        '<asynchrony date="2880.0" milliseconds.offset="5.0"/></asynchronyMap>',
+        '<asynchrony date="1440.0" milliseconds.offset="5.0"/></asynchronyMap>',
     ),
   },
   {
-    name: 'bottom-from-foreign-entry',
-    hazard: 'a ⊥ asynchrony span opened by a <style> — a different route in',
+    name: 'foreign-entry',
+    hazard: 'a <style> between two <asynchrony>, over which the first one’s offset stays in force',
     mpm: document(
       '<tempoMap><tempo date="0.0" bpm="72" beatLength="0.25"/>' +
         '<tempo date="2880.0" bpm="72" beatLength="0.25"/></tempoMap>' +
@@ -160,13 +165,12 @@ export const ADVERSARIAL_FAMILY: readonly AdversarialMember[] = [
     ),
   },
   {
-    name: 'accentuation-bottom',
-    hazard:
-      'a ⊥ accentuation span from an unresolvable pattern name, where the render THROWS ' +
-      'rather than fabricating a level, so this is the ⊥ route no other member carries',
+    name: 'accentuation-undefined',
+    hazard: 'a pattern name no def has after one that has, which the renderer skips',
     mpm: document(
       '<metricalAccentuationMap><style date="0.0" name.ref="M"/>' +
-        '<accentuationPattern date="0.0" name.ref="nosuch" scale="1.0"/>' +
+        '<accentuationPattern date="0.0" name.ref="p" scale="1.0" loop="true"/>' +
+        '<accentuationPattern date="1440.0" name.ref="nosuch" scale="1.0"/>' +
         '</metricalAccentuationMap>',
       ACCENTUATION_STYLES,
     ),
@@ -220,11 +224,10 @@ export const ADVERSARIAL_FAMILY: readonly AdversarialMember[] = [
   {
     name: 'imprecision-bottom',
     hazard:
-      'an EMPTY <distribution.list>: getValue reads series[i % 0] = series[NaN] = undefined ' +
-      'and every note in the span vanishes from the MIDI export, so the span is ⊥ — the ' +
-      'member that makes the capped density load-bearing',
+      'a triangular distribution with its limits inverted, which has no quantile, so the span is ' +
+      '⊥ — the member that makes the capped density load-bearing',
     mpm: document(
-      '<imprecisionMap.timing><distribution.list date="0.0" milliseconds.timingBasis="300"/></imprecisionMap.timing>',
+      '<imprecisionMap.timing><distribution.triangular date="0.0" limit.lower="30" limit.upper="-30" mode="0" milliseconds.timingBasis="300"/></imprecisionMap.timing>',
     ),
   },
   {
@@ -268,21 +271,18 @@ export const ADVERSARIAL_FAMILY: readonly AdversarialMember[] = [
   },
   {
     name: 'rubato-plain',
-    hazard: 'an ordinary rubato warp — the dimension had no non-⊥ member at all',
+    hazard: 'an ordinary rubato warp',
     mpm: document(
       '<rubatoMap><rubato date="0.0" frameLength="720.0" intensity="1.6" lateStart="0.1" ' +
         'earlyEnd="0.9" loop="true"/><rubato date="2880.0" frameLength="720.0"/></rubatoMap>',
     ),
   },
   {
-    name: 'rubato-bottom',
-    hazard:
-      'an unusable @intensity with @loop on: the warp is NaN over the WHOLE span, every note ' +
-      'it touches gets date.perf="NaN" and vanishes from the MIDI export, so the span ' +
-      'is ⊥. Rubato gained its first four ⊥ routes in W3b and the capped integrator with ' +
-      'them, and no family member reached any of them',
+    name: 'rubato-broken-intensity',
+    hazard: 'an @intensity that is no number, which reads as absent beside a usable @lateStart',
     mpm: document(
-      '<rubatoMap><rubato date="0.0" frameLength="720.0" intensity="not-a-number" loop="true"/>' +
+      '<rubatoMap><rubato date="0.0" frameLength="720.0" intensity="not-a-number" lateStart="0.2" ' +
+        'loop="true"/>' +
         '<rubato date="2880.0" frameLength="720.0"/></rubatoMap>',
     ),
   },
@@ -381,11 +381,11 @@ export const ADVERSARIAL_FAMILY: readonly AdversarialMember[] = [
   {
     name: 'imprecision-other-domains-bottom',
     hazard:
-      'an EMPTY <distribution.list> in each of those two maps — the ⊥ route in the two ' +
-      'domains the family did not reach, so the cap is load-bearing there too',
+      'a triangular law with its limits the wrong way round in each of those two maps — the ⊥ ' +
+      'route in the two domains, so the cap is load-bearing there too',
     mpm: document(
-      '<imprecisionMap.dynamics><distribution.list date="0.0"/></imprecisionMap.dynamics>' +
-        '<imprecisionMap.toneduration><distribution.list date="0.0"/></imprecisionMap.toneduration>',
+      `<imprecisionMap.dynamics>${INVERTED_TRIANGULAR}</imprecisionMap.dynamics>` +
+        `<imprecisionMap.toneduration>${INVERTED_TRIANGULAR}</imprecisionMap.toneduration>`,
     ),
   },
   // These two are a pair: a difference living entirely in the header, where the two maps are

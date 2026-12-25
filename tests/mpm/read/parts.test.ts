@@ -46,9 +46,10 @@ function part(attributes: string): Element {
 /** A part's attributes, and the identity the renderer reads from them. */
 const IDENTITY_CASES = [
   ['number="3" name="a"', 3, 'a'],
-  ['number="1.5"', 1, ''],
-  ['number="1e2"', 1, ''],
-  ['number="0x10"', 16, ''],
+  ['number="1.0"', 1, ''],
+  ['number="1.5"', NaN, ''],
+  ['number="1e2"', 100, ''],
+  ['number="0x10"', NaN, ''],
   ['number=" 7"', 7, ''],
   ['number="-2"', -2, ''],
   ['number="abc"', NaN, ''],
@@ -69,12 +70,17 @@ describe('msmPartIdentity — the same reading of an MSM part record', () => {
   });
 });
 
-describe('isRenderablePart — meico’s refusal rule for a <part>', () => {
-  // A part needs @number, @midi.channel and @midi.port, each present and non-empty; what the
-  // number says is the identity's business, not the refusal's.
+describe('isRenderablePart', () => {
+  // meico's `Part` refuses a part without one of the three.
   it.each([
     ['number="1" midi.channel="0" midi.port="0"', true],
-    ['number="abc" midi.channel="0" midi.port="0"', true],
+    ['number="+1" midi.channel="0" midi.port="0"', true],
+    ['number="abc" midi.channel="0" midi.port="0"', false],
+    ['number="1.5" midi.channel="0" midi.port="0"', false],
+    ['number="1.0" midi.channel="0" midi.port="0"', true],
+    ['number=" 1" midi.channel="0" midi.port="0"', true],
+    ['number="1" midi.channel="0.0" midi.port="0"', true],
+    ['number="1" midi.channel="0" midi.port="x"', false],
     ['midi.channel="0" midi.port="0"', false],
     ['number="" midi.channel="0" midi.port="0"', false],
     ['number="1" midi.port="0"', false],

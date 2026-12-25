@@ -146,7 +146,7 @@ describe('parseTemporalValueStrict', () => {
     expect(parseTemporalValueStrict('0.5%')).toEqual({ value: 0.5, domain: 'relative' });
   });
 
-  it('parses the decimal exactly as Double.parseDouble would', () => {
+  it('parses the decimal to the nearest double', () => {
     // 0.1 and 20.5 are the nearest doubles to their decimal text; 0.1 is not exact in
     // binary, so pinning it proves the parse is the IEEE round-to-nearest one and not a
     // digit-by-digit accumulation.
@@ -157,9 +157,7 @@ describe('parseTemporalValueStrict', () => {
 
   it('overflows to Infinity on a schema-valid number too large for a double', () => {
     // The grammar bounds the spelling, not the magnitude: 309 digits satisfy the
-    // schematron. Java's Double.parseDouble returns Infinity for the same text
-    // (7ff0000000000000), so this is parity-correct and deliberately unguarded — the
-    // caller owns the finiteness check.
+    // schematron. The caller owns the finiteness check.
     const huge = '9'.repeat(309);
     expect(parseTemporalValueStrict(`${huge}ticks`)).toEqual({ value: Infinity, domain: 'ticks' });
     expect(parseTemporalValueStrict(`-${huge}ms`)).toEqual({

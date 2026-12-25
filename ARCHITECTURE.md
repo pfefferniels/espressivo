@@ -285,16 +285,20 @@ design.
 
 ### 3.6 Errors
 
-RULE E1 (output parity binds, mechanism does not). The interior reproduces meico's output,
-including which malformed elements it skips, except where `PARITY.md` records a divergence. How it
-skips may change: a read that Java logs and abandons may return a `Result` instead, provided the
-same elements are skipped and the output stays equivalent (`docs/equivalence.md`).
+RULE E1 (meico on valid input, one rule on broken input). On valid input the interior reproduces
+meico's output, except where `PARITY.md` records a divergence. How it does so may differ, provided
+the output stays equivalent (`docs/equivalence.md`). An attribute whose text is not of its kind,
+such as a date of `12abc`, is broken input, on which meico drops a whole map or aborts. Here it
+reads as absent (`readable`), a default takes its place where there is one, and only the instruction
+or entry that cannot do without it is skipped (`lackedBy`). It is reported (RULE E5) and never
+reaches the output as NaN. A missing attribute is valid input: meico's own MEI import writes a
+`<tempo>` without `@beatLength`.
 
 RULE E2 (facade errors). The facade turns every interior failure into a thrown subclass of
 `MeicoError` and never returns `null`. The classes are `ParseError`, `EmptyDocumentError`,
 `PerformanceNotFoundError`, `InvalidOptionError`, `SelectionNotFoundError`, `EngineInvariantError`
-and `ComparisonEngineError` in `src/api/errors.ts`; `MeicoError`, `MissingNodeError`,
-`NumberFormatError` and `OutOfRangeError` in `src/xml/errors.ts`; and the performance-selection and
+and `ComparisonEngineError` in `src/api/errors.ts`; `MeicoError`, `MissingNodeError` and
+`OutOfRangeError` in `src/xml/errors.ts`; and the performance-selection and
 corpus errors in `src/comparison/errors.ts`.
 
 RULE E3 (unperformed MSM). `extractPerformanceData`, and `renderExpressiveMidi` without an `mpm`,

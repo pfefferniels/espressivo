@@ -27,53 +27,31 @@
  * the curve has a removable jump at a single point. A single point has measure zero and cannot
  * change an integral; GL-10's nodes are strictly interior and never land on it.
  *
- * ## Capped, for the same reason the is
- *
- * An unresolvable `accentuationPatternDef` makes the whole performance render throw, so
- * this dimension reaches `⊥` — and once `⊥` is reachable at `δ_row`, the value-value case must
- * be capped at `2·δ_row` or a `⊥` document as middle term breaks the triangle inequality. See
- * `integrateCappedAbsolute`'s note.
+ * The density is capped at `2·δ_row`, the most any two values of the row are priced apart.
  */
-import { comparisonRowFor, localDistance } from './registry.js';
-import { cappedCell, constantCell, integrateDifference, type CurveDistance } from './piecewise.js';
+import { comparisonRowFor } from './registry.js';
+import { cappedCell, integrateDifference, type CurveDistance } from './piecewise.js';
 import {
   accentuationContributionAt,
-  accentuationSegmentAt,
   rendererDefaultBeatGrid,
   type AccentuationCurve,
   type BeatGrid,
 } from './accentuationCurve.js';
-import { isBottom } from './values.js';
 import { gridTicks, type ComparisonWindow } from './window.js';
 import { IDENTITY_CANONICAL_PAIR, canonicalValue, type CanonicalPair } from './decomposition.js';
 
 /**
- * The accentuation curve as a `SampledCurve` for the decomposition, or null where the
- * window carries a `⊥` span — see `pedalSampler`, whose note applies verbatim.
+ * The accentuation curve as a `SampledCurve` for the decomposition.
  *
- * `T` is the identity here too (the space is gain-ordered), so the decomposition's `level` and
+ * `T` is the identity here (the space is gain-ordered), so the decomposition's `level` and
  * `gain` come out in MIDI velocity units.
  */
 export function accentuationSampler(
   curve: AccentuationCurve,
-  window: ComparisonWindow,
   ticksPerQuarter: number,
   grid: BeatGrid = rendererDefaultBeatGrid(),
-): ((ticks: number) => number) | null {
-  const startTicks = window.startQuarters * ticksPerQuarter;
-  const endTicks = window.endQuarters * ticksPerQuarter;
-  const bottomInWindow = curve.segments.some(
-    (segment) =>
-      segment.pattern.kind === 'bottom' &&
-      segment.startTicks < endTicks &&
-      segment.endTicks > startTicks,
-  );
-  if (bottomInWindow) return null;
-  return (ticks: number) => {
-    const value = accentuationContributionAt(curve, ticks, ticksPerQuarter, grid);
-    if (isBottom(value)) throw new Error(`⊥ accentuation contribution at ${String(ticks)}`);
-    return value.value;
-  };
+): (ticks: number) => number {
+  return (ticks) => accentuationContributionAt(curve, ticks, ticksPerQuarter, grid);
 }
 
 /** `d_accentuation` in JND·quarters, cell by cell, capped at `2·δ_row`. */
@@ -108,9 +86,8 @@ function accentuationBreakpointsTicks(
     if (segment.startTicks >= endTicks || segment.endTicks <= startTicks) continue;
     points.add(segment.startTicks);
     if (Number.isFinite(segment.endTicks)) points.add(segment.endTicks);
-    if (segment.pattern.kind === 'bottom') continue;
 
-    const pattern = segment.pattern.value;
+    const { pattern } = segment;
     const patternLengthTicks = (pattern.length * 4 * ticksPerQuarter) / grid.denominator;
     const cycle = segment.stickToMeasures ? ticksPerBeat * grid.numerator : patternLengthTicks;
 
@@ -169,9 +146,7 @@ export function accentuationGridTicks(
 /**
  * `d_accentuation` over the window, cell by cell.
  *
- * A cell where either side's pattern reads `⊥` is priced by {@link localDistance} times the
- * cell length: the `⊥` is a property of the whole segment, and the grid carries every segment
- * boundary, so it cannot begin inside a cell.
+ * `difference` is affine within a cell, so it changes sign at most once there: no split point.
  */
 export function accentuationDistance(
   a: AccentuationCurve,
@@ -190,30 +165,9 @@ export function accentuationDistance(
     accentuationContributionAt(curve, ticks, ticksPerQuarter, grid);
 
   const distance = integrateDifference(gridTicks, window, ticksPerQuarter, (cellStart, cellEnd) => {
-    // The cell's ⊥-ness is decided at its left edge, as every dimension decides a
-    // piecewise-constant property: right continuity plus a grid that carries every
-    // segment boundary.
-    const bottomA = accentuationSegmentAt(a, cellStart)?.pattern.kind === 'bottom';
-    const bottomB = accentuationSegmentAt(b, cellStart)?.pattern.kind === 'bottom';
-
-    // A `⊥` cell is priced at `δ_row` for its whole length, so its density is that constant.
-    if (bottomA || bottomB)
-      return constantCell(
-        localDistance(row, contribution(a, cellStart), contribution(b, cellStart)),
-        cellStart,
-        cellEnd,
-        ticksPerQuarter,
-      );
-
-    const difference = (ticks: number) => {
-      const x = contribution(a, ticks);
-      const y = contribution(b, ticks);
-      // Unreachable while the grid carries every segment boundary; priced at the cap if it
-      // ever is, which is what an incomparable pair costs anyway.
-      if (isBottom(x) || isBottom(y)) return cap * jnd;
-      return canonicalValue(canonical.a, x.value) - canonicalValue(canonical.b, y.value);
-    };
-    // Affine within a cell, so `difference` changes sign at most once there: no split point.
+    const difference = (ticks: number) =>
+      canonicalValue(canonical.a, contribution(a, ticks)) -
+      canonicalValue(canonical.b, contribution(b, ticks));
     return cappedCell(difference, jnd, cap, cellStart, cellEnd, ticksPerQuarter, []);
   });
 

@@ -300,55 +300,20 @@ describe('scopes, matching and map resolution', () => {
     expect(pair.comparability.instructionCountA).toBe(0);
   });
 
-  it('compares a RENDERABLE part with an unusable @number against neutral, never against its twin', () => {
-    /**
-     * A blind spot closed by a negative control on `matchScopes`, which splits renderable parts
-     * into numbered and unnumbered, pairs the numbered ones by number, and pushes each
-     * unnumbered one against neutral — A-side block first, then B-side, which is what makes the
-     * result symmetric under a swap. Keying the unnumbered ones at `-1` instead, which pairs
-     * the two documents' unnumbered parts with each other, left the whole suite green: no test
-     * in the tree reached that code with an unnumbered part.
-     *
-     * The case is reachable, and only just. `Part.parseData` throws only when `@number` /
-     * `@midi.channel` / `@midi.port` are absent or empty, never on their value, while the
-     * scope's `number` is `parseInt`, which answers NaN here and is reported as null. So
-     * `number="abc"` is a part the renderer really does construct (with `this.number = NaN`,
-     * matching no MSM part) and that this module has to place against neutral.
-     */
-    const unnumbered =
+  it('leaves out a part whose @number is no integer, which the renderer refuses', () => {
+    const text =
       '<mpm xmlns="http://www.cemfi.de/mpm/ns/1.0"><performance name="p" pulsesPerQuarter="720">' +
       '<global><header/><dated/></global>' +
-      '<part name="V" number="abc" midi.channel="0" midi.port="0"><header/><dated>' +
+      '<part name="V" number="1.5" midi.channel="0" midi.port="0"><header/><dated>' +
       '<tempoMap><tempo date="0.0" bpm="200" beatLength="0.25"/></tempoMap>' +
       '</dated></part></performance></mpm>';
-
-    // Destructured and checked rather than indexed: `tests/` runs with
-    // `noUncheckedIndexedAccess`, under which `[0]` is an error.
-    const [performance] = performancesOf(mpmReadOf(unnumbered).record);
-    if (performance === undefined) throw new Error('no performance');
-
-    const scopes = readScopes(performance);
+    const scopes = readScopes(solePerformance(text));
     const part = scopes.find((scope) => scope.scope === 'part');
-    // Renderable — the renderer builds this part — but with no usable number.
     expect({ renderable: part?.renderable, number: part?.number }).toEqual({
-      renderable: true,
+      renderable: false,
       number: null,
     });
-
-    const parts = matchScopes(scopes, scopes).filter((pairing) => pairing.scope === 'part');
-    // Two pairings, each against neutral — not one pairing of the part with itself.
-    expect(
-      parts.map((pairing) => ({
-        matched: pairing.matched,
-        numberA: pairing.numberA,
-        numberB: pairing.numberB,
-        hasA: pairing.a !== null,
-        hasB: pairing.b !== null,
-      })),
-    ).toEqual([
-      { matched: false, numberA: null, numberB: null, hasA: true, hasB: false },
-      { matched: false, numberA: null, numberB: null, hasA: false, hasB: true },
-    ]);
+    expect(matchScopes(scopes, scopes).map((pairing) => pairing.scope)).toEqual(['global']);
   });
 
   it('lets an EMPTY part-local map shadow a populated global one', () => {
@@ -450,17 +415,10 @@ describe('span-end rules', () => {
       'rubatoMap',
       'dynamicsMap',
       'metricalAccentuationMap',
+      'asynchronyMap',
       'movementMap',
     ])
       expect(spanEndRuleOf(name)).toBe('same-local-name');
-  });
-
-  it('gives asynchronyMap the ANY-ENTRY rule, against the table and with the renderer', () => {
-    // DESIGN contradicts itself; the renderer settles it. AsynchronyMap takes
-    // `this.elements[asynIndex + 1].key` with no name test, and GenericMap indexes every
-    // dated child including <style>, while TempoMap.getEndDate does test
-    // getLocalName() === 'tempo'.
-    expect(spanEndRuleOf('asynchronyMap')).toBe('any-entry');
   });
 
   it('gives every imprecision spelling the any-entry rule', () => {

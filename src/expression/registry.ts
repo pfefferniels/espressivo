@@ -193,7 +193,7 @@ const TEMPO_ROWS: readonly RegistryRow[] = [
     valueDomain: positive,
     p5r: 'holds',
     notes:
-      'classified def-lookup-first then parseFloat; transformed in ' +
+      'classified def-lookup-first then as a number; transformed in ' +
       'quarter-note-normalized space (bpm·beatLength·4). Under gesture scope this endpoint ' +
       'moves only as half of a transition pair, around the pair’s own geomean; on a constant ' +
       'instruction it is untouched.',
@@ -309,9 +309,9 @@ const DYNAMICS_ROWS: readonly RegistryRow[] = [
 // --- rubato -------------------------------------------------------------------------
 //
 // One row per attribute, two sites each. The design gives element and def rows separately
-// because their parse leniency differs (the def path throws and drops the whole def, the
-// element path uses a bare parseFloat), but the transform, the domain and the s-domain are the
-// same at both, and the gate catches both parse behaviours identically.
+// because a broken number costs differently at each (it refuses a whole def, and reads as absent
+// on an element), but the transform, the domain and the s-domain are the same at both, and the
+// gate refuses the number at either.
 
 const RUBATO_ROWS: readonly RegistryRow[] = [
   {
@@ -531,8 +531,8 @@ const ORNAMENT_ROWS: readonly RegistryRow[] = [
       'the spacing curve of the roll, an exponent rather than a width, which is why it ' +
       'is its own dimension. The epsilon floor is DROPPED: this space cannot produce a ' +
       'non-positive result from a positive input, so a floor could only edit an authored value. ' +
-      'UNCHANGED in v3, verified in the code: TemporalSpread parses @intensity with the same ' +
-      'parseFloat outside its v2/v3 branch, so it never carries a unit suffix.',
+      'UNCHANGED in v3: @intensity is a plain number in both generations, never one with a unit ' +
+      'suffix.',
   },
   {
     dimension: 'ornamentDynamics',
