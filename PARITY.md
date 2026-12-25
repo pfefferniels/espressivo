@@ -998,6 +998,22 @@ bytes is passed over, where meico reads the bytes there are and throws for none.
 `EventMaker.byteArrayToInt` is not a tempo reader and reads as meico's does, signed; its expected
 values in `tests/midi/EventMaker.test.ts` are the ones Java answers.
 
+### A name with a second colon is refused, not truncated
+
+|                           |                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Item                      | GH issue #7                                                                                            |
+| Java                      | XOM's `Attribute` and `Element` constructors: `IllegalNameException`                                   |
+| TypeScript                | `splitQualifiedName` in `src/xml/XomTypes.ts`, which both constructors read a name with                |
+| Guard tests               | `tests/xml/XomTypes.test.ts`, "the name …"                                                             |
+| Reachable from a fixture? | No. The parser refuses such a name in a document, so only a caller that builds a tree can construct it |
+
+A port bug fixed _toward_ Java. `new Attribute('a:b:c', …)` made an attribute `a:b`, and `':b'`
+one named `b`. XOM 1.3.8, run on `a:b:c`, `a::b`, `:b`, `a:` and `:`, refuses each for an
+attribute and an element; here each throws a `MeicoError` that quotes the name. XOM also refuses
+the empty name, a prefix without a namespace and a character no name may hold; those are not
+checked here.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Three are reachable on input a caller can
