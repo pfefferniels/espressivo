@@ -346,6 +346,18 @@ describe('Midi', () => {
       const tempoData = midi.getTempoData();
       expect(tempoData.length).toBe(0);
     });
+
+    // Below 7.15 BPM the top bit of the payload is set, and meico reads a negative tempo
+    // (PARITY.md §1).
+    it('reads a tempo slower than 7.15 BPM as the tempo written', () => {
+      const midi = Midi.empty(480);
+      midi
+        .getSequence()
+        .createTrack()
+        .add(EventMaker.createTempo(0, 5, 0.25));
+
+      expect(midi.getTempoData()).toEqual([{ tick: 0, bpm: 5, beatlength: 0.25 }]);
+    });
   });
 
   describe('getPPQ', () => {

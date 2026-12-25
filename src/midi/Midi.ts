@@ -54,7 +54,7 @@ import {
   channelMessage,
   metaMessage,
   messageStatus,
-  metaPayload,
+  microsecondsPerQuarterOf,
   sysexMessage,
   shortChannel,
   shortCommand,
@@ -65,7 +65,7 @@ import {
   type MidiMessageKind,
 } from './MidiTypes.js';
 import * as EventMaker from './EventMaker.js';
-import { matchKind, zipWith } from '../prelude/index.js';
+import { filterMap, matchKind, zipWith } from '../prelude/index.js';
 
 /**
  * The name {@link Midi.print} gives each message family. Java prints
@@ -486,28 +486,20 @@ export class Midi {
    *
    * Entries come out in track order, then event order within a track — not sorted by tick
    * across tracks. `beatlength` is always 0.25 because the MIDI set-tempo event is defined
-   * per quarter note; the beat unit is not recoverable from the file.
+   * per quarter note; the beat unit is not recoverable from the file. A set-tempo event with
+   * fewer than three bytes is passed over. O(events).
    *
    * @return array of {tick, bpm, beatlength} entries
    */
   getTempoData(): { tick: number; bpm: number; beatlength: number }[] {
-    const tempoData: { tick: number; bpm: number; beatlength: number }[] = [];
-
-    const tracks = this.sequence.getTracks();
-    for (const track of tracks) {
-      for (const event of track) {
-        const msg = event.getMessage();
-        if (msg.kind === 'meta') {
-          if (msg.type === EventMaker.META_Set_Tempo) {
-            const mpq = EventMaker.byteArrayToInt(metaPayload(msg));
-            const bpm = 60000000.0 / mpq;
-            tempoData.push({ tick: event.getTick(), bpm: bpm, beatlength: 0.25 });
-          }
-        }
-      }
-    }
-
-    return tempoData;
+    return this.sequence.getTracks().flatMap((track) =>
+      filterMap(track, (event) => {
+        const mpq = microsecondsPerQuarterOf(event.getMessage());
+        return mpq === null
+          ? null
+          : { tick: event.getTick(), bpm: 60000000.0 / mpq, beatlength: 0.25 };
+      }),
+    );
   }
 
   /**

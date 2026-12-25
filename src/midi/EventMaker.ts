@@ -27,6 +27,7 @@
 
 import { MidiEvent, channelMessage, metaMessage } from './MidiTypes.js';
 import { InstrumentsDictionary } from './InstrumentsDictionary.js';
+import { foldl, numberAt } from '../prelude/index.js';
 
 // use these constants for the event type
 export const NOTE_OFF = 128;
@@ -373,27 +374,16 @@ export function intToByteArray(value: number, isBigEndian: boolean): Uint8Array 
 }
 
 /**
- * a little helper to convert a byte array into an integer number
+ * The low 32 bits of `bytes` read as a big-endian two's-complement integer, as Java's
+ * `new BigInteger(bytes).intValue()` reads them: `[0xff]` is -1 and `[0x00, 0xff]` is 255.
  *
- * Most significant byte first, and via 32-bit `<<`, so more than four bytes
- * overflow silently. Its one caller is `Midi.getTempoData`, on a 3-byte
- * set-tempo payload.
- *
- * Parity note, latent, do not "fix": Java is `new BigInteger(bytes).intValue()`
- * (`EventMaker.java:354`), which reads the array as a signed two's-complement
- * big-endian integer; this reads it as unsigned. The two disagree exactly when the
- * leading byte has its top bit set — for a tempo payload that means
- * mpq ≥ 0x800000, i.e. slower than about 7.15 BPM, where Java yields a negative
- * microsecond count and a negative BPM. They also disagree on an empty array,
- * where Java throws `NumberFormatException` and this returns 0. No fixture reaches
- * either case.
+ * Precondition: `bytes` is not empty. O(bytes).
  */
+// [knowledge] A MIDI field is unsigned, so this misreads one whose top bit is set. A set-tempo
+// payload is read with `microsecondsPerQuarterOf`.
 export function byteArrayToInt(bytes: Uint8Array): number {
-  let val = 0;
-  for (const byte of bytes) {
-    val = (val << 8) | (byte & 0xff);
-  }
-  return val;
+  const sign = numberAt(bytes, 0, 'the bytes of an integer') >= 0x80 ? -1 : 0;
+  return foldl(bytes, sign, (value, byte) => (value << 8) | byte);
 }
 
 /**

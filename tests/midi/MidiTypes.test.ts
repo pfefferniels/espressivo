@@ -12,6 +12,7 @@ import {
   messageStatus,
   metaMessage,
   metaPayload,
+  microsecondsPerQuarterOf,
   oneByteMessage,
   shortChannel,
   shortCommand,
@@ -613,5 +614,23 @@ describe('Sequence.getMicrosecondLength', () => {
     music.add(new MidiEvent(anyMessage(), 1920));
 
     expect(seq.getMicrosecondLength()).toBe(3000000);
+  });
+});
+
+describe('microsecondsPerQuarterOf', () => {
+  const setTempo = (...payload: number[]) => metaMessage(0x51, new Uint8Array(payload));
+
+  it('reads the payload as a big-endian unsigned integer', () => {
+    expect(microsecondsPerQuarterOf(setTempo(0x07, 0xa1, 0x20))).toBe(500000);
+    expect(microsecondsPerQuarterOf(setTempo(0x7f, 0xff, 0xff))).toBe(8388607);
+    expect(microsecondsPerQuarterOf(setTempo(0x80, 0x00, 0x00))).toBe(8388608);
+    expect(microsecondsPerQuarterOf(setTempo(0xff, 0xff, 0xff))).toBe(16777215);
+  });
+
+  it('is null for fewer than three bytes, and for any other message', () => {
+    expect(microsecondsPerQuarterOf(setTempo())).toBeNull();
+    expect(microsecondsPerQuarterOf(setTempo(0x07, 0xa1))).toBeNull();
+    expect(microsecondsPerQuarterOf(metaMessage(0x2f, new Uint8Array(3)))).toBeNull();
+    expect(microsecondsPerQuarterOf(anyMessage())).toBeNull();
   });
 });
