@@ -96,9 +96,10 @@ export function dynamicsVelocities(
  *
  * `patterns` are a `metricalAccentuationMap`'s readable instructions in its order, and
  * `timeSignatures` the time signatures in force, in date order (4/4 before the first, and
- * throughout where there are none). The beat is counted from the time signature's date, within
- * the measure or, without `stickToMeasures`, within the pattern, and is 1-based. Any entry with a
- * velocity is accented, a `<rest>` included; one without is skipped.
+ * throughout where there are none). The beat is 1-based, counted in the measure, whose first starts
+ * at the time signature's date, or, without `stickToMeasures`, in the pattern, which repeats from
+ * the instruction's date. Any entry with a velocity is accented, a `<rest>` included; one without
+ * is skipped.
  *
  * Postcondition: the rows of `notes`, in order, with only `velocity` changed.
  * O(rows + patterns + time signatures), plus the def's lookup per accented row.
@@ -147,13 +148,13 @@ export function accentuate(
       }
       if (note.date >= md.endDate || (!md.loop && note.date >= md.startDate + patternLengthTicks))
         break;
-      // `stickToMeasures` re-aligns the pattern at every barline; without it the pattern floats
-      // free of the metre. `velocity + accentuation * scale` and both beat formulas keep their
-      // exact form and order.
+      // `stickToMeasures` re-aligns the pattern at every barline; without it the pattern repeats
+      // from the instruction's own date. `velocity + accentuation * scale` and both beat formulas
+      // keep their exact form and order.
       let beat: number;
       if (md.stickToMeasures)
         beat = 1.0 + ((note.date - tsDate) % tickLengthOfOneMeasure) / ticksPerBeat;
-      else beat = 1.0 + ((note.date - tsDate) % patternLengthTicks) / ticksPerBeat;
+      else beat = 1.0 + ((note.date - md.startDate) % patternLengthTicks) / ticksPerBeat;
       const accentuation = accentuationAt(def, beat);
       out[row] = { ...note, velocity: velocity + accentuation * md.scale };
     }

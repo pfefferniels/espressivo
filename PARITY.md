@@ -1106,6 +1106,22 @@ which by then holds the walk's start value, or the list itself. Here the seed co
 start value off the seeded stream. A list draws no random number, so a seed changes nothing in it.
 The numbers of the three uncorrelated families are the same as with the seed applied last.
 
+### An accentuation pattern off the measures repeats from its own date
+
+|                           |                                                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Item                      | review of 2026-12, finding 18                                                                                                                                            |
+| Java                      | `MetricalAccentuationMap.java:316`                                                                                                                                       |
+| TypeScript                | `accentuate` in `src/mpm/render/velocity.ts`; `beatAt` in `src/comparison/accentuationCurve.ts`                                                                          |
+| Guard tests               | `tests/mpm/render/velocity.test.ts`, "starts a pattern that does not stick at its own date"; `tests/comparison/accentuation.test.ts`, "where the beats are counted from" |
+| Reachable from a fixture? | No reference fixture states `stickToMeasures="false"`. Reachable from any that does, at a date that is no whole number of patterns after the time signature              |
+
+The MPM guidelines apply an `<accentuationPattern>` "repeatedly, starting at" its date, and let
+`stickToMeasures` start it over at each measure instead. meico counts both from the time
+signature's date. A two-measure hemiola written at measure 10 of a 3/4 piece then starts with its
+second half; here it starts with its first. A pattern that sticks to the measures is the same in
+both.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can

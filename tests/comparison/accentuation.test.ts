@@ -158,7 +158,7 @@ describe('accentuationAt agrees with the renderer, bit for bit', () => {
   });
 });
 
-describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () => {
+describe('where the beats are counted from', () => {
   const grid = rendererDefaultBeatGrid();
   const pattern = readAccentuationPattern(
     patternDefOf(defXml('<accentuation beat="1" value="20"/><accentuation beat="3" value="-10"/>')),
@@ -180,9 +180,9 @@ describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () 
     expect(beatAt(2880, segment, pattern, grid, 720)).toBe(1); // next measure
   });
 
-  it('gives IDENTICAL velocities when the instruction moves, which is the whole point', () => {
-    // Both branches subtract tsDate, never md.startDate. A per-instruction cycle model would
-    // give an instruction at 360 a different phase from one at 0, and a spurious distance.
+  it('gives IDENTICAL velocities when an instruction that sticks to the measures moves', () => {
+    // Its beats count from the time signature. A per-instruction cycle would give one at 360 a
+    // different phase from one at 0, and a spurious distance.
     const header = styles(
       '<accentuationPatternDef name="p" length="4.0">' +
         '<accentuation beat="1" value="20"/><accentuation beat="3" value="-10"/>' +
@@ -212,6 +212,13 @@ describe('the beat grid anchors at the TIME SIGNATURE, not the instruction', () 
     // measure = 4 beats = 2880 ticks; pattern = 2 beats = 1440 ticks.
     expect(beatAt(1440, sticky, shortPattern, grid, 720)).toBe(3);
     expect(beatAt(1440, loose, shortPattern, grid, 720)).toBe(1);
+  });
+
+  it('counts a pattern that does not stick from the start of its span', () => {
+    const loose = { ...segment, stickToMeasures: false, startTicks: 720 };
+    expect(beatAt(720, loose, pattern, grid, 720)).toBe(1);
+    expect(beatAt(720, { ...loose, stickToMeasures: true }, pattern, grid, 720)).toBe(2);
+    expect(beatAt(720 + 2880, loose, pattern, grid, 720)).toBe(1);
   });
 });
 
@@ -349,32 +356,41 @@ describe('d_accentuation', () => {
     expect(Object.is(forward, reverse)).toBe(true);
   });
 
-  it('matches a brute-force reference computed WITHOUT the breakpoint grid', () => {
-    // 240 000 trapezoid samples over eight quarters. A breakpoint missing from the exact grid —
-    // a cycle wrap, a pattern beat, the length + 1 switch — parts the two in the fourth digit or
-    // worse; the trapezoid's own error on a piecewise-affine integrand is O(h²) at corners only.
-    const pair = pairFor(patternAt('p'), patternAt('q'), 8);
-    const a = curveOf(pair, 'a');
-    const b = curveOf(pair, 'b');
-    const ppq = pair.ppq.lcm;
-    const jnd = accentuationDistance(a, b, pair.window, ppq).jnd;
+  // The loose pattern starts off the measure grid, so its cycles break where no measure does.
+  const LOOSE =
+    '<style date="0.0" name.ref="M"/><accentuationPattern date="360.0" name.ref="p" scale="1.0" loop="true" stickToMeasures="false"/>';
+  it.each([
+    ['two patterns', patternAt('p'), patternAt('q')],
+    ['a pattern that does not stick, against silence', LOOSE, SILENT],
+  ])(
+    'matches a brute-force reference computed WITHOUT the breakpoint grid: %s',
+    (_, one, other) => {
+      // 240 000 trapezoid samples over eight quarters. A breakpoint missing from the exact grid —
+      // a cycle wrap, a pattern beat, the length + 1 switch — parts the two in the fourth digit or
+      // worse; the trapezoid's own error on a piecewise-affine integrand is O(h²) at corners only.
+      const pair = pairFor(one, other, 8);
+      const a = curveOf(pair, 'a');
+      const b = curveOf(pair, 'b');
+      const ppq = pair.ppq.lcm;
+      const jnd = accentuationDistance(a, b, pair.window, ppq).jnd;
 
-    const samples = 240000;
-    const endTicks = 8 * ppq;
-    const at = (curve: AccentuationCurve, ticks: number) =>
-      accentuationContributionAt(curve, ticks, ppq);
-    let reference = 0;
-    for (let i = 0; i < samples; ++i) {
-      const left = (i * endTicks) / samples;
-      const right = ((i + 1) * endTicks) / samples;
-      const middle = (left + right) / 2;
-      reference += (Math.abs(at(a, middle) - at(b, middle)) / jnd) * ((right - left) / ppq);
-    }
+      const samples = 240000;
+      const endTicks = 8 * ppq;
+      const at = (curve: AccentuationCurve, ticks: number) =>
+        accentuationContributionAt(curve, ticks, ppq);
+      let reference = 0;
+      for (let i = 0; i < samples; ++i) {
+        const left = (i * endTicks) / samples;
+        const right = ((i + 1) * endTicks) / samples;
+        const middle = (left + right) / 2;
+        reference += (Math.abs(at(a, middle) - at(b, middle)) / jnd) * ((right - left) / ppq);
+      }
 
-    const exact = accentuationDistance(a, b, pair.window, ppq).distance;
-    expect(exact).toBeGreaterThan(0);
-    expect(exact).toBeCloseTo(reference, 4);
-  });
+      const exact = accentuationDistance(a, b, pair.window, ppq).distance;
+      expect(exact).toBeGreaterThan(0);
+      expect(exact).toBeCloseTo(reference, 4);
+    },
+  );
 
   it('prices a pattern against silence as the pattern’s own mean deviation', () => {
     // Against an empty map the density is |c| / jnd, so the mass is the pattern's mean
