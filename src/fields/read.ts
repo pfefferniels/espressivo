@@ -64,6 +64,16 @@ export function javaDouble(field: Field<number>): number | null {
 }
 
 /**
+ * `field` as `Integer.parseInt` reads the attribute: its value, or null where absent or where
+ * Java would throw, for a malformed text (`"8.0"`, `" 8"`) and for a value outside `int`.
+ * Precondition: `field` was read with an integer codec, whose malformed texts Java refuses.
+ */
+export function javaInteger(field: Field<number>): number | null {
+  // `| 0` is the identity on the values of a Java `int` and on no other number.
+  return field === null || isMalformed(field) || (field | 0) !== field ? null : field;
+}
+
+/**
  * The text a numeric field stands for: a malformed text as written, a number as `String` spells
  * it, null where absent. O(1).
  */

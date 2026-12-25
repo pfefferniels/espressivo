@@ -1047,6 +1047,24 @@ The accents at beats 1, 1.5, 2 and 3 of a pattern of length 4 whose accentuation
 The order an MPM is written in is not this one: `writeMpm` writes a pattern's accentuations as
 the record holds them, in document order.
 
+### A plain export beats in quarters where the time signature states no beat unit
+
+|                           |                                                                                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Item                      | GH issue #11                                                                                                                       |
+| Java                      | `Msm.makeInitialTempo` (`Msm.java:928-937`)                                                                                        |
+| TypeScript                | `initialTempo` in `src/msm/midi.ts`, `javaInteger` in `src/fields/read.ts`                                                         |
+| Guard tests               | `tests/msm/midiEvents.test.ts`, "beats in quarters for a timeSignature whose denominator is absent or no Java int"                 |
+| Reachable from a fixture? | No: every fixture `<timeSignature>` has an integer `denominator`. Reachable from any MSM whose first global one has none, or `8.0` |
+
+A port bug fixed _toward_ Java. The tempo of a plain export counts beats of the first global time
+signature's denominator. Java reads it with `Integer.parseInt`, which throws for an absent
+denominator and for a text that is no `int`, and catches that with a beat of a quarter. The port
+read it with `parseInt`, which throws for nothing: an absent denominator gave a NaN beat and a
+set-tempo event of zero microseconds, and `8.0` a beat of an eighth. `javaInteger` reads the
+denominator as `Integer.parseInt` does, null where it throws. A denominator of 0 still gives a
+tempo of zero microseconds, as in Java.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Three are reachable on input a caller can
