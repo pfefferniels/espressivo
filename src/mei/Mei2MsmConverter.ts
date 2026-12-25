@@ -15,6 +15,7 @@ import {
   parentElement,
 } from '../xml/tree.js';
 import { MissingNodeError } from '../xml/errors.js';
+import { InstrumentsDictionary } from '../midi/InstrumentsDictionary.js';
 import { Mei } from './Mei.js';
 import type { MsmRead } from '../msm/record/xml.js';
 import { deleteEmptyMaps } from '../msm/record/prune.js';
@@ -229,6 +230,30 @@ function startOf(event: Element, ctx: WalkContext): Element | null {
   const references = stated.trim().replace(/#/g, '').split(/\s+/);
   const id = elementAt(references, 0, 'a startid/plist reference list');
   return requireMovement(ctx).notesAndChords.get(id) ?? null;
+}
+
+/**
+ * The first `<instrDef>` in `staffDef`, else the one of the nearest `<staffGrp>` around it that has
+ * one as a child; null where neither has. O(descendants of `staffDef` + depth).
+ */
+function instrDefOf(staffDef: Element): Element | null {
+  const [own] = descendantElements(staffDef, (e) => e.getLocalName() === 'instrDef');
+  if (own !== undefined) return own;
+  for (let e = parentElement(staffDef); e?.getLocalName() === 'staffGrp'; e = parentElement(e)) {
+    const shared = firstChildElement('instrDef', e);
+    if (shared !== null) return shared;
+  }
+  return null;
+}
+
+/**
+ * The MIDI value `text` states in MEI's `data.MIDIVALUE`, zero-based: `"0"` to `"127"`, or, with
+ * a trailing `o`, one-based, `"1o"` to `"128o"`; null where it is neither.
+ */
+function midiValueOf(text: string): number | null {
+  if (!/^\d+o?$/.test(text)) return null;
+  const value = text.endsWith('o') ? parseInt(text) - 1 : parseInt(text);
+  return value >= 0 && value <= 127 ? value : null;
 }
 
 /** What a `staff` names its part by: `@def`, else `@n`; the empty string where it states neither. */
@@ -1959,10 +1984,43 @@ export class Mei2MsmConverter {
     const xmlId = staffDef.getAttribute('id', XML_NAMESPACE);
     if (xmlId !== null) setXmlId(part, xmlId.getValue());
 
+    const program = this.programOf(staffDef);
+    if (program !== null) {
+      const programChange = newDraft('programChange');
+      setAttribute(programChange, 'date', String(OPENING_TICK));
+      setAttribute(programChange, 'value', String(program));
+      const programChangeMap = newDraft('programChangeMap');
+      programChangeMap.children.push(programChange);
+      part.children.push(programChangeMap);
+    }
+
     setPartClock(ctx, part, ctx.measureStart ?? OPENING_TICK);
     requireMovement(ctx).msm.parts.push(part);
 
     return part;
+  }
+
+  /**
+   * The MIDI program, 0 to 127, the `<instrDef>` of `staffDef` states: its `@midi.instrnum`, else
+   * the program whose name is nearest its `@midi.instrname` (`InstrumentsDictionary`). The
+   * `<instrDef>` is the first in `staffDef`, else the one of the nearest `<staffGrp>` around it
+   * that has one. Null where there is none, or it states neither; an `@midi.instrnum` that is no
+   * such number is reported and counts as not stated.
+   */
+  private programOf(staffDef: Element): number | null {
+    const instrDef = instrDefOf(staffDef);
+    if (instrDef === null) return null;
+    const number = instrDef.getAttributeValue('midi.instrnum');
+    if (number !== null) {
+      const program = midiValueOf(number);
+      if (program !== null) return program;
+      this.report(
+        `The midi.instrnum="${number}" of an instrDef is no number from 0 to 127, nor from 1o to 128o; it is ignored.`,
+      );
+    }
+    return mapPresent(instrDef.getAttributeValue('midi.instrname'), (name) =>
+      new InstrumentsDictionary().getProgramChange(name),
+    );
   }
 
   /**
