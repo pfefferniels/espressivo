@@ -1104,3 +1104,98 @@ describe('Mei2MsmConverter – the staff a tuplet span without @staff is for', (
     expect(played(line, FOUR).reports).toEqual([]);
   });
 });
+
+describe('Mei2MsmConverter – the bars mRpt2 and multiRpt repeat', () => {
+  const BAR = 4 * 720;
+  const whole = (pname: string): string => `<note pname="${pname}" oct="4" dur="1"/>`;
+  /** The `[pitch, date]` of each note of the measures holding `layers`, and what is reported. */
+  const played = (...layers: string[]) => {
+    const reports: string[] = [];
+    const measures = layers.map((layer, i) =>
+      layer.startsWith('<scoreDef') ? layer : oneLayer(i, layer),
+    );
+    const [movement] = convertMei(
+      Mei.fromXml(
+        fourFour('<staffDef n="1" lines="5"/>', `<section>${measures.join('')}</section>`),
+      ),
+      {},
+      collectInto(reports),
+    );
+    if (movement === undefined) throw new Error('no movement');
+    const notes = descendants(rootOf(movement.msm), 'note').map((n) => [
+      Number(n.getAttributeValue('midi.pitch')),
+      Number(n.getAttributeValue('date')),
+    ]);
+    return { notes, reports };
+  };
+  const [C, D, E, F] = [60, 62, 64, 65];
+
+  it('mRpt2: the two before it, in one measure', () => {
+    expect(played(whole('c'), whole('d'), whole('e'), '<mRpt2/>', whole('f'))).toEqual({
+      notes: [
+        [C, 0],
+        [D, BAR],
+        [E, 2 * BAR],
+        [D, 3 * BAR],
+        [E, 4 * BAR],
+        [F, 5 * BAR],
+      ],
+      reports: [],
+    });
+  });
+
+  it('mRpt2 twice over: the same two bars again', () => {
+    const { notes } = played(whole('c'), whole('d'), whole('e'), '<mRpt2/>', '<mRpt2/>');
+    expect(notes.map(([pitch]) => pitch)).toEqual([C, D, E, D, E, D, E]);
+    expect(notes.map(([, date]) => date)).toEqual([0, 1, 2, 3, 4, 5, 6].map((bar) => bar * BAR));
+  });
+
+  it('each as long as its meter makes it', () => {
+    const threeFour = '<scoreDef meter.count="3" meter.unit="4"/>';
+    const dotted = '<note pname="d" oct="4" dur="2" dots="1"/>';
+    const { notes } = played(whole('c'), threeFour, dotted, '<mRpt2/>', dotted);
+    const quarters = notes.map(([pitch, date]) => [pitch, (date ?? NaN) / 720]);
+    expect(quarters).toEqual([
+      [C, 0],
+      [D, 4],
+      [C, 7],
+      [D, 11],
+      [D, 14],
+    ]);
+  });
+
+  it('counts each bar of a multiRest', () => {
+    const { notes } = played(whole('c'), '<multiRest num="3"/>', '<mRpt2/>', whole('d'));
+    expect(notes).toEqual([
+      [C, 0],
+      [D, 6 * BAR],
+    ]);
+  });
+
+  it('multiRpt: as many as its @num, one where it states none', () => {
+    const three = [whole('c'), whole('d'), whole('e')];
+    expect(played(...three, '<multiRpt num="3"/>', whole('f')).notes.slice(3)).toEqual([
+      [C, 3 * BAR],
+      [D, 4 * BAR],
+      [E, 5 * BAR],
+      [F, 6 * BAR],
+    ]);
+    expect(played(...three, '<multiRpt/>').notes.slice(3)).toEqual([[E, 3 * BAR]]);
+  });
+
+  it.each([
+    ['mRpt2 after one bar', [whole('c'), '<mRpt2/>', whole('d')]],
+    ['more than there are', [whole('c'), '<multiRpt num="2"/>', whole('d')]],
+    ['no bar', [whole('c'), '<multiRpt num="0"/>', whole('d')]],
+    ['part of a bar', [whole('c'), '<multiRpt num="0.5"/>', whole('d')]],
+    ['no number', [whole('c'), '<multiRpt num="two"/>', whole('d')]],
+  ])('reports a repeat of %s, and leaves its measure empty', (_, layers) => {
+    expect(played(...layers)).toEqual({
+      notes: [
+        [C, 0],
+        [D, 2 * BAR],
+      ],
+      reports: [expect.stringContaining('no such bars to repeat')],
+    });
+  });
+});

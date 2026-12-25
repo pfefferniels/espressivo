@@ -1224,6 +1224,23 @@ The start may be a rest, as in the example of the guidelines. That holds for eve
 start: a slur, a pedal or an octave line that starts on a rest starts there, where meico, which finds
 notes and chords only, starts it at the beginning of the measure.
 
+### A two-bar repeat repeats two bars
+
+|                           |                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| Item                      | review of 2026-12, finding 12                                                          |
+| Java                      | `Mei2MsmMpmConverter.processMRpt2` (`:2915-2952`) and `processMultiRpt` (`:2958-2989`) |
+| TypeScript                | `repeatBars` in `src/mei/Mei2MsmConverter.ts`                                          |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "the bars mRpt2 and multiRpt repeat"             |
+| Reachable from a fixture? | No: no fixture has an `<mRpt2>` or a `<multiRpt>`                                      |
+
+An `<mRpt2>` "represents repetition of a 2-measure fragment". meico repeats two bars only where a
+time signature starts within them, and one bar otherwise. Here it repeats the two before it, and a
+`<multiRpt>` the `num` before it, each as long as it is; a `<multiRest>` counts as the bars it
+rests. The measure with the sign is one long measure in the MSM, as it is with a `<multiRest>`; the
+time signatures within the repeated bars are not written again, which meico does. A sign with too
+few bars before it, or a `num` that is no number of bars, is reported and repeats nothing.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
