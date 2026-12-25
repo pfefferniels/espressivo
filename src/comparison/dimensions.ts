@@ -94,7 +94,7 @@ import {
   type ComparisonUnit,
   type JndOverrides,
 } from './registry.js';
-import { displacementTicksAt, rubatoBottomSpans, type RubatoCurve } from './rubatoCurve.js';
+import { displacementTicksAt, type RubatoCurve } from './rubatoCurve.js';
 import { rubatoDistance } from './rubatoDistance.js';
 import { quarterBpmAt, type TempoCurve } from './tempoCurve.js';
 import type { TimeSignatureSource } from './report.js';
@@ -902,13 +902,9 @@ function rubatoPlan(settings: DimensionSettings): CurvePlan<RubatoCurve> {
     read: readRubato,
     select: (reading) => reading.rubato,
     breakpoints: (curve) => curve.breakpointsTicks,
-    sampler: (curve, startTicks, endTicks) =>
-      rubatoBottomSpans(curve).some(
-        (span) => span.startTicks < endTicks && span.endTicks > startTicks,
-      )
-        ? null
-        : (ticks: number) => displacementTicksAt(curve, ticks) / settings.ticksPerQuarter,
-    bottomSpans: (curve) => rubatoBottomSpans(curve),
+    sampler: (curve) => (ticks: number) =>
+      displacementTicksAt(curve, ticks) / settings.ticksPerQuarter,
+    bottomSpans: () => [],
     distance: (curveA, curveB, jnd, canonical, window) =>
       rubatoDistance(curveA, curveB, window, settings.ticksPerQuarter, jnd, canonical),
     notes: (curve, role) =>
@@ -924,24 +920,11 @@ function asynchronyPlan(settings: DimensionSettings): CurvePlan<AsynchronyCurve>
     read: readAsynchrony,
     select: (reading) => reading.asynchrony,
     breakpoints: (curve) => curve.breakpointsTicks,
-    sampler: (curve, startTicks, endTicks) => {
-      const hasBottom = curve.segments.some(
-        (segment) =>
-          isBottom(segment.offset) &&
-          segment.startTicks < endTicks &&
-          segment.endTicks > startTicks,
-      );
-      if (hasBottom) return null;
-      return (ticks: number) => {
-        const value = offsetAt(curve, ticks);
-        return isBottom(value) ? 0 : value.value;
-      };
-    },
-    bottomSpans: (curve) => curve.segments.filter((segment) => isBottom(segment.offset)),
+    sampler: (curve) => (ticks: number) => offsetAt(curve, ticks),
+    bottomSpans: () => [],
     distance: (curveA, curveB, jnd, canonical, window) =>
       asynchronyDistance(curveA, curveB, window, settings.ticksPerQuarter, canonical, jnd),
-    notes: (curve, role) =>
-      curve.notes.map((note) => noteFrom('asynchrony', role, settings.ticksPerQuarter, note)),
+    notes: () => [],
   };
 }
 
@@ -955,8 +938,8 @@ function accentuationPlan(settings: DimensionSettings): CurvePlan<AccentuationCu
     read: (view, resolution) => readAccentuation(view, resolution, source),
     select: (reading) => reading.accentuation,
     breakpoints: (curve) => curve.breakpointsTicks,
-    sampler: (curve) => accentuationSampler(curve, settings.window, settings.ticksPerQuarter, grid),
-    bottomSpans: (curve) => curve.segments.filter((segment) => segment.pattern.kind === 'bottom'),
+    sampler: (curve) => accentuationSampler(curve, settings.ticksPerQuarter, grid),
+    bottomSpans: () => [],
     distance: (curveA, curveB, jnd, canonical, window) =>
       accentuationDistance(curveA, curveB, window, settings.ticksPerQuarter, grid, jnd, canonical),
     notes: (curve, role) =>

@@ -1,5 +1,5 @@
 import { Builder, Element } from '../../src/xml/XomTypes.js';
-import { javaDoubleOrNull } from '../../src/supplementary/parseJavaDouble.js';
+import { numberIn } from '../../src/supplementary/number.js';
 import { parseTemporalText } from '../../src/mpm/read/temporalValue.js';
 
 /**
@@ -23,10 +23,9 @@ function rootOf(text: string): Element {
 /** Two attribute texts that state the same value. */
 function sameValue(a: string, b: string): boolean {
   if (a === b) return true;
-  const x = javaDoubleOrNull(a);
-  const y = javaDoubleOrNull(b);
-  if (x !== null || y !== null)
-    return x !== null && y !== null && (x === y || (isNaN(x) && isNaN(y)));
+  const x = numberIn(a);
+  const y = numberIn(b);
+  if (x !== null || y !== null) return x === y;
   const s = parseTemporalText(a);
   const t = parseTemporalText(b);
   return s !== null && t !== null && s.value === t.value && s.suffix === t.suffix;

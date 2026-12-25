@@ -51,7 +51,7 @@ export interface EditInstruction extends EditableInstruction {
 /**
  * One document's map as an editable sequence, in common-tick order.
  *
- * The order is the view's own — `orderedEntriesOf`'s date-stable insertion order — scaled onto
+ * The order is the view's own — `orderedEntriesOf`'s, stable by date — scaled onto
  * the common grid. It is already ascending, since scaling is monotone.
  */
 export function editInstructionsOf(
@@ -60,22 +60,14 @@ export function editInstructionsOf(
   resolution: EntryResolution,
 ): readonly EditInstruction[] {
   if (view === null) return [];
-  const instructions: EditInstruction[] = [];
-  for (const [index, entry] of view.entries.entries()) {
-    // A `NaN` date has no place on the timeline; `orderedEntriesOf` sorts such entries to the
-    // front and every reader skips them, so carrying one would price a difference no renderer
-    // performs.
-    if (!Number.isFinite(entry.date)) continue;
-    instructions.push({
-      side,
-      dateTicks: entry.date * resolution.scaleFactor,
-      entry,
-      styleName: optionAt(view.styleNames, index, 'a map view style-name list'),
-      resolution,
-      index: instructions.length,
-    });
-  }
-  return instructions;
+  return view.entries.map((entry, index) => ({
+    side,
+    dateTicks: entry.date * resolution.scaleFactor,
+    entry,
+    styleName: optionAt(view.styleNames, index, 'a map view style-name list'),
+    resolution,
+    index,
+  }));
 }
 
 /**
@@ -118,9 +110,7 @@ function endsSpans(mapName: string): (instruction: EditInstruction) => boolean {
  *   that instruction is not safe — its end date moves with the change, and its
  *   trailing-ness can flip — so the bound is that instruction's own date, not the change's.
  * - Right: the first unchanged instruction strictly AFTER the change opens a span whose value,
- *   end and trailing-ness are decided by instructions at or after it, none of which moved. That
- *   holds for skip gaps too: a gap runs to the next VALID instruction, which depends only on
- *   what follows.
+ *   end and trailing-ness are decided by instructions at or after it, none of which moved.
  *
  * Only an instruction that ends the span before it bounds the interval ({@link endsSpans}): the
  * span a `<style>` stands in runs on past it, so what governs on one side of it can change with an

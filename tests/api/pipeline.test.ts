@@ -448,6 +448,25 @@ describe('facade: extractPerformanceData (the field mapping in src/api/types.ts)
     expect(() => performMsm({ msm: noPitch, mpm: MPM_EMPTY })).toThrow(ParseError);
   });
 
+  it('rejects a score note with an attribute that is no number (RULE E3a)', () => {
+    const dated = (date: string) =>
+      msmWith(`<note xml:id="n1" date="${date}" duration="720" midi.pitch="60" />`);
+    for (const date of ['720x', '720d', '0x10', '', 'NaN'])
+      expect(() => performMsm({ msm: dated(date), mpm: MPM_EMPTY })).toThrow(ParseError);
+    expect(performMsm({ msm: dated(' 7.2e2 '), mpm: MPM_EMPTY })).toContain('milliseconds.date');
+  });
+
+  it.each([
+    ['720.0', 720],
+    ['480', 480],
+    ['lots', 720],
+    ['-1', 720],
+  ])('finds a performance whose pulsesPerQuarter is %j, at %d', (text, ppq) => {
+    const mpm = MPM_EMPTY.replace(/pulsesPerQuarter="[^"]*"/, `pulsesPerQuarter="${text}"`);
+    expect(listPerformances(mpm).map((performance) => performance.ppq)).toEqual([ppq]);
+    expect(performMsm({ msm: msmWith(''), mpm })).toContain('<msm');
+  });
+
   it("checks a score note's attributes as the record finds them (PARITY.md §13)", () => {
     const xmlDate = msmWith('<note xml:id="n1" xml:date="0" duration="720" midi.pitch="60" />');
     expect(() => renderMidi({ msm: xmlDate })).toThrow(/lacks the attribute 'date'/);

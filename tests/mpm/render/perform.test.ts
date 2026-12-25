@@ -204,6 +204,134 @@ describe('perform', () => {
   });
 });
 
+// meico leaves out the whole map for a broken date, and aborts for most other broken numbers.
+describe('a broken number', () => {
+  const tempo = (attributes: string): string => `<tempo ${attributes}/>`;
+  const tempoMap = (...tempos: readonly string[]): string =>
+    `<tempoMap>${tempos.join('')}</tempoMap>`;
+  /** The onsets of the two notes, and what the render reports. */
+  const rendered = (
+    mpm: string,
+    msm = oneNotePair(),
+  ): { onsets: readonly number[]; reports: readonly string[] } => {
+    const reports: string[] = [];
+    const text = performedText(msm, mpm, { onDiagnostic: (message) => reports.push(message) });
+    return { onsets: column(text, 'milliseconds.date'), reports };
+  };
+  const SIXTY = tempo('date="0" bpm="60" beatLength="0.25"');
+
+  it.each([
+    ['date', 'date="0x" bpm="30" beatLength="0.25"'],
+    ['beatLength', 'date="0" bpm="30" beatLength="x"'],
+  ])('in a @%s its instruction needs skips that instruction alone, reported', (name, broken) => {
+    const { onsets, reports } = rendered(mpmText(tempoMap(SIXTY, tempo(broken))));
+    expect(onsets).toEqual([0, 1000]);
+    expect(reports).toEqual([
+      expect.stringMatching(
+        new RegExp(`^No usable ${name} in <tempo .*bpm="30".*The instruction is skipped\\.$`),
+      ),
+    ]);
+  });
+
+  it('in an attribute its instruction can do without reads as absent, reported', () => {
+    const { onsets, reports } = rendered(
+      mpmText(tempoMap(tempo('date="0" bpm="60" beatLength="0.25" meanTempoAt="half"'))),
+    );
+    expect(onsets).toEqual([0, 1000]);
+    expect(reports).toEqual([
+      expect.stringMatching(/^Cannot read meanTempoAt="half" in <tempo .*It is read as absent\.$/),
+    ]);
+  });
+
+  // [knowledge] meico's MEI import writes a tempo without @beatLength, and it performs.
+  it('is not a missing one: a tempo without @beatLength takes effect, unreported', () => {
+    const { onsets, reports } = rendered(
+      mpmText(
+        tempoMap(SIXTY, tempo('date="0" bpm="30"'), tempo('date="720" bpm="60" beatLength="0.25"')),
+      ),
+    );
+    expect(onsets).toEqual([0, 600]);
+    expect(reports).toEqual([]);
+  });
+
+  it('leaves the part’s own map in force where every instruction in it is skipped', () => {
+    const part = [
+      { attributes: PIANO, maps: tempoMap(tempo('date="abc" bpm="30" beatLength="0.25"')) },
+    ];
+    expect(rendered(mpmText(tempoMap(SIXTY), part)).onsets).toEqual([0, 600]);
+  });
+
+  it.each(['720.0', 'lots', '0', '-1'])(
+    'in the performance’s @pulsesPerQuarter, %j, is read as 720',
+    (ppq) => {
+      const mpm = mpmText(tempoMap(SIXTY)).replace(
+        /pulsesPerQuarter="[^"]*"/,
+        `pulsesPerQuarter="${ppq}"`,
+      );
+      const { onsets, reports } = rendered(mpm);
+      expect(onsets).toEqual([0, 1000]);
+      expect(reports).toHaveLength(ppq === '720.0' ? 0 : 1);
+    },
+  );
+
+  it('in an MSM entry leaves that entry untimed and the rest as they would be', () => {
+    const marked = (date: string): string =>
+      oneNotePair().replace(
+        '<score>',
+        `<pedalMap><pedal date="${date}"/><pedal date="720"/></pedalMap><score>`,
+      );
+    const reports: string[] = [];
+    const text = performedText(marked('720x'), mpmText(''), {
+      onDiagnostic: (message) => reports.push(message),
+    });
+    const pedals = rootOf(text)
+      .getFirstChildElement('part')
+      ?.getFirstChildElement('dated')
+      ?.getFirstChildElement('pedalMap')
+      ?.getChildElements()
+      .toArray()
+      .map((pedal) => num(pedal, 'milliseconds.date'));
+    expect(pedals?.toSorted()).toEqual([720, NaN]);
+    expect(reports).toEqual([
+      'Cannot read date="720x" in <pedal date="720x" />. It is read as absent.',
+    ]);
+  });
+});
+
+describe('an MPM part without a whole number, channel or port', () => {
+  const slow = '<tempoMap><tempo date="0" bpm="30" beatLength="0.25"/></tempoMap>';
+  const rendered = (attributes: string): { onsets: number[]; reports: string[] } => {
+    const reports: string[] = [];
+    const text = performedText(oneNotePair(), mpmText('', [{ attributes, maps: slow }]), {
+      onDiagnostic: (message) => reports.push(message),
+    });
+    return { onsets: column(text, 'milliseconds.date'), reports };
+  };
+
+  it.each([PIANO, PIANO.replace('number="1"', 'number="1.0"')])(
+    'performs its MSM part where all three are whole: %s',
+    (attributes) => {
+      expect(rendered(attributes)).toEqual({ onsets: [0, 2000], reports: [] });
+    },
+  );
+
+  it.each([
+    [
+      PIANO.replace('number="1"', 'number="1.5"'),
+      'Cannot read part/@number: "1.5" is not an integer',
+    ],
+    [
+      PIANO.replace('channel="0"', 'channel=""'),
+      'Cannot read part/@midi.channel: "" is not an integer',
+    ],
+    [PIANO.replace(' midi.port="0"', ''), 'Missing part/@midi.port'],
+  ])('performs nothing, reported: %s', (attributes, reason) => {
+    const { onsets, reports } = rendered(attributes);
+    expect(onsets).toEqual([0, 720]);
+    expect(reports).toContain(`${reason}. The part is not performed.`);
+  });
+});
+
 // meico's `Performance.renderMillisecondsModifiersToMap`, which a part runs only where an
 // ornamentationMap is in effect for it.
 describe('ornament millisecond offsets', () => {

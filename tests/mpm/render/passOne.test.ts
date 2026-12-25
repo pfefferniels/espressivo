@@ -4,16 +4,13 @@
  * passes over. Every case uses the "arpeggio" of the reference fixture: a frame from -22 to +22
  * ticks and a dynamics ramp from -1 to +1, at scale 2.
  */
+import { readable } from '../../../src/fields/read.js';
 import { describe, it, expect } from 'vitest';
 import { readMsmRecord } from '../../../src/msm/record/xml.js';
 import { readMpm } from '../../../src/mpm/record/xml.js';
 import { globalEnvironmentOf, partEnvironmentsOf } from '../../../src/mpm/record/view.js';
 import { StyleDefinitions } from '../../../src/mpm/render/scope.js';
-import {
-  OrnamentScore,
-  readNumber,
-  type ScoreEntry,
-} from '../../../src/mpm/render/ornamentScore.js';
+import { OrnamentScore, type ScoreEntry } from '../../../src/mpm/render/ornamentScore.js';
 import {
   applyOrnaments,
   readOrnamentationInstructions,
@@ -98,12 +95,12 @@ function passOne({
 
 /** The onset offsets pass one wrote on the notes `ids`, null where it wrote none. */
 function offsets(performed: Performed, ...ids: string[]): (number | null)[] {
-  return ids.map((id) => readNumber(performed.get(id)?.entry.ornamentDateOffset ?? null));
+  return ids.map((id) => readable(performed.get(id)?.entry.ornamentDateOffset ?? null));
 }
 
 /** The ornament dynamics pass one wrote on the notes `ids`, null where it wrote none. */
 function dynamics(performed: Performed, ...ids: string[]): (number | null)[] {
-  return ids.map((id) => readNumber(performed.get(id)?.entry.ornamentDynamics ?? null));
+  return ids.map((id) => readable(performed.get(id)?.entry.ornamentDynamics ?? null));
 }
 
 /** A switch to the arpeggio's style at 0, then an arpeggio at 0 over `noteOrder`. */

@@ -29,6 +29,7 @@
  */
 import { filterMap } from '../prelude/index.js';
 import type { InstructionRecord } from '../mpm/record/document.js';
+import { numberIn } from '../supplementary/number.js';
 import { attributeText } from '../mpm/record/schema.js';
 import { localNameOf } from '../mpm/record/view.js';
 import { writeMpm, type MpmRead } from '../mpm/record/xml.js';
@@ -433,8 +434,8 @@ function attributeDeltas(
     return {
       key: row.key,
       name: row.attribute,
-      valueA: textA === null ? null : (numberOf(textA) ?? textA),
-      valueB: textB === null ? null : (numberOf(textB) ?? textB),
+      valueA: textA === null ? null : (numberIn(textA) ?? textA),
+      valueB: textB === null ? null : (numberIn(textB) ?? textB),
       deltaJnd: localDistance(row, valuedOf(textA, row), valuedOf(textB, row)).distance,
     };
   }).toSorted((x, y) => y.deltaJnd - x.deltaJnd);
@@ -456,12 +457,6 @@ function textOf(instruction: InstructionRecord | null, row: ComparisonRegistryRo
   return instruction === null ? null : attributeText(instruction, row.attribute);
 }
 
-/** An attribute text as a number under `parseFloat`, or null where it reads as none. */
-function numberOf(text: string): number | null {
-  const value = parseFloat(text);
-  return Number.isFinite(value) ? value : null;
-}
-
 /**
  * The row's value for the metric: `⊥` where it is absent or outside the row's own domain.
  *
@@ -470,7 +465,7 @@ function numberOf(text: string): number | null {
  * domain" — and it prices at `δ_row`, the same figure the report's `⊥` carries everywhere else.
  */
 function valuedOf(text: string | null, row: ComparisonRegistryRow): Valued<number> {
-  const value = text === null ? null : numberOf(text);
+  const value = text === null ? null : numberIn(text);
   if (value === null) return bottom('renderer-error');
   return row.valueDomain(value) ? valued(value) : bottom('renderer-error');
 }

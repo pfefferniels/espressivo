@@ -58,18 +58,13 @@
  * engine, so it performs what its v2 twin performs. The shape decides which engine runs; the
  * spread's own source decides how its frame is read.
  *
- * ## An unresolvable value is `⊥`, not a skip, where the renderer POISONS
+ * ## A value the renderer performs as none is `⊥`
  *
- * the design requires a finite guard on every numeric read and routes unusable values to
- * skip-and-report. Measured, the renderer does not skip for the numbers it reads with
- * `parseFloat`: `scale="abc"` makes `ornament.dynamics` NaN and the fold writes velocity NaN onto
- * every note in the pool, and a v2 `frameLength="abc"` writes date.perf NaN — the condition,
- * priced at `⊥` because the note vanishes from the MIDI export. Such a value takes `⊥`
- * (`renderer-error`) exactly where the renderer's own arithmetic turns it into a non-finite
- * velocity or onset, which for the gradient endpoints and `@intensity` depends on whether the
- * pool holds one chord. The rest take the renderer's own fallback: `parseOrnamentRepetitions`
- * reports and returns 0, `performedFrameOf` reports and applies the v3 default. A departure from
- * the wording where its route would price a note-destroying document at zero.
+ * A negative `@intensity` over several chords gives the first an infinite onset
+ * ({@link spreadOf}), which no frame places: the frame reads `⊥` (`renderer-error`). A number that
+ * is not one never gets here, as an `<ornament>` reads without it and an `<ornamentDef>` holding
+ * one is refused ({@link isReadableOrnamentDef}); `repetitionsOf` and `performedFrameOf` report a
+ * value they cannot use and take its default.
  *
  * ## The style is carried, and a failed switch behaves differently per SCOPE
  *
@@ -105,6 +100,7 @@ import type { OrnamentDefRecord, StyleDefRecord } from '../mpm/record/document.j
 import {
   generatesNotesOf,
   gradientEndpointsOf,
+  isReadableOrnamentDef,
   noteOrderTextOf,
   ornamentScaleOf,
   performedFrameOf,
@@ -202,7 +198,6 @@ interface OrnamentAtomNote {
     | 'style-switch-ignored'
     | 'style-switch-cancels'
     | 'scale-zero'
-    | 'scale-unusable'
     | 'frame-unusable'
     | 'repetitions-unusable'
     | 'v3-shape-skipped'
@@ -281,18 +276,12 @@ function spreadOf(def: OrnamentDefRecord, single: boolean): Valued<PerformedSpre
   if (spread === null) return null;
 
   // Every chord but the last sits at `(i/(n−1))^intensity` of the frame, so over several chords
-  // a NaN or negative exponent writes a NaN or infinite onset at `i = 0`; `+Infinity` and `-0`
-  // do not. A lone chord never reads it.
+  // a negative exponent writes an infinite onset at `i = 0`. A lone chord never reads it.
   const intensity = spreadIntensityOf(spread);
   if (!single && !(intensity >= 0)) return bottom('renderer-error');
 
   const frame = performedFrameOf(spread);
   if (frame.format === 'v2') {
-    // Non-finite after the reader's clamp is a NaN or infinite date offset, which erases the
-    // note (the condition). A negative length, `-Infinity` included, is clamped to 0 first: a
-    // rigid shift and not a spread.
-    if (!Number.isFinite(frame.start) || !Number.isFinite(frame.length))
-      return bottom('renderer-error');
     return valued({
       frameStart: frame.start,
       frameLength: frame.length,
@@ -302,9 +291,8 @@ function spreadOf(def: OrnamentDefRecord, single: boolean): Valued<PerformedSpre
       source: 'v2',
     });
   }
-  // A malformed or non-finite v3 value is reported and DEFAULTED by the reader, never
-  // propagated as NaN, so a v3 frame is always usable. The frame's own domain is its LENGTH's,
-  // which is what the layout spreads over; an offset off that clock is dropped, as performed.
+  // The frame's own domain is its LENGTH's, which is what the layout spreads over; an offset off
+  // that clock is dropped, as performed.
   const kept = v3OffsetOnFrameClock(frame.offset, frame.length);
   return valued({
     frameStart: kept ? frame.offset.value : 0,
@@ -421,7 +409,7 @@ export function readOrnamentAtoms(
         ? null
         : findLast(
             carried.defs.filter((candidate) => candidate.kind === 'ornamentDef'),
-            (candidate) => candidate.name === nameRef,
+            (candidate) => candidate.name === nameRef && isReadableOrnamentDef(candidate),
           );
 
     if (def === null) {
@@ -431,7 +419,7 @@ export function readOrnamentAtoms(
         detail:
           nameRef === null
             ? 'an <ornament> with no @name.ref: the renderer skips it, nothing is performed'
-            : `no <ornamentDef name="${nameRef}"> in the style in scope: nothing is performed`,
+            : `no <ornamentDef name="${nameRef}"> the renderer reads in the style in scope: nothing is performed`,
       });
       continue;
     }
@@ -466,16 +454,6 @@ export function readOrnamentAtoms(
       });
 
     const scale = ornamentScaleOf(ornament);
-    if (!Number.isFinite(scale))
-      notes.push({
-        kind: 'scale-unusable',
-        dateTicks,
-        detail:
-          'an unusable @scale makes ornament.dynamics NaN and the fold writes velocity NaN onto ' +
-          'every note in the pool — measured. The notes vanish from the MIDI export, which is ' +
-          'the condition, so the gradient reads ⊥ rather than being skipped.',
-      });
-
     // A pool of exactly one collapses BOTH families, which is what makes the comparison
     // encoding-invariant. `DynamicsGradient.apply` hands a lone chord
     // `transitionTo·scale` and never looks at `transitionFrom`, so the performed ramp is flat at
@@ -500,9 +478,8 @@ export function readOrnamentAtoms(
         kind: 'frame-unusable',
         dateTicks,
         detail:
-          'an unusable v2 frame value makes ornament.date.offset NaN and the fold writes ' +
-          'date.perf NaN — measured. The condition again, so the frame reads ⊥. A v3 frame ' +
-          'value cannot reach this: its reader reports and applies the v3 default.',
+          'a negative @intensity gives the first of several chords an infinite onset, so the ' +
+          'frame reads ⊥.',
       });
     // The renderer's own reading, whose report becomes this reader's note: anything unusable or
     // below -1 is reported and read as 0.

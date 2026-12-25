@@ -5,8 +5,8 @@
  *
  * Port of meico.mpm.elements.Performance's `perform`.
  */
-import { filterMap, pipe } from '../../prelude/index.js';
-import { parsedInteger } from '../../fields/read.js';
+import { filterMap, pipe, type Report } from '../../prelude/index.js';
+import { readable } from '../../fields/read.js';
 import { writtenText } from '../../fields/fields.js';
 import { INTEGER_CODEC } from '../../xml/attributeTable.js';
 import type {
@@ -39,13 +39,14 @@ import {
 import type { MapRecord, PartRecord, PerformanceRecord } from '../record/document.js';
 import {
   globalEnvironmentOf,
-  isRenderablePart,
   midiPlacementOf,
   partEnvironmentsOf,
   partIdentityOf,
   pulsesPerQuarterOf,
+  refusalOfPart,
   type EnvironmentView,
 } from '../record/view.js';
+import { reportUnread } from './unread.js';
 import { correspondingPart, msmPartIdentity, type PartIdentity } from '../read/parts.js';
 import type { PerformedNotes, TimeSignature } from './performedNotes.js';
 import {
@@ -336,7 +337,8 @@ interface GlobalRender {
  *
  * Preconditions: `performance` has a non-empty `@name` (`renderedPerformancesOf`).
  * Postconditions: the result is a new record; `msm` and `performance` are as they were. The
- * diagnostics go to `options.onDiagnostic`: each instruction's readings where its pass reads it,
+ * diagnostics go to `options.onDiagnostic`: what no pass can read first ({@link reportUnread}),
+ * then each instruction's readings where its pass reads it,
  * and each style's definitions the first time a map of the render looks the style up.
  * O(notes × instructions at their dates + entries of every map), plus the passes' own costs.
  */
@@ -353,12 +355,19 @@ export function perform(
     ppq: pulsesPerQuarterOf(performance),
     global: globalEnvironmentOf(performance),
     parts: filterMap(partEnvironmentsOf(performance), (environment) =>
-      environment.part !== null && isRenderablePart(environment.part)
-        ? { environment, part: environment.part, identity: partIdentityOf(environment.part) }
-        : null,
+      renderedPartOf(environment, ctx.report),
     ),
     definitions: new StyleDefinitions(),
   };
+  // [knowledge] The walk visits every entry of both documents, so a render nobody listens to is
+  // spared it.
+  if (options?.onDiagnostic !== undefined)
+    reportUnread(
+      performance,
+      [read.global, ...read.parts.map(({ environment }) => environment)],
+      msm,
+      ctx.report,
+    );
 
   return pipe(
     { ctx, msm },
@@ -366,6 +375,19 @@ export function perform(
     (state) => renderGlobal(state, read),
     (state) => renderParts(state, read),
   );
+}
+
+/**
+ * The part of `environment` as the render matches and performs it; null, reported, where the
+ * renderer refuses it ({@link refusalOfPart}), and null for the global environment. O(1).
+ */
+function renderedPartOf(environment: EnvironmentView, report: Report): RenderedPart | null {
+  const { part } = environment;
+  if (part === null) return null;
+  const refusal = refusalOfPart(part);
+  if (refusal === null) return { environment, part, identity: partIdentityOf(part) };
+  report(refusal);
+  return null;
 }
 
 /** The scope a map of `environment` resolves its styles in. */
@@ -1127,7 +1149,7 @@ function affectedByGlobalMap(
 /**
  * The index of the MSM part meico's `Msm.getPart` finds for an MPM part: the first whose `@number` is
  * `number`, else the first whose `@name` is `name`, else the first on MIDI port `midiPort` and
- * channel `midiChannel`, each by `parseInt`; null where none is. O(parts).
+ * channel `midiChannel`; null where none is. O(parts).
  */
 function msmPartOf(
   parts: readonly MsmPartRecord[],
@@ -1141,14 +1163,14 @@ function msmPartOf(
     return index < 0 ? null : index;
   };
   return (
-    first((part) => part.number !== null && parsedInteger(part.number) === number) ??
+    first((part) => part.number !== null && readable(part.number) === number) ??
     first((part) => part.name !== null && part.name === name) ??
     first(
       (part) =>
         part.midiPort !== null &&
-        parsedInteger(part.midiPort) === midiPort &&
+        readable(part.midiPort) === midiPort &&
         part.midiChannel !== null &&
-        parsedInteger(part.midiChannel) === midiChannel,
+        readable(part.midiChannel) === midiChannel,
     )
   );
 }

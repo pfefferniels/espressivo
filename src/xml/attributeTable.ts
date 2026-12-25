@@ -1,6 +1,6 @@
 import type { AttributeLookup } from './attributeLookup.js';
 import { identity } from '../prelude/index.js';
-import { javaDoubleOrNull } from '../supplementary/parseJavaDouble.js';
+import { isNumber, numberIn } from '../supplementary/number.js';
 
 /**
  * Attribute codecs and table rows: each attribute of an element kind named once, with the codec
@@ -41,41 +41,24 @@ export interface AttributeCodec<V> {
   readonly wellFormed?: (text: string) => boolean;
 }
 
-// [knowledge] A well-formed number is a finite decimal with no surrounding space. `parseFloat`
-// and Java's `Double.parseDouble` agree on every such text, so a reader that applies either to
-// a well-formed text reads the value `decode` answers, and only a malformed text needs its own
-// spelling to be read leniently.
-const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-
-/** {@link DECIMAL} without the exponent. */
-const PLAIN_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
-
 /**
- * A number, written as `String` spells it (`720`, `0.25`) and read with `parseFloat`. Well
- * formed where the text is a finite decimal: `720.0` and `-5e-1` are, `1e400`, ` 720` and `NaN`
- * are not.
+ * A number, written as `String` spells it (`720`, `0.25`). Well formed where the text is a number
+ * (`supplementary/number.ts`): `720.0`, ` 720 ` and `-5e-1` are, `1e400`, `720x` and `NaN` are not.
  */
 export const NUMBER_CODEC: AttributeCodec<number> = {
   encode: String,
   decode: parseFloat,
-  // [knowledge] A decimal without an exponent in at most 308 characters is below 10^308, so
-  // finite: only a longer text or one with an exponent pays the `parseFloat` that decides it.
-  // Every field a record reads is checked here, and a second `parseFloat` per number was the
-  // largest share of reading a performed MSM.
-  wellFormed: (text) =>
-    (text.length <= 308 && PLAIN_DECIMAL.test(text)) ||
-    (DECIMAL.test(text) && Number.isFinite(parseFloat(text))),
+  wellFormed: isNumber,
 };
 
 /**
- * An integer, written as `String` spells it and read with `parseInt`, the reading meico gives
- * the structural numbers it parses with `Integer.parseInt`. Well formed where the text is an
- * optionally signed run of digits.
+ * A whole number, written as `String` spells it. Well formed where the text is a number whose
+ * value is whole, however it is spelled: `8`, `8.0` and ` 8` are, `8.5` is not.
  */
 export const INTEGER_CODEC: AttributeCodec<number> = {
   encode: String,
-  decode: (text) => parseInt(text, 10),
-  wellFormed: (text) => /^[+-]?\d+$/.test(text),
+  decode: parseFloat,
+  wellFormed: (text) => Number.isInteger(numberIn(text)),
 };
 
 /** Text, verbatim both ways. */
@@ -116,14 +99,14 @@ export const TRUE_OR_ABSENT_CODEC: AttributeCodec<boolean> = absentAt(false, BOO
 /**
  * A number or a name, such as `@bpm="120"` or `@bpm="Allegro"`.
  *
- * A text decodes to a number wherever Java's `Double.parseDouble` reads one in it, in any
- * spelling: `"120"`, `"120.0"`, `"1.2E2"` and `"NaN"` are numbers, `"Allegro"` and `""` names.
- * A number is written as `String` spells it, so a name that reads as a number is not one this
- * codec can write back as a name. Every text is well formed.
+ * A text that is a number (`supplementary/number.ts`) decodes to it, in any spelling: `"120"`,
+ * `"120.0"` and `"1.2E2"` are numbers, `"Allegro"`, `"120bpm"` and `""` names. A number is written
+ * as `String` spells it, so a name that reads as a number is not one this codec can write back as a
+ * name. Every text is well formed.
  */
 export const NUMBER_OR_STRING_CODEC: AttributeCodec<number | string> = {
   encode: String,
-  decode: (text) => javaDoubleOrNull(text) ?? text,
+  decode: (text) => numberIn(text) ?? text,
 };
 
 /**

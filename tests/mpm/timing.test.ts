@@ -219,3 +219,14 @@ test('getTempoAt clamps to the span rather than continuing the curve past it', (
   expect(getTempoAt(tempo.endDate, tempo)).toBe(90);
   expect(getTempoAt(tempo.endDate + 1000, tempo)).toBe(90);
 });
+
+test.each([
+  ['90', 90],
+  ['9e1', 90],
+  ['90d', 100],
+  ['90bpm', 100],
+  ['Allegro', 100],
+  ['NaN', 100],
+])('a tempo stated as the text %j, with no style to name it, is %d', (text, bpm) => {
+  expect(getTempoAt(START, span({ bpm: text }))).toBe(bpm);
+});

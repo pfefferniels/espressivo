@@ -9,12 +9,13 @@ import { readMpm } from '../../../src/mpm/record/xml.js';
 import {
   indexedEntries,
   inIndexOrder,
+  mapIndex,
   performedLayout,
   tableOf,
   writtenMap,
 } from '../../../src/mpm/render/msmTables.js';
 import { perform } from '../../../src/mpm/render/perform.js';
-import type { MsmMapRecord, MsmRecord } from '../../../src/msm/record/document.js';
+import type { MsmDatedRecord, MsmMapRecord, MsmRecord } from '../../../src/msm/record/document.js';
 import { readMsm, readMsmRecord, writeMsm } from '../../../src/msm/record/xml.js';
 import { elementAt } from '../../../src/prelude/index.js';
 import { okValue } from '../../support/result.js';
@@ -23,6 +24,12 @@ import { okValue } from '../../support/result.js';
 function mapOf(map: string): MsmMapRecord {
   const msm = okValue(readMsmRecord(`<msm><part><dated>${map}</dated></part></msm>`));
   return msm.parts[0]!.dated!.maps[0]!;
+}
+
+/** The `<dated>` of the first part of an MSM whose part holds `maps`. */
+function datedOf(maps: string): MsmDatedRecord {
+  const msm = okValue(readMsmRecord(`<msm><part><dated>${maps}</dated></part></msm>`));
+  return msm.parts[0]!.dated!;
 }
 
 /** Each entry's `xml:id`, in order. */
@@ -43,15 +50,16 @@ const MIXED = mapOf(
 
 describe('indexedEntries', () => {
   it('puts each entry after the last keyed at or before it: equal keys in document order', () => {
-    expect(ids(indexedEntries(MIXED))).toEqual(['c', 'b', 't', 'a', 'd']);
+    expect(ids(indexedEntries(MIXED))).toEqual(['b', 't', 'a', 'd']);
   });
 
-  it('keys an entry by parseFloat of its date, a NaN key going before every entry so far', () => {
-    expect(indexedEntries(MIXED).map(({ key }) => key)).toEqual([NaN, 0, 360, 720, 720]);
+  it('keys an entry by its date', () => {
+    expect(indexedEntries(MIXED).map(({ key }) => key)).toEqual([0, 360, 720, 720]);
   });
 
-  it('skips an entry without a date, and a style without a name.ref', () => {
+  it('skips an entry whose date is absent or no number, and a style without a name.ref', () => {
     expect(ids(indexedEntries(MIXED))).not.toContain('u');
+    expect(ids(indexedEntries(MIXED))).not.toContain('c');
     expect(ids(indexedEntries(MIXED))).not.toContain('s');
   });
 
@@ -60,15 +68,32 @@ describe('indexedEntries', () => {
   });
 });
 
+describe('mapIndex', () => {
+  it('is the index of the first map of the name', () => {
+    expect(mapIndex(datedOf('<score/><markerMap/><markerMap/>'), 'markerMap')).toBe(1);
+  });
+
+  it('is null for a name no map has, and for no <dated>', () => {
+    expect(mapIndex(datedOf('<score/>'), 'markerMap')).toBeNull();
+    expect(mapIndex(null, 'score')).toBeNull();
+  });
+
+  // meico drops the map (PARITY.md §1).
+  it('finds a map with a broken date', () => {
+    const dated = datedOf('<markerMap><marker date="x"/></markerMap><markerMap/>');
+    expect(mapIndex(dated, 'markerMap')).toBe(0);
+  });
+});
+
 describe('inIndexOrder', () => {
   it('holds the indexed entries in index order, then the others in document order', () => {
     expect(inIndexOrder(MIXED).entries.map((e) => e.xmlId)).toEqual([
-      'c',
       'b',
       't',
       'a',
       'd',
       's',
+      'c',
       'u',
     ]);
   });
@@ -77,7 +102,7 @@ describe('inIndexOrder', () => {
 describe('tableOf then writtenMap', () => {
   it('writes the rows in index order, then the entries the map does not index', () => {
     const written = writtenMap(tableOf(MIXED, 0, false));
-    expect(written.entries.map((e) => e.xmlId)).toEqual(['c', 'b', 't', 'a', 'd', 's', 'u']);
+    expect(written.entries.map((e) => e.xmlId)).toEqual(['b', 't', 'a', 'd', 's', 'c', 'u']);
   });
 });
 

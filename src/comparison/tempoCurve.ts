@@ -35,7 +35,7 @@
 import { elementAtOrNull, filterMap, upperBoundBy, withNext } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
 import type { TempoRecord } from '../mpm/record/document.js';
-import { levelText, numberOrNaN } from '../fields/read.js';
+import { levelText, readable } from '../fields/read.js';
 import type { EnvironmentView } from '../mpm/record/view.js';
 import { resolveComparisonLevel } from './values.js';
 import { TEMPO_MAP } from '../mpm/names.js';
@@ -137,9 +137,10 @@ function readRawTempo(
   globalEnvironment: EnvironmentView,
 ): RawTempo {
   const bpmText = levelText(element.bpm);
-  if (bpmText === null || element.beatLength === null) return { element, dateTicks, parsed: null };
+  const beatLength = readable(element.beatLength);
+  if (bpmText === null || beatLength === null)
+    return { element, dateTicks: dateTicks * scaleFactor, parsed: null };
 
-  const beatLength = numberOrNaN(element.beatLength);
   const bpm = resolveComparisonLevel(bpmText, 'tempo', styleName, environment, globalEnvironment);
 
   const transitionToText = levelText(element.transitionTo);
@@ -154,15 +155,13 @@ function readRawTempo(
           globalEnvironment,
         );
 
-  const meanTempoAtRaw = numberOrNaN(element.meanTempoAt);
-
   return {
     element,
     dateTicks: dateTicks * scaleFactor,
     parsed: {
       qbpm: quarterBpm(bpm.value, beatLength),
       transitionToQbpm: transitionTo === null ? null : quarterBpm(transitionTo.value, beatLength),
-      meanTempoAt: Number.isNaN(meanTempoAtRaw) ? null : meanTempoAtRaw,
+      meanTempoAt: readable(element.meanTempoAt),
       rendererDefault:
         bpm.source === 'renderer-default' ||
         (transitionTo !== null && transitionTo.source === 'renderer-default'),
@@ -254,7 +253,6 @@ export function readTempoSegments(
   // view's PARALLEL arrays (`styleNames`, `entryResolutions`), not the entries.
   const raws = filterMap(view.entries, (entry, index) => {
     if (entry.instruction.kind !== 'tempo') return null;
-    if (!Number.isFinite(entry.date)) return null;
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     return readRawTempo(
       entry.instruction,

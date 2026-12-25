@@ -24,9 +24,8 @@
  *
  * Navigation and ordering are `mpm/record/view`'s: `performancesOf` reproduces
  * `Header`/`Dated`'s descendant-axis, last-one-wins discovery without repairing anything, and
- * `orderedEntriesOf` reproduces `GenericMap.parseData`'s insertion loop including its
- * NaN-to-front behaviour, with the positional `<style>` scope the renderer actually uses rather
- * than the public date-based lookup.
+ * `orderedEntriesOf` leaves out what the renderer cannot perform, with the positional `<style>`
+ * scope the renderer actually uses rather than the public date-based lookup.
  *
  * ## What this layer does not do
  *
@@ -104,7 +103,7 @@ export interface ComparisonPair {
   readonly b: ComparisonDocument;
   readonly ppq: PpqNormalization;
   readonly window: ComparisonWindow;
-  /** Global row first, then parts by `@number`, then unnumbered — a total order. */
+  /** Global row first, then parts by `@number` — a total order. */
   readonly scopes: readonly ScopePairing[];
   readonly comparability: Comparability;
 }
@@ -172,11 +171,6 @@ function selectPerformance(
 /**
  * The last dated instruction of a performance, in its own ticks, and the total entry count.
  *
- * Unparseable dates are `NaN` in the view and are skipped here rather than propagated: they
- * are already positioned at the front of the map by the renderer's own insertion loop, so
- * they cannot be the last date, and letting one `NaN` reach `Math.max` would poison the
- * pair-derived window for both documents.
- *
  * Counted over each scope's **resolved** maps, so a global map inherited by three parts is
  * counted once per part — which is the right unit, because that is how many times it is
  * performed, and the design evaluates every dimension per part.
@@ -192,7 +186,7 @@ function summarize(scopes: readonly ComparisonScope[]): {
     for (const view of scope.views.values()) {
       for (const entry of view.entries) {
         instructionCount += 1;
-        if (Number.isFinite(entry.date) && entry.date > lastDateTicks) lastDateTicks = entry.date;
+        if (entry.date > lastDateTicks) lastDateTicks = entry.date;
       }
     }
   }

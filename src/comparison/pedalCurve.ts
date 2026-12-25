@@ -21,9 +21,10 @@
  *   `@transition.to`, or its `@position` on a constant movement. Modelling the tail as 0 would
  *   claim a pedal lift the performance never makes.
  * - A skipped movement leaves a hold, not a gap. `nextDateOfType` scans for the next element
- *   named `movement` whether or not that movement parses, so the previous span still ends there
- *   while nothing new is emitted. Executed: a constant `position="1.0"` at 0, an unreadable
- *   movement at 360 and a transition at 720 emit events at 0 and then not again until 720.
+ *   named `movement` whether or not that movement has a position, so the previous span still ends
+ *   there while nothing new is emitted. Executed: a constant `position="1.0"` at 0, a movement
+ *   without a position at 360 and a transition at 720 emit events at 0 and then not again until
+ *   720.
  *
  * the design states none of the above; it is this module's reading. What it does state — the flat
  * span structure, the last movement's exclusion, curvature's 0.4 default, the inheritance of a
@@ -83,7 +84,7 @@ import {
 import { coveringSegmentAt } from './segments.js';
 import { innerControlPointsXPositions } from '../mpm/read/bezier.js';
 import type { MovementRecord } from '../mpm/record/document.js';
-import { parsedNumber } from '../fields/read.js';
+import { readable } from '../fields/read.js';
 import { MOVEMENT_MAP } from '../mpm/names.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { idealCurveParameter } from './dynamicsCurve.js';
@@ -189,10 +190,9 @@ function clampPosition(value: number): number {
 interface RawMovement {
   readonly dateTicks: number;
   readonly endTicks: number;
-  /** Already clamped into [0,1]; `NaN` where the attribute is present but unparseable. */
+  /** Already clamped into [0,1]. */
   readonly position: number;
-  /** `null` where `@transition.to` is ABSENT — a constant movement — and `NaN` where it is
-   *  present and unparseable, which is a transition towards nothing. */
+  /** `null` where the movement states none and is constant. */
   readonly transitionTo: number | null;
   readonly curvature: number;
   readonly protraction: number;
@@ -216,7 +216,7 @@ function inheritedPosition(entries: OrderedMapView['entries'], index: number): n
     (entry) => entry.instruction.kind === 'movement',
   );
   if (previous === null) return 0;
-  return parsedNumber((previous.instruction as MovementRecord).transitionTo);
+  return readable((previous.instruction as MovementRecord).transitionTo);
 }
 
 /**
@@ -292,18 +292,18 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
       continue;
     }
 
-    if (!Number.isFinite(entry.date) || dateTicks < 0) {
+    if (dateTicks < 0) {
       notes.push({
         kind: 'renderer-skip',
         dateTicks,
         detail:
-          'negative or unparseable @date: the render guard is `md.startDate >= 0`, which a ' +
-          'NaN date also fails, so the movement is skipped and the previous value holds',
+          'negative @date: the render guard is `startDate >= 0`, so the movement is skipped ' +
+          'and the previous value holds',
       });
       continue;
     }
 
-    const positionValue = parsedNumber(movement.position);
+    const positionValue = readable(movement.position);
     let position: number;
     if (positionValue === null) {
       const fallback = inheritedPosition(entries, index);
@@ -331,14 +331,11 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
       position = positionValue;
     }
 
-    const transitionTo = parsedNumber(movement.transitionTo);
+    const transitionTo = readable(movement.transitionTo);
 
     const clampedPosition = clampPosition(position);
     const clampedTransitionTo = transitionTo === null ? null : clampPosition(transitionTo);
-    // Only a value the clamp actually MOVED is a note; a NaN is not clamped but ⊥, and
-    // `NaN !== NaN` would otherwise report it here as well.
-    const wasClamped = (raw: number | null): boolean =>
-      raw !== null && Number.isFinite(raw) && clampPosition(raw) !== raw;
+    const wasClamped = (raw: number | null): boolean => raw !== null && clampPosition(raw) !== raw;
     if (wasClamped(position) || wasClamped(transitionTo))
       notes.push({
         kind: 'clamped-position',
@@ -366,8 +363,8 @@ export function readMovementSegments(view: OrderedMapView | null, scaleFactor: n
       endTicks: endTicksOf(view, movements, index, scaleFactor),
       position: clampedPosition,
       transitionTo: clampedTransitionTo,
-      curvature: parsedNumber(movement.curvature) ?? DEFAULT_MOVEMENT_CURVATURE,
-      protraction: parsedNumber(movement.protraction) ?? DEFAULT_MOVEMENT_PROTRACTION,
+      curvature: readable(movement.curvature) ?? DEFAULT_MOVEMENT_CURVATURE,
+      protraction: readable(movement.protraction) ?? DEFAULT_MOVEMENT_PROTRACTION,
       controller,
     });
   }
@@ -461,41 +458,13 @@ function assembleTimeline(
 
 /** The performed shape of one movement, or `⊥` where the renderer performs no function. */
 function shapeOf(raw: RawMovement, notes: PedalCurveNote[]): Valued<PedalShape> {
-  if (!Number.isFinite(raw.position)) {
-    notes.push({
-      kind: 'renderer-error',
-      dateTicks: raw.dateTicks,
-      detail:
-        'an unparseable @position: parseFloat gives NaN, every sampled value is NaN and the ' +
-        'clamp in the MIDI export cannot repair it — the span reads ⊥',
-    });
-    return bottom('renderer-error');
-  }
-
   if (raw.transitionTo === null) return valued({ kind: 'constant', position: raw.position });
-
-  if (!Number.isFinite(raw.transitionTo)) {
-    notes.push({
-      kind: 'renderer-error',
-      dateTicks: raw.dateTicks,
-      detail:
-        'an unparseable @transition.to: the movement is NOT constant — isConstantMovement ' +
-        'tests for null, not for NaN (data/movement.ts) — so it transitions towards NaN ' +
-        'and every sampled value after the first is NaN. The span reads ⊥.',
-    });
-    return bottom('renderer-error');
-  }
 
   // the domain gate, lifted to the span. <movement> has no clamps of its own, so an
   // out-of-range control point makes x(t) non-monotone and the sampler emits date-decreasing
   // events: there is no date ↦ position function to integrate.
   const shapeInDomain =
-    Number.isFinite(raw.curvature) &&
-    raw.curvature >= 0 &&
-    raw.curvature <= 1 &&
-    Number.isFinite(raw.protraction) &&
-    raw.protraction >= -1 &&
-    raw.protraction <= 1;
+    raw.curvature >= 0 && raw.curvature <= 1 && raw.protraction >= -1 && raw.protraction <= 1;
   if (!shapeInDomain) {
     notes.push({
       kind: 'renderer-error',

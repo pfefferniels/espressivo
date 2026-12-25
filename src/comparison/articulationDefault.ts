@@ -45,9 +45,10 @@
  * cancelling cases. One canceller and one continuer are named; the third row is the one a
  * reader guesses wrong, because an unknown *def* name looks like an unknown *style* name.
  */
-import { findLast, head, isNonEmpty, withNext } from '../prelude/index.js';
+import { head, isNonEmpty, withNext } from '../prelude/index.js';
 import { ARTICULATION_STYLE } from '../mpm/names.js';
-import type { ArticulationDefRecord, DefRecord } from '../mpm/record/document.js';
+import type { ArticulationDefRecord } from '../mpm/record/document.js';
+import { articulationDefinitionOf, definitionRecordIn } from '../mpm/record/definitions.js';
 import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
 
@@ -155,13 +156,11 @@ export function readDefaultArticulation(
       continue;
     }
 
-    // last wins where two defs share a name, as in `Style.indexDefs`
-    const def = findLast(
-      style.styleDef.defs.filter(
-        (candidate: DefRecord): candidate is ArticulationDefRecord =>
-          candidate.kind === 'articulationDef',
-      ),
-      (candidate) => candidate.name === name,
+    const def = definitionRecordIn(
+      style.styleDef,
+      'articulationDef',
+      name,
+      articulationDefinitionOf,
     );
 
     // Disposition 3: the def name does not resolve — also a null, with a warning.
@@ -213,26 +212,6 @@ export function readDefaultArticulation(
     notes,
   };
 }
-
-/*
- * The two scans below stay scans, where the sibling curve readers use `segments.ts`'s
- * `coveringSegmentAt`.
- *
- * That is a binary search, so it needs `startTicks` non-decreasing. Every sibling earns it by
- * dropping non-finite dates before building its raws; this reader has no such guard — the loop
- * above takes every `<style>` entry whose style resolves, `dateTicks = entry.date * scaleFactor`
- * and all, so a `<style>` with an unparseable `@date` reaches `raw` with a `NaN` date.
- *
- * One such entry is harmless: `orderedEntriesOf` sorts it to the front and
- * The first step's start is forced to 0 regardless. Two are not — both sort to the front,
- * so `steps[1].startTicks` is `NaN` and the non-monotonicity sits in the middle of the array,
- * out of reach of the leading-`NaN` argument that the bound can only examine index 0 when no
- * later index satisfies the predicate.
- *
- * `editInstructionsOf` in `editState.ts` states the opposite as settled — "`orderedEntriesOf` sorts
- * such entries to the front and every reader skips them". Every reader but this one. Adding the
- * guard changes what a malformed document reads as, so it needs a ruling.
- */
 
 /** The default in force at `ticks` — the `<articulationDef>`, or null where none is. */
 export function defaultArticulationAt(

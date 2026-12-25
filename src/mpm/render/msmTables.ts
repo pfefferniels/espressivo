@@ -4,7 +4,7 @@
  * is read into, and the map a table is written back as.
  */
 import { filterMap } from '../../prelude/index.js';
-import { parsedInteger, parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import type { NodeRef } from '../../fields/fields.js';
 import type {
   MsmDatedRecord,
@@ -43,49 +43,52 @@ export const PART_MAPS = [
 ] as const;
 
 /**
- * True where `GenericMap` indexes `entry`: it carries `@date`, and is no `<style>` without a
+ * True where a map indexes `entry`: it states a `@date`, and is no `<style>` without a
  * `@name.ref`. O(1).
  */
 export function isIndexed(entry: MsmEntryRecord): boolean {
-  return entry.date !== null && !(entry.localName === 'style' && entry.nameRef === null);
+  return readable(entry.date) !== null && !(entry.localName === 'style' && entry.nameRef === null);
 }
 
 /** An entry a map indexes, and the key it is indexed under. */
 interface KeyedEntry {
-  /** `parseFloat` of `@date`. */
+  /** Its `@date`. */
   readonly key: number;
   readonly entry: MsmEntryRecord;
 }
 
 /**
- * The entries of `map` that `GenericMap` indexes ({@link isIndexed}), in its order: each in
- * document order put after the last one keyed at or before it, so that equal keys keep document
- * order and a NaN key goes before every entry indexed so far. O(entries) for a map in date
- * order, O(entries²) at worst.
+ * The entries of `map` that a map indexes ({@link isIndexed}), sorted by date, those of one date
+ * in document order. O(entries log entries).
  */
 export function indexedEntries(map: MsmMapRecord): readonly KeyedEntry[] {
-  const keyed: KeyedEntry[] = [];
-  for (const entry of map.entries) if (isIndexed(entry)) addKeyed(keyed, entry);
-  return keyed;
+  return map.entries
+    .filter(isIndexed)
+    .map(keyedEntry)
+    .toSorted((a, b) => a.key - b.key);
+}
+
+/** `entry` and its key. Precondition: `entry` states a `@date`. O(1). */
+function keyedEntry(entry: MsmEntryRecord): KeyedEntry {
+  return { key: readable(entry.date) as number, entry };
 }
 
 /**
  * The position `GenericMap.addElement` gives an entry keyed `key` among `keyed`, which is in its
- * index order: right after the last one keyed at or before it, else first. A NaN key is at or
- * before no key, and goes first. O(entries keyed after it).
+ * index order: right after the last one keyed at or before it, else first. O(entries keyed after
+ * it).
  */
 export function indexPosition(keyed: readonly { readonly key: number }[], key: number): number {
   return keyed.findLastIndex((k) => k.key <= key) + 1;
 }
 
 /**
- * Put `entry`, which carries `@date`, into `keyed` where `GenericMap.addElement` puts it
+ * Put `entry`, which states a `@date`, into `keyed` where `GenericMap.addElement` puts it
  * ({@link indexPosition}). O(entries keyed after it).
  */
 function addKeyed(keyed: KeyedEntry[], entry: MsmEntryRecord): void {
-  // Sound: the caller's entry carries `@date`.
-  const key = parsedNumber(entry.date) as number;
-  keyed.splice(indexPosition(keyed, key), 0, { key, entry });
+  const added = keyedEntry(entry);
+  keyed.splice(indexPosition(keyed, added.key), 0, added);
 }
 
 /** A map the render makes, built as `GenericMap` builds one an element at a time. */
@@ -113,8 +116,7 @@ export function madeMap(localName: string): MadeMap {
 
 /**
  * The entries of `map` in the order `GenericMap` leaves its element in: the indexed ones in
- * index order, then the others in document order. O(entries²) at worst, as
- * {@link indexedEntries}.
+ * index order, then the others in document order. O(entries log entries).
  */
 export function inIndexOrder(map: MsmMapRecord): MsmMapRecord {
   return {
@@ -139,7 +141,7 @@ export interface MapTable {
 /**
  * `map`, the map at `index` of its `<dated>`, read into a table: a row per indexed entry, as
  * `performedNoteOf` reads it, seeded as `seedPerformance` seeds it where `seed` holds.
- * O(entries²) at worst, as {@link indexedEntries}.
+ * O(entries log entries).
  */
 export function tableOf(map: MsmMapRecord, index: number | null, seed: boolean): MapTable {
   const notes = indexedEntries(map).map(({ key, entry }) => performedNoteOf(entry, key));
@@ -169,17 +171,19 @@ export function mapIndex(dated: MsmDatedRecord | null, localName: string): numbe
 
 /**
  * The time signatures of an MSM `timeSignatureMap` as metrical accentuation reads them: one per
- * entry the map indexes, whatever its local name, in index order, dated by its key. A numerator
- * or denominator the entry lacks or that does not parse is NaN, as `parseFloat` and `parseInt`
- * read it; none where `map` is null. O(entries²) at worst, as {@link indexedEntries}.
+ * entry the map indexes that states a numerator and a denominator above 0, whatever its local
+ * name, in index order, dated by its key, so that the one before any other stays in force; none
+ * where `map` is null. O(entries log entries).
  */
 export function timeSignaturesOf(map: MsmMapRecord | null): readonly TimeSignature[] {
   if (map === null) return [];
-  return indexedEntries(map).map(({ key, entry }) => ({
-    date: key,
-    numerator: parsedNumber(entry.numerator) ?? NaN,
-    denominator: parsedInteger(entry.denominator) ?? NaN,
-  }));
+  return filterMap(indexedEntries(map), ({ key, entry }) => {
+    const numerator = readable(entry.numerator);
+    const denominator = readable(entry.denominator);
+    return numerator === null || denominator === null || numerator <= 0 || denominator <= 0
+      ? null
+      : { date: key, numerator, denominator };
+  });
 }
 
 /** The maps of `dated` the render indexes: its first of each name of `names`. */

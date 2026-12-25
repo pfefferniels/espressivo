@@ -513,17 +513,19 @@ describe('the report’s own rules', () => {
   });
 
   it('reports the ⊥ length as a fraction of the WINDOW, not summed over the parts', () => {
-    // Both parts read ⊥ over the same interval — an `<asynchrony>` with no usable offset
-    // NaN-poisons its span — so one bar of the window is unreadable, not two.
-    const poisoned = '<asynchronyMap><asynchrony date="0.0"/></asynchronyMap>';
-    const usable =
-      '<asynchronyMap><asynchrony date="0.0" milliseconds.offset="30.0"/></asynchronyMap>';
+    // Both parts read ⊥ over the same interval — a triangular distribution with its limits the
+    // wrong way round has no distribution function — so one bar of the window is unreadable, not
+    // two.
+    const triangular = (lower: number, upper: number) =>
+      '<imprecisionMap.timing><distribution.triangular date="0.0" ' +
+      `limit.lower="${String(lower)}" limit.upper="${String(upper)}" mode="0" ` +
+      'clip.lower="-30" clip.upper="30"/></imprecisionMap.timing>';
     const report = compare({
-      a: doc('', part(1, poisoned) + part(2, poisoned)),
-      b: doc('', part(1, usable) + part(2, usable)),
+      a: doc('', part(1, triangular(30, -30)) + part(2, triangular(30, -30))),
+      b: doc('', part(1, triangular(-30, 30)) + part(2, triangular(-30, 30))),
       window,
     });
-    expect(report.dimensions.asynchrony.bottomLengthQuarters).toBeCloseTo(4, 9);
+    expect(report.dimensions.imprecisionTiming.bottomLengthQuarters).toBeCloseTo(4, 9);
   });
 
   it('flags a suspect pair when the two documents differ in length by more than the band', () => {

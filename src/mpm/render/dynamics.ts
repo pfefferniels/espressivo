@@ -14,7 +14,7 @@ import {
   type Reported,
 } from '../../prelude/index.js';
 import type { DynamicsRecord, MapRecord } from '../record/document.js';
-import { levelText, parsedNumber } from '../../fields/read.js';
+import { levelText, readable } from '../../fields/read.js';
 import { clampCurvature, clampProtraction } from '../record/tables.js';
 import type { OrderedEntry } from '../record/view.js';
 import { resolveDynamics, subNoteDynamicsSegment, type Dynamics } from '../data/dynamics.js';
@@ -63,8 +63,8 @@ function dynamicsOf(
     transitionToString: transitionTo === null ? null : levelText(transitionTo),
     transitionTo:
       transitionTo === null ? null : levelValue(transitionTo, 'dynamics', styleName, scope, report),
-    curvature: curve(parsedNumber(dynamics.curvature), clampCurvature),
-    protraction: curve(parsedNumber(dynamics.protraction), clampProtraction),
+    curvature: curve(readable(dynamics.curvature), clampCurvature),
+    protraction: curve(readable(dynamics.protraction), clampProtraction),
     subNoteDynamics: dynamics.subNoteDynamics === true,
   });
 }
@@ -131,7 +131,7 @@ function channelVolumeMapOf(spans: readonly DynamicsSpan[]): MsmMapRecord {
       continue;
     }
     const last = channelVolumeMap.last();
-    if (last === null || parsedNumber(last.value) !== 100)
+    if (last === null || readable(last.value) !== 100)
       channelVolumeMap.add(
         msmEntry('volume', { date: dynamics.startDate, value: 100, mandatory: 'true' }),
       );

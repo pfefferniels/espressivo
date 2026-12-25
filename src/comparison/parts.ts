@@ -21,16 +21,16 @@
  *
  * ## Which parts exist at all
  *
- * meico refuses a `<part>` whose `@number`, `@midi.channel` or `@midi.port` is missing or empty,
- * and the renderer skips it (`isRenderablePart`). Such a `<part>` is never performed, and charging a document for material the
- * renderer discards is what the design rules out in the neighbouring case: a
- * global-vs-part-local encoding difference with identical resolved curves "is distance 0 plus a
- * structural note — which is correct: it is not performed". A non-renderable part is therefore
- * excluded from matching and flagged, not compared against neutral.
+ * meico refuses a `<part>` whose `@number`, `@midi.channel` or `@midi.port` is missing or no
+ * integer, and the renderer skips it (`isRenderablePart`). Such a `<part>` is never performed, and
+ * charging a document for material the renderer discards is what the design rules out in the
+ * neighbouring case: a global-vs-part-local encoding difference with identical resolved curves "is
+ * distance 0 plus a structural note — which is correct: it is not performed". A non-renderable part
+ * is therefore excluded from matching and flagged, not compared against neutral.
  */
-import { elementAt, filterMap, partitionWith } from '../prelude/index.js';
-import type { MapRecord, PartRecord } from '../mpm/record/document.js';
-import { isMalformed } from '../fields/fields.js';
+import { elementAt, filterMap } from '../prelude/index.js';
+import type { MapRecord } from '../mpm/record/document.js';
+import { readable } from '../fields/read.js';
 import {
   isRenderablePart,
   type EnvironmentView,
@@ -50,7 +50,7 @@ export interface ComparisonScope {
   readonly scope: 'global' | 'part';
   /** Position among the performance's `<part>` children; null for the global scope. */
   readonly partIndex: number | null;
-  /** `@number` as an integer, or null when absent, empty or unparseable. */
+  /** `@number`; null for the global scope, and where it is absent or no integer. */
   readonly number: number | null;
   /** `@name`, or null when absent. Note the raw read: the renderer would write `""`. */
   readonly name: string | null;
@@ -67,14 +67,6 @@ export interface ComparisonScope {
   readonly maps: ReadonlyMap<string, MapRecord>;
   /** Map local name → the view of that map, one per entry of {@link maps}. */
   readonly views: ReadonlyMap<string, OrderedMapView>;
-}
-
-/** `@number` the way `Part.parseData:108` reads it, with its rejection rule applied first. */
-function readPartNumber(part: PartRecord): number | null {
-  const number = part.number;
-  if (number === null) return null;
-  const parsed = isMalformed(number) ? parseInt(number.malformed) : number;
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 /**
@@ -139,7 +131,7 @@ export function readScopes(performance: PerformanceView): readonly ComparisonSco
     return {
       scope: 'part',
       partIndex,
-      number: readPartNumber(part),
+      number: readable(part.number),
       name: part.name,
       renderable: isRenderablePart(part),
       environment,
@@ -177,11 +169,11 @@ export interface ScopePairing {
  * Match two performances' scopes: global to global, parts by `@number`.
  *
  * The union, in a deterministic order — the design requires that `compare(a,b)` and `compare(b,a)`
- * agree bit for bit, so the row order may not depend on which document is `a`. Numbered
- * parts sort by number; parts with no usable `@number` cannot be matched at all and follow
- * in document order, each against neutral.
+ * agree bit for bit, so the row order may not depend on which document is `a`: parts sort by
+ * number.
  *
- * Non-renderable parts are dropped before matching, for the reason in the module header.
+ * Non-renderable parts are dropped before matching, for the reason in the module header; every
+ * renderable part has a number.
  */
 export function matchScopes(
   a: readonly ComparisonScope[],
@@ -204,28 +196,17 @@ export function matchScopes(
     },
   ];
 
-  // The renderable parts of one side, split into the ones a `@number` can match and the ones it
-  // cannot. `partitionWith` makes the two halves complementary by construction and preserves
-  // document order in each, which is what the tail block depends on.
-  const renderableParts = (scopes: readonly ComparisonScope[]) =>
-    partitionWith(
-      scopes.filter((scope) => scope.scope === 'part' && scope.renderable),
-      (part) => part.number !== null,
-    );
-  const partsA = renderableParts(a);
-  const partsB = renderableParts(b);
-
-  // `partitionWith`'s predicate is not a type guard, so `yes` still declares `number | null`;
-  // the `=== null` test narrows it where the entry is built. It cannot fire — the alternative is
-  // an `as number` asserting what the split already established.
-  const numbered = (scopes: readonly ComparisonScope[]) =>
+  // The renderable parts of one side by number, the last of each number.
+  const byNumber = (scopes: readonly ComparisonScope[]) =>
     new Map(
       filterMap(scopes, (scope) =>
-        scope.number === null ? null : ([scope.number, scope] as const),
+        scope.scope === 'part' && scope.renderable && scope.number !== null
+          ? ([scope.number, scope] as const)
+          : null,
       ),
     );
-  const byNumberA = numbered(partsA.yes);
-  const byNumberB = numbered(partsB.yes);
+  const byNumberA = byNumber(a);
+  const byNumberB = byNumber(b);
 
   const numbers = [...new Set([...byNumberA.keys(), ...byNumberB.keys()])].sort((x, y) => x - y);
   for (const number of numbers) {
@@ -244,34 +225,6 @@ export function matchScopes(
       b: scopeB,
     });
   }
-
-  // Parts with no usable @number, each against neutral. They keep document order, which is
-  // symmetric because the A-side block always precedes the B-side block regardless of which
-  // document was passed first.
-  for (const scope of partsA.no)
-    pairings.push({
-      scope: 'part',
-      numberA: null,
-      numberB: null,
-      nameA: scope.name,
-      nameB: null,
-      matched: false,
-      nameDisagreement: false,
-      a: scope,
-      b: null,
-    });
-  for (const scope of partsB.no)
-    pairings.push({
-      scope: 'part',
-      numberA: null,
-      numberB: null,
-      nameA: null,
-      nameB: scope.name,
-      matched: false,
-      nameDisagreement: false,
-      a: null,
-      b: scope,
-    });
 
   return pairings;
 }

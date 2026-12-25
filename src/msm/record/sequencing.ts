@@ -10,7 +10,7 @@
  * Port of meico.msm.Msm's `resolveSequencingMaps` and `applySequencingMapToMap`, and of
  * meico.msm.Goto's reading of a `<goto>`, over the record.
  */
-import { parsedInteger, parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import {
   discard,
   elementAt,
@@ -42,16 +42,16 @@ function* inDocumentOrder(entries: readonly MsmEntryRecord[]): Generator<MsmEntr
 
 /**
  * The jump `goto`, an entry of `sequencingMap`, describes, or the diagnostic that says why it
- * describes none: it has no numeric `date`, or neither a numeric `target.date` nor a `target.id`
- * (a leading `#` stripped) naming an entry of `sequencingMap`, at any depth, with a numeric
+ * describes none: it states no `date`, or neither a `target.date` nor a `target.id`
+ * (a leading `#` stripped) naming an entry of `sequencingMap`, at any depth, that states a
  * `date`. The first such entry in document order is the target; a `target.date` wins over it.
  * O(nodes of `sequencingMap`).
  */
 function jumpOf(goto: MsmEntryRecord, sequencingMap: MsmMapRecord): Result<Jump, string> {
   const quoted = entryText(goto);
-  const date = parsedNumber(goto.date);
-  if (date === null) return err(`Missing attribute date in ${quoted}`);
-  if (Number.isNaN(date)) return err(`Invalid attribute date in ${quoted}`);
+  if (goto.date === null) return err(`Missing attribute date in ${quoted}`);
+  const date = readable(goto.date);
+  if (date === null) return err(`Invalid attribute date in ${quoted}`);
   const targetId = goto.targetId?.trim().replace(/^#/, '') ?? '';
   const target =
     goto.targetId === null || goto.targetId.length === 0
@@ -62,13 +62,12 @@ function jumpOf(goto: MsmEntryRecord, sequencingMap: MsmMapRecord): Result<Jump,
     if (target === null)
       return err(`Missing attribute target.date or a valid target.id in ${quoted}`);
     // A target with no `date` takes the route of one whose `date` is no number.
-    const targetDate = parsedNumber(target.date) ?? NaN;
-    if (Number.isNaN(targetDate))
-      return err(`The target of ${quoted} has no valid attribute date.`);
+    const targetDate = readable(target.date);
+    if (targetDate === null) return err(`The target of ${quoted} has no valid attribute date.`);
     return ok({ date, targetDate, activity });
   }
-  const targetDate = parsedNumber(goto.targetDate) ?? NaN;
-  if (Number.isNaN(targetDate)) return err(`Invalid attribute target.date in ${quoted}`);
+  const targetDate = readable(goto.targetDate);
+  if (targetDate === null) return err(`Invalid attribute target.date in ${quoted}`);
   return ok({ date, targetDate, activity });
 }
 
@@ -94,11 +93,19 @@ function copy(entry: MsmEntryRecord): MsmEntryRecord {
   };
 }
 
-/** The index of the first entry from `map` with a `date`, at or after `date`; -1 for none. */
-function firstAtOrAfter(map: MsmMapRecord, date: number): number {
-  return map.entries.findIndex((entry) => {
-    const at = parsedNumber(entry.date);
-    return at !== null && at >= date;
+/** An entry to play, and its `date`. */
+interface DatedEntry {
+  readonly entry: MsmEntryRecord;
+  readonly date: number;
+}
+
+/** The entries of `map` with a `date`, in order; every other is reported. O(entries). */
+function datedEntriesOf(map: MsmMapRecord, report: Report): readonly DatedEntry[] {
+  return filterMap(map.entries, (entry) => {
+    const date = readable(entry.date);
+    if (date !== null) return { entry, date };
+    report(`No number in attribute date of ${entryText(entry)}. It is not played.`);
+    return null;
   });
 }
 
@@ -109,11 +116,11 @@ function firstAtOrAfter(map: MsmMapRecord, date: number): number {
  * entry, moved; a later one copies it ({@link copy}), with the `xml:id`
  * `meico_repetition_<n>_<id>` for the n-th repetition, `ids` mapping the id of repetition n - 1 to
  * it. An entry carrying `@repetitionCounter` counts as repeated that often already. A `<goto>`
- * that describes no jump is reported and left out.
+ * that describes no jump, and an entry without a `date`, which has no place in the order played,
+ * are reported and left out.
  *
  * Terminates: a jump is taken only on a `1` of its activity, and each test of it consumes one.
  * O(entries × jumps taken + gotos × nodes of `sequencingMap`).
- * @throws {MissingNodeError} an entry after the first one played has no `date`.
  * @throws {MeicoError} the chain of a repeated `xml:id` in `ids` misses a step
  *   ({@link repeatedId}).
  */
@@ -131,6 +138,8 @@ function expanded(
     report(jump.error);
     return null;
   });
+  const entries = datedEntriesOf(map, report);
+  const firstAtOrAfter = (date: number): number => entries.findIndex((dated) => dated.date >= date);
   const consumed = jumps.map(() => 0);
   // Whether the jump at `index` is taken on this encounter; every test consumes one.
   const taken = (index: number): boolean => {
@@ -138,19 +147,19 @@ function expanded(
     consumed[index] = pass + 1;
     return elementAt(jumps, index, 'a jump').activity.charAt(pass) === '1';
   };
-  // Per index into `map.entries`, the repetitions copied of it; absent until its first copy, its
+  // Per index into `entries`, the repetitions copied of it; absent until its first copy, its
   // `@repetitionCounter` until then, as meico counts on the element.
   const repetitions = new Map<number, number>();
   const played: MsmEntryRecord[] = [];
-  // Copies the entry at `index`, dated `date`, moved by `offset`; `counting` starts its count.
-  const play = (index: number, date: number, offset: number, counting: boolean): void => {
-    const entry = elementAt(map.entries, index, 'an entry of the map');
-    const dateEnd = parsedNumber(entry.dateEnd);
+  // Copies the entry at `index`, moved by `offset`; `counting` starts its count.
+  const play = (index: number, offset: number, counting: boolean): void => {
+    const { entry, date } = elementAt(entries, index, 'an entry of the map');
+    const dateEnd = readable(entry.dateEnd);
     const moved = {
       date: date + offset,
       ...(dateEnd === null ? {} : { dateEnd: date + (dateEnd - date) + offset }),
     };
-    const before = repetitions.get(index) ?? parsedInteger(entry.repetitionCounter);
+    const before = repetitions.get(index) ?? readable(entry.repetitionCounter);
     if (before === null) {
       if (counting) repetitions.set(index, 0);
       played.push({ ...uncounted(entry), ...moved });
@@ -160,31 +169,25 @@ function expanded(
     repetitions.set(index, n);
     played.push({ ...copy(entry), ...moved, xmlId: repeatedId(ids, entry.xmlId, n) });
   };
-  // The date of the entry at `index`, which the walk reaches only past the first entry dated.
-  const dateAt = (index: number): number => {
-    const date = parsedNumber(elementAt(map.entries, index, 'an entry of the map').date);
-    if (date === null) throw new MissingNodeError(`no attribute 'date' found`);
-    return date;
-  };
 
   let currentDate = 0.0;
   let dateOffset = 0.0;
   let jump = nextJump(jumps, currentDate, taken);
   while (jump !== null) {
     const { date, targetDate } = jump;
-    const start = firstAtOrAfter(map, currentDate);
-    for (let index = start; index >= 0 && index < map.entries.length; index += 1) {
-      currentDate = dateAt(index);
+    const start = firstAtOrAfter(currentDate);
+    for (let index = start; index >= 0 && index < entries.length; index += 1) {
+      currentDate = elementAt(entries, index, 'an entry of the map').date;
       if (currentDate >= date) break;
-      play(index, currentDate, dateOffset, true);
+      play(index, dateOffset, true);
     }
     dateOffset += date - targetDate;
     currentDate = targetDate;
     jump = nextJump(jumps, currentDate, taken);
   }
-  const start = firstAtOrAfter(map, currentDate);
-  for (let index = start; index >= 0 && index < map.entries.length; index += 1)
-    play(index, dateAt(index), dateOffset, false);
+  const start = firstAtOrAfter(currentDate);
+  for (let index = start; index >= 0 && index < entries.length; index += 1)
+    play(index, dateOffset, false);
   return { ...map, entries: played };
 }
 
@@ -197,8 +200,7 @@ function nextJump(
   date: number,
   taken: (index: number) => boolean,
 ): Jump | null {
-  // `!(<)` and not `>=`: the test meico makes, which a NaN date fails the other way.
-  const index = jumps.findIndex((jump, at) => !(jump.date < date) && taken(at));
+  const index = jumps.findIndex((jump, at) => jump.date >= date && taken(at));
   return index < 0 ? null : elementAt(jumps, index, 'a jump');
 }
 

@@ -103,7 +103,7 @@ describe('tableOf', () => {
     expect(restRow?.ornament).toBe(null);
   });
 
-  it('reads one row per entry in date order, each number by parseFloat', () => {
+  it('reads one row per entry in date order, each number as a number', () => {
     const late = element('note', {
       date: '720',
       duration: '360.0',

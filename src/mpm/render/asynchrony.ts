@@ -1,6 +1,6 @@
-import { elementAt, withNext } from '../../prelude/index.js';
+import { elementAt, filterMap, withNext } from '../../prelude/index.js';
 import type { MapRecord } from '../record/document.js';
-import { numberOrNaN } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import { orderedEntriesOf } from '../record/view.js';
 import {
   modifiedBy,
@@ -18,15 +18,15 @@ import {
  * which date, and the two clamps, decide every millisecond date, so the loops keep its shape.
  */
 
-/** One entry of an `asynchronyMap` as the render applies it, in force over `[startDate, endDate)`. */
+/** One `<asynchrony>` as the render applies it, in force over `[startDate, endDate)`. */
 export interface AsynchronySpan {
   /** `@date`, in ticks. */
   readonly startDate: number;
-  /** The next entry's date, or `Number.MAX_VALUE` for the last. */
+  /** The next `<asynchrony>`'s date, or `Number.MAX_VALUE` for the last. */
   readonly endDate: number;
   /** `xml:id`, recorded in the `modified` of every entry it shifts; null for none. */
   readonly id: string | null;
-  /** `@milliseconds.offset`, by `parseFloat`; NaN where the entry has none. */
+  /** `@milliseconds.offset`. */
   readonly offset: number;
 }
 
@@ -35,11 +35,11 @@ export interface AsynchronySpan {
  * span, its `milliseconds.date.end`, by the offset of the span in force; record the span's id in
  * `modified` of each row it shifts.
  *
- * `spans` are a map's entries in order, each ending where the next starts. A row dated in a span
- * has its onset shifted, floored at 0. A row with an `@duration` whose end `duration + date` falls
- * in a span has its end shifted and floored at one millisecond past the onset this span gave it
- * (0 if it gave none); it is then done, as is a row with no `@duration`. A row ending past the span
- * stays for the next.
+ * `spans` are a map's instructions in order, each ending where the next starts. A row dated in a
+ * span has its onset shifted, floored at 0. A row with an `@duration` whose end `duration + date`
+ * falls in a span has its end shifted and floored at one millisecond past the onset this span gave
+ * it (0 if it gave none); it is then done, as is a row with no `@duration`. A row ending past the
+ * span stays for the next.
  *
  * Postcondition: the rows of `notes`, in order, with only `millisecondsDate`,
  * `millisecondsDateEnd` and `modified` changed. O(spans × rows).
@@ -84,16 +84,20 @@ function shiftBy(span: AsynchronySpan, revision: Revision): boolean {
 }
 
 /**
- * The spans of `map`: every indexed entry, of any kind, in force until the next one; an entry
- * that is no `<asynchrony>` shifts by NaN, as meico reads the offset it does not carry.
- * O(entries).
+ * The spans of `map`: every `<asynchrony>` it performs, in force until the next one.
+ * O(entries log entries).
  */
+// [knowledge] meico reads an offset off every entry, a `<style>` among them, and shifts by the NaN
+// it finds there, so a map with any other entry is one no reference output exists for.
 export function readAsynchronySpans(map: MapRecord): readonly AsynchronySpan[] {
-  return withNext(orderedEntriesOf(map)).map(([{ instruction, date }, next]) => ({
-    startDate: date,
-    endDate: next === null ? Number.MAX_VALUE : next.date,
-    id: instruction.id,
-    offset: instruction.kind === 'asynchrony' ? numberOrNaN(instruction.millisecondsOffset) : NaN,
+  const asynchronies = filterMap(orderedEntriesOf(map), ({ instruction, date }) => {
+    const offset =
+      instruction.kind === 'asynchrony' ? readable(instruction.millisecondsOffset) : null;
+    return offset === null ? null : { startDate: date, id: instruction.id, offset };
+  });
+  return withNext(asynchronies).map(([asynchrony, next]) => ({
+    ...asynchrony,
+    endDate: next === null ? Number.MAX_VALUE : next.startDate,
   }));
 }
 

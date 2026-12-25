@@ -8,7 +8,8 @@ import { parseOrnamentRepetitions } from '../../../src/mpm/read/ornamentPool.js'
 describe('parseOrnamentRepetitions', () => {
   it.each([
     ['2', 2, 0],
-    ['1d', 1, 0],
+    ['1.0', 1, 0],
+    ['1d', 0, 1],
     [' 2', 2, 0],
     ['-1', -1, 0],
     ['2abc', 0, 1],

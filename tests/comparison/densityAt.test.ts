@@ -39,7 +39,7 @@ import { positionAt, readMovementSegments } from '../../src/comparison/pedalCurv
 import { pedalDistance } from '../../src/comparison/pedalDistance.js';
 import { readImprecisionSpans } from '../../src/comparison/imprecisionLaws.js';
 import { imprecisionDistance } from '../../src/comparison/imprecisionDistance.js';
-import { comparisonRowFor, localDistance } from '../../src/comparison/registry.js';
+import { comparisonRowFor } from '../../src/comparison/registry.js';
 import { isBottom } from '../../src/comparison/values.js';
 import { elementAt } from '../../src/prelude/index.js';
 
@@ -208,7 +208,8 @@ describe('every cell-bearing dimension exposes the integrand it integrated', () 
     const row = comparisonRowFor('asynchrony/asynchrony@milliseconds.offset');
     checkCells(result.cells, result.distance, (quarters) => {
       const ticks = quarters * pair.ppq.lcm;
-      return localDistance(row, offsetAt(curveA, ticks), offsetAt(curveB, ticks)).distance;
+      const difference = offsetAt(curveA, ticks) - offsetAt(curveB, ticks);
+      return Math.min(Math.abs(difference) / row.jnd, 2 * row.delta);
     });
     expect(varies(result.cells)).toBe(false);
   });
@@ -245,8 +246,7 @@ describe('every cell-bearing dimension exposes the integrand it integrated', () 
       const ticks = quarters * pair.ppq.lcm;
       const x = accentuationContributionAt(curveA, ticks, pair.ppq.lcm);
       const y = accentuationContributionAt(curveB, ticks, pair.ppq.lcm);
-      if (isBottom(x) || isBottom(y)) throw new Error('the fixture is ⊥-free by construction');
-      return Math.min(Math.abs(x.value - y.value) / result.jnd, 2 * row.delta);
+      return Math.min(Math.abs(x - y) / result.jnd, 2 * row.delta);
     });
     expect(varies(result.cells)).toBe(true);
   });

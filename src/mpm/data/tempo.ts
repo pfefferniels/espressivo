@@ -26,10 +26,7 @@
  * - The span's end is the next `<tempo>`'s date, `Number.MAX_VALUE` for the last instruction
  *   rather than null — "runs to the end of time", spelled as a number.
  *
- * A malformed value still travels as `NaN` (`parseFloat('x')` for `@meanTempoAt` fails both
- * `<= 0` and `>= 1`, so it becomes an exponent of `log(0.5)/log(NaN)` = `NaN`, and every
- * tempo on the span reads `NaN`). That is Java's behaviour and it is preserved exactly:
- * `NaN` is a number, and the arms hold numbers.
+ * A value that is no number is an absent one (`readable`), so every arm holds finite numbers.
  *
  * Port of meico.mpm.elements.maps.data.TempoData, restructured. The Java class is the union
  * of this type and `TempoMap.AddTempoOptions`.
@@ -128,11 +125,8 @@ function constantTempo(span: TempoSpan, bpm: TempoLevel): ConstantTempo {
  * computations — one division against Simpson's rule over the whole span — and getting them
  * wrong is not visible until a timestamp moves.
  *
- * PARITY — the order of the tests is TempoMap.java's and must not be rearranged. In
- * particular `@meanTempoAt` is read only *after* `transition.to === bpm` has been ruled
- * out, and the `<= 0` / `>= 1` comparisons are made against the parsed double, so a
- * malformed `@meanTempoAt` (`NaN`, which compares false against both) falls through to the
- * transition arm and poisons the exponent rather than collapsing the instruction.
+ * PARITY — the order of the tests is TempoMap.java's and must not be rearranged:
+ * `@meanTempoAt` is read only *after* `transition.to === bpm` has been ruled out.
  *
  * @param bpm `@bpm`
  * @param transitionTo `@transition.to`, or null where the element has no such attribute — the

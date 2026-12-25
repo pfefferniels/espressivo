@@ -55,6 +55,17 @@ describe('tempoShape — @meanTempoAt', () => {
     expect(performance.dimensions.tempoShape.state).toBe('skipped');
   });
 
+  it('leaves a value that is no number as it is, and says so', () => {
+    const BROKEN = globalDocument(
+      '',
+      '<tempoMap><tempo id="t1" date="0.0" bpm="120" beatLength="0.25" ' +
+        'transition.to="60" meanTempoAt="0.25x"/></tempoMap>',
+    );
+    const { root, performance } = exaggerate(BROKEN, { tempoShape: 2 });
+    expect(textAt(root, 't1', 'meanTempoAt')).toBe('0.25x');
+    expect(noteKinds(performance)).toContain('out-of-domain-input');
+  });
+
   it('skips an out-of-domain input rather than repairing it', () => {
     const BROKEN = globalDocument(
       '',
@@ -489,8 +500,8 @@ describe('ornamentation v3 — the TemporalValue frame', () => {
       expect(performance.dimensions.ornamentSpread.sitesSkipped).toBe(0);
     });
 
-    it('refuses a value the v3 grammar rejects rather than sliding it onto parseFloat', () => {
-      // parseFloat("80abc") is 80, so the v2 path would have written a well-formed "160".
+    it('refuses a value the v3 grammar rejects rather than reading a number out of it', () => {
+      // A lenient reading of "80abc" is 80, which would be written as a well-formed "160".
       const { root, performance } = exaggerate(
         withSpread('frame.offset="0ticks" frameLength="80abc"'),
         { ornamentSpread: 2 },
@@ -567,8 +578,7 @@ describe('ornamentation v3 — the TemporalValue frame', () => {
 
   describe('the two dimensions v3 did not change', () => {
     it('scales @intensity on a v3 spread exactly as on a v2 one', () => {
-      // Verified in the code: TemporalSpread reads @intensity with the same parseFloat outside
-      // its v2/v3 branch, so it never carries a unit suffix in either generation.
+      // `@intensity` is a plain number in both generations, never one with a unit suffix.
       const V3 = withSpread('frame.offset="-22.0ticks" frameLength="44ticks" intensity="2.0"');
       const V2 = withSpread('frame.start="-22.0" frameLength="44" intensity="2.0"');
       const v3Intensity = numberAt(
@@ -591,7 +601,7 @@ describe('ornamentation v3 — the TemporalValue frame', () => {
     });
 
     it('scales gradient endpoints on a v3 document with no v3 branch of its own', () => {
-      // DynamicsGradient has no v3 reading at all — same attributes, same parseFloat, same
+      // A dynamicsGradient has no v3 reading at all — same attributes, same numbers, same
       // absent-@transition.to default — so the v2 rows govern both generations unchanged.
       const V3_GRADIENT = globalDocument(
         '<ornamentationStyles><styleDef name="O"><ornamentDef name="trill">' +

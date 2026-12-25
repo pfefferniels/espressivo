@@ -14,7 +14,7 @@ import {
   type Reported,
 } from '../../prelude/index.js';
 import type { MapRecord, TempoRecord } from '../record/document.js';
-import { levelText, parsedNumber } from '../../fields/read.js';
+import { levelText, readable } from '../../fields/read.js';
 import type { OrderedEntry } from '../record/view.js';
 import {
   resolveTempo,
@@ -57,7 +57,7 @@ function tempoOf(
   scope: RenderScope,
   report: Report,
 ): Tempo | null {
-  const beatLength = parsedNumber(tempo.beatLength);
+  const beatLength = readable(tempo.beatLength);
   if (tempo.bpm === null || beatLength === null) return null;
   const level = (field: number | string): TempoLevel => ({
     text: levelText(field),
@@ -69,7 +69,7 @@ function tempoOf(
     { startDate: entry.date, endDate, beatLength },
     bpm,
     transitionTo,
-    parsedNumber(tempo.meanTempoAt),
+    readable(tempo.meanTempoAt),
   );
 }
 
@@ -111,10 +111,8 @@ interface PendingEnd {
   readonly endDate: number;
 }
 
-// [knowledge] meico reads a performed onset with `parseFloat` of the attribute's value, and the
-// value of an absent attribute is the empty string, so an entry without `date.perf` is timed at
-// NaN. Every map a render collects is seeded with one; an entry without one reaches here only
-// through a map the caller did not seed.
+// [knowledge] Every map a render collects is seeded with `date.perf`; an entry without one reaches
+// here only through a map the caller did not seed, and is timed at NaN, as in meico.
 function performedOnset(note: PerformedNote): number {
   return note.datePerf ?? NaN;
 }

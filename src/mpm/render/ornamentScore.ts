@@ -7,7 +7,7 @@
  */
 import { lowerBoundBy, upperBoundBy } from '../../prelude/index.js';
 import { decodeField, type Field, type FieldsOf } from '../../fields/fields.js';
-import { parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import type { MsmEntryRecord, MsmMapRecord } from '../../msm/record/document.js';
 import type { ENTRY_TABLE } from '../../msm/record/tables.js';
 import { NUMBER_CODEC } from '../../xml/attributeTable.js';
@@ -23,15 +23,6 @@ export type EntryFields = FieldsOf<typeof ENTRY_TABLE>;
  */
 export function writtenNumber(value: number): Field<number> {
   return decodeField(NUMBER_CODEC, String(value));
-}
-
-/**
- * A numeric field as pass one reads it: `parseFloat` of its text, null where the attribute is
- * absent or reads as NaN. O(text).
- */
-export function readNumber(field: Field<number>): number | null {
-  const value = parsedNumber(field);
-  return value === null || Number.isNaN(value) ? null : value;
 }
 
 /**
@@ -86,8 +77,7 @@ export class OrnamentScore {
   readonly #keys: KeySignatureMaps;
 
   /**
-   * The score `map`, whose v3 ornaments read their key from `keys`. O(entries) for a map in date
-   * order, O(entries²) at worst, as {@link indexedEntries}.
+   * The score `map`, whose v3 ornaments read their key from `keys`. O(entries log entries).
    */
   constructor(map: MsmMapRecord, keys: KeySignatureMaps) {
     this.#map = map;
@@ -166,7 +156,7 @@ function fifthsAt(map: MsmMapRecord | null, date: number): number | null {
   if (found === undefined) return null;
   return found.entry.children.reduce((fifths, accidental) => {
     if (accidental.localName !== 'accidental') return fifths;
-    const value = readNumber(accidental.value);
+    const value = readable(accidental.value);
     if (value === null || value === 0.0) return fifths;
     return value > 0.0 ? fifths + 1 : fifths - 1;
   }, 0);

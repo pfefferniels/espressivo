@@ -15,9 +15,11 @@ import {
   defValueOf,
   environmentsOf,
   findStyleDef,
+  lackedBy,
   orderedEntriesOf,
   performancesOf,
   readLevel,
+  renderedPerformancesOf,
   resolveLevel,
   styleNameAt,
   styleNamesOf,
@@ -98,6 +100,9 @@ function tempoMapDocument(children: string): string {
 function entriesOf(children: string): readonly OrderedEntry[] {
   return orderedEntriesOf(mapOf(soleOf(tempoMapDocument(children)).global, TEMPO_MAP));
 }
+
+/** A tempo after every other. */
+const LATER_TEMPO = '<tempo xml:id="z" date="1000000"/>';
 
 /** The ids of the ordered entries of the global tempo map of `children`. */
 function viewIds(children: string): string[] {
@@ -267,6 +272,110 @@ describe('performancesOf', () => {
   });
 });
 
+// meico drops the whole map for one such date (PARITY.md §1).
+describe('an instruction with a broken date', () => {
+  it.each(['later', '720x', '', '0x10', '7,5', '720d', 'NaN', 'Infinity'])(
+    'is left out alone: %j',
+    (date) => {
+      expect(
+        viewIds(`<tempo xml:id="a" date="0"/><tempo xml:id="x" date="${date}"/>${LATER_TEMPO}`),
+      ).toEqual(['a', 'z']);
+    },
+  );
+
+  it.each([' 720 ', '7.2e2', '720.0'])('is one only where the date is no number: %j', (date) => {
+    expect(
+      viewIds(`<tempo xml:id="a" date="0"/><tempo xml:id="x" date="${date}"/>${LATER_TEMPO}`),
+    ).toEqual(['a', 'x', 'z']);
+  });
+
+  it('leaves the last map of a name in force, as a map without one is', () => {
+    const global = soleOf(
+      performanceDocument(
+        globalEnvironment(
+          '',
+          '<tempoMap><tempo xml:id="first" date="0"/></tempoMap>' +
+            '<tempoMap><tempo xml:id="second" date="later"/></tempoMap>',
+        ),
+      ),
+    ).global;
+    expect(global.maps.get(TEMPO_MAP)?.entries[0]?.id).toBe('second');
+  });
+});
+
+describe('lackedBy', () => {
+  /** What the one instruction of `map` lacks. */
+  const lackOf = (map: string, instruction: string): string | null => {
+    const { global } = soleOf(
+      performanceDocument(globalEnvironment('', `<${map}>${instruction}</${map}>`)),
+    );
+    const found = global.maps.get(map)?.entries[0];
+    if (found === undefined) throw new Error(`no ${map} with an entry`);
+    return lackedBy(found);
+  };
+
+  it.each([
+    ['tempoMap', '<tempo date="0" bpm="60" beatLength="0.25"/>'],
+    ['dynamicsMap', '<dynamics date="0" volume="60"/>'],
+    ['asynchronyMap', '<asynchrony date="0" milliseconds.offset="5"/>'],
+    ['tempoMap', '<style date="0" name.ref="s"/>'],
+  ])('is null where nothing is missing: %s %s', (map, instruction) => {
+    expect(lackOf(map, instruction)).toBeNull();
+  });
+
+  // [knowledge] meico's own MEI import writes such tempos, and performs them (PARITY.md §1).
+  it.each([
+    ['tempoMap', '<tempo date="0" bpm="60"/>'],
+    ['tempoMap', '<tempo date="0" beatLength="0.25"/>'],
+    ['dynamicsMap', '<dynamics date="0"/>'],
+    ['metricalAccentuationMap', '<accentuationPattern date="0" name.ref="p"/>'],
+  ])('is null for an absent attribute the pass has an answer for: %s %s', (map, instruction) => {
+    expect(lackOf(map, instruction)).toBeNull();
+  });
+
+  it.each([
+    ['tempoMap', '<tempo bpm="60" beatLength="0.25"/>', 'date'],
+    ['tempoMap', '<tempo date="x" bpm="60" beatLength="0.25"/>', 'date'],
+    ['tempoMap', '<tempo date="0" bpm="60" beatLength="x"/>', 'beatLength'],
+    ['tempoMap', '<style date="0"/>', 'name.ref'],
+    ['metricalAccentuationMap', '<accentuationPattern date="0" name.ref="p" scale="x"/>', 'scale'],
+    ['asynchronyMap', '<asynchrony date="0"/>', 'milliseconds.offset'],
+    ['asynchronyMap', '<asynchrony date="0" milliseconds.offset="x"/>', 'milliseconds.offset'],
+    ['imprecisionMap.timing', '<distribution.list date="0"/>', 'measurement'],
+    [
+      'imprecisionMap.timing',
+      '<distribution.list date="0"><measurement value="x"/></distribution.list>',
+      'measurement',
+    ],
+    [
+      'imprecisionMap.timing',
+      '<distribution.correlated.compensatingTriangle date="0" degreeOfCorrelation="0"/>',
+      'degreeOfCorrelation',
+    ],
+  ])('names the attribute that keeps it out: %s %s', (map, instruction, lacked) => {
+    expect(lackOf(map, instruction)).toBe(lacked);
+  });
+});
+
+describe('renderedPerformancesOf', () => {
+  const rendered = (attributes: string): number =>
+    renderedPerformancesOf(okValue(readMpm(mpmDocument(`<performance ${attributes}/>`))).record)
+      .length;
+
+  it.each(['', '720', '720.0', 'abc', '', '0'])(
+    'holds a named performance, whatever its pulsesPerQuarter: %j',
+    (ppq) => {
+      expect(rendered(`name="P" pulsesPerQuarter="${ppq}"`)).toBe(1);
+      expect(rendered('name="P"')).toBe(1);
+    },
+  );
+
+  it('leaves out one without a name', () => {
+    expect(rendered('')).toBe(0);
+    expect(rendered('name=""')).toBe(0);
+  });
+});
+
 describe('orderedEntriesOf', () => {
   it('sorts out-of-order children by @date', () => {
     expect(
@@ -302,17 +411,6 @@ describe('orderedEntriesOf', () => {
     expect(viewIds('<style xml:id="s" date="0"/><tempo xml:id="a" date="0"/>')).toEqual(['a']);
   });
 
-  it('puts a child whose @date does not parse at the front, as the insertion loop does', () => {
-    // parseFloat('later') is NaN, every `date >= key` comparison against it is false, and the
-    // loop therefore falls through to its initial index 0. A comparator-based sort would not
-    // agree, and the placement decides which <style> is in scope after it.
-    expect(
-      viewIds(
-        '<tempo xml:id="a" date="0"/><tempo xml:id="nan" date="later"/><tempo xml:id="b" date="1"/>',
-      ),
-    ).toEqual(['nan', 'a', 'b']);
-  });
-
   it('carries the document-order position, not the view position', () => {
     expect(
       entriesOf('<tempo xml:id="c" date="2"/><tempo xml:id="a" date="0"/>').map(
@@ -330,12 +428,6 @@ describe('orderedEntriesOf', () => {
       '<tempo xml:id="c" date="2"/><tempo xml:id="a" date="0"/><style xml:id="s" date="0" name.ref="S"/>' +
         '<tempo xml:id="nodate"/><tempo xml:id="b" date="0"/><tempo xml:id="d" date="3"/>',
       ['a', 's', 'b', 'c', 'd'],
-    ],
-    [
-      'an unparseable date among the rest',
-      '<tempo xml:id="c" date="2"/><tempo xml:id="a" date="0"/><tempo xml:id="nan" date="later"/>' +
-        '<tempo xml:id="d" date="3"/>',
-      ['nan', 'a', 'c', 'd'],
     ],
     ['a style without name.ref', '<style xml:id="s" date="0"/><tempo xml:id="a" date="0"/>', ['a']],
   ])('orders as GenericMap.parseData does: %s', (_label, children, ids) => {
@@ -553,7 +645,7 @@ describe('whole-styleDef shadowing, part over global', () => {
   });
 });
 
-describe('def lookup first, then parseFloat', () => {
+describe('def lookup first, then the number the text is', () => {
   const NUMERIC_NAME = performanceDocument(
     globalEnvironment(
       '<tempoStyles><styleDef name="S"><tempoDef name="120" value="60"/></styleDef></tempoStyles>',
@@ -569,16 +661,16 @@ describe('def lookup first, then parseFloat', () => {
     });
   });
 
-  it('reads bpm="120bpm" as 120, exactly as parseFloat does', () => {
+  it.each([' 90 ', '90.0', '9e1'])('reads bpm=%j as 90', (level) => {
     const { global } = soleOf(NUMERIC_NAME);
-    expect(resolveLevel('120bpm', 'tempo', 'S', global, global)).toEqual({
+    expect(resolveLevel(level, 'tempo', 'S', global, global)).toEqual({
       kind: 'literal',
-      value: 120,
+      value: 90,
     });
   });
 
-  it.each(['+', '-', '?', '', 'sfz'])(
-    'reports the MEI placeholder %s as unresolvable rather than as the renderer 100.0',
+  it.each(['+', '-', '?', '', 'sfz', '120bpm', '90d', '0x10', 'NaN'])(
+    'reports %j as unresolvable rather than as the renderer 100.0',
     (placeholder) => {
       const { global } = soleOf(NUMERIC_NAME);
       const reading = resolveLevel(placeholder, 'tempo', 'S', global, global);
@@ -599,18 +691,18 @@ describe('def lookup first, then parseFloat', () => {
     );
     const { global } = soleOf(text);
     const rendered = renderedVolumes(global, global).slice(1);
-    expect(rendered).toEqual([97, 48, 64, 64.5, 120, 100]);
+    expect(rendered).toEqual([97, 48, 64, 64.5, 100, 100]);
     expect(
       levels
-        .slice(0, -1)
+        .slice(0, 4)
         .map((level) => resolveLevel(level, 'dynamics', 'MEI export', global, global).value),
-    ).toEqual(rendered.slice(0, -1));
+    ).toEqual(rendered.slice(0, 4));
     // The one divergence, and it is deliberate: 100.0 is invented, NaN is reported.
     expect(resolveLevel('?', 'dynamics', 'MEI export', global, global).value).toBeNaN();
   });
 });
 
-describe('def validity mirrors the def classes', () => {
+describe('def validity', () => {
   function defsIn(defs: string): EnvironmentView {
     return soleOf(
       performanceDocument(
@@ -622,7 +714,7 @@ describe('def validity mirrors the def classes', () => {
     ).global;
   }
 
-  it('skips a def whose @value Java would reject, falling through to parseFloat', () => {
+  it('skips a def whose @value is no number, falling through to the level’s own text', () => {
     const global = defsIn('<dynamicsDef name="f" value="loud"/>');
     expect(resolveLevel('f', 'dynamics', 'S', global, global).kind).toBe('unresolvable');
     // Same def, a level string that IS numeric: the literal path still works.
@@ -653,21 +745,9 @@ describe('def validity mirrors the def classes', () => {
     expect(resolveLevel('f', 'dynamics', 'S', global, global)).toMatchObject({ value: 97 });
   });
 
-  it('accepts Java-legal non-finite literals, leaving the gate to reject them', () => {
-    const global = defsIn('<dynamicsDef name="f" value="NaN"/>');
-    const reading = resolveLevel('f', 'dynamics', 'S', global, global);
-    expect(reading.kind).toBe('def');
-    expect(reading.value).toBeNaN();
-  });
-
-  it('accepts the Java type suffix and rejects hex, like parseJavaDouble', () => {
-    const withSuffix = defsIn('<dynamicsDef name="f" value="97.5f"/>');
-    expect(resolveLevel('f', 'dynamics', 'S', withSuffix, withSuffix)).toMatchObject({
-      kind: 'def',
-      value: 97.5,
-    });
-    const hex = defsIn('<dynamicsDef name="f" value="0x10"/>');
-    expect(resolveLevel('f', 'dynamics', 'S', hex, hex).kind).toBe('unresolvable');
+  it.each(['NaN', 'Infinity', '97.5f', '0x10'])('skips a def whose @value is %j', (value) => {
+    const global = defsIn(`<dynamicsDef name="f" value="${value}"/>`);
+    expect(resolveLevel('f', 'dynamics', 'S', global, global).kind).toBe('unresolvable');
   });
 });
 

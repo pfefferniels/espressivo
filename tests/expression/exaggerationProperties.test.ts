@@ -328,9 +328,8 @@ describe('P2 under clamping — the center is an output, not a proof', () => {
 
 describe('the engine never writes a non-finite value', () => {
   /**
-   * Every hostile shape a real document can carry: Java's own `NaN`/`Infinity` literals, which
-   * `parseJavaDouble` accepts so that a def lookup can hand back a non-finite value; overflow
-   * literals; `parseFloat`'s lenient prefixes; empty strings; values outside a bounded domain;
+   * Every hostile shape a real document can carry: `NaN` and `Infinity`; overflow literals; a
+   * number with a text behind it; empty strings; values outside a bounded domain;
    * the degeneracies each row's gate rejects.
    */
   const ADVERSARIAL = globalDocument(

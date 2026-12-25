@@ -138,7 +138,7 @@ for (const environment of environmentsOf(view)) {
     for (const { date, instruction, documentIndex } of orderedEntriesOf(map)) {
       instruction.kind; // 'tempo' | 'dynamics' | 'style' | 'unmodelled' | …
       instruction.id; // xml:id, or null
-      date; // parseFloat(@date)
+      date; // @date, a number
       documentIndex; // its position among the map's element children
     }
   }

@@ -7,24 +7,14 @@ import type { RubatoDefinition } from '../record/definitions.js';
  * ## Why every field is total
  *
  * `frameLength` has no default at all: where neither the element nor the referenced
- * `rubatoDef` supplies one there is no frame to warp, so {@link resolveRubato} answers null
+ * `rubatoDef` supplies one above 0 there is no frame to warp, so {@link resolveRubato} answers null
  * for the whole instruction rather than carrying a null field forward. That is the only null
  * left in the type. `intensity`, `lateStart` and `earlyEnd` fall back to 1.0 / 0.0 / 1.0,
  * which is the identity warp — `(τ/frameLength)^1 * (1 - 0) + 0`, i.e. τ — which is why "the
  * element says nothing and there is no def" is a no-op here and not an error.
  * `src/comparison/rubatoCurve.ts` documents the same three defaults from the other side.
  *
- * ## Presence, not usability — and NaN travels
- *
- * An attribute the element *carries* wins over the def even when its value is unusable.
- * `<rubato frameLength="banana" name.ref="d">` does not fall back to `d`'s frame: it warps by
- * `NaN`, and every date under it comes out `NaN`.
- * `tests/comparison/malformedValues.test.ts` pins that. So the `?? ` chains below are fed
- * *absence*, never `NaN` — a present-but-malformed value arrives as `NaN`, which is not
- * nullish, and therefore short-circuits the chain the way a usable value would.
- *
- * The same holds for the boundary clamps: `NaN < 0`, `NaN > 1` and `NaN >= x` are all false,
- * so a `NaN` window is left exactly as it arrived rather than being reset to `[0, 1]`.
+ * An attribute the element states wins over the def's.
  *
  * Port of the read half of meico.mpm.elements.maps.data.RubatoData.
  */
@@ -60,9 +50,7 @@ export interface Rubato {
  * and {@link RubatoMap.addRubato} consumes one to write an element, so a `<rubato>` written
  * from a declaration reads back as the declaration it was written from.
  *
- * Absence is `?:`, not `| null` (RULE N1): the element did not supply the attribute. A present
- * but unparseable value is `NaN` here, never absent; see the header on why that distinction is
- * the whole of the def-inheritance rule.
+ * Absence is `?:`, not `| null` (RULE N1): the element did not supply the attribute.
  */
 export interface RubatoDeclaration {
   readonly frameLength?: number;
@@ -95,7 +83,7 @@ export function resolveRubato(
   def: RubatoDefinition | null,
 ): Rubato | null {
   const frameLength = declared.frameLength ?? def?.frameLength ?? null;
-  if (frameLength === null) return null;
+  if (frameLength === null || frameLength <= 0) return null;
 
   const intensity = declared.intensity ?? def?.intensity ?? 1.0;
   let lateStart = declared.lateStart ?? def?.lateStart ?? 0.0;

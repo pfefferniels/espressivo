@@ -18,6 +18,8 @@
  * performed goes unreported here — a stated limitation, and the band it would have tripped is
  * the same band the referencing instruction's own attributes are checked against.
  */
+import { mapPresent } from '../prelude/index.js';
+import { numberIn } from '../supplementary/number.js';
 import { attributeText } from '../mpm/record/schema.js';
 import { localNameOf } from '../mpm/record/view.js';
 import type { ComparisonDocument } from './document.js';
@@ -65,13 +67,9 @@ export function plausibilityFindings(
           if (row.element !== localName) continue;
           const range = overrides[row.key] ?? row.plausibleRange;
           if (range === null) continue;
-          const text = attributeText(instruction, row.attribute);
-          if (text === null) continue;
-          const value = parseFloat(text);
-          // An unusable value is not implausible — it is `⊥`, and the readers already price
-          // and report it. Reporting it here as well would put the same fact in two channels
-          // with two different meanings.
-          if (!Number.isFinite(value)) continue;
+          // A level a definition names and a text that is no number state no value to judge.
+          const value = mapPresent(attributeText(instruction, row.attribute), numberIn);
+          if (value === null) continue;
           if (value >= range[0] && value <= range[1]) continue;
           findings.push({
             key: row.key,
@@ -82,9 +80,7 @@ export function plausibilityFindings(
               scope: scope.scope,
               partIndex: scope.partIndex,
               container,
-              date: Number.isFinite(entry.date)
-                ? (entry.date * document.scaleFactor) / ticksPerQuarter
-                : null,
+              date: (entry.date * document.scaleFactor) / ticksPerQuarter,
               index,
               attribute: row.attribute,
               xmlId: instruction.id,

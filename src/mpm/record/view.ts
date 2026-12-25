@@ -8,13 +8,15 @@
  * reads each attribute by the rule the renderer applies to its text (`read.ts`).
  */
 import { DYNAMICS_STYLE, TEMPO_STYLE } from '../names.js';
+import { numberIn } from '../../supplementary/number.js';
 import { elementAt, filterMap, optionAt, scanl } from '../../prelude/index.js';
-import { javaDouble, lenientValue, parsedNumber } from '../../fields/read.js';
-import { PART_TABLE, PERFORMANCE_TABLE } from './tables.js';
+import { numberText, readable } from '../../fields/read.js';
 import { isMalformed } from '../../fields/fields.js';
+import { DISTRIBUTION_LOCAL_NAME } from './tables.js';
 import type { PartIdentity } from '../read/parts.js';
 import type {
   DefRecord,
+  DistributionRecord,
   DynamicsDefRecord,
   EnvironmentRecord,
   InstructionRecord,
@@ -153,14 +155,12 @@ export function renderedPerformancesOf(record: MpmRecord): readonly PerformanceV
 }
 
 /**
- * The resolution the renderer gives `performance`: `@pulsesPerQuarter` under `parseInt`,
- * {@link DEFAULT_PULSES_PER_QUARTER} where absent. O(1).
+ * The resolution the renderer gives `performance`: its `@pulsesPerQuarter`,
+ * {@link DEFAULT_PULSES_PER_QUARTER} where that is absent or not above 0. O(1).
  */
 export function pulsesPerQuarterOf(performance: PerformanceRecord): number {
-  const declared = performance.pulsesPerQuarter;
-  return declared === null
-    ? DEFAULT_PULSES_PER_QUARTER
-    : lenientValue(PERFORMANCE_TABLE.attributes.pulsesPerQuarter.codec, declared);
+  const declared = readable(performance.pulsesPerQuarter);
+  return declared !== null && declared > 0 ? declared : DEFAULT_PULSES_PER_QUARTER;
 }
 
 /** Global first, then the parts in document order. O(parts). */
@@ -169,7 +169,7 @@ export function environmentsOf(performance: PerformanceView): readonly Environme
 }
 
 /**
- * One entry of a map as the renderer orders it: the instruction, its `@date` under `parseFloat`,
+ * One entry of a map as the renderer orders it: the instruction, its `@date` as a number,
  * and its position among the map's element children.
  */
 export interface OrderedEntry {
@@ -179,21 +179,69 @@ export interface OrderedEntry {
 }
 
 /**
- * The entries of `map` the renderer walks, in its order: every element child with a `@date`,
- * a `<style>` only with a `@name.ref`, sorted stably by date with each entry after every entry
- * dated at or before it, and a NaN date in front of all — `GenericMap.parseData`'s insertion.
- * O(entries²).
+ * The attribute that keeps `instruction` out of its map, or null where the renderer walks it: a
+ * `date` it does not state, a style's name, a number it cannot be performed without and spells as
+ * none (a beat length, a scale, an offset), or what a distribution draws from. O(1), or
+ * O(measurements) for a distribution.
  */
-export function orderedEntriesOf(map: MapRecord): readonly OrderedEntry[] {
-  const entries: OrderedEntry[] = [];
-  for (const [documentIndex, instruction] of map.entries.entries()) {
-    const date = parsedNumber(instruction.date);
-    if (date === null) continue;
-    if (instruction.kind === 'style' && instruction.nameRef === null) continue;
-    const index = entries.findLastIndex((entry) => date >= entry.date) + 1;
-    entries.splice(index, 0, { instruction, date, documentIndex });
+// [knowledge] A `<tempo>` without a `@beatLength` stays in the map and one with a broken one does
+// not: meico's MEI import closes a transition with the former, and meico times what follows it at
+// 100 bpm. An `<asynchrony>` without an offset, a list without a measurement and a compensating
+// triangle without a degree of correlation have no such reading, only a NaN or an exception.
+// A `<rubato>` whose frame length and a `<movement>` whose position is broken may still get one
+// from the definition in scope or the movement before, so their passes decide.
+export function lackedBy(instruction: InstructionRecord): string | null {
+  if (readable(instruction.date) === null) return 'date';
+  switch (instruction.kind) {
+    case 'style':
+      return instruction.nameRef === null ? 'name.ref' : null;
+    case 'tempo':
+      return isMalformed(instruction.beatLength) ? 'beatLength' : null;
+    case 'accentuationPattern':
+      return isMalformed(instruction.scale) ? 'scale' : null;
+    case 'asynchrony':
+      return readable(instruction.millisecondsOffset) === null ? 'milliseconds.offset' : null;
+    case 'distribution':
+      return drawLackedBy(instruction);
+    case 'dynamics':
+    case 'articulation':
+    case 'rubato':
+    case 'movement':
+    case 'ornament':
+    case 'unmodelled':
+      return null;
   }
-  return entries;
+}
+
+/** What a distribution cannot draw a number without ({@link lackedBy}). O(measurements). */
+function drawLackedBy(distribution: DistributionRecord): string | null {
+  switch (distribution.localName) {
+    case DISTRIBUTION_LOCAL_NAME.list:
+      return distribution.measurements.some(({ value }) => readable(value) !== null)
+        ? null
+        : 'measurement';
+    case DISTRIBUTION_LOCAL_NAME.compensatingTriangle: {
+      const degree = readable(distribution.degreeOfCorrelation);
+      return degree === null || degree === 0 ? 'degreeOfCorrelation' : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The entries of `map` the renderer walks, in its order: every element child nothing keeps out
+ * ({@link lackedBy}), sorted by date, those of one date in document order.
+ * O(entries log entries).
+ */
+// [knowledge] An instruction with a broken number is left out rather than kept as a gap, so that
+// the one before it stays in force: one broken attribute costs one instruction.
+export function orderedEntriesOf(map: MapRecord): readonly OrderedEntry[] {
+  return filterMap([...map.entries.entries()], ([documentIndex, instruction]) => {
+    if (lackedBy(instruction) !== null) return null;
+    // Sound: an instruction that lacks nothing has a readable `@date`.
+    return { instruction, date: readable(instruction.date) as number, documentIndex };
+  }).toSorted((a, b) => a.date - b.date);
 }
 
 /** The nearest `<style>` switch at or before `index` in `entries`, or null. O(index). */
@@ -283,9 +331,9 @@ export function findStyleDef(
   return null;
 }
 
-/** A definition's `@value` as Java reads it, or null where absent or unreadable. O(text). */
+/** A definition's `@value`, or null where it states none. O(1). */
 export function defValueOf(def: TempoDefRecord | DynamicsDefRecord): number | null {
-  return javaDouble(def.value);
+  return readable(def.value);
 }
 
 /** True where `def` is a definition of `kind`. */
@@ -298,8 +346,8 @@ function isLevelDef(
 
 /**
  * What `levelString` reads as under `style`: the last definition of that name with a readable
- * value, else the string as a `parseFloat` literal, else unresolvable — `readLevel`'s rule.
- * O(definitions).
+ * value, else the number the string is (`supplementary/number.ts`), else unresolvable.
+ * O(definitions + text).
  */
 export function readLevel(
   levelString: string,
@@ -327,9 +375,10 @@ export function readLevel(
         environment: style.environment,
       };
   }
-  const literal = parseFloat(levelString);
-  if (!isNaN(literal)) return { kind: 'literal', value: literal };
-  return { kind: 'unresolvable', value: NaN };
+  const literal = numberIn(levelString);
+  return literal === null
+    ? { kind: 'unresolvable', value: NaN }
+    : { kind: 'literal', value: literal };
 }
 
 /** {@link readLevel} under the style {@link findStyleDef} finds for `styleName`. */
@@ -350,15 +399,11 @@ export function resolveLevel(
 }
 
 /**
- * The identity an MSM part matches `part` by (`partIdentity`'s rule for the MSM part): `@number` under
- * `parseInt`, NaN where absent, and `@name`, empty where absent. O(1).
+ * The identity an MSM part matches `part` by (`partIdentity`'s rule for the MSM part): `@number`,
+ * NaN where absent, and `@name`, empty where absent. O(1).
  */
 export function partIdentityOf(part: PartRecord): PartIdentity {
-  const number = part.number;
-  return {
-    number: number === null ? NaN : isMalformed(number) ? parseInt(number.malformed) : number,
-    name: part.name ?? '',
-  };
+  return { number: readable(part.number) ?? NaN, name: part.name ?? '' };
 }
 
 /** Where an MSM part is looked for by `part`'s MIDI placement (meico's `Msm.getPart`). */
@@ -367,29 +412,41 @@ export interface MidiPlacement {
   readonly midiPort: number;
 }
 
-/** `@midi.channel` and `@midi.port` of `part` under `parseInt`, NaN where absent. O(1). */
+/** `@midi.channel` and `@midi.port` of `part`, NaN where absent. O(1). */
 export function midiPlacementOf(part: PartRecord): MidiPlacement {
-  const { midiChannel, midiPort } = PART_TABLE.attributes;
   return {
-    midiChannel:
-      part.midiChannel === null ? NaN : lenientValue(midiChannel.codec, part.midiChannel),
-    midiPort: part.midiPort === null ? NaN : lenientValue(midiPort.codec, part.midiPort),
+    midiChannel: readable(part.midiChannel) ?? NaN,
+    midiPort: readable(part.midiPort) ?? NaN,
   };
 }
 
 /**
- * Whether the renderer renders `part`: it carries `@number`, `@midi.channel` and `@midi.port`,
- * none of them empty, the attributes meico's `Part` refuses a part without. O(1).
+ * Why the renderer refuses `part`, or null where it renders it: it states `@number`,
+ * `@midi.channel` and `@midi.port`, the attributes meico's `Part` refuses a part without. O(1).
  *
  * [knowledge] The children are not read, and need not be: meico's `Part` also refuses a part
  * whose `<dated>` fails to parse, but its `Dated` and `Header` read every map and styleDef on its
  * own and skip one they cannot read, so no parsed document reaches that refusal. A failed
  * `<header>` would leave the part without a local header rather than refuse it.
  */
+export function refusalOfPart(part: PartRecord): string | null {
+  const required = [
+    ['number', part.number],
+    ['midi.channel', part.midiChannel],
+    ['midi.port', part.midiPort],
+  ] as const;
+  const refused = required.find(([, field]) => readable(field) === null);
+  if (refused === undefined) return null;
+  const [name, field] = refused;
+  const text = numberText(field);
+  return text === null
+    ? `Missing part/@${name}. The part is not performed.`
+    : `Cannot read part/@${name}: "${text}" is not an integer. The part is not performed.`;
+}
+
+/** Whether the renderer renders `part`: it has no {@link refusalOfPart}. O(1). */
 export function isRenderablePart(part: PartRecord): boolean {
-  return [part.number, part.midiChannel, part.midiPort].every(
-    (field) => field !== null && !(isMalformed(field) && field.malformed === ''),
-  );
+  return refusalOfPart(part) === null;
 }
 
 /**

@@ -16,7 +16,7 @@ import {
   type ArticulationModifiers,
 } from '../record/definitions.js';
 import type { ArticulationRecord, MapRecord } from '../record/document.js';
-import { parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import { elementTextOf } from '../record/xml.js';
 import { mapReadingOf } from './mapReading.js';
 import { styleDefinitions, type RenderScope } from './scope.js';
@@ -376,8 +376,7 @@ function articulationOf(
   const definitions = styleDefinitions(scope, 'articulation', styleName, report);
   const name = instruction.nameRef;
   const neutral = NEUTRAL_ARTICULATION_MODIFIERS;
-  const numeric = (key: keyof ArticulationModifiers): number | null =>
-    parsedNumber(instruction[key]);
+  const numeric = (key: keyof ArticulationModifiers): number | null => readable(instruction[key]);
   return {
     xmlId: instruction.id,
     date,

@@ -53,7 +53,7 @@ export default defineConfig({
         'src/xml/**/*.ts',
         'src/music/**/*.ts',
         'src/supplementary/KeyValue.ts',
-        'src/supplementary/parseJavaDouble.ts',
+        'src/supplementary/number.ts',
         'src/supplementary/RandomNumberProvider.ts',
       ],
     },

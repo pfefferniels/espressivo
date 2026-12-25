@@ -238,8 +238,8 @@ function articulationCommitCliffs(
 ): number | null {
   return riskCount(
     articulationSites(performance).map((site) => {
-      const delay = finiteNumberAt(site, ARTICULATION_DELAY_MS);
-      const change = finiteNumberAt(site, ARTICULATION_DURATION_CHANGE_MS);
+      const delay = numberAt(site, ARTICULATION_DELAY_MS);
+      const change = numberAt(site, ARTICULATION_DURATION_CHANGE_MS);
       if (delay === null && change === null) return null;
       const { absoluteDelayMs, absoluteDurationChangeMs } = NEUTRAL_ARTICULATION_MODIFIERS;
       return riskAgainst(
@@ -359,7 +359,7 @@ function temporalSpreads(performance: PerformanceView): readonly TemporalSpreadR
 }
 
 function performancePpq(performance: PerformanceView): number {
-  const declared = finiteNumberAt(performance.performance, 'pulsesPerQuarter');
+  const declared = numberAt(performance.performance, 'pulsesPerQuarter');
   return declared !== null && declared > 0 ? declared : DEFAULT_PULSES_PER_QUARTER;
 }
 
@@ -415,7 +415,7 @@ function widestDrawableValue(distribution: DistributionRecord): number | null {
   const localName = distribution.localName;
   const magnitudesOf = (node: RecordNode, groupElement: string): readonly number[] =>
     imprecisionGroupAttributes('imprecisionDuration', groupElement).flatMap((name) => {
-      const value = finiteNumberAt(node, name);
+      const value = numberAt(node, name);
       return value === null ? [] : [Math.abs(value)];
     });
   const magnitudes = [
@@ -439,16 +439,4 @@ function styleDefsOf(
 ): readonly StyleDefRecord[] {
   const collection = environment.styleCollections.get(collectionName);
   return collection === undefined ? [] : collection.styleDefs;
-}
-
-/**
- * `parseFloat` of an attribute that must be both present and finite.
- *
- * Absent and unreadable collapse onto the same `null` on purpose: every caller here is asking
- * "is there a magnitude to compare", and a `@limit.upper="wide"` supplies one no more than a
- * missing attribute does.
- */
-function finiteNumberAt(node: RecordNode, attribute: string): number | null {
-  const value = numberAt(node, attribute);
-  return value !== null && Number.isFinite(value) ? value : null;
 }

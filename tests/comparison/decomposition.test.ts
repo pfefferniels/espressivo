@@ -397,13 +397,9 @@ describe('decomposition on the W3a cut 1 dimensions', () => {
         sideScope(pair, side).environment,
         pair[side].performance.global,
       );
-    const a = accentuationSampler(curveFor('a'), pair.window, pair.ppq.lcm);
-    const b = accentuationSampler(curveFor('b'), pair.window, pair.ppq.lcm);
-    expect(a).not.toBeNull();
-    expect(b).not.toBeNull();
-    if (a === null || b === null) throw new Error('unreachable');
-
     const grid = accentuationGridTicks(curveFor('a'), curveFor('b'), pair.window, pair.ppq.lcm);
+    const a = accentuationSampler(curveFor('a'), pair.ppq.lcm);
+    const b = accentuationSampler(curveFor('b'), pair.ppq.lcm);
     const result = decomposeCurves(a, b, grid);
     expect(result.identity).toBeCloseTo(result.l2Squared, 8);
     // One is exactly twice the other, so they are perfectly correlated: pure level and gain,

@@ -119,10 +119,10 @@ describe('distributionOf', () => {
     expect(d.millisecondsTimingBasis).toBeNull();
   });
 
-  it('reads a malformed numeric attribute as NaN rather than rejecting it', () => {
+  it('reads an attribute that is no number as absent', () => {
     const d = distribution(`<${DISTRIBUTION_UNIFORM} limit.lower="abc"/>`);
     assume(d.kind === 'uniform');
-    expect(d.lowerLimit).toBeNaN();
+    expect(d.lowerLimit).toBeNull();
   });
 
   it('reads the @milliseconds.date the correlated handover reads its date off', () => {

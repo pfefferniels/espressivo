@@ -11,7 +11,7 @@
  * comparison puts on it.
  */
 import { describe, it, expect } from 'vitest';
-import { parsedNumber } from '../../src/fields/read.js';
+import { readable } from '../../src/fields/read.js';
 import { globalEnvironmentOf } from '../../src/mpm/record/view.js';
 import { readMovementInstructions, renderPositionMap } from '../../src/mpm/render/movement.js';
 import { performanceOf } from '../support/perform.js';
@@ -57,9 +57,9 @@ function rendererEvents(map: string): readonly (readonly [number, number])[] {
   return renderPositionMap(readMovementInstructions(movementMap)).entries.map(
     (position) =>
       [
-        parsedNumber(position.date) ?? NaN,
+        readable(position.date) ?? NaN,
         // The renderer scales the normalized position into MIDI's 0..127 on the way out.
-        (parsedNumber(position.value) ?? NaN) / 127,
+        (readable(position.value) ?? NaN) / 127,
       ] as const,
   );
 }
@@ -395,13 +395,14 @@ describe('⊥ — where there is no date ↦ position function at all', () => {
     expect(bottomAt(map, 900)).toBe(false);
   });
 
-  it('reads an unparseable @transition.to as ⊥ and not as a constant movement', () => {
-    // isConstantMovement tests for null, so "later" is a transition towards NaN.
-    const map =
-      '<movement date="0.0" position="1.0" transition.to="later"/>' +
-      '<movement date="720.0" position="0.0"/>';
-    expect(bottomAt(map, 360)).toBe(true);
-    expect(curveFor(map).notes.some((note) => note.kind === 'renderer-error')).toBe(true);
+  it('reads a @transition.to that is no number as absent: a constant movement', () => {
+    const movement = (to: string) =>
+      `<movement date="0.0" position="1.0"${to}/><movement date="720.0" position="0.0"/>`;
+    expect(rendererEvents(movement(' transition.to="later"'))).toEqual(
+      rendererEvents(movement('')),
+    );
+    expect(bottomAt(movement(' transition.to="later"'), 360)).toBe(false);
+    expect(curveFor(movement(' transition.to="later"'))).toEqual(curveFor(movement('')));
   });
 
   it('propagates ⊥ into the hold it leaves behind', () => {

@@ -189,7 +189,7 @@ export const DEFAULT_CONTROLLER = 'sustain';
  */
 const NORMALIZED_CODEC: AttributeCodec<Normalized> = {
   ...NUMBER_CODEC,
-  decode: (text) => parseFloat(text) as Normalized,
+  decode: (text) => NUMBER_CODEC.decode(text) as Normalized,
 };
 
 /**

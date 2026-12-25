@@ -28,10 +28,9 @@ const INTEGER = (name: string, lookup: AttributeLookup = 'priority') =>
 const STRING = (name: string, lookup: AttributeLookup = 'priority') =>
   row(name, STRING_CODEC, lookup);
 
-// [knowledge] A number some reader parses with `parseInt` is held as an integer: an integer
-// field keeps every text `parseInt` reads differently from `parseFloat` (`1e3`, `4.5`, `.5`) as
-// a malformed text, so both readings stay exact (`parsedNumber`, `parsedInteger`). A number
-// every reader parses with `parseFloat` is held as a number.
+// [knowledge] An attribute a MIDI message or a match counts by is held as an integer: `4.5` is no
+// channel, so it is malformed there, whereas `4.0` is 4 (`INTEGER_CODEC`). Every other number is
+// held as a number.
 
 /** The root `<msm>`. */
 export const MSM_TABLE = {
@@ -118,7 +117,7 @@ export const ENTRY_TIME_FIELDS = ['date', 'dateEnd', 'duration'] as const;
 
 /**
  * {@link ENTRY_TABLE} with `@value` as an integer: a `<programChange>`'s program, which the MIDI
- * export parses with `parseInt`.
+ * export writes as a data byte.
  */
 const PROGRAM_CHANGE_TABLE = { ...ENTRY_TABLE, value: INTEGER('value') } as const;
 

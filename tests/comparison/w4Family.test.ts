@@ -239,7 +239,7 @@ describe('the determinism, over a tie-RICH corpus', () => {
   const chosen = [
     'plain',
     'renderer-default-level',
-    'bottom-span',
+    'missing-offset',
     'capped',
     'skips',
     'rubato-plain',
@@ -338,12 +338,12 @@ describe('the determinism, over a tie-RICH corpus', () => {
    * permuted corpus can turn an exact tie into a 1-ulp difference that `cost < bestCost` settles
    * before the label rule is ever consulted.
    *
-   * [MEASURED] on the nine-item corpus (this list without `plain`) at `k = 3`, where FIVE
-   * subsets attain the optimum `177.477686776`: summed in index order the winner
-   * `{bottom-span, capped, renderer-default-level}` and the runner-up
-   * `{bottom-span, renderer-default-level, skips}` are bit-equal under one item order
-   * (`177.47768677583286490` both) and differ by `2.842e-14` under another — so the corpus names
-   * a different set of typical performances for no reason a reader could see.
+   * [MEASURED] on the nine-item corpus (this list without `plain`) at `k = 3`, where TWO
+   * subsets attain the optimum `137.811020109`: summed in index order the winner
+   * `{capped, missing-offset, renderer-default-level}` and its equal
+   * `{capped, renderer-default-level, styled-level-slow}` are bit-equal under one item order and
+   * an ulp apart under another — so the corpus names a different set of typical performances for
+   * no reason a reader could see.
    *
    * The matrix is taken from the pipeline ONCE and permuted directly, so the sweep is over `pam`
    * rather than over the whole corpus build. Integer-valued fixtures cannot catch this — their
@@ -395,7 +395,7 @@ describe('the determinism, over a tie-RICH corpus', () => {
         );
       }
 
-    expect([...answers]).toEqual(['bottom-span,capped,renderer-default-level']);
+    expect([...answers]).toEqual(['capped,missing-offset,renderer-default-level']);
   });
 
   it('is non-vacuous: that corpus really does have several cost-equal optima', () => {

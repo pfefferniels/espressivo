@@ -8,17 +8,9 @@ import {
   DISTRIBUTION_UNIFORM,
   type DistributionKind,
 } from '../record/tables.js';
-import {
-  err,
-  filterMap,
-  foldl,
-  isNonEmpty,
-  mapPresent,
-  ok,
-  type Result,
-} from '../../prelude/index.js';
+import { err, filterMap, foldl, isNonEmpty, ok, type Result } from '../../prelude/index.js';
 import type { DistributionRecord } from '../record/document.js';
-import { numberText, parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 
 /**
  * One MPM `distribution.*` element, read into the six-armed sum type the six families
@@ -37,8 +29,7 @@ import { numberText, parsedNumber } from '../../fields/read.js';
  * a literal `null`, whose arithmetic then defines the law.
  * `src/comparison/imprecisionLaws.ts` tabulates all nine cases against executed controls (a
  * clip-less triangular performs exactly δ₀ via a `null` draw; a gaussian missing
- * `limit.upper` truncates to `[lower, 0]`; a compensating triangle missing
- * `degreeOfCorrelation` divides by zero and reaches ⊥), and
+ * `limit.upper` truncates to `[lower, 0]`), and
  * `tests/comparison/imprecisionDegenerate.test.ts` pins the first of them end to end.
  * Turning an omission into a parse failure would retune every degenerate document in the
  * corpus.
@@ -194,67 +185,69 @@ const BUILD_DISTRIBUTION: {
   uniform: (record, common) => ({
     ...common,
     kind: 'uniform',
-    lowerLimit: parsedNumber(record.lowerLimit),
-    upperLimit: parsedNumber(record.upperLimit),
+    lowerLimit: readable(record.lowerLimit),
+    upperLimit: readable(record.upperLimit),
   }),
   gaussian: (record, common) => ({
     ...common,
     kind: 'gaussian',
-    standardDeviation: parsedNumber(record.standardDeviation),
-    lowerLimit: parsedNumber(record.lowerLimit),
-    upperLimit: parsedNumber(record.upperLimit),
+    standardDeviation: readable(record.standardDeviation),
+    lowerLimit: readable(record.lowerLimit),
+    upperLimit: readable(record.upperLimit),
   }),
   triangular: (record, common) => ({
     ...common,
     kind: 'triangular',
-    lowerLimit: parsedNumber(record.lowerLimit),
-    upperLimit: parsedNumber(record.upperLimit),
-    mode: parsedNumber(record.mode),
-    lowerClip: parsedNumber(record.lowerClip),
-    upperClip: parsedNumber(record.upperClip),
+    lowerLimit: readable(record.lowerLimit),
+    upperLimit: readable(record.upperLimit),
+    mode: readable(record.mode),
+    lowerClip: readable(record.lowerClip),
+    upperClip: readable(record.upperClip),
   }),
   brownian: (record, common) => ({
     ...common,
     kind: 'brownian',
-    maxStepWidth: parsedNumber(record.maxStepWidth),
-    lowerLimit: parsedNumber(record.lowerLimit),
-    upperLimit: parsedNumber(record.upperLimit),
+    maxStepWidth: readable(record.maxStepWidth),
+    lowerLimit: readable(record.lowerLimit),
+    upperLimit: readable(record.upperLimit),
   }),
   compensatingTriangle: (record, common) => ({
     ...common,
     kind: 'compensatingTriangle',
-    degreeOfCorrelation: parsedNumber(record.degreeOfCorrelation),
-    lowerLimit: parsedNumber(record.lowerLimit),
-    upperLimit: parsedNumber(record.upperLimit),
-    lowerClip: parsedNumber(record.lowerClip),
-    upperClip: parsedNumber(record.upperClip),
+    degreeOfCorrelation: readable(record.degreeOfCorrelation),
+    lowerLimit: readable(record.lowerLimit),
+    upperLimit: readable(record.upperLimit),
+    lowerClip: readable(record.lowerClip),
+    upperClip: readable(record.upperClip),
   }),
   list: (record, common) => ({
     ...common,
     kind: 'list',
-    distributionList: filterMap(record.measurements, (m) => parsedNumber(m.value)),
+    distributionList: filterMap(record.measurements, (m) => readable(m.value)),
   }),
 };
 
 /**
  * One `distribution.*` record as the renderer reads it. Only the attributes the record's own
  * family consumes are read — the partition `tests/comparison/registry.test.ts` declares as the
- * meaningful one ("the consumed set is read off the factory calls"). Every number is read as
- * `parseFloat` reads its text, so a malformed value becomes `NaN` and travels, the ⊥ route
- * `imprecisionLaws.ts` documents; `@seed` as `parseInt` reads it. O(measurements).
+ * meaningful one ("the consumed set is read off the factory calls"). An attribute that holds no
+ * number is absent, and a measurement that holds none is left out. O(measurements).
+ *
+ * Precondition: `lackedBy(record)` is null, so that a list has a value to draw and a compensating
+ * triangle a degree of correlation to divide by.
  */
 export function distributionOf(
   record: DistributionRecord,
 ): Result<Distribution, UnknownDistributionFamily> {
   const kind = KIND_OF_LOCAL_NAME.get(record.localName);
-  const millisecondsTimingBasis = parsedNumber(record.millisecondsTimingBasis);
+  const millisecondsTimingBasis = readable(record.millisecondsTimingBasis);
   if (kind === undefined)
     return err({ kind: 'unknownFamily', localName: record.localName, millisecondsTimingBasis });
   return ok(
     BUILD_DISTRIBUTION[kind](record, {
-      millisecondsDate: parsedNumber(record.millisecondsDate),
-      startDate: parsedNumber(record.date) ?? 0.0,
-      seed: mapPresent(numberText(record.seed), (text) => parseInt(text)),
+      millisecondsDate: readable(record.millisecondsDate),
+      startDate: readable(record.date) ?? 0.0,
+      seed: readable(record.seed),
       millisecondsTimingBasis,
     }),
   );

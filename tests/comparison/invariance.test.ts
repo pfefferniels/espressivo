@@ -40,7 +40,6 @@ import {
   type InvarianceMode,
   type SampledCurve,
 } from '../../src/comparison/decomposition.js';
-import { isBottom } from '../../src/comparison/values.js';
 
 const NS = 'http://www.cemfi.de/mpm/ns/1.0';
 const WINDOW = { start: 0, end: 8 };
@@ -181,11 +180,8 @@ describe('asynchrony, a LINEAR space: “level” removes an offset only (the tr
     const grid = refinementGridTicks(curveA, curveB, pair.window, pair.ppq.lcm);
     const sampler =
       (curve: AsynchronyCurve): SampledCurve =>
-      (ticks) => {
-        const value = offsetAt(curve, ticks);
-        if (isBottom(value)) throw new Error('the fixture is ⊥-free by construction');
-        return value.value;
-      };
+      (ticks) =>
+        offsetAt(curve, ticks);
     const distance = (mode: InvarianceMode) =>
       asynchronyDistance(
         curveA,

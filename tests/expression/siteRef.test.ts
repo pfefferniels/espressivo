@@ -158,23 +158,6 @@ describe('siteRef', () => {
       ).toBe('bare');
     });
 
-    it('reports a non-finite @date as null, never as NaN', () => {
-      // RULE N4: every numeric field of a report is finite or null.
-      const text = performanceDocument(
-        globalEnvironment('', '<dynamicsMap><dynamics date="later" volume="97"/></dynamicsMap>'),
-      );
-      const { performance, sites, dynamics } = instructions(text);
-      expect(
-        instructionSiteRef(
-          sites,
-          performance.global,
-          DYNAMICS_MAP,
-          dynamicAt(dynamics, 0).entry,
-          'volume',
-        ).date,
-      ).toBeNull();
-    });
-
     it('carries the part scope and index for a part site', () => {
       const text = performanceDocument(
         globalEnvironment(STYLES, '') +

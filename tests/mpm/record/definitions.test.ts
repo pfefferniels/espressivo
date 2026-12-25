@@ -116,8 +116,7 @@ describe('articulationDefinitionOf', () => {
     });
   });
 
-  // PARITY.md P1: all twelve are Double.parseDouble calls in Java's throwing constructor, so a
-  // malformed one skips the whole definition instead of leaving that one field NaN.
+  // As meico does (PARITY.md P1).
   it.each(Object.keys(NEUTRAL_ARTICULATION_MODIFIERS))(
     'refuses the definition when %s is not a number, and says so',
     (attribute) => {
@@ -133,7 +132,7 @@ describe('articulationDefinitionOf', () => {
     expect(Object.keys(NEUTRAL_ARTICULATION_MODIFIERS)).toHaveLength(12);
   });
 
-  it('refuses a value parseFloat would have truncated, and reads a well-formed one', () => {
+  it('refuses a number with a text behind it, and reads one without', () => {
     expect(articulationDef({ name: 'x', relativeDuration: '0.5x' }).value).toBeNull();
     expect(articulationDef({ name: 'x', relativeDuration: '0.5' }).value?.definition).toEqual({
       ...NEUTRAL_ARTICULATION_MODIFIERS,
@@ -237,20 +236,6 @@ describe('accentuationPatternOf', () => {
     ).toEqual([[1, 1, 1, 1]]);
   });
 
-  // PARITY.md §1, "An accentuation pattern is read in beat order".
-  it('passes over an accentuation at beat NaN, and says so', () => {
-    const { value, reports } = patternDef({ name: 'p' }, [
-      { beat: '3', value: '0.1' },
-      { beat: 'NaN', value: '0.2' },
-      { beat: '1.5', value: '0.3' },
-    ]);
-    expect(value?.definition.accentuations).toEqual([
-      [1.5, 0.3, 0.3, 0.3],
-      [3, 0.1, 0.1, 0.1],
-    ]);
-    expect(reports).toEqual(['Invalid accentuation beat NaN: the accentuation is passed over.']);
-  });
-
   it('sorts by beat, keeping equal beats in document order', () => {
     const values = pattern({ name: 'p' }, [
       { beat: '2.0', value: '0.21' },
@@ -262,8 +247,7 @@ describe('accentuationPatternOf', () => {
     expect(values).toEqual([0.11, 0.21, 0.22, 0.23, 0.3]);
   });
 
-  // PARITY.md P1: Java reads the length and all four accentuation attributes with
-  // Double.parseDouble inside its throwing constructor, so a malformed one skips the pattern.
+  // As meico does (PARITY.md P1).
   it('refuses a pattern whose length is not a number, and says so', () => {
     expect(patternDef({ name: 'p', length: 'four' })).toEqual({
       value: null,
@@ -314,8 +298,8 @@ describe('accentuationAt', () => {
     expect(accentuationAt(tuples(4, [1, 1, 1, 1], [3, 0.5, 0.5, 0.1]), 4)).toBeCloseTo(0.3, 10);
   });
 
-  it('refuses a pattern with no accentuation', () => {
-    expect(() => accentuationAt(tuples(4), 1)).toThrow(RangeError);
+  it('is 0 throughout for a pattern with no accentuation', () => {
+    expect([1, 3, 9].map((beat) => accentuationAt(tuples(4), beat))).toEqual([0, 0, 0]);
   });
 
   // PARITY.md TD3, the segment-end fix mirrored from meico@1d662105: an accentuation with a

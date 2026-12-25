@@ -28,11 +28,7 @@ export { DEFAULT_CONTROLLER };
  *   transition and appends nothing for a constant, so the two produce different-length
  *   series from the same sampler.
  *
- * `src/comparison/registry.ts` describes the same split ("Absent, the movement is CONSTANT —
- * isConstantMovement tests for null, so an unparseable `@transition.to` is NOT constant: it
- * transitions towards NaN"). Note that last clause: `parseFloat('x')` is `NaN`, which is not
- * null, so a malformed target still builds the transitioning arm and poisons the span.
- * {@link resolveMovement} branches on absence, never on usability.
+ * A target that is no number is an absent one (`readable`), so such a movement is constant.
  *
  * ## A deliberate divergence, on a path nothing calls
  *
@@ -88,7 +84,7 @@ export interface ConstantMovement extends MovementCommon {
 /** A movement that travels from {@link position} to {@link transitionTo} across its span. */
 export interface TransitioningMovement extends MovementCommon {
   readonly kind: 'transitioning';
-  /** `@transition.to`, normalized 0..1. `NaN` for an unparseable value — see the header. */
+  /** `@transition.to`, normalized 0..1. */
   readonly transitionTo: Normalized;
 }
 

@@ -14,7 +14,7 @@
  * for an id list, of the entries found in the scores), write nothing, and leave every note that
  * shares its key with no other exactly where the reference put it, in a slot of its own.
  */
-import { numberOrNaN } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import type { OrnamentScore, ScoreEntry } from './ornamentScore.js';
 
 /**
@@ -27,9 +27,9 @@ import type { OrnamentScore, ScoreEntry } from './ornamentScore.js';
  * so the pool can hold a later note of a part that is silent at the date.
  */
 function keyOf(note: ScoreEntry): string | null {
-  const pitch = numberOrNaN(note.entry.midiPitch);
-  const date = numberOrNaN(note.entry.date);
-  return Number.isFinite(pitch) && Number.isFinite(date) ? `${date} ${pitch}` : null;
+  const pitch = readable(note.entry.midiPitch);
+  const date = readable(note.entry.date);
+  return pitch === null || date === null ? null : `${date} ${pitch}`;
 }
 
 /**
@@ -90,8 +90,8 @@ export function listedUnisonChords(
 /** Every other note of `scores` on `note`'s key, in score and index order. */
 function partnersOf(note: ScoreEntry, scores: readonly OrnamentScore[]): ScoreEntry[] {
   const key = keyOf(note);
-  if (key === null) return [];
-  const date = numberOrNaN(note.entry.date);
+  const date = readable(note.entry.date);
+  if (key === null || date === null) return [];
   return scores.flatMap((score) =>
     score
       .at(date)

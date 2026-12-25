@@ -147,7 +147,7 @@ describe('readMpm', () => {
   it('decodes each attribute by its row, absent as null and malformed as its text', () => {
     const text =
       `<mpm xmlns="${NS}"><performance name="p" pulsesPerQuarter="lots"><global><dated>` +
-      '<tempoMap><tempo date="0.0" bpm="Allegro" beatLength=" 0.25"/></tempoMap>' +
+      '<tempoMap><tempo date="0.0" bpm="Allegro" beatLength="0.25x"/></tempoMap>' +
       '</dated></global></performance></mpm>';
     const { record } = read(text);
     const performance = record.performances[0]!;
@@ -158,7 +158,7 @@ describe('readMpm', () => {
       kind: 'tempo',
       date: 0,
       bpm: 'Allegro',
-      beatLength: { malformed: ' 0.25' },
+      beatLength: { malformed: '0.25x' },
       transitionTo: null,
       id: null,
     });

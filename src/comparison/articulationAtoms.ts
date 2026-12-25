@@ -51,14 +51,11 @@ import { head, isNonEmpty } from '../prelude/index.js';
 import { optionAt } from '../prelude/seq.js';
 import { ARTICULATION_MAP, ARTICULATION_STYLE } from '../mpm/names.js';
 import { INLINE_DURATION_PRECEDENCE } from '../mpm/read/articulation.js';
-import type {
-  ArticulationDefRecord,
-  ArticulationRecord,
-  DefRecord,
-} from '../mpm/record/document.js';
+import type { ArticulationDefRecord, ArticulationRecord } from '../mpm/record/document.js';
 import type { Field } from '../fields/fields.js';
-import { parsedNumber } from '../fields/read.js';
+import { readable } from '../fields/read.js';
 import { attributeField } from '../mpm/record/schema.js';
+import { articulationDefinitionOf, definitionRecordIn } from '../mpm/record/definitions.js';
 import { findStyleDef, type EnvironmentView } from '../mpm/record/view.js';
 import { assertSpanEndRule } from './spanEnds.js';
 import { resolutionAt, type OrderedMapView } from './mapView.js';
@@ -123,7 +120,6 @@ export const ARTICULATION_NEUTRALS: Readonly<Record<string, number | null>> = {
 /** One attribute of one atom, as written and as the renderer disposes of it. */
 interface AtomAttribute {
   readonly attribute: string;
-  /** The number the renderer parses, or `NaN` where the text is unparseable. */
   readonly value: number;
   /** Where it was written — an inline `<articulation>` or the `<articulationDef>` it names. */
   readonly site: ArticulationSite;
@@ -158,7 +154,7 @@ export interface ArticulationAtom {
 }
 
 interface ArticulationAtomNote {
-  readonly kind: 'unresolved-def' | 'shadowed-lever' | 'noteid-targeted' | 'renderer-skip';
+  readonly kind: 'unresolved-def' | 'shadowed-lever' | 'noteid-targeted';
   readonly dateTicks: number;
   readonly detail: string;
 }
@@ -188,9 +184,9 @@ export function resolveDurationLever(
   return isNonEmpty(levers) ? [head(levers)] : [];
 }
 
-/** The renderer's parse of one attribute: a number, or NaN where it cannot read one. */
+/** The number `site` states for the modifier `name`, or null for none. */
 function numberOf(site: ArticulationRecord | ArticulationDefRecord, name: string): number | null {
-  return parsedNumber(modifierField(site, name));
+  return readable(modifierField(site, name));
 }
 
 /**
@@ -231,7 +227,7 @@ function readAttributes(
   notes: ArticulationAtomNote[],
   dateTicks: number,
 ): AtomAttribute[] {
-  const present = (name: string) => modifierField(element, name) !== null;
+  const present = (name: string) => numberOf(element, name) !== null;
   const liveLevers = resolveDurationLever(present, site);
 
   const attributes: AtomAttribute[] = [];
@@ -282,15 +278,6 @@ export function readArticulationAtoms(
 
     const resolution = resolutionAt(view, index, scaleFactor, environment, globalEnvironment);
     const dateTicks = entry.date * resolution.scaleFactor;
-    if (!Number.isFinite(entry.date)) {
-      notes.push({
-        kind: 'renderer-skip',
-        dateTicks,
-        detail:
-          'an unparseable @date: the atom is indexed at NaN by the ordered view and can match ' +
-          'no note by date, so it is carried but positioned nowhere',
-      });
-    }
 
     const nameRef = element.nameRef;
     let def: ArticulationDefRecord | null = null;
@@ -302,11 +289,12 @@ export function readArticulationAtoms(
         resolution.globalEnvironment,
       );
       if (style !== null)
-        def =
-          style.styleDef.defs.findLast(
-            (candidate: DefRecord): candidate is ArticulationDefRecord =>
-              candidate.kind === 'articulationDef' && candidate.name === nameRef,
-          ) ?? null;
+        def = definitionRecordIn(
+          style.styleDef,
+          'articulationDef',
+          nameRef,
+          articulationDefinitionOf,
+        );
 
       if (def === null)
         notes.push({

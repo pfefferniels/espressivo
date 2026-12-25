@@ -44,6 +44,7 @@ import {
 } from '../read/ornament.js';
 import { parseOrnamentRepetitions, type OrnamentPitchSpec } from '../read/ornamentPool.js';
 import { newAttribute } from '../../xml/attributes.js';
+import { numberIn } from '../../supplementary/number.js';
 import {
   domainOfSuffix,
   type TemporalDomain,
@@ -58,7 +59,7 @@ import type {
   TemporalSpreadRecord,
 } from './document.js';
 import { isMalformed, writtenText, type Field } from '../../fields/fields.js';
-import { javaDouble, parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import { ORNAMENT_TABLE, POOL_NOTE_TABLE, TEMPORAL_SPREAD_TABLE } from './tables.js';
 import { elementTextOf } from './xml.js';
 
@@ -75,23 +76,23 @@ export function performedGradientOf(def: OrnamentDefRecord): DynamicsGradientRec
   return isNonEmpty(def.dynamicsGradients) ? last(def.dynamicsGradients) : null;
 }
 
-/** `@scale` under `parseFloat`, 0 where absent. O(text). */
+/** `@scale`, 0 where it holds no number. O(1). */
 export function ornamentScaleOf(ornament: OrnamentRecord): number {
-  return parsedNumber(ornament.scale) ?? ABSENT_ORNAMENT_SCALE;
+  return readable(ornament.scale) ?? ABSENT_ORNAMENT_SCALE;
 }
 
 /**
- * `@transition.from` and `@transition.to` under `parseFloat`; an absent `from` is 0 and an
- * absent `to` is `from`. O(text).
+ * `@transition.from` and `@transition.to`; an absent `from` is 0 and an absent `to` is `from`.
+ * O(1).
  */
 export function gradientEndpointsOf(gradient: DynamicsGradientRecord): GradientEndpoints {
-  const from = parsedNumber(gradient.transitionFrom) ?? 0.0;
-  return { from, to: parsedNumber(gradient.transitionTo) ?? from };
+  const from = readable(gradient.transitionFrom) ?? 0.0;
+  return { from, to: readable(gradient.transitionTo) ?? from };
 }
 
-/** `@intensity` under `parseFloat`, 1 where absent. O(text). */
+/** `@intensity`, 1 where it holds no number. O(1). */
 export function spreadIntensityOf(spread: TemporalSpreadRecord): number {
-  return parsedNumber(spread.intensity) ?? 1.0;
+  return readable(spread.intensity) ?? 1.0;
 }
 
 /**
@@ -109,14 +110,14 @@ const ABSENT_REPETITIONS = 0;
 
 /**
  * `@repetitions` as the renderer reads it: {@link ABSENT_REPETITIONS} where absent, and 0, reported
- * to `report`, for a count below -1 or one Java cannot read (`parseOrnamentRepetitions`). O(text).
+ * to `report`, for a count below -1 or a text that is no number (`parseOrnamentRepetitions`).
+ * O(text).
  */
 export function repetitionsOf(ornament: OrnamentRecord, report: Report = discard): number {
   const field = ornament.repetitions;
   if (field === null) return ABSENT_REPETITIONS;
   if (isMalformed(field)) return parseOrnamentRepetitions(field.malformed, report);
-  // A well-formed number is finite and is what Java reads its text as, sign of zero included,
-  // so only the range test is left; the report quotes the number's own spelling.
+  // The report quotes the number's own spelling.
   return field < -1 ? parseOrnamentRepetitions(String(field), report) : field;
 }
 
@@ -146,7 +147,7 @@ const DEFAULT_PITCH_SPEC: OrnamentPitchSpec = { kind: 'chromatic', value: 0.0 };
 /**
  * `note` as the renderer reads it into an ornament's pool: null, reported,
  * where it has no `xml:id` or where the first of `@midi.pitch`, `@interval.chromatic` and
- * `@interval.diatonic` it carries is no finite number under Java's reading; a note stating
+ * `@interval.diatonic` it carries is no number; a note stating
  * more than one is reported and read by the first. O(text).
  */
 function poolNoteOf(note: PoolNoteRecord, report: Report = discard): OrnamentPoolNote | null {
@@ -164,8 +165,8 @@ function poolNoteOf(note: PoolNoteRecord, report: Report = discard): OrnamentPoo
   if (!isNonEmpty(present)) return { id: note.id, pitchSpec: DEFAULT_PITCH_SPEC };
   const [kind, key, name] = present[0];
   const field = note[key];
-  const value = javaDouble(field);
-  if (value === null || !Number.isFinite(value)) {
+  const value = readable(field);
+  if (value === null) {
     report(
       `attribute ${newAttribute(name, writtenText(POOL_NOTE_TABLE.attributes[key].codec, field) ?? '').toXML()} of an ornament pool note is no number; the note is skipped.`,
     );
@@ -251,10 +252,9 @@ function legacyDomainOf(spread: TemporalSpreadRecord): TemporalDomain {
 
 /**
  * A v3 bound as performed: null, reported to `report`, where its text is no v3 temporal value
- * or overflows, which the renderer ignores, so that its default applies: a malformed frame value
- * must never destroy the whole `ornamentDef` the way the reference implementation's
- * `NumberFormatException` does. A schema-valid 309-digit integer overflows to Infinity, which no
- * frame can use, so it takes the same route as a syntax error. O(text).
+ * or overflows, which the renderer ignores, so that its default applies: one broken frame value
+ * must not cost the whole `ornamentDef`. A schema-valid 309-digit integer overflows to Infinity,
+ * which no frame can use, so it takes the same route as a syntax error. O(text).
  */
 function performedV3Bound(
   spread: TemporalSpreadRecord,
@@ -291,10 +291,16 @@ function v3DomainOf(spread: TemporalSpreadRecord, suffix: TemporalText['suffix']
   return suffix === '' ? legacyDomainOf(spread) : domainOfSuffix(suffix);
 }
 
-/** A v2 bound under `parseFloat`, null where absent. O(text). */
-function v2Bound(field: Field<TemporalText>): number | null {
+/**
+ * The number a v2 transformer states, null where it states none: of a frame's bound every text
+ * that is a number, an exponent or space around it included, which the v3 temporal grammar of its
+ * field does not read. O(text).
+ */
+function v2Number(field: Field<number | TemporalText>): number | null {
   if (field === null) return null;
-  return isMalformed(field) ? parseFloat(field.malformed) : field.value;
+  if (isMalformed(field)) return numberIn(field.malformed);
+  const value = typeof field === 'number' ? field : field.value;
+  return Number.isFinite(value) ? value : null;
 }
 
 /**
@@ -309,10 +315,10 @@ export function performedFrameOf(
   report: Report = discard,
 ): PerformedFrame {
   if (frameFormatOf(spread) === 'v2') {
-    const length = v2Bound(spread.frameLength);
+    const length = v2Number(spread.frameLength);
     return {
       format: 'v2',
-      start: v2Bound(spread.frameStart) ?? V2_ABSENT_BOUND,
+      start: v2Number(spread.frameStart) ?? V2_ABSENT_BOUND,
       length: length === null ? V2_ABSENT_BOUND : Math.max(0.0, length),
       domain: spread.timeUnit === 'milliseconds' ? 'milliseconds' : 'ticks',
     };
@@ -372,6 +378,52 @@ function spreadAlignmentOf(
   return alignmentOf(spread.alignment, 'a temporalSpread', report);
 }
 
+/** A numeric attribute of a transformer, by its name in the document. */
+interface TransformerNumber {
+  readonly name: string;
+  readonly field: Field<number | TemporalText>;
+}
+
+/**
+ * The numbers of `def`'s transformers that meico's `OrnamentDef` parses: each v2 frame's bounds,
+ * each spread's `@intensity` and each gradient's endpoints. O(transformers).
+ */
+// [knowledge] The bounds of a v3 frame are not among them: one that is no v3 temporal value
+// takes its default ({@link performedFrameOf}) and leaves the definition standing.
+function numbersOf(def: OrnamentDefRecord): readonly TransformerNumber[] {
+  return [
+    ...def.temporalSpreads.flatMap((spread) => [
+      ...(frameFormatOf(spread) === 'v2'
+        ? [
+            { name: `temporalSpread/@${FRAME_START_ATTRIBUTE}`, field: spread.frameStart },
+            { name: `temporalSpread/@${FRAME_LENGTH_ATTRIBUTE}`, field: spread.frameLength },
+          ]
+        : []),
+      { name: 'temporalSpread/@intensity', field: spread.intensity },
+    ]),
+    ...def.dynamicsGradients.flatMap((gradient) => [
+      { name: 'dynamicsGradient/@transition.from', field: gradient.transitionFrom },
+      { name: 'dynamicsGradient/@transition.to', field: gradient.transitionTo },
+    ]),
+  ];
+}
+
+/**
+ * Whether the renderer performs `def`: every number of its transformers ({@link numbersOf}) is
+ * one, those of a transformer a later one replaces included. A definition refused is reported.
+ * O(transformers).
+ */
+export function isReadableOrnamentDef(def: OrnamentDefRecord, report: Report = discard): boolean {
+  const refused = filterMap(numbersOf(def), ({ name, field }) =>
+    field !== null && v2Number(field) === null
+      ? `Cannot parse ${name}: "${isMalformed(field) ? field.malformed : 'Infinity'}" is not a number.`
+      : null,
+  );
+  if (!isNonEmpty(refused)) return true;
+  report(refused[0]);
+  return false;
+}
+
 /** The spread an ornament definition performs: its frame, how it shapes it and its note-offs. */
 export interface OrnamentSpread {
   readonly frame: PerformedFrame;
@@ -394,9 +446,10 @@ export interface OrnamentDefinition {
 
 /**
  * `def` as the renderer performs it, or null, reported, where it has no `@name`, which nothing
- * could name it by. Every `<temporalSpread>` it holds is read and reports its repairs, in
- * document order, though only the last is performed; a legal `@alignment` of the performed
- * spread anchors the frame unless the def's own names one. O(transformers × text).
+ * could name it by, or a broken number ({@link isReadableOrnamentDef}). Every `<temporalSpread>` it
+ * holds is read and reports its repairs, in document order, though only the last is performed; a
+ * legal `@alignment` of the performed spread anchors the frame unless the def's own names one.
+ * O(transformers × text).
  */
 export function ornamentDefinitionOf(
   def: OrnamentDefRecord,
@@ -406,6 +459,7 @@ export function ornamentDefinitionOf(
     report('Cannot generate OrnamentDef object. Missing name attribute.');
     return null;
   }
+  if (!isReadableOrnamentDef(def, report)) return null;
   const spreads = def.temporalSpreads.map((spread) => ({
     spread: {
       frame: performedFrameOf(spread, report),
@@ -431,8 +485,8 @@ export function ornamentDefinitionOf(
 }
 
 /**
- * `spread`'s frame as written ({@link Frame}): each bound it carries, offset first, a v2 bound under
- * `parseFloat` in the element's one domain, a v3 bound with its suffix and the domain the
+ * `spread`'s frame as written ({@link Frame}): each bound it carries, offset first, a v2 bound as
+ * the number it is in the element's one domain, a v3 bound with its suffix and the domain the
  * suffix, else the legacy `@time.unit`, names. Refuses a v3 value outside the v3 grammar, naming
  * the first such attribute. O(text).
  */
@@ -443,8 +497,8 @@ export function frameOf(spread: TemporalSpreadRecord): Result<Frame, FrameRefusa
       format: 'v2',
       bounds: filterMap(
         [
-          [FRAME_START_ATTRIBUTE, v2Bound(spread.frameStart)],
-          [FRAME_LENGTH_ATTRIBUTE, v2Bound(spread.frameLength)],
+          [FRAME_START_ATTRIBUTE, v2Number(spread.frameStart)],
+          [FRAME_LENGTH_ATTRIBUTE, v2Number(spread.frameLength)],
         ] as const,
         ([attribute, value]) =>
           value === null ? null : { attribute, value, suffix: '' as const, domain },

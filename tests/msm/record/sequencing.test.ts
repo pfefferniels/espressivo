@@ -73,6 +73,31 @@ describe('resolveSequencingMaps: one map played through a sequencingMap', () => 
     expect(reports).toEqual(['Missing attribute date in <goto target.date="0" />']);
   });
 
+  it.each([
+    [{ date: '1440x', 'target.date': '0' }, 'date'],
+    [{ date: '0x5A0', 'target.date': '0' }, 'date'],
+    [{ date: '1440', 'target.date': '0x' }, 'target.date'],
+  ])('leaves out a goto with a date that is no number: %j', (attributes, invalid) => {
+    const reports: string[] = [];
+    const msm = scored(goto({ ...attributes, activity: '10' }));
+    expect(dates(resolveSequencingMaps(msm, collectInto(reports)).msm)).toEqual([
+      0, 720, 1440, 2160,
+    ]);
+    expect(reports).toEqual([expect.stringContaining(`Invalid attribute ${invalid} in <goto `)]);
+  });
+
+  it('leaves out a goto whose target has a date that is no number', () => {
+    const msm = scored(
+      `<marker date="0x" xml:id="m"/>${goto({ date: '1440', 'target.id': '#m', activity: '10' })}`,
+    );
+    expect(dates(resolveSequencingMaps(msm).msm)).toEqual([0, 720, 1440, 2160]);
+  });
+
+  it('takes a goto dated in any spelling of a number', () => {
+    const msm = scored(goto({ date: '1.44e3', 'target.date': ' 0 ', activity: '10' }));
+    expect(dates(resolveSequencingMaps(msm).msm)).toHaveLength(6);
+  });
+
   describe('a repeat taken once: |: n1 n2 :| n3 n4', () => {
     const viaMarker = `<marker date="0" xml:id="rptstart1"/>${goto({
       date: '1440',
@@ -282,12 +307,18 @@ describe('resolveSequencingMaps: one map played through a sequencingMap', () => 
     expect(ids(msm)).toEqual(['n1', 'n4']);
   });
 
-  it('drops the undated entries before the first one played, and refuses one after', () => {
+  it('leaves out the entries without a date, reported, wherever they stand', () => {
     const leading = resolveSequencingMaps(scored(REPEAT, `<note duration="1"/>${NOTES}`));
     expect(dates(leading.msm)).toEqual([0, 720, 1440, 2160, 2880, 3600]);
-    expect(() =>
-      resolveSequencingMaps(scored(REPEAT, '<note date="0"/><note duration="1"/>')),
-    ).toThrow(new MissingNodeError(`no attribute 'date' found`));
+    const reports: string[] = [];
+    const between = NOTES.replace('/>', '/><note duration="1"/><note date="x"/>');
+    expect(dates(resolveSequencingMaps(scored(REPEAT, between), collectInto(reports)).msm)).toEqual(
+      [0, 720, 1440, 2160, 2880, 3600],
+    );
+    expect(reports).toEqual([
+      'No number in attribute date of <note duration="1" />. It is not played.',
+      'No number in attribute date of <note date="x" />. It is not played.',
+    ]);
   });
 
   it('refuses an xml:id that breaks the chain of another repetition', () => {
@@ -317,9 +348,8 @@ describe('resolveSequencingMaps: the readings PARITY.md §15 records', () => {
     const namespaced = '<goto xml:date="1440" target.date="0"/>';
     resolveSequencingMaps(scored(namespaced), collectInto(reports));
     expect(reports).toEqual(['Missing attribute date in <goto target.date="0" />']);
-    expect(() =>
-      resolveSequencingMaps(scored(REPEAT, '<note date="0"/><note xml:date="720"/>')),
-    ).toThrow(new MissingNodeError(`no attribute 'date' found`));
+    const { msm } = resolveSequencingMaps(scored(REPEAT, '<note date="0"/><note xml:date="720"/>'));
+    expect(dates(msm)).toEqual([0, 1440]);
   });
 
   it('counts the repetitions a repetitionCounter says were made, and leaves none behind', () => {

@@ -223,60 +223,44 @@ describe('the degenerate table is one rule: an absent parameter reads as 0', () 
 
 // --- the ⊥ routes ---------------------------------------------------------------------------
 
-describe('⊥ routes exist (the question, answered by measurement)', () => {
-  it('an EMPTY distribution.list makes every note vanish', () => {
-    const dates = performedDates('<distribution.list date="0.0" milliseconds.timingBasis="300"/>');
-    expect(dates).toEqual(['NaN', 'NaN', 'NaN', 'NaN']);
-    expect(isBottomAt('<distribution.list date="0.0"/>')).toBe(true);
+describe('what has no law, and what reads ⊥', () => {
+  // The renderer skips each of them, so the notes stay where they are.
+  it.each<readonly [string, string]>([
+    ['an empty distribution.list', '<distribution.list date="0.0"/>'],
+    [
+      'a list whose measurements are no numbers',
+      '<distribution.list date="0.0"><measurement value="abc"/></distribution.list>',
+    ],
+    ...['', ' degreeOfCorrelation="0"', ' degreeOfCorrelation="abc"'].map(
+      (degree) =>
+        [
+          `a compensatingTriangle with degreeOfCorrelation ${JSON.stringify(degree)}`,
+          `<distribution.correlated.compensatingTriangle date="0.0"${degree} limit.lower="-30" limit.upper="30" clip.lower="-30" clip.upper="30"/>`,
+        ] as const,
+    ),
+  ])('%s is no distribution', (_label, xml) => {
+    expect(performedDates(xml)).toEqual(performedDates(''));
+    expect(isBottomAt(xml)).toBe(false);
+    expect(lawsEqual(lawOf(xml), DELTA_ZERO)).toBe(true);
   });
 
-  it('an unusable numeric parameter makes every note vanish', () => {
-    const dates = performedDates(
-      '<distribution.uniform date="0.0" limit.lower="abc" limit.upper="30" milliseconds.timingBasis="300"/>',
-    );
-    expect(dates).toEqual(['NaN', 'NaN', 'NaN', 'NaN']);
-    expect(
-      isBottomAt('<distribution.uniform date="0.0" limit.lower="abc" limit.upper="30"/>'),
-    ).toBe(true);
+  it('a parameter that is no number reads as absent', () => {
+    const uniform = (lower: string) =>
+      `<distribution.uniform date="0.0" seed="3"${lower} limit.upper="30" milliseconds.timingBasis="300"/>`;
+    expect(performedDates(uniform(' limit.lower="abc"'))).toEqual(performedDates(uniform('')));
+    expect(lawOf(uniform(' limit.lower="abc"'))).toEqual(lawOf(uniform('')));
   });
 
-  it('compensatingTriangle with no degreeOfCorrelation NaNs every note after the first', () => {
-    const dates = performedDates(
-      '<distribution.correlated.compensatingTriangle date="0.0" limit.lower="-30" limit.upper="30" clip.lower="-30" clip.upper="30" milliseconds.timingBasis="300"/>',
-    );
-    expect(dates.slice(1)).toEqual(['NaN', 'NaN', 'NaN']);
-    expect(
-      isBottomAt(
-        '<distribution.correlated.compensatingTriangle date="0.0" limit.lower="-30" limit.upper="30" clip.lower="-30" clip.upper="30"/>',
-      ),
-    ).toBe(true);
-    // degreeOfCorrelation="0" is the same division by zero, written out.
-    expect(
-      isBottomAt(
-        '<distribution.correlated.compensatingTriangle date="0.0" degreeOfCorrelation="0" limit.lower="-30" limit.upper="30" clip.lower="-30" clip.upper="30"/>',
-      ),
-    ).toBe(true);
-  });
-
-  it('an unusable OR ZERO milliseconds.timingBasis ABORTS the render', () => {
-    // Zero is the one the renderer's own guard misses: it repairs an ABSENT basis, never a
-    // written zero, so the index divides by zero and requireUsableIndex throws.
+  it('a zero milliseconds.timingBasis, or one that is no number, is derived as an absent one', () => {
+    const uniform = (basis: string) =>
+      `<distribution.uniform date="0.0" seed="3" limit.lower="-30" limit.upper="30"${basis}/>`;
     for (const basis of ['abc', '0']) {
-      expect(() =>
-        performedDates(
-          `<distribution.uniform date="0.0" limit.lower="-30" limit.upper="30" milliseconds.timingBasis="${basis}"/>`,
-        ),
-      ).toThrow(/not a usable index/);
-      expect(
-        isBottomAt(
-          `<distribution.uniform date="0.0" limit.lower="-30" limit.upper="30" milliseconds.timingBasis="${basis}"/>`,
-        ),
-      ).toBe(true);
+      const stated = uniform(` milliseconds.timingBasis="${basis}"`);
+      expect(performedDates(stated)).toEqual(performedDates(uniform('')));
+      expect(isBottomAt(stated)).toBe(false);
     }
-    // A NEGATIVE basis is the control: the index clamps to 0, every note draws series[0], the
-    // render succeeds and the marginal is unchanged — so it is not ⊥.
-    const negative =
-      '<distribution.uniform date="0.0" seed="3" limit.lower="-30" limit.upper="30" milliseconds.timingBasis="-50"/>';
+    // A negative basis stands: the index clamps to 0 and every note draws series[0].
+    const negative = uniform(' milliseconds.timingBasis="-50"');
     expect(performedDates(negative).every((value) => Number.isFinite(Number(value)))).toBe(true);
     expect(isBottomAt(negative)).toBe(false);
   });
@@ -323,7 +307,7 @@ describe('⊥ routes exist (the question, answered by measurement)', () => {
      *
      * Asserted: the parseable `@value`s ascending (`listLaw` sorts), and the three ways a
      * measurement contributes nothing — no attribute, text that is not a number, a non-finite
-     * literal. `parseFloat`'s prefix rule is pinned too, because it is what the reader uses.
+     * literal.
      */
     const law = lawOf(
       '<distribution.list date="0.0" milliseconds.timingBasis="300">' +
@@ -336,7 +320,7 @@ describe('⊥ routes exist (the question, answered by measurement)', () => {
         '<measurement value="12abc"/>' +
         '</distribution.list>',
     );
-    expect(law).toEqual({ kind: 'list', values: [-40, 0, 12, 40] });
+    expect(law).toEqual({ kind: 'list', values: [-40, 0, 40] });
 
     // …and a list whose values all coincide is not a list at all: `listLaw` collapses it.
     expect(
@@ -363,12 +347,14 @@ describe('⊥ routes exist (the question, answered by measurement)', () => {
   });
 
   it('every ⊥ carries a renderer-error note naming its cause', () => {
-    const reading = readFor('<distribution.list date="0.0"/>');
+    const reading = readFor(
+      '<distribution.triangular date="0.0" limit.lower="30" limit.upper="-30" mode="0"/>',
+    );
     const errors = reading.notes.filter((note) => note.kind === 'renderer-error');
     expect(errors).toHaveLength(1);
     const only = elementAt(errors, 0, 'the renderer-error notes');
-    expect(only.detail).toContain('empty-list');
-    expect(only.detail).toContain('vanishes from the MIDI export');
+    expect(only.detail).toContain('no-monotone-quantile');
+    expect(only.detail).toContain('no distribution function');
   });
 });
 

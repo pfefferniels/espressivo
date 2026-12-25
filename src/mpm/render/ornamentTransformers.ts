@@ -9,7 +9,7 @@
  * Floating-point operation order here feeds rendered velocity and timing: do not reassociate it.
  */
 import { head, isNonEmpty, last } from '../../prelude/index.js';
-import { numberOrNaN } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import { NoteOffShift, type FrameClock } from '../read/frame.js';
 import type { GradientEndpoints } from '../read/ornament.js';
 import { writtenNumber, type ScoreEntry } from './ornamentScore.js';
@@ -27,14 +27,15 @@ export type MarkerField =
   | 'ornamentMillisecondsFromendOffset';
 
 /**
- * `amount` added to the marker `field` of `note`, as meico adds to an attribute: `parseFloat` of
- * the text it carries plus `amount`, or `amount` where it carries none. O(text).
+ * `amount` added to the marker `field` of `note`, as meico adds to an attribute: the number it
+ * carries plus `amount`, or `amount` where it carries none. A sum that is not finite is not
+ * written, so the note stays where it is: a negative `@intensity` sends the first of several
+ * chords to infinity. O(1).
  */
 export function addToMarker(note: ScoreEntry, field: MarkerField, amount: number): void {
-  const existing = note.entry[field];
-  note.write({
-    [field]: writtenNumber(existing === null ? amount : amount + numberOrNaN(existing)),
-  });
+  const existing = readable(note.entry[field]);
+  const sum = existing === null ? amount : amount + existing;
+  if (Number.isFinite(sum)) note.write({ [field]: writtenNumber(sum) });
 }
 
 /**
@@ -139,7 +140,7 @@ export function markNoteOffShift(chord: readonly ScoreEntry[]): void {
 
 /**
  * Each note of `chord` that carries an onset offset in `markers.date` made to last until
- * `nextOffset`: its `markers.duration` set to `nextOffset` less `parseFloat` of that offset.
+ * `nextOffset`: its `markers.duration` set to `nextOffset` less that offset.
  * O(notes).
  */
 export function endWhereNextBegins(
@@ -148,8 +149,8 @@ export function endWhereNextBegins(
   markers: SpreadMarkers,
 ): void {
   for (const note of chord) {
-    const offset = note.entry[markers.date];
+    const offset = readable(note.entry[markers.date]);
     if (offset === null) continue;
-    note.write({ [markers.duration]: writtenNumber(nextOffset - numberOrNaN(offset)) });
+    note.write({ [markers.duration]: writtenNumber(nextOffset - offset) });
   }
 }

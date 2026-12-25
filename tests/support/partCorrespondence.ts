@@ -25,34 +25,40 @@ export interface PartCase {
 
 export const PART_CASES: readonly PartCase[] = [
   {
-    name: 'a fractional MSM @number reads as its integer part',
+    name: 'a fractional MSM @number is none, so the name decides',
     msmPart: 'number="1.5" name="a"',
-    mpmParts: [{ attributes: 'name="x" number="1"' }],
-    renderer: 0,
-  },
-  {
-    name: 'an exponent MSM @number reads as its integer prefix',
-    msmPart: 'number="1e2" name="a"',
-    mpmParts: [{ attributes: 'name="x" number="1"' }, { attributes: 'name="y" number="100"' }],
-    renderer: 0,
-  },
-  {
-    name: 'a hexadecimal MSM @number reads as hexadecimal',
-    msmPart: 'number="0x10" name="a"',
-    mpmParts: [{ attributes: 'name="x" number="0"' }, { attributes: 'name="y" number="16"' }],
+    mpmParts: [{ attributes: 'name="x" number="1"' }, { attributes: 'name="a" number="2"' }],
     renderer: 1,
   },
   {
-    name: 'a fractional MPM @number reads as its integer part',
+    name: 'an exponent MSM @number reads as the whole number it is',
+    msmPart: 'number="1e2" name="a"',
+    mpmParts: [{ attributes: 'name="x" number="1"' }, { attributes: 'name="y" number="100"' }],
+    renderer: 1,
+  },
+  {
+    name: 'a hexadecimal MSM @number is none',
+    msmPart: 'number="0x10" name="a"',
+    mpmParts: [{ attributes: 'name="x" number="0"' }, { attributes: 'name="y" number="16"' }],
+    renderer: null,
+  },
+  {
+    name: 'an MPM part whose @number is written 2.0 is part 2',
     msmPart: 'number="2" name="a"',
-    mpmParts: [{ attributes: 'name="x" number="2.9"' }],
+    mpmParts: [{ attributes: 'name="x" number="2.0"' }],
     renderer: 0,
   },
   {
-    name: 'a hexadecimal MPM @number reads as hexadecimal',
+    name: 'an MPM part with a fractional @number is refused',
+    msmPart: 'number="2" name="a"',
+    mpmParts: [{ attributes: 'name="x" number="2.5"' }],
+    renderer: null,
+  },
+  {
+    name: 'an MPM part with a hexadecimal @number is refused',
     msmPart: 'number="16" name="a"',
     mpmParts: [{ attributes: 'name="x" number="0x10"' }],
-    renderer: 0,
+    renderer: null,
   },
   {
     name: 'an MPM part the renderer refuses is no candidate',

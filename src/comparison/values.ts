@@ -8,9 +8,9 @@
  * side has no comparable value the row reads `⊥`; where the renderer has no performed value the
  * span reads `⊥` on that side."* the design prices `⊥` at `δ_row` from everything and 0 from itself, so
  * it must survive as far as the density layer rather than being resolved to a number or dropped
- * here. This layer only produces and carries the marker; the causes that generate it from the
- * renderer's own failures (the aborting `accentuationPatternDef`, the NaN-poisoned
- * asynchrony span) are the evaluators' to detect, which is why {@link BottomCause} is open here
+ * here. This layer only produces and carries the marker; the causes that generate it from what the
+ * renderer performs (a volume of 0, which has no logarithm, or a movement whose date runs
+ * backwards) are the evaluators' to detect, which is why {@link BottomCause} is open here
  * to exactly the one cause a document reader can see.
  *
  * ## The renderer's fabricated 100.0
@@ -33,7 +33,7 @@ import { resolveLevel, type EnvironmentView, type LevelDomain } from '../mpm/rec
  * Why a side has no comparable value.
  *
  * One member today; a union rather than a bare string because the report's note channel keys on
- * the cause; accentuation and asynchrony add further `renderer-error` variants.
+ * the cause.
  */
 type BottomCause = 'renderer-error';
 
@@ -102,11 +102,6 @@ interface ResolvedComparisonLevel {
  * a part header declaring `styleDef name="A"` hides the global `"A"` entirely while leaving `"B"`
  * visible, and a direct header scan gets that wrong in a way that changes a rendered velocity
  * rather than merely a lookup path.
- *
- * A `def` whose own `@value` is non-finite is left as it is rather than promoted to the default:
- * the renderer found a def and used its number, and `NaN` is what it used. Inventing 100.0 here
- * would report a `renderer-default-level` note about a document with no unresolvable level in
- * it.
  */
 export function resolveComparisonLevel(
   levelString: string,

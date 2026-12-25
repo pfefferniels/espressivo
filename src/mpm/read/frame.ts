@@ -6,10 +6,8 @@
  * `frameOf`, the frame as written, which the expression transform scales and measures.
  *
  * The generation is detected per element, because one performance may hold both. A v2 frame
- * reads as bare doubles under `parseFloat`, the renderer's own v2 reading, lenience included. A
- * v3 frame reads each value through the v3 grammar; a value outside it is never slid onto
- * `parseFloat`, which would read `frameLength="80abc"` as 80 and invent a well-formed frame out
- * of a malformed one.
+ * reads as plain numbers. A v3 frame reads each value through the v3 grammar; a value outside it
+ * has its default, and is never read as a v2 one.
  */
 import type { Report } from '../../prelude/index.js';
 import {
@@ -43,8 +41,7 @@ export type FrameFormat = 'v2' | 'v3';
  * A trailing v3 unit suffix, as a format probe — not as a validity check.
  *
  * The probe deliberately ignores whether the rest of the value parses: `frameLength="abc%"` is
- * a malformed *v3* value, answered with log-and-default rather than a silent slide back onto the
- * v2 `parseFloat` path.
+ * a malformed *v3* value, answered with log-and-default rather than a silent reading as a v2 one.
  */
 export const V3_UNIT_SUFFIX = /(?:ms|%|ticks)$/;
 
@@ -108,8 +105,8 @@ export const DEFAULT_V3_FRAME_LENGTH: TemporalValue = { value: 100.0, domain: 'r
 /**
  * The frame the renderer performs, in the generation it was written in.
  *
- * v2 is the reading the Java reference does: `parseFloat` of each present bound, NaN included,
- * a negative length clamped to 0, one domain for the element. v3 carries a domain per value,
+ * v2 is meico's reading: each bound as the number it is, 0 where absent, a negative length clamped
+ * to 0, one domain for the element. v3 carries a domain per value,
  * and every bound is usable: absent, malformed and non-finite values have their defaults.
  */
 export type PerformedFrame =

@@ -21,9 +21,8 @@
  * performs.
  *
  * The genuinely incomparable case survives: two frames in different `@time.unit` domains are not
- * a large difference but not comparable at all, and those rows read `⊥`. So does a
- * frame or gradient the renderer performs as NaN, which erases the note — the condition,
- * priced at `δ_row`.
+ * a large difference but not comparable at all, and those rows read `⊥`. So does a frame that
+ * places its first chord nowhere (`spreadOf`), priced at `δ_row`.
  *
  * ## Unmatched events price per row against neutral
  *
@@ -381,7 +380,7 @@ export function composeAnchors(atoms: readonly OrnamentAtom[]): readonly Ornamen
     const [headIndex, headAtom] = head(members);
     const rest = members.slice(1);
     const frame = composedSpread(members.map(([, member]) => spreadOf(member)));
-    // One poisoned member makes the whole anchor's velocity NaN, which is the anchor's effect.
+    // One `⊥` member leaves the anchor's summed ramp undefined.
     composed[headIndex] = {
       ...headAtom,
       // The composed ramp is stated in the head's own direction, so a group whose head is

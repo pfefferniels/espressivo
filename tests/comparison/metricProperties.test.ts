@@ -196,25 +196,20 @@ describe('the family reaches the paths the wave could not see', () => {
     expect(Object.is(forward, distance('tempo', plain!, power!))).toBe(true);
   });
 
-  it('reaches the ⊥ path by two different routes and prices them the same', () => {
-    const missing = ADVERSARIAL_FAMILY.find((member) => member.name === 'bottom-span');
-    const foreign = ADVERSARIAL_FAMILY.find(
-      (member) => member.name === 'bottom-from-foreign-entry',
-    );
-    const plain = ADVERSARIAL_FAMILY.find((member) => member.name === 'plain');
-    // Both carry a ⊥ asynchrony span, so both are strictly further from `plain` than 0.
-    expect(distance('asynchrony', missing!, plain!)).toBeGreaterThan(0);
-    expect(distance('asynchrony', foreign!, plain!)).toBeGreaterThan(0);
+  it('reaches a skipped <asynchrony> and a <style> between two, neither priced at the cap', () => {
+    const plain = member('plain');
+    for (const name of ['missing-offset', 'foreign-entry']) {
+      const d = distance('asynchrony', member(name), plain);
+      expect(d).toBeGreaterThan(0);
+      expect(d).toBeLessThan(10 * 4);
+    }
   });
 
-  it('reaches the two ⊥ routes W3a cut 1 opened, and prices both at the cap', () => {
-    const accentuation = ADVERSARIAL_FAMILY.find((member) => member.name === 'accentuation-bottom');
-    const pedal = ADVERSARIAL_FAMILY.find((member) => member.name === 'pedal-bottom');
-    const ordinary = ADVERSARIAL_FAMILY.find((member) => member.name === 'accentuation-and-pedal');
-    // An aborting accentuationPatternDef and a non-monotone date component: different
-    // failures in different dimensions, both ⊥ and both δ_row from a real curve.
-    expect(distance('accentuation', accentuation!, ordinary!)).toBeGreaterThan(0);
-    expect(distance('pedal', pedal!, ordinary!)).toBeGreaterThan(0);
+  it('reaches a skipped accentuation pattern and pedal’s ⊥ route', () => {
+    const ordinary = member('accentuation-and-pedal');
+    expect(distance('accentuation', member('accentuation-undefined'), ordinary)).toBeGreaterThan(0);
+    // A non-monotone date component: δ_row from a real curve.
+    expect(distance('pedal', member('pedal-bottom'), ordinary)).toBeGreaterThan(0);
   });
 
   it('reaches the unbounded span, and the window still bounds it', () => {
@@ -243,13 +238,10 @@ describe('the family reaches the paths the wave could not see', () => {
   };
   const PLAIN = () => member('plain');
 
-  it('reaches rubato’s ⊥ route, and the cap binds over the whole window', () => {
-    // An unusable @intensity with @loop on poisons the WHOLE span, so a ⊥ against a real warp
-    // is δ_row per quarter across the window: 10 × 4.
-    expect(distance('rubato', member('rubato-bottom'), member('rubato-plain'))).toBeCloseTo(
-      10 * 4,
-      9,
-    );
+  it('reaches rubato with a broken attribute, as an ordinary warp', () => {
+    const d = distance('rubato', member('rubato-broken-intensity'), member('rubato-plain'));
+    expect(d).toBeGreaterThan(0);
+    expect(d).toBeLessThan(10 * 4);
     expect(distance('rubato', member('rubato-plain'), PLAIN())).toBeGreaterThan(0);
   });
 
@@ -295,7 +287,7 @@ describe('the family reaches the paths the wave could not see', () => {
   it('reaches the two imprecision domains that had no member at all', () => {
     for (const dimension of ['imprecisionDynamics', 'imprecisionDuration'] as const) {
       expect(distance(dimension, member('imprecision-other-domains'), PLAIN())).toBeGreaterThan(0);
-      // The ⊥ route in those domains too, at the cap: an empty <distribution.list>.
+      // The ⊥ route in those domains too, at the cap: a law with no distribution function.
       expect(
         distance(
           dimension,

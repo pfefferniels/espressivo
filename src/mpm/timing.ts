@@ -25,13 +25,10 @@
  *   same constant;
  * - a negative one gave `NaN` where meico gives a constant at `@transition.to`;
  * - `|| 0.5` turned an *explicit* `meanTempoAt="0"` into a linear ramp, where meico makes it a
- *   constant at the target, and swallowed a malformed one into a linear ramp as well.
+ *   constant at the target.
  *
- * The last is worth stating plainly, because it is the one that surfaces as a change of
- * behaviour: a document with `meanTempoAt="x"` used to be measured quietly against a ramp the
- * renderer would never draw, and now reads `NaN` throughout its span. That is the intended
- * outcome — `NaN` is what meico produces there too. The renderer's answer is the one that
- * decides what a document sounds like, so matching it is correctness and not precision.
+ * The renderer's answer is the one that decides what a document sounds like, so matching it is
+ * correctness and not precision.
  *
  * ## `ppq`
  *
@@ -39,6 +36,7 @@
  * `@pulsesPerQuarter` as an argument, exactly as `computeDiffTiming` does. See
  * `./ppq.js` for why this layer has a default but no constant.
  */
+import { numberIn } from '../supplementary/number.js';
 import { computeDiffTiming } from './render/tempo.js';
 import {
   resolveTempo,
@@ -58,7 +56,7 @@ export interface WithEndDate {
 export interface TempoAttributes {
   /** `@date`, in ticks. */
   readonly date: number;
-  /** `@bpm`: a number, or a name {@link resolveSpan} reads as `parseFloat` does. */
+  /** `@bpm`: a number, or its text. */
   readonly bpm: number | string;
   /** `@transition.to`, spelled as {@link bpm} is; absent means a constant tempo. */
   readonly transitionTo?: number | string;
@@ -111,12 +109,12 @@ export const resolveSpan = (tempo: TempoWithEndDate): ResolvedTempo =>
   );
 
 /**
- * A tempo level with no style to name it: a number as it is, a name as `parseFloat` reads it,
- * and meico's default of 100 for one that reads as no number.
+ * A tempo level with no style to name it: a number as it is, the number a text is
+ * (`supplementary/number.ts`), and meico's default of 100 for a text that is none.
  */
 function unstyledLevel(level: number | string): TempoLevel {
-  const value = typeof level === 'number' ? level : parseFloat(level);
-  return { text: String(level), value: Number.isNaN(value) ? 100.0 : value };
+  const value = typeof level === 'number' ? level : numberIn(level);
+  return { text: String(level), value: value ?? 100.0 };
 }
 
 /**

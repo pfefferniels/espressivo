@@ -47,14 +47,20 @@ describe('an entry the record does not find', () => {
     expect(pedals).toMatch(/<pedal xml:date="1440.0" state="up" xml:id="ped2" \/>/);
   });
 
-  it('counts the beats of a time signature with xml:numerator and no @numerator as NaN', () => {
+  it('counts four beats for a time signature with xml:numerator and no @numerator', () => {
     const dir = 'fixtures/all-maps-reference';
     const msm = fixture(`${dir}/metrical_accentuation.msm`).replaceAll(
       '<timeSignature date="0.0" numerator=',
       '<timeSignature date="0.0" xml:numerator=',
     );
-    const performed = performMsm({ msm, mpm: fixture(`${dir}/metrical_accentuation.mpm`) });
-    expect(new Set(valuesOf(performed, 'velocity'))).toEqual(new Set(['NaN']));
+    const velocities = (text: string) =>
+      valuesOf(
+        performMsm({ msm: text, mpm: fixture(`${dir}/metrical_accentuation.mpm`) }),
+        'velocity',
+      );
+    expect(velocities(msm)).toEqual(
+      velocities(msm.replaceAll(/xml:numerator="[^"]*"/g, 'numerator="4"')),
+    );
   });
 
   it("steps over a key signature's accidental with xml:value and no @value", () => {

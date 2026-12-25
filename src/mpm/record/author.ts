@@ -39,10 +39,10 @@ import {
   type Field,
   type NodeRef,
 } from '../../fields/fields.js';
-import { parsedNumber } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import { INTEGER_CODEC, NUMBER_OR_STRING_CODEC } from '../../xml/attributeTable.js';
 import { parsedTextValue } from '../../xml/XomTypes.js';
-import { javaDoubleOrNull } from '../../supplementary/parseJavaDouble.js';
+import { numberIn } from '../../supplementary/number.js';
 import { isMapName, isStyleCollectionName } from '../names.js';
 import type {
   AccentuationPatternDefRecord,
@@ -361,7 +361,7 @@ function valueFault(node: NodeProperties): AuthoringFault | null {
       if (row.codec === INTEGER_CODEC && !Number.isInteger(field))
         return { kind: 'notAnInteger', element, attribute } as const;
     } else if (typeof field === 'string') {
-      if (row.codec === NUMBER_OR_STRING_CODEC && javaDoubleOrNull(field) !== null)
+      if (row.codec === NUMBER_OR_STRING_CODEC && numberIn(field) !== null)
         return { kind: 'nameReadsAsNumber', element, attribute } as const;
     } else if (isTemporal(field) && !Number.isFinite(field.value))
       return { kind: 'nonFiniteNumber', element, attribute } as const;
@@ -627,8 +627,8 @@ function performanceAt(
 }
 
 /**
- * The position of the first part of `performance` whose `@number` reads as `number` under
- * `parseInt`, as meico's `Performance.getPart` finds it; null where none does. O(parts).
+ * The position of the first part of `performance` whose `@number` is `number`; null where none is.
+ * O(parts).
  */
 function partPosition(performance: PerformanceRecord, number: number): number | null {
   const position = performance.parts.findIndex((part) => partIdentityOf(part).number === number);
@@ -919,13 +919,12 @@ function entryOf(
 }
 
 /**
- * The date a map's index keys `entry` by, as `orderedEntriesOf` reads it: its `@date` under
- * `parseFloat`, NaN where that reads none, which no comparison holds for; null for an entry the
- * index leaves out, one with no date and a `<style>` with no `@name.ref`. O(1).
+ * The date a map's index keys `entry` by: its `@date`; null for an entry the index leaves out,
+ * one with no date and a `<style>` with no `@name.ref`. O(1).
  */
 function indexedDate(entry: InstructionRecord): number | null {
   if (entry.kind === 'style' && entry.nameRef === null) return null;
-  return parsedNumber(entry.date);
+  return readable(entry.date);
 }
 
 /**
@@ -1114,7 +1113,7 @@ export function replaceInstruction(
     );
     return mapOk(replacement, (valid) =>
       withMap(record, path, (map) => {
-        const before = parsedNumber(instruction.date);
+        const before = readable(instruction.date);
         const date = dateOf(valid);
         if (before === date) return { ...map, entries: map.entries.with(path.entry, valid) };
         const rest = removedAt(map.entries, path.entry);

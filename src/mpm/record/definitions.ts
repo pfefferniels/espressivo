@@ -4,14 +4,15 @@
  * `<ornamentDef>` is read in `ornament.ts`), and the definitions of each kind a `<styleDef>`
  * holds, by name.
  *
- * A definition is read as meico's def classes parse it: a numeric attribute under Java's
- * `Double.parseDouble`, its default where absent, and the whole definition refused where Java
- * cannot read one of its numbers or it has no `@name`, which nothing could name it by. A refusal
- * and every value a reader repairs is reported to the reader's sink.
+ * A definition is read as meico's def classes parse it: its default for an absent number, and the
+ * whole definition refused where one of its attributes should hold a number and does not, or where
+ * it has no `@name`, which nothing could name it by. A refusal and every value a reader repairs is
+ * reported to the reader's sink.
  */
 import {
   discard,
   filterMap,
+  findLast,
   head,
   isNonEmpty,
   last,
@@ -26,7 +27,7 @@ import type {
   StyleDefRecord,
 } from './document.js';
 import { isMalformed, type Field } from '../../fields/fields.js';
-import { javaDouble } from '../../fields/read.js';
+import { readable } from '../../fields/read.js';
 import { ARTICULATION_DEF_TABLE } from './tables.js';
 
 /**
@@ -72,17 +73,20 @@ class Refusal {
 }
 
 /**
- * A definition's numeric attribute under Java's reading, `absent` where the element does not
- * carry it. Throws a {@link Refusal} naming `element/@attribute` where Java cannot read it.
+ * A definition's numeric attribute, `absent` where the element does not carry it. Throws a
+ * {@link Refusal} naming `element/@attribute` where its text is no number.
  */
-function javaNumber<D>(
+// [knowledge] A definition is refused as a whole where an instruction only loses the attribute: its
+// numbers describe one shape together, a warp or a pattern, and half of it under defaults is a
+// shape nobody wrote. meico refuses it too (PARITY.md P1).
+function statedNumber<D>(
   field: Field<number>,
   absent: D,
   element: string,
   attribute: string,
 ): number | D {
   if (field === null) return absent;
-  const value = javaDouble(field);
+  const value = readable(field);
   if (value === null) {
     const text = isMalformed(field) ? field.malformed : String(field);
     throw new Refusal(`Cannot parse ${element}/@${attribute}: "${text}" is not a number.`);
@@ -130,7 +134,7 @@ const ARTICULATION_MODIFIER_ORDER = [
 ] as const satisfies readonly (keyof ArticulationModifiers)[];
 
 /**
- * `def`'s modifiers, each stated one under Java's reading and the rest neutral, or null where
+ * `def`'s modifiers, each as stated and the rest neutral, or null where
  * the definition is refused. O(attributes).
  */
 export function articulationDefinitionOf(
@@ -143,7 +147,7 @@ export function articulationDefinitionOf(
       ...NEUTRAL_ARTICULATION_MODIFIERS,
     };
     for (const key of ARTICULATION_MODIFIER_ORDER)
-      modifiers[key] = javaNumber(
+      modifiers[key] = statedNumber(
         def[key],
         NEUTRAL_ARTICULATION_MODIFIERS[key],
         'articulationDef',
@@ -205,8 +209,8 @@ function rubatoWindow(
 }
 
 /**
- * `def`'s warp, or null where the definition is refused: it has no `@frameLength`, or Java
- * cannot read one of its numbers. The intensity and the window are repaired before the frame
+ * `def`'s warp, or null where the definition is refused: it has no `@frameLength`, or one of its
+ * numbers is none. The intensity and the window are repaired before the frame
  * length is read, as meico's `RubatoDef` does, so their reports precede a refusal for it.
  * O(attributes).
  */
@@ -219,16 +223,16 @@ export function rubatoDefinitionOf(
     if (def.frameLength === null)
       throw new Refusal('Cannot generate RubatoDef object. Missing attribute frameLength.');
     const intensity = rubatoIntensity(
-      javaNumber(def.intensity, 1.0, 'rubatoDef', 'intensity'),
+      statedNumber(def.intensity, 1.0, 'rubatoDef', 'intensity'),
       report,
     );
     const window = rubatoWindow(
-      javaNumber(def.lateStart, 0.0, 'rubatoDef', 'lateStart'),
-      javaNumber(def.earlyEnd, 1.0, 'rubatoDef', 'earlyEnd'),
+      statedNumber(def.lateStart, 0.0, 'rubatoDef', 'lateStart'),
+      statedNumber(def.earlyEnd, 1.0, 'rubatoDef', 'earlyEnd'),
       report,
     );
-    const frameLength = javaNumber(def.frameLength, null, 'rubatoDef', 'frameLength');
-    // Sound: the field was found present above, so `javaNumber` answered a number or threw.
+    const frameLength = statedNumber(def.frameLength, null, 'rubatoDef', 'frameLength');
+    // Sound: the field was found present above, so `statedNumber` answered a number or threw.
     return { name, definition: { frameLength: frameLength as number, intensity, ...window } };
   }, report);
 }
@@ -248,39 +252,33 @@ export const ABSENT_ACCENTUATION_VALUE = 0.0;
 
 /**
  * `def`'s pattern, or null where the definition is refused: its length is 4 where absent, an
- * `<accentuation>` without `@beat`, or with a `@beat` of NaN, is passed over, and one's value is
+ * `<accentuation>` without `@beat` is passed over, and one's value is
  * {@link ABSENT_ACCENTUATION_VALUE}, its `@transition.from` its value and its `@transition.to`
  * its `@transition.from` where absent. O(n log n) in the accentuations.
  */
-// [knowledge] Java reads the text `NaN` as a number, and a NaN beat has no place in an order by
-// beat: where it came to stand would depend on the sort, and with it the accents around it.
 export function accentuationPatternOf(
   def: AccentuationPatternDefRecord,
   report: Report = discard,
 ): Named<AccentuationPattern> | null {
   return unlessRefused(() => {
     const name = nameOf(def.name, 'AccentuationPatternDef');
-    const length = javaNumber(def.length, 4.0, 'accentuationPatternDef', 'length');
+    const length = statedNumber(def.length, 4.0, 'accentuationPatternDef', 'length');
     const accentuations = filterMap(def.accentuations, (accentuation): AccentuationTuple | null => {
       if (accentuation.beat === null) return null;
-      const beat = javaNumber(accentuation.beat, null, 'accentuation', 'beat') as number;
-      const value = javaNumber(
+      const beat = statedNumber(accentuation.beat, null, 'accentuation', 'beat') as number;
+      const value = statedNumber(
         accentuation.value,
         ABSENT_ACCENTUATION_VALUE,
         'accentuation',
         'value',
       );
-      const from = javaNumber(
+      const from = statedNumber(
         accentuation.transitionFrom,
         value,
         'accentuation',
         'transition.from',
       );
-      const to = javaNumber(accentuation.transitionTo, from, 'accentuation', 'transition.to');
-      if (Number.isNaN(beat)) {
-        report('Invalid accentuation beat NaN: the accentuation is passed over.');
-        return null;
-      }
+      const to = statedNumber(accentuation.transitionTo, from, 'accentuation', 'transition.to');
       return [beat, value, from, to];
     });
     return {
@@ -296,14 +294,11 @@ export function accentuationPatternOf(
  * two accents the line from the earlier one's `transition.from` to its `transition.to`, the
  * last accent's ending one past the pattern's length.
  *
- * Precondition: `pattern` has an accentuation; meico's reading of an empty one fails, and so
- * does this, with a `RangeError`. O(accentuations).
+ * A pattern without an accentuation accents nothing: 0. O(accentuations).
  */
 export function accentuationAt(pattern: AccentuationPattern, beat: number): number {
   const all = pattern.accentuations;
-  if (!isNonEmpty(all))
-    throw new RangeError('accentuationPatternDef has no accentuation to read a beat position at');
-  if (beat < head(all)[0]) return 0.0;
+  if (!isNonEmpty(all) || beat < head(all)[0]) return 0.0;
   if (beat >= pattern.length + 1.0) return last(all)[3];
   let accentuation: AccentuationTuple = head(all);
   let segmentEnd = pattern.length + 1.0;
@@ -320,6 +315,28 @@ export function accentuationAt(pattern: AccentuationPattern, beat: number): numb
       (segmentEnd - accentuation[0]) +
     accentuation[2]
   );
+}
+
+/** A definition of the kinds the model names, which a style finds by its `@name`. */
+type NamedDefRecord = Exclude<DefRecord, { readonly kind: 'unmodelled' }>;
+
+/**
+ * The record {@link definitionsIn} reads the definition named `name` from: the last of kind
+ * `kind` and that name in `styleDef` that `read` does not refuse, or null for none.
+ * O(definitions × read).
+ */
+export function definitionRecordIn<K extends NamedDefRecord['kind']>(
+  styleDef: StyleDefRecord,
+  kind: K,
+  name: string,
+  read: (def: Extract<NamedDefRecord, { readonly kind: K }>) => unknown,
+): Extract<NamedDefRecord, { readonly kind: K }> | null {
+  const named = filterMap(styleDef.defs, (def) =>
+    def.kind === kind && def.name === name
+      ? (def as Extract<NamedDefRecord, { readonly kind: K }>)
+      : null,
+  );
+  return findLast(named, (def) => read(def) !== null);
 }
 
 /**

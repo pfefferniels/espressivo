@@ -11,7 +11,6 @@ import {
   ScoreEntry,
   noteOwners,
   notesById,
-  readNumber,
   writtenNumber,
 } from '../../../src/mpm/render/ornamentScore.js';
 
@@ -79,11 +78,9 @@ describe('OrnamentScore additions and removals', () => {
     expect(ids(score.notes())).toEqual(['a', 'b', 'new', 'c']);
   });
 
-  it('keys a date that reads as NaN at or before no date: what follows it goes ahead', () => {
+  it('leaves an entry with a broken date out, as one without a date', () => {
     const score = scoreOf('<note xml:id="x" date="abc"/><note xml:id="a" date="720"/>');
-    expect(ids(score.notes())).toEqual(['a', 'x']);
-    score.add(new ScoreEntry({ ...score.notes()[0]!.entry, xmlId: 'new' }), 1440);
-    expect(ids(score.notes())).toEqual(['a', 'new', 'x']);
+    expect(ids(score.notes())).toEqual(['a']);
   });
 
   it('removes an entry by identity, and nothing for an entry it does not hold', () => {
@@ -189,18 +186,11 @@ describe('the notes of several scores', () => {
   });
 });
 
-describe('numbers as pass one writes and reads them', () => {
-  it('writes a finite number as itself and any other as the text String gives it', () => {
+describe('writtenNumber', () => {
+  it('is a finite number as itself and any other as the text String gives it', () => {
     expect(writtenNumber(1.5)).toBe(1.5);
     expect(Object.is(writtenNumber(-0), 0)).toBe(true);
     expect(writtenNumber(NaN)).toEqual({ malformed: 'NaN' });
     expect(writtenNumber(-Infinity)).toEqual({ malformed: '-Infinity' });
-  });
-
-  it('reads parseFloat of the text, and NaN or absence as null', () => {
-    expect(readNumber(2)).toBe(2);
-    expect(readNumber({ malformed: '5x' })).toBe(5);
-    expect(readNumber({ malformed: 'NaN' })).toBeNull();
-    expect(readNumber(null)).toBeNull();
   });
 });

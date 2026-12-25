@@ -6,7 +6,6 @@ import {
   minimalPulsesPerQuarter,
 } from '../../../src/msm/record/time.js';
 import { readMsmRecord } from '../../../src/msm/record/xml.js';
-import { MissingNodeError } from '../../../src/xml/errors.js';
 
 /** The record `text` reads as, or a failed test. */
 function record(text: string): MsmRecord {
@@ -65,11 +64,11 @@ describe('convertPulsesPerQuarter', () => {
     expect(converted.global!.dated!.maps[0]!.entries[0]!.date).toBe(90);
   });
 
-  it('reads a malformed time as parseFloat does, and leaves an absent one absent', () => {
-    const msm = msmAt('360', '<note date="12abc" duration="x" />');
+  it('leaves a time that is absent or no number as it is', () => {
+    const msm = msmAt('360', '<note date="12abc" duration="90" />');
     const note = scoreOf(convertPulsesPerQuarter(msm, 720))[0]!;
-    expect(note.date).toBe(24);
-    expect(note.duration).toBeNaN();
+    expect(note.date).toEqual({ malformed: '12abc' });
+    expect(note.duration).toBe(180);
     expect(note.dateEnd).toBeNull();
   });
 
@@ -85,10 +84,9 @@ describe('convertPulsesPerQuarter', () => {
     expect(msm).toEqual(before);
   });
 
-  it('reads an absent resolution as 0, and refuses to convert from it as meico does', () => {
-    const msm = msmAt(null, '<note date="90" />');
-    expect(convertPulsesPerQuarter(msm, 0)).toBe(msm);
-    expect(() => convertPulsesPerQuarter(msm, 720)).toThrow(MissingNodeError);
+  it.each([null, 'lots', '0', '-360'])('converts from 720 where the resolution is %j', (ppq) => {
+    const msm = msmAt(ppq, '<note date="90" />');
+    expect(scoreOf(convertPulsesPerQuarter(msm, 1440))[0]!.date).toBe(180);
   });
 });
 
