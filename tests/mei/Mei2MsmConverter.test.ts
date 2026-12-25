@@ -1028,3 +1028,79 @@ describe('Mei2MsmConverter – the instrument an instrDef names', () => {
     ]);
   });
 });
+
+describe('Mei2MsmConverter – the staff a tuplet span without @staff is for', () => {
+  /** The `[id, date]` of the notes of two staves, and what is reported. */
+  const played = (
+    span: string,
+    first: string,
+    second = '<note xml:id="l1" pname="c" oct="4" dur="4"/><note xml:id="l2" pname="c" oct="4" dur="4"/>',
+  ) => {
+    const reports: string[] = [];
+    const staff = (n: number, layer: string): string =>
+      `<staff n="${n}"><layer n="1">${layer}</layer></staff>`;
+    const [movement] = convertMei(
+      Mei.fromXml(
+        fourFour(
+          '<staffDef n="1" lines="5"/><staffDef n="2" lines="5"/>',
+          `<section><measure n="1">${staff(1, first)}${staff(2, second)}${span}</measure></section>`,
+        ),
+      ),
+      {},
+      collectInto(reports),
+    );
+    if (movement === undefined) throw new Error('no movement');
+    const dates = descendants(rootOf(movement.msm), 'note').map((n) => [
+      n.getAttributeValue('xml:id'),
+      n.getAttributeValue('date'),
+    ]);
+    return { dates: Object.fromEntries(dates) as Record<string, string>, reports };
+  };
+  const quarter = (id: string): string => `<note xml:id="${id}" pname="c" oct="4" dur="4"/>`;
+  const triplet = (where: string): string => `<tupletSpan num="3" numbase="2" ${where}/>`;
+  const FOUR = [1, 2, 3, 4].map((n) => quarter(`r${n}`)).join('');
+
+  it.each([
+    ['startid="#r1" endid="#r3"'],
+    ['startid="#r1" endid="#r3" tstamp="1"'],
+    ['plist="#r1 #r2 #r3" endid="#r3"'],
+    ['startid="#r1" endid="#r3" staff="1"'],
+  ])('is the one its start stands in: %s', (where) => {
+    expect(played(triplet(where), FOUR)).toEqual({
+      dates: { r1: '0', r2: '480', r3: '960', r4: '1440', l1: '0', l2: '720' },
+      reports: [],
+    });
+  });
+
+  it('is found through a rest it starts at', () => {
+    const music = `${quarter('r0')}<rest xml:id="rest" dur="4"/>${quarter('r2')}${quarter('r3')}${quarter('r4')}`;
+    expect(played(triplet('startid="#rest" endid="#r3"'), music).dates).toEqual({
+      r0: '0',
+      r2: '1200',
+      r3: '1680',
+      r4: '2160',
+      l1: '0',
+      l2: '720',
+    });
+  });
+
+  it('is each staff with %all', () => {
+    const { dates } = played(triplet('staff="%all" tstamp="1" tstamp2="0m+3"'), FOUR);
+    expect([dates.r2, dates.l2]).toEqual(['480', '480']);
+  });
+
+  it.each(['tstamp="1" tstamp2="0m+3"', 'startid="#nowhere" endid="#r3"'])(
+    'is none, and reported, where it names no start: %s',
+    (where) => {
+      expect(played(triplet(where), FOUR)).toEqual({
+        dates: { r1: '0', r2: '720', r3: '1440', r4: '2160', l1: '0', l2: '720' },
+        reports: [expect.stringContaining('Cannot tell which staff')],
+      });
+    },
+  );
+
+  it('converts an octave line between the staves whose length is a @dur', () => {
+    const line = '<octave tstamp="1" dur="4" dis="8" dis.place="above"/>';
+    expect(played(line, FOUR).reports).toEqual([]);
+  });
+});

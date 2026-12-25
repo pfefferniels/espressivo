@@ -169,10 +169,10 @@ interface MovementContext {
   /** the `meiHead` `work` this movement claims, or null if it claims none */
   readonly work: Element | null;
   /**
-   * every `note` and `chord` of the `mdiv` that has an `xml:id`, by that id: what `startid`,
-   * `endid` and `plist` resolve against; see {@link notesAndChordsById}
+   * every `note`, `chord` and `rest` of the `mdiv` that has an `xml:id`, by that id: what
+   * `startid` and `plist`, and the `endid` of a tie, resolve against; see {@link eventsById}
    */
-  readonly notesAndChords: ReadonlyMap<string, Element>;
+  readonly events: ReadonlyMap<string, Element>;
   /** each MSM part's running clock, in ticks */
   readonly clocks: Map<Draft, number>;
   /** the tick each walked MEI `layer` ended at; see {@link Mei2MsmConverter.processLayer} */
@@ -198,20 +198,21 @@ interface MovementContext {
 }
 
 /**
- * Every `note` and `chord` below `mdiv` that has an `xml:id`, by that id.
+ * Every `note`, `chord` and `rest` below `mdiv` that has an `xml:id`, by that id.
  *
  * [knowledge] The index is built before the walk because MEI references point forward as readily
  * as backward: {@link Mei2MsmConverter.computeControlEventTiming} has to find notes the walk has
  * not reached yet. It is last-one-wins in document order, so two elements sharing an id resolve to
- * the later one, as in meico.
+ * the later one, as in meico, whose index holds no rests: a tuplet span starts on one as readily
+ * as on a note.
  *
  * O(n) in the size of `mdiv`'s subtree.
  */
-function notesAndChordsById(mdiv: Element): Map<string, Element> {
+function eventsById(mdiv: Element): Map<string, Element> {
   const nodes = descendantElements(mdiv, (element) => {
     const name = element.getLocalName();
     return (
-      (name === 'note' || name === 'chord') &&
+      (name === 'note' || name === 'chord' || name === 'rest') &&
       element.getAttribute('id', 'http://www.w3.org/XML/1998/namespace') !== null
     );
   });
@@ -219,8 +220,8 @@ function notesAndChordsById(mdiv: Element): Map<string, Element> {
 }
 
 /**
- * The note or chord the control event `event` starts at: the one its `@startid` names, else the
- * first its `@plist` does; null where it states neither or no note or chord has that id.
+ * The note, chord or rest the control event `event` starts at: the one its `@startid` names, else
+ * the first its `@plist` does; null where it states neither or none of them has that id.
  * O(references).
  */
 function startOf(event: Element, ctx: WalkContext): Element | null {
@@ -229,7 +230,7 @@ function startOf(event: Element, ctx: WalkContext): Element | null {
   // A `split` always yields at least one part, so index 0 is in range for any string.
   const references = stated.trim().replace(/#/g, '').split(/\s+/);
   const id = elementAt(references, 0, 'a startid/plist reference list');
-  return requireMovement(ctx).notesAndChords.get(id) ?? null;
+  return requireMovement(ctx).events.get(id) ?? null;
 }
 
 /**
@@ -1162,7 +1163,7 @@ export class Mei2MsmConverter {
     const movement: MovementContext = {
       msm,
       work,
-      notesAndChords: notesAndChordsById(mdiv),
+      events: eventsById(mdiv),
       clocks: new Map(),
       layerEnds: new Map(),
       pendingElementEnds: new Map(),
@@ -2325,33 +2326,23 @@ export class Mei2MsmConverter {
     if (timing === null) return;
     const date = timing.date;
 
-    let att = tupletSpan.getAttribute('part');
-    if (att === null) att = tupletSpan.getAttribute('staff');
-    if (att === null || att.getValue() === '' || att.getValue() === '%all') {
+    const parts = this.partsOf(tupletSpan, ctx);
+    if (parts === null) {
+      this.report(
+        `Cannot tell which staff ${tupletSpan.toXML()} is for: it states no 'staff', and no note, chord or rest it starts at.`,
+      );
+      return;
+    }
+    for (const part of parts === 'all' ? requireMovement(ctx).msm.parts : parts) {
       const clone = draftOf(tupletSpan);
       setAttribute(clone, 'date', String(date));
+      const cloneId = xmlIdOf(clone);
+      if (cloneId !== null)
+        cloneId.value = `meico_copyId_${requireValue(part, 'number')}_${cloneId.value}`;
       this.closeSpan(clone, timing.end, ctx);
 
-      const tsMap = requireChild(requireGlobalDatedMap(ctx, 'miscMap'), 'tupletSpanMap');
-      addToMap(clone, tsMap);
-    } else {
-      const staffString = att.getValue();
-      const staffs = staffString.split(/\s+/);
-      const parts = requireMovement(ctx).msm.parts;
-      for (const staff of staffs) {
-        for (const part of parts) {
-          if (valueNamed(part, 'number') !== staff) continue;
-          const clone = draftOf(tupletSpan);
-          setAttribute(clone, 'date', String(date));
-          const cloneId = xmlIdOf(clone);
-          if (cloneId !== null) cloneId.value = `meico_copyId_${staff}_${cloneId.value}`;
-          this.closeSpan(clone, timing.end, ctx);
-
-          const tsMap = requireChild(requireDatedMap(part, 'miscMap'), 'tupletSpanMap');
-          addToMap(clone, tsMap);
-          this.addLayerAttribute(clone, ctx);
-        }
-      }
+      addToMap(clone, requireChild(requireDatedMap(part, 'miscMap'), 'tupletSpanMap'));
+      this.addLayerAttribute(clone, ctx);
     }
   }
 
@@ -2359,8 +2350,8 @@ export class Mei2MsmConverter {
     const startid = tie.getAttributeValue('startid');
     if (ctx.measureStart === null || startid === null || tie.getAttribute('endid') === null) return;
 
-    const notesAndChords = requireMovement(ctx).notesAndChords;
-    let note = notesAndChords.get(startid.trim().replace(/#/g, ''));
+    const { events } = requireMovement(ctx);
+    let note = events.get(startid.trim().replace(/#/g, ''));
     if (note !== undefined) {
       const a = note.getAttribute('tie');
       if (a !== null) {
@@ -2371,7 +2362,7 @@ export class Mei2MsmConverter {
       }
     }
 
-    note = notesAndChords.get(requireAttributeValue('endid', tie).trim().replace(/#/g, ''));
+    note = events.get(requireAttributeValue('endid', tie).trim().replace(/#/g, ''));
     if (note !== undefined) {
       const a = note.getAttribute('tie');
       if (a !== null) {
@@ -2992,12 +2983,12 @@ export class Mei2MsmConverter {
    * ends, in MSM ticks. The one routine every control-event handler funnels through.
    *
    * The start date comes from `tstamp.ges` if present, else `tstamp`. If neither exists the
-   * event has no timing of its own and must borrow it from the note it points at: the event is
-   * moved in the MEI tree to sit immediately before that note (`startid`, or the first entry of
-   * `plist`), marked `dontRepositionMeAgain`, and null is returned so the caller gives up for
-   * now — the walk will reach the event again in its new position, where `getMidiTime()` yields
-   * the right date. That marker attribute stops the move from repeating forever; both the move
-   * and the marker are on the conversion's private copy of the MEI.
+   * event has no timing of its own and must borrow it from the note, chord or rest it starts at
+   * ({@link startOf}): the event is moved in the MEI tree to sit immediately before that one,
+   * marked `dontRepositionMeAgain`, and null is returned so the caller gives up for now — the
+   * walk will reach the event again in its new position, where `getMidiTime()` yields the right
+   * date. That marker attribute stops the move from repeating forever; both the move and the
+   * marker are on the conversion's private copy of the MEI.
    *
    * The end is whichever of these exists, in this order: `dur`, `tstamp2.ges`, `tstamp2`,
    * `endid`; see {@link SpanEnd}. A `tstamp2` of the form `<measures>m+<beat>` resolves to a
@@ -3165,14 +3156,10 @@ export class Mei2MsmConverter {
       }
     }
 
-    // tupletSpans
+    // tupletSpans: each is a part's, so an octave line between the staves is in none
+    if (ctx.part === null) return dur;
     const tps = childrenNamed(
-      requireChild(
-        ctx.part === null
-          ? requireGlobalDatedMap(ctx, 'miscMap')
-          : requirePartDatedMap(ctx, 'miscMap'),
-        'tupletSpanMap',
-      ),
+      requireChild(requirePartDatedMap(ctx, 'miscMap'), 'tupletSpanMap'),
       'tupletSpan',
     );
 

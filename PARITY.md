@@ -1206,6 +1206,24 @@ guidelines: a `midi.instrnum` with a trailing `o` counts from 1, where meico rep
 and an `<instrDef>` of a `<staffGrp>` is for each staff in it that has none, where meico passes it
 over.
 
+### A tuplet span without `staff` shortens the notes of the staff it starts in
+
+|                           |                                                                                                           |
+| ------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Item                      | review of 2026-12, finding 11                                                                             |
+| Java                      | `Mei2MsmMpmConverter.processTupletSpan` (`:1951-2023`)                                                    |
+| TypeScript                | `partsOf`, `processTupletSpan` and `eventsById` in `src/mei/Mei2MsmConverter.ts`                          |
+| Guard tests               | `tests/mei/Mei2MsmConverter.test.ts`, "the staff a tuplet span without @staff is for"                     |
+| Reachable from a fixture? | No. Reachable from any `<tupletSpan>` without `staff` and `part`, as the example of the MEI guidelines is |
+
+meico files such a span under the score, where no note looks for it, so the tuplet plays in plain
+note values. Here it is for the staff its `startid`, else the first entry of its `plist`, stands in,
+and is reported and passed over where it names no start.
+
+The start may be a rest, as in the example of the guidelines. That holds for every span dated by its
+start: a slur, a pedal or an octave line that starts on a rest starts there, where meico, which finds
+notes and chords only, starts it at the beginning of the measure.
+
 ## 2. Frozen divergences
 
 Known, journaled, and deliberately **not** repaired. Two are reachable on input a caller can
