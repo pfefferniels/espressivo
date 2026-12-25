@@ -33,6 +33,7 @@ import { comparisonRowFor } from './registry.js';
 import { cappedCell, integrateDifference, type CurveDistance } from './piecewise.js';
 import {
   accentuationContributionAt,
+  phaseOriginOf,
   rendererDefaultBeatGrid,
   type AccentuationCurve,
   type BeatGrid,
@@ -108,10 +109,11 @@ function accentuationBreakpointsTicks(
     // where `getAccentuationAt` switches to the last accentuation's @transition.to.
     const beats = [...pattern.points.map((point) => point.beat), pattern.length + 1];
 
-    const firstCycle = Math.floor((from - grid.tsDate) / cycle);
-    const lastCycle = Math.floor((to - grid.tsDate) / cycle);
+    const origin = phaseOriginOf(segment, grid);
+    const firstCycle = Math.floor((from - origin) / cycle);
+    const lastCycle = Math.floor((to - origin) / cycle);
     for (let k = firstCycle; k <= lastCycle; ++k) {
-      const cycleStart = grid.tsDate + k * cycle;
+      const cycleStart = origin + k * cycle;
       if (cycleStart > from && cycleStart < to) points.add(cycleStart);
       for (const beat of beats) {
         const tick = cycleStart + (beat - 1) * ticksPerBeat;

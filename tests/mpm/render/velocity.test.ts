@@ -303,6 +303,13 @@ describe('accentuate, the beat a row falls on', () => {
     expect(accentsAt([0, 720, 1440], { ...twoBeats, stickToMeasures: false })).toEqual([1, 2, 1]);
   });
 
+  it('starts a pattern that does not stick at its own date, one that sticks at the measure', () => {
+    const inside = { startDate: 720, accentuationPatternDef: counting(4) };
+    const dates = [720, 1440, 2160, 2880, 3600];
+    expect(accentsAt(dates, { ...inside, stickToMeasures: false })).toEqual([1, 2, 3, 4, 1]);
+    expect(accentsAt(dates, inside)).toEqual([2, 3, 4, 1, 2]);
+  });
+
   it('adds nothing at scale 0, and takes velocity away for a negative accentuation', () => {
     expect(accentsAt([0], { scale: 0 })).toEqual([0]);
     expect(accentsAt([0], { accentuationPatternDef: tuples([1, -20, -20, -20]) })).toEqual([-20]);

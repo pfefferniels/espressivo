@@ -7,18 +7,17 @@
  * add nothing to a note's velocity, so the dimension is total over the window without special
  * cases at its edges.
  *
- * ## Phase anchors at the time signature, never at the instruction
+ * ## Where the phase anchors
  *
  * ```
- * stickToMeasures (default TRUE):  beat = 1 + ((t − tsDate) mod measureTicks)   / ticksPerBeat
- * otherwise:                       beat = 1 + ((t − tsDate) mod patternLength)  / ticksPerBeat
+ * stickToMeasures (default TRUE):  beat = 1 + ((t − tsDate)    mod measureTicks)  / ticksPerBeat
+ * otherwise:                       beat = 1 + ((t − startDate) mod patternLength) / ticksPerBeat
  * ```
  *
- * Both branches of `accentuate`'s beat (`render/velocity.ts`) subtract `tsDate`, the date of the
- * time-signature entry in force, never `md.startDate`. Executed with no `timeSignatureMap`,
- * moving the instruction from date 0 to date 360 leaves the velocities identical — two
- * documents whose patterns agree but whose instructions sit at different dates perform
- * identically, and a per-instruction cycle model would invent a phase difference between them.
+ * As `accentuate` counts (`render/velocity.ts`): a pattern that sticks to the measures starts at
+ * the time-signature entry in force, whatever date the instruction stands at, so two documents
+ * whose instructions sit at different dates of one measure perform identically where both govern.
+ * One that does not repeats from the instruction's own date.
  *
  * ## Without an MSM the renderer still answers exactly
  *
@@ -224,11 +223,16 @@ function patternLengthTicksOf(
   return (pattern.length * 4 * ticksPerQuarter) / grid.denominator;
 }
 
+/** The tick `segment`'s cycles are counted from ({@link beatAt}). */
+export function phaseOriginOf(segment: AccentuationSegment, grid: BeatGrid): number {
+  return segment.stickToMeasures ? grid.tsDate : segment.startTicks;
+}
+
 /**
  * The beat position `t` falls on, under a span's own `@stickToMeasures`.
  *
- * The modulus is against the **measure** when `stickToMeasures` is true (its default) and
- * against the **pattern** otherwise — two different cycles, and the choice is per instruction.
+ * True (its default) counts the measure from the time signature; false counts the pattern from
+ * the span's start — two different cycles, and the choice is per instruction.
  */
 export function beatAt(
   ticks: number,
@@ -242,7 +246,7 @@ export function beatAt(
     ? measureTicksOf(grid, ticksPerQuarter)
     : patternLengthTicksOf(pattern, grid, ticksPerQuarter);
   if (!(cycle > 0)) return 1;
-  const offset = ticks - grid.tsDate;
+  const offset = ticks - phaseOriginOf(segment, grid);
   // The renderer uses `%`, which keeps the sign of the dividend; a date before the time
   // signature is not something the forward-only walk can produce, but the modulus is written
   // the same way so that if one ever arrives it behaves identically.

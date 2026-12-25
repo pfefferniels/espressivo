@@ -1049,7 +1049,8 @@ const ACCENTUATION_ROWS: readonly ComparisonRegistryRow[] = [
     notes:
       'the second boolean, and the one whose default is TRUE rather than false: the ' +
       'modulus is taken against the MEASURE unless the attribute reads "false", in which case ' +
-      'it is taken against the pattern length (accentuate, render/velocity.ts). In a ' +
+      'it is taken against the pattern length, from the instruction’s own date (accentuate, ' +
+      'render/velocity.ts). In a ' +
       'measure whose length differs from the pattern’s the two cycles drift apart, so this ' +
       'flag changes the whole phase structure of the span rather than a value in it. jnd 1 ' +
       '[convention].',
